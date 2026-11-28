@@ -4,11 +4,15 @@ import { MasaDurumu, MasaOzeti } from "../../services/adisyonService";
 import { para } from "../../services/ticariService";
 import { masaGorunumu, sureYaz } from "../../../Backend/src/services/adisyon/adisyonHesap";
 
-/** Masa kutusu renkleri (TA26): boş / dolu / hesap istendi — temanın ezmemesi için sabit renk */
+/**
+ * Masa kutusu renkleri (TA26; 28.11.2026 MS2, docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md): boş / oturuldu (sipariş yok) /
+ * siparişli / hesap istendi. Dolu durumlar koyu zemin + beyaz yazı (uzaktan seçilsin); temanın ezmemesi için sabit renk.
+ */
 export const MASA_RENK = {
   bos: { zemin: "#ffffff", kenar: "#cbd5e1", yazi: "#334155", ad: "Boş" },
-  dolu: { zemin: "#e0f2fe", kenar: "#0284c7", yazi: "#0c4a6e", ad: "Dolu" },
-  hesap: { zemin: "#fef3c7", kenar: "#d97706", yazi: "#78350f", ad: "Hesap istendi" },
+  oturuldu: { zemin: "#7c3aed", kenar: "#5b21b6", yazi: "#ffffff", ad: "Oturuldu" },
+  dolu: { zemin: "#dc2626", kenar: "#991b1b", yazi: "#ffffff", ad: "Siparişli" },
+  hesap: { zemin: "#ea580c", kenar: "#9a3412", yazi: "#ffffff", ad: "Hesap istendi" },
 } as const;
 
 
@@ -23,10 +27,10 @@ export const MasaIzgarasi: React.FC<{ durum: MasaDurumu; bolge: number | "tumu";
           {!b.masalar.length && <div className="small text-muted fst-italic">Bu bölgede masa yok (Adisyon › Tanımlar'dan eklenir).</div>}
           <div style={{ display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(${buyuk ? 104 : 128}px, 1fr))`, gap: 10 }}>
             {b.masalar.map((m) => {
-              const g = masaGorunumu(m.adisyon?.durum ?? null);
+              const g = masaGorunumu(m.adisyon?.durum ?? null, m.adisyon ? m.adisyon.kalemSayisi : null);
               const r = MASA_RENK[g];
               return (
-                <button key={m.masaId} type="button" onClick={() => onSec(m)} aria-label={`Masa ${m.ad} ${r.ad}${m.adisyon ? ` ${para(m.adisyon.toplam)} TL` : ""}`}
+                <button key={m.masaId} type="button" onClick={() => onSec(m)} aria-label={`Masa ${m.ad} ${r.ad}${m.adisyon && g !== "oturuldu" ? ` ${para(m.adisyon.toplam)} TL` : ""}`}
                   style={{ minHeight: buyuk ? 96 : 104, borderRadius: 12, border: `2px solid ${r.kenar}`, background: r.zemin, color: r.yazi, padding: "6px 8px", textAlign: "left", boxShadow: "0 1px 3px rgba(0,0,0,.06)" }}>
                   <div className="d-flex align-items-start">
                     <span className="fw-bold" style={{ fontSize: buyuk ? 20 : 22, lineHeight: 1 }}>{m.ad}</span>
@@ -34,9 +38,11 @@ export const MasaIzgarasi: React.FC<{ durum: MasaDurumu; bolge: number | "tumu";
                   </div>
                   {m.adisyon ? (
                     <>
-                      {!!m.adisyon.hazirSayisi && <div className="d-flex align-items-center gap-1 mt-1" style={{ background: "#16a34a", color: "#fff", borderRadius: 6, padding: "0 6px", fontSize: 12, fontWeight: 700, width: "fit-content" }}><IconBell size={12} />{m.adisyon.hazirSayisi} hazır</div>}
-                      <div className="fw-bold mt-1" style={{ fontSize: buyuk ? 15 : 16 }}>{para(m.adisyon.toplam)} TL</div>
-                      <div className="small d-flex justify-content-between" style={{ opacity: 0.85 }}><span>{sureYaz(m.adisyon.acikDakika)}</span>{m.adisyon.garson && <span className="text-truncate ms-1">{m.adisyon.garson}</span>}</div>
+                      {!!m.adisyon.hazirSayisi && <div className="d-flex align-items-center gap-1 mt-1" style={{ background: "#16a34a", color: "#fff", border: "1px solid #ffffff", borderRadius: 6, padding: "0 6px", fontSize: 12, fontWeight: 700, width: "fit-content" }}><IconBell size={12} />{m.adisyon.hazirSayisi} hazır</div>}
+                      {g === "oturuldu"
+                        ? <div className="fw-bold mt-1" style={{ fontSize: buyuk ? 14 : 15 }}>Oturuldu</div>
+                        : <div className="fw-bold mt-1" style={{ fontSize: buyuk ? 15 : 16 }}>{para(m.adisyon.toplam)} TL</div>}
+                      <div className="small d-flex justify-content-between" style={{ opacity: 0.92 }}><span>{sureYaz(m.adisyon.acikDakika)}</span>{m.adisyon.garson && <span className="text-truncate ms-1">{m.adisyon.garson}</span>}</div>
                     </>
                   ) : (
                     <div className="small mt-3" style={{ opacity: 0.55 }}>Boş</div>

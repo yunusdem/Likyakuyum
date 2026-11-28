@@ -227,6 +227,13 @@ export class UserService {
       },
     }, dbContext);
 
+    // Fiş dizaynı (FD6): kayıt sorgusundan ayrı
+    const dz = { dovizFisDizayn: (input as any).dovizFisDizayn, sarrafFisDizayn: (input as any).sarrafFisDizayn };
+    if (dz.dovizFisDizayn !== undefined || dz.sarrafFisDizayn !== undefined) {
+      await UserSqlRepository.fisDizaynKaydet(newUser.id, dz, dbContext);
+      if (dz.dovizFisDizayn !== undefined) newUser.dovizFisDizayn = dz.dovizFisDizayn;
+      if (dz.sarrafFisDizayn !== undefined) newUser.sarrafFisDizayn = dz.sarrafFisDizayn;
+    }
     return UserSqlRepository.toDto(newUser);
   }
 
@@ -282,6 +289,14 @@ export class UserService {
 
     if (!updated) {
       throw ApiError.internal("Kullanıcı güncellenemedi.");
+    }
+
+    // Fiş dizaynı (FD6): güncelleme sorgusundan ayrı yazılır
+    const dz = { dovizFisDizayn: (input as any).dovizFisDizayn, sarrafFisDizayn: (input as any).sarrafFisDizayn };
+    if (dz.dovizFisDizayn !== undefined || dz.sarrafFisDizayn !== undefined) {
+      await UserSqlRepository.fisDizaynKaydet(id, dz, dbContext);
+      if (dz.dovizFisDizayn !== undefined) updated.dovizFisDizayn = dz.dovizFisDizayn;
+      if (dz.sarrafFisDizayn !== undefined) updated.sarrafFisDizayn = dz.sarrafFisDizayn;
     }
 
     return UserSqlRepository.toDto(updated);

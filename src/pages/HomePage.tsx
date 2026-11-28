@@ -9,6 +9,8 @@ import { useSayfaErisimi } from "../hooks/useSayfaErisimi";
 import { useKullaniciGorunum } from "../hooks/useKullaniciGorunum";
 import { useAuth } from "../context/AuthContext";
 import { ANA_EKRAN_KODU } from "../config/kullaniciGorunum";
+import { urunleriAc } from "../config/urunPaketleri";
+import AdisyonMasalarPage from "./adisyon/AdisyonMasalarPage";
 
 // Dashboard: solda vezne, sağda banka bakiyeleri. Yalnızca bakiyesi olan birimler görünür;
 // ayrıntı için asıl ekrana gidilir. Yenileme elle. Renkler kullanıcı temasından (menü başlığı) gelir.
@@ -36,6 +38,19 @@ const STIL = `
 .lk-dash .lk-bos { color: #94a3b8; font-size: 13px; padding: 24px 18px; text-align: center; }
 `;
 
+/**
+ * Restorant ana ekranı (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md MS1): Masalar. Menüden her geçişte /dashboard'a bir anlık
+ * uğranıyor (navigateWithDashboardHop); masa ekranı (olay akışı + sorgu) her geçişte açılıp kapanmasın diye kısa gecikmeyle çizilir.
+ */
+const MasalarAnaEkrani: React.FC = () => {
+  const [hazir, setHazir] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setHazir(true), 80);
+    return () => clearTimeout(t);
+  }, []);
+  return hazir ? <AdisyonMasalarPage /> : null;
+};
+
 const HomePage: React.FC = () => {
   const navigate = useNavigate();
   // Lisansa göre: modülü kapalı panel çizilmez, API'si de çağrılmaz (ör. e-Banka yalnız Connector'da)
@@ -43,8 +58,11 @@ const HomePage: React.FC = () => {
   // Ana ekran yetkisi (Y9–Y11): kapalıysa veri çekilmez, karşılama görünür; paneller ayrıca kendi sayfa yetkisine bakar (Y10)
   const { user } = useAuth();
   const anaEkranAcik = useKullaniciGorunum().kontrolAcik(ANA_EKRAN_KODU);
-  const vezneAcik = anaEkranAcik && sayfaAcik("/vezne/izleme");
-  const bankaAcik = anaEkranAcik && sayfaAcik("/ebanka/hesaplar");
+  // Restorant ve Ticari+Restorant lisansında Masalar'a erişen kullanıcının ana sayfası Masalar (MS1); lisans ürünü bilinmiyorsa
+  // (eski oturum / modül listesi yok) bugünkü ana sayfa
+  const masalarAnaEkran = urunleriAc(user?.merkez?.urunler).includes("adisyon") && sayfaAcik("/adisyon/masalar");
+  const vezneAcik = !masalarAnaEkran && anaEkranAcik && sayfaAcik("/vezne/izleme");
+  const bankaAcik = !masalarAnaEkran && anaEkranAcik && sayfaAcik("/ebanka/hesaplar");
   const [vezne, setVezne] = useState<VezneIzlemeDataResponse | null>(null);
   const [vezneHata, setVezneHata] = useState("");
   const [banka, setBanka] = useState<EBankaOzet | null>(null);
@@ -88,6 +106,8 @@ const HomePage: React.FC = () => {
       </button>
     </div>
   );
+
+  if (masalarAnaEkran) return <MasalarAnaEkrani />;
 
   if (!anaEkranAcik) {
     return (

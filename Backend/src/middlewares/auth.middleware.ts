@@ -7,6 +7,7 @@ import { setDbCredentials, normalizeServerName } from "../config/mssql.config.js
 import { OturumService } from "../services/oturum.service.js";
 import { MerkezGirisService } from "../services/merkezGiris.service.js";
 import { env } from "../config/env.config.js";
+import { HttpStatus } from "../constants/httpStatusCodes.js";
 import { kurulumBaglantisiniKaydet, kurulumDbContext } from "../services/kurulum/kurulumDb.js";
 import { kurulumKarti } from "../services/kurulum/kurulumKart.js";
 
@@ -58,10 +59,16 @@ export const authenticate = (req: Request, res: Response, next: NextFunction) =>
       kurulumKarti(decoded.userId)
         // Damga uyuşmuyorsa önbelleğe güvenilmez, kart bir kez veritabanından okunur (şifre değişirken yarışta önbellekte
         // eski damga kalıp yeni jeton 60 sn reddediliyordu)
-        .then((kart) => (kart && decoded.sd && decoded.sd !== kart.damga ? kurulumKarti(decoded.userId, true) : kart))
+        // Tek oturum (TO1): kartta başka bir oturum kimliği varsa aynı kullanıcı başka yerden girmiştir (önce taze okunur)
+        .then((kart) =>
+          kart && ((decoded.sd && decoded.sd !== kart.damga) || (kart.oturum && decoded.ok !== kart.oturum)) ? kurulumKarti(decoded.userId, true) : kart
+        )
         .then((kart) => {
           if (!kart) return next(ApiError.unauthorized("Kullanıcı kartınız bulunamadı (silinmiş olabilir). Lütfen yeniden giriş yapın."));
           if (decoded.sd && decoded.sd !== kart.damga) return next(ApiError.unauthorized("Şifreniz değiştirildi. Lütfen yeniden giriş yapın."));
+          if (kart.oturum && decoded.ok !== kart.oturum) {
+            return next(new ApiError(HttpStatus.UNAUTHORIZED, "Hesabınıza başka bir yerden giriş yapıldı; bu oturum kapatıldı. Devam etmek için yeniden giriş yapınız.", { kod: "BASKA_GIRIS" }));
+          }
           next();
         })
         .catch(next);

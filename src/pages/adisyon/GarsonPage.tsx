@@ -12,7 +12,7 @@ const SON_KULLANICI = "likya_garson_kullanici";
 const GARSON_API: SiparisApi = {
   menu: GarsonService.menu, getir: GarsonService.getir, siparis: GarsonService.siparis, kisi: GarsonService.kisi, servis: GarsonService.servis,
   yetkiler: async () => (await GarsonService.ben()).garson.yetkiler, masalar: GarsonService.masalar, ikram: GarsonService.ikram, iptal: GarsonService.iptal,
-  adisyonIptal: GarsonService.adisyonIptal, masaTasi: GarsonService.masaTasi, birlestir: GarsonService.birlestir, urunTasi: GarsonService.urunTasi,
+  adisyonIptal: GarsonService.adisyonIptal, masaAc: GarsonService.masaAc, masaKapat: GarsonService.masaKapat, masaTasi: GarsonService.masaTasi, birlestir: GarsonService.birlestir, urunTasi: GarsonService.urunTasi,
   hesap: GarsonService.hesap, hesapIste: GarsonService.hesapIste, odemeEkle: GarsonService.odemeEkle, odemeSil: GarsonService.odemeSil, kapat: GarsonService.kapat, urunleOde: GarsonService.urunleOde,
   indirim: GarsonService.indirim, fiyatDegistir: GarsonService.fiyatDegistir, misafirPin: GarsonService.misafirPin,
 };

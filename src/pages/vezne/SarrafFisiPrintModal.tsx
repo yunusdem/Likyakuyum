@@ -1,4 +1,6 @@
 import React, { useEffect, useState, useRef, useCallback, useMemo } from "react";
+import { FisDizaynSecici } from "../../components/belge/FisDizaynSecici";
+import { sonSecilenDizayniYaz } from "../../utils/belgeSablon/fisDizaynSecimi";
 import { Modal, Button, Form, Spinner, Alert } from "react-bootstrap";
 import { IconPrinter, IconX, IconReceipt, IconFileText, IconBrandWhatsapp, IconAlertTriangle } from "@tabler/icons-react";
 import { PrinterService, YaziciItem } from "../../services/printerService";
@@ -46,6 +48,9 @@ export interface SarrafFisiPrintModalProps {
   onHide: () => void;
   autoPrint?: boolean;
   fisId?: number | null;
+  /** Fiş dizaynı istatistikten (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md FD3) */
+  istatistikId?: number | null;
+  istatistikKodu?: string;
   tip: number; // 0: Alış, 1: Satış
   tarih: string;
   saat?: string;
@@ -95,17 +100,22 @@ export const SarrafFisiPrintModal: React.FC<SarrafFisiPrintModalProps> = (props)
     : (isTeklif ? "SARRAF ALIŞ FİŞİ (TEKLİF)" : "SARRAF ALIŞ FİŞİ");
   const propsRef = useRef(props);
   propsRef.current = props;
+  // Fiş dizaynı (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md FD3): null = otomatik (kullanıcı kartı / istatistik / son seçilen)
+  const [secilenDizayn, setSecilenDizayn] = useState<number | null>(null);
+  const dizaynRef = useRef<number | null>(null);
+  dizaynRef.current = secilenDizayn;
 
   const [isSharingPdf, setIsSharingPdf] = useState(false);
   const pdfBlobRef = useRef<Blob | null>(null);
 
   useEffect(() => {
-    if (!show) { pdfBlobRef.current = null; return; }
-    const { show: _s, onHide: _o, autoPrint: _a, ...girdi } = propsRef.current;
+    if (!show) { pdfBlobRef.current = null; setSecilenDizayn(null); return; }
+    const { show: _s, onHide: _o, autoPrint: _a, ...girdiHam } = propsRef.current;
+    const girdi = dizaynRef.current !== null ? { ...girdiHam, dizayn: dizaynRef.current } : girdiHam;
     BelgeService.onizlemePdfBlob("sarraf", girdi, printType === "A4" ? "A4" : "80")
       .then((b) => { pdfBlobRef.current = b; })
       .catch(() => {});
-  }, [show, printType]);
+  }, [show, printType, secilenDizayn]);
 
   const handleWhatsAppPdfShare = useCallback(async () => {
     setIsSharingPdf(true);
@@ -113,7 +123,8 @@ export const SarrafFisiPrintModal: React.FC<SarrafFisiPrintModalProps> = (props)
     
     // Önceden hazır olan PDF varsa hemen kullan, yoksa arka planda üret
     const cached = pdfBlobRef.current;
-    const { show: _s, onHide: _o, autoPrint: _a, ...girdi } = propsRef.current;
+    const { show: _s, onHide: _o, autoPrint: _a, ...girdiHam } = propsRef.current;
+    const girdi = dizaynRef.current !== null ? { ...girdiHam, dizayn: dizaynRef.current } : girdiHam;
     const pdfPromise = cached
       ? Promise.resolve(cached)
       : BelgeService.onizlemePdfBlob("sarraf", girdi, printType === "A4" ? "A4" : "80")
@@ -195,8 +206,9 @@ export const SarrafFisiPrintModal: React.FC<SarrafFisiPrintModalProps> = (props)
   }, [show, tip, vezne, user]);
 
   // Kâğıt türü yazıcıdan belli olunca (ve kullanıcı değiştirdikçe) şablondan üretilir; bütün satırlar tek fişte.
-  const { fis, hata } = useSablonluFis(show && yaziciHazir, printType, () => {
-    const { show: _s, onHide: _o, autoPrint: _a, vezne: _v, ...girdi } = propsRef.current;
+  const { fis, hata } = useSablonluFis(show && yaziciHazir, `${printType}-${secilenDizayn ?? "oto"}`, () => {
+    const { show: _s, onHide: _o, autoPrint: _a, vezne: _v, ...girdiHam } = propsRef.current;
+    const girdi = dizaynRef.current !== null ? { ...girdiHam, dizayn: dizaynRef.current } : girdiHam;
     return sarrafFisHtml(girdi, printType === "POS" ? "80" : "A4");
   });
 
@@ -412,6 +424,8 @@ export const SarrafFisiPrintModal: React.FC<SarrafFisiPrintModalProps> = (props)
               )}
             </div>
 
+            <FisDizaynSecici basilan={secilenDizayn ?? (Array.isArray(fis) ? fis[0]?.dizayn : fis?.dizayn) ?? null}
+              onSec={(d) => { sonSecilenDizayniYaz("sarraf", d); pdfBlobRef.current = null; setSecilenDizayn(d); }} disabled={isPrinting} />
             <div className="btn-group btn-group-sm" role="group">
               <button type="button" className={`btn ${printType === "POS" ? "btn-primary" : "btn-outline-secondary"}`} onClick={() => setPrintType("POS")}>
                 <IconReceipt size={14} className="me-1" />

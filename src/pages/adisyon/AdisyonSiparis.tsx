@@ -29,6 +29,9 @@ export interface SiparisApi {
   ikram?: (adisyonId: number, kalemler: KalemSecimi[], g: { ikram?: boolean; neden?: string; aciklama?: string; istekId?: string }) => Promise<AdisyonAyrinti>;
   iptal?: (adisyonId: number, kalemler: KalemSecimi[], g: { neden: string; aciklama?: string; istekId?: string }) => Promise<AdisyonAyrinti>;
   adisyonIptal?: (adisyonId: number, g: { neden: string; aciklama?: string }) => Promise<AdisyonAyrinti>;
+  /** Oturuldu durumu (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md MS3–MS4): siparişsiz masa açma / kapatma */
+  masaAc?: (g: { masaId: number; kisi: number | null }) => Promise<AdisyonAyrinti & { tekrar: boolean }>;
+  masaKapat?: (adisyonId: number) => Promise<AdisyonAyrinti>;
   masaTasi?: (adisyonId: number, masaId: number) => Promise<AdisyonAyrinti>;
   birlestir?: (adisyonId: number, hedefAdisyonId: number) => Promise<AdisyonAyrinti>;
   urunTasi?: (adisyonId: number, kalemler: KalemSecimi[], hedef: { masaId?: number; adisyonId?: number; istekId?: string }) => Promise<UrunTasimaSonucu>;
@@ -52,7 +55,7 @@ export interface SiparisApi {
 const PC_API: SiparisApi = {
   menu: AdisyonService.menu, getir: AdisyonService.getir, siparis: AdisyonService.siparis, kisi: AdisyonService.kisi, servis: AdisyonService.servis,
   yetkiler: AdisyonService.yetkilerim, masalar: AdisyonService.masalar, ikram: AdisyonService.ikram, iptal: AdisyonService.iptal, adisyonIptal: AdisyonService.adisyonIptal,
-  masaTasi: AdisyonService.masaTasi, birlestir: AdisyonService.birlestir, urunTasi: AdisyonService.urunTasi,
+  masaAc: AdisyonService.masaAc, masaKapat: AdisyonService.masaKapat, masaTasi: AdisyonService.masaTasi, birlestir: AdisyonService.birlestir, urunTasi: AdisyonService.urunTasi,
   hesap: AdisyonService.hesap, hesapIste: AdisyonService.hesapIste, odemeEkle: AdisyonService.odemeEkle, odemeSil: AdisyonService.odemeSil, kapat: AdisyonService.kapat, urunleOde: AdisyonService.urunleOde,
   paketDurum: AdisyonService.paketDurum, paketGuncelle: (id, g) => AdisyonService.paketGuncelle(id, g), paketMusteri: AdisyonService.paketMusteri,
   indirim: AdisyonService.indirim, fiyatDegistir: AdisyonService.fiyatDegistir, misafirPin: AdisyonService.misafirPin,
@@ -264,6 +267,28 @@ export const AdisyonSiparis: React.FC<{
     else if (n.tur === "adisyon-iptal" && api.adisyonIptal) { await api.adisyonIptal(id, { neden, aciklama }); showSuccess?.("Adisyon iptal edildi; masa boşaldı."); onDegisti?.(); setNedenIs(null); onGeri(); return; }
     setNedenIs(null);
   };
+  // ── Oturuldu durumu (MS3–MS4): müşteri oturunca sipariş girmeden masayı aç; sipariş verilmeden kalkılırsa kapat
+  const masaAc = async () => {
+    if (!api.masaAc || aktifAdisyonId.current || islemde.current.has("masa-ac")) return;
+    islemde.current.add("masa-ac");
+    try {
+      const r = await api.masaAc({ masaId: masa.masaId, kisi });
+      aktifAdisyonId.current = r.adisyonId;
+      setAdisyon(r);
+      setKisi(r.kisiSayisi);
+      showSuccess?.(r.tekrar ? `Masa ${masa.ad} zaten açıktı.` : `Masa ${masa.ad} açıldı (oturuldu).`);
+      onDegisti?.();
+      onGeri();
+    } catch (e: any) { showError?.(e?.message || "Masa açılamadı."); } finally { islemde.current.delete("masa-ac"); }
+  };
+  const masaKapat = async () => {
+    const id = aktifAdisyonId.current;
+    if (!api.masaKapat || !id || islemde.current.has("masa-kapat")) return;
+    if (!window.confirm(`Masa ${masa.ad} sipariş verilmeden boşaltılsın mı?`)) return;
+    islemde.current.add("masa-kapat");
+    try { await api.masaKapat(id); showSuccess?.(`Masa ${masa.ad} boşaldı.`); onDegisti?.(); onGeri(); }
+    catch (e: any) { showError?.(e?.message || "Masa kapatılamadı."); } finally { islemde.current.delete("masa-kapat"); }
+  };
   const hedefAc = (tur: "masa-tasi" | "birlestir") => { setHedefIs({ tur }); setMasaDurumu(null); api.masalar?.().then(setMasaDurumu).catch(() => undefined); };
   const hedefSec = async (m: MasaOzeti) => {
     const h = hedefIs, id = aktifAdisyonId.current;
@@ -388,7 +413,7 @@ export const AdisyonSiparis: React.FC<{
         </div>
       )}
       <div className="flex-grow-1 overflow-auto" style={{ minHeight: 0 }}>
-        {!adisyon?.kalemler.length && !sepet.kalemler.length && <div className="text-muted small p-3">{paketMi ? "Sipariş boş" : "Masa boş"}. Sağdan ürün seçin, sonra "Gönder".</div>}
+        {!adisyon?.kalemler.length && !sepet.kalemler.length && <div className="text-muted small p-3">{paketMi ? "Sipariş boş" : acikAdisyon ? "Masa açık (oturuldu), henüz sipariş yok" : "Masa boş"}. Sağdan ürün seçin, sonra "Gönder".</div>}
         {adisyon?.kalemler.map((k) => (
           <div key={k.kalemId} className="px-2 py-1 border-bottom" role={islemVar(k) ? "button" : undefined} tabIndex={islemVar(k) ? 0 : undefined}
             onClick={() => { if (islemVar(k) && acikAdisyon) setIslemKalem(k); }} onKeyDown={(e) => { if (e.key === "Enter" && islemVar(k) && acikAdisyon) setIslemKalem(k); }}
@@ -465,6 +490,17 @@ export const AdisyonSiparis: React.FC<{
               onClick={() => { if (window.confirm("Bu siparişin sunucuya ulaşıp ulaşmadığı bilinmiyor. Ulaştıysa adisyonda görünür; önce adisyonu kontrol edin.\n\nGönderilmemiş liste silinsin mi?")) { denemeRef.current = 0; setSepet({ istekId: null, belirsiz: false, kalemler: [] }); setHata(null); void adisyonOku(); } }}>Vazgeç</Button>
           )}
         </div>
+        {/* Oturuldu durumu (MS3–MS4): sipariş girmeden masayı aç / siparişsiz masayı kapat */}
+        {!paketMi && !adisyon && !sepet.kalemler.length && api.masaAc && yetkiler.includes("masa-ac") && (
+          <Button variant="outline-primary" className="w-100 mt-2 fw-semibold" style={{ minHeight: boyut.min, borderColor: "#7c3aed", color: "#6d28d9" }} onClick={() => void masaAc()}>
+            <IconUsers size={17} className="me-1" />Masayı aç (oturuldu)
+          </Button>
+        )}
+        {acikAdisyon && !paketMi && adisyon?.tur === 1 && !adisyon.kalemler.length && !sepet.kalemler.length && api.masaKapat && yetkiler.includes("masa-ac") && (
+          <Button variant="outline-danger" className="w-100 mt-2" style={{ minHeight: boyut.min }} onClick={() => void masaKapat()}>
+            <IconX size={17} className="me-1" />Masayı kapat (sipariş verilmeden kalkıldı)
+          </Button>
+        )}
         {acikAdisyon && (
           <div className="d-flex gap-2 mt-2">
             {api.hesapIste && yetkiler.includes("hesap-iste") && adisyon?.durum === 0 && !paketMi && (

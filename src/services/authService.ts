@@ -165,6 +165,11 @@ export const AuthService = {
   /**
    * Fetches current authenticated user profile
    */
+  /** Tek oturum yoklaması (TO3): oturum başka yerden girişle kapandıysa 401 döner, apiClient kapanma penceresini açar */
+  async oturumYokla(): Promise<void> {
+    await apiClient.get("/auth/oturum");
+  },
+
   async getMe(): Promise<UserProfileDto> {
     const res = await apiClient.get<UserProfileDto>("/auth/me");
     if (res.data) {

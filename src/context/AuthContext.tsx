@@ -14,6 +14,8 @@ const YETKI_ALANLARI = [
   // (ortak alan denetimi 19.11.2026, #45)
   "hasVezneLastTransactionsPerm", "hasOnlyOwnRecordsPerm", "cariSinirlamaTipi", "atananCariIdler", "iscilikGirisSekli",
   "dovizZiynetGirisSekli", "altinHesaplamaSekli", "paraUstuVar", "dovizFisiSatirModu", "sadeceDovizFisiGorebilir", "onayAlinacakVezneId",
+  // Fiş dizaynı (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md FD3)
+  "dovizFisDizayn", "sarrafFisDizayn",
 ];
 
 interface AuthContextType {
@@ -23,10 +25,30 @@ interface AuthContextType {
   login: (credentials: LoginCredentials) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
-  triggerSessionExpired: () => void;
+  triggerSessionExpired: (neden?: OturumKapanmaNedeni | null) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+/** Oturumun kapanma nedeni (apiClient 401'de yazar; öteki sekmeler buradan okur) */
+const NEDEN_ANAHTARI = "kuyumcu_erp_oturum_nedeni";
+export interface OturumKapanmaNedeni { kod: string | null; mesaj: string | null }
+const sonNeden = (): OturumKapanmaNedeni | null => {
+  try {
+    const n = JSON.parse(localStorage.getItem(NEDEN_ANAHTARI) || "null");
+    return n && Date.now() - Number(n.zaman || 0) < 5 * 60_000 ? { kod: n.kod ?? null, mesaj: n.mesaj ?? null } : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Tek oturum yoklaması (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md TO3): görünür sekme 15 sn'de bir sunucuya sorar; aynı
+ * kullanıcı başka yerden girdiyse 401 gelir ve "başka bir yerden giriş yapıldı" penceresi açılır (boştaki ekran da düşer).
+ * Gizli sekme sormaz; öne gelince hemen sorar. Personel oturumu taşımayan sayfalarda (giriş, garson, misafir, mutfak) sorulmaz.
+ */
+const YOKLAMA_MS = 15_000;
+const YOKLAMA_DISI = ["/login", "/sign-in", "/garson", "/misafir", "/mutfak"];
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Kullanıcı görünümü (docs/KULLANICI_GORUNUM_YOL_HARITASI.md, G2): profil ekrana her gelişinde etkin modül listesine indirilir
@@ -38,16 +60,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSessionExpiredModalOpen, setIsSessionExpiredModalOpen] = useState<boolean>(false);
+  const [kapanmaNedeni, setKapanmaNedeni] = useState<OturumKapanmaNedeni | null>(null);
 
-  const triggerSessionExpired = useCallback(() => {
+  const triggerSessionExpired = useCallback((neden?: OturumKapanmaNedeni | null) => {
     // Only show if not already on the login page
     if (!window.location.pathname.includes("/login")) {
+      setKapanmaNedeni(neden ?? sonNeden());
       setIsSessionExpiredModalOpen(true);
     }
   }, []);
 
   const handleSessionExpiredConfirm = () => {
     setIsSessionExpiredModalOpen(false);
+    try { localStorage.removeItem(NEDEN_ANAHTARI); } catch { /* yok */ }
     AuthService.clearSession();
     setUser(null);
     window.location.href = "/login";
@@ -87,8 +112,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Global listeners for Session Expiration & Token Removal
   useEffect(() => {
-    const handleSessionExpiredEvent = () => {
-      triggerSessionExpired();
+    const handleSessionExpiredEvent = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      triggerSessionExpired(d ? { kod: d.kod ?? null, mesaj: d.mesaj ?? null } : null);
     };
 
     const handleStorageChange = (e: StorageEvent) => {
@@ -164,12 +190,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [setUser]);
 
+  // Tek oturum yoklaması (TO3)
+  useEffect(() => {
+    const yokla = () => {
+      if (document.visibilityState !== "visible" || !AuthService.isAuthenticated()) return;
+      const yol = window.location.pathname.toLowerCase();
+      if (YOKLAMA_DISI.some((d) => yol === d || yol.startsWith(`${d}/`))) return;
+      AuthService.oturumYokla().catch(() => undefined); // 401 apiClient'ta işlenir; ağ hatası sessiz
+    };
+    const gorunurluk = () => { if (document.visibilityState === "visible") yokla(); };
+    const zamanlayici = window.setInterval(yokla, YOKLAMA_MS);
+    document.addEventListener("visibilitychange", gorunurluk);
+    return () => {
+      window.clearInterval(zamanlayici);
+      document.removeEventListener("visibilitychange", gorunurluk);
+    };
+  }, []);
+
   const login = async (credentials: LoginCredentials) => {
     setIsLoading(true);
     try {
       const res = await AuthService.login(credentials);
       setUser(res.user);
       setIsSessionExpiredModalOpen(false);
+      try { localStorage.removeItem(NEDEN_ANAHTARI); } catch { /* yok */ }
     } finally {
       setIsLoading(false);
     }
@@ -214,6 +258,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       <SessionExpiredModal
         show={isSessionExpiredModalOpen}
         onConfirm={handleSessionExpiredConfirm}
+        kod={kapanmaNedeni?.kod ?? null}
+        mesaj={kapanmaNedeni?.mesaj ?? null}
       />
     </AuthContext.Provider>
   );

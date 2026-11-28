@@ -1,4 +1,6 @@
 import React, { useEffect, useState, useRef, useCallback, useMemo } from "react";
+import { FisDizaynSecici } from "../../components/belge/FisDizaynSecici";
+import { sonSecilenDizayniYaz } from "../../utils/belgeSablon/fisDizaynSecimi";
 import { Modal, Button, Form, Spinner, Alert } from "react-bootstrap";
 import { IconPrinter, IconX, IconBrandWhatsapp, IconAlertTriangle } from "@tabler/icons-react";
 import { PrinterService, YaziciItem } from "../../services/printerService";
@@ -84,17 +86,22 @@ export const DovizFisiPrintModal: React.FC<DovizFisiPrintModalProps> = (props) =
   const [yazdirHatasi, setYazdirHatasi] = useState<string | null>(null);
   const propsRef = useRef(props);
   propsRef.current = props;
+  // Fiş dizaynı (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md FD3): null = otomatik (kullanıcı kartı / istatistik / son seçilen)
+  const [secilenDizayn, setSecilenDizayn] = useState<number | null>(null);
+  const dizaynRef = useRef<number | null>(null);
+  dizaynRef.current = secilenDizayn;
 
   const [isSharingPdf, setIsSharingPdf] = useState(false);
   const pdfBlobRef = useRef<Blob | null>(null);
 
   useEffect(() => {
-    if (!show) { pdfBlobRef.current = null; return; }
-    const { show: _s, onHide: _o, autoPrint: _a, vezne: _v, ...girdi } = propsRef.current;
+    if (!show) { pdfBlobRef.current = null; setSecilenDizayn(null); return; }
+    const { show: _s, onHide: _o, autoPrint: _a, vezne: _v, ...girdiHam } = propsRef.current;
+    const girdi = dizaynRef.current !== null ? { ...girdiHam, dizayn: dizaynRef.current } : girdiHam;
     BelgeService.onizlemePdfBlob("doviz", girdi, "80")
       .then((b) => { pdfBlobRef.current = b; })
       .catch(() => {});
-  }, [show]);
+  }, [show, secilenDizayn]);
 
   const isFisEmpty = !props.lines || props.lines.length === 0;
 
@@ -107,7 +114,8 @@ export const DovizFisiPrintModal: React.FC<DovizFisiPrintModalProps> = (props) =
     const docNo = props.belgeNo || props.seriNo || (props.fisId ? `DOV-${props.fisId}` : "doviz_fisi");
     const cached = pdfBlobRef.current;
 
-    const { show: _s, onHide: _o, autoPrint: _a, vezne: _v, ...girdi } = propsRef.current;
+    const { show: _s, onHide: _o, autoPrint: _a, vezne: _v, ...girdiHam } = propsRef.current;
+    const girdi = dizaynRef.current !== null ? { ...girdiHam, dizayn: dizaynRef.current } : girdiHam;
     const pdfPromise = cached
       ? Promise.resolve(cached)
       : BelgeService.onizlemePdfBlob("doviz", girdi, "80")
@@ -140,8 +148,9 @@ export const DovizFisiPrintModal: React.FC<DovizFisiPrintModalProps> = (props) =
     }
   }, [props.fisId, props.belgeNo, props.seriNo, props.detayTelefonNo]);
 
-  const { fis, hata } = useSablonluFis(show, "doviz", () => {
-    const { show: _s, onHide: _o, autoPrint: _a, vezne: _v, ...girdi } = propsRef.current;
+  const { fis, hata } = useSablonluFis(show, `doviz-${secilenDizayn ?? "oto"}`, () => {
+    const { show: _s, onHide: _o, autoPrint: _a, vezne: _v, ...girdiHam } = propsRef.current;
+    const girdi = dizaynRef.current !== null ? { ...girdiHam, dizayn: dizaynRef.current } : girdiHam;
     return dovizFisleriHtml(girdi);
   });
 
@@ -341,6 +350,9 @@ export const DovizFisiPrintModal: React.FC<DovizFisiPrintModalProps> = (props) =
   }, [show, handlePrint, onHide]);
 
   const toplamFisSayisi = Array.isArray(fis) ? fis.length : (fis ? 1 : 0);
+  // Sunucunun çizdiği dizayn (pencerede seçilmediyse kullanıcı kartı / istatistikten)
+  const basilanDizayn = secilenDizayn ?? (Array.isArray(fis) ? fis[0]?.dizayn : fis?.dizayn) ?? null;
+  const dizaynSec = (d: number) => { sonSecilenDizayniYaz("doviz", d); pdfBlobRef.current = null; setSecilenDizayn(d); };
 
   return (
     <Modal
@@ -370,6 +382,7 @@ export const DovizFisiPrintModal: React.FC<DovizFisiPrintModalProps> = (props) =
             )}
           </Modal.Title>
           <div className="d-flex align-items-center gap-2 flex-wrap">
+            <FisDizaynSecici basilan={basilanDizayn} onSec={dizaynSec} disabled={isPrinting} />
             <div className="d-flex align-items-center gap-1">
               <span className="text-secondary small fw-bold">Yazıcı:</span>
               <Form.Select

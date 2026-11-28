@@ -1,15 +1,16 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Alert, Modal, Spinner } from "react-bootstrap";
 import { IconArrowsExchange, IconDatabase } from "@tabler/icons-react";
 import { AlanBilgisi, AlanListesi, AuthService } from "../../services/authService";
 import { alanKodu } from "../../../Backend/src/utils/alanKodu";
-import useMenu from "../../hooks/useMenu";
+import { alanKisayoluMu, kisayolDisiMi } from "../../utils/alanKisayolu";
 
 /**
  * Alan değiştirme ve bulunulan alanın gösterimi. Alan = müşteri noya bağlı veritabanlarından biri (R2026_dvz, A2026_dvz);
  * kodu veritabanı adının "_dvz"siz hali (eski programdaki gibi).
- * - Sol menünün en üstü (ve üst menü stillerinde menü çubuğu): Alan Değiştir düğmesi. Yalnız "Çalışma alanı işlemleri
- *   yetkisi" olan (ya da yönetici) ve birden çok alanı bulunan kullanıcıda çizilir; geçiş şifre sormaz.
+ * - Alan YALNIZ klavyeyle değişir: Ctrl+Alt+Z seçim penceresini açar (AlanKisayolu, uygulama kökünde; 28.11.2026 AL1). Yalnız
+ *   "Çalışma alanı işlemleri yetkisi" olan (ya da yönetici) ve birden çok alanı bulunan kullanıcıda; geçiş şifre sormaz.
+ * - Sol menünün en üstü: tıklanmayan "Alan R2026" yazısı (eskiden Alan Değiştir düğmesiydi; AL2).
  * - Sağ üst: bulunulan alanın rozeti (herkese).
  * - Tarayıcı sekmesi: "R2026 · FİRMA ADI" (alanliBaslik).
  */
@@ -70,6 +71,8 @@ const STIL = `
     font-size: 12.5px; font-weight: 600; line-height: 1.2; cursor: pointer; transition: background-color .15s, border-color .15s;
   }
   .alan-degistir-dugme:hover { background: #f1f5f9; border-color: #94a3b8; }
+  .alan-degistir-dugme.alan-yazisi, .alan-degistir-dugme.alan-yazisi:hover { cursor: default; background: #ffffff; border-color: #cbd5e1; user-select: none; }
+  .alan-secim:focus-visible { outline: 2px solid #0284c7 !important; outline-offset: 1px; }
   .alan-degistir-dugme .alan-degistir-ikon { color: #b45309; flex-shrink: 0; }
   .alan-degistir-kod {
     margin-left: auto; font-weight: 800; font-size: 12px; color: #047857; background: #ecfdf5;
@@ -89,10 +92,26 @@ const STIL = `
 const AlanDegistirPenceresi: React.FC<{ show: boolean; onHide: () => void; alanlar: AlanBilgisi[] }> = ({ show, onHide, alanlar }) => {
   const [gecilen, setGecilen] = useState<number | null>(null);
   const [hata, setHata] = useState("");
+  const dugmeler = useRef<(HTMLButtonElement | null)[]>([]);
 
   useEffect(() => {
     if (show) setHata("");
   }, [show]);
+
+  // Klavyeyle kullanım (AL1): açılınca bulunulan dışındaki ilk alan seçili; ok tuşları gezdirir, Enter geçer, Esc kapatır
+  const ilkOdak = () => {
+    const i = alanlar.findIndex((a) => !a.bulunulan);
+    dugmeler.current[i >= 0 ? i : 0]?.focus();
+  };
+  const okTusu = (e: React.KeyboardEvent) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const acik = dugmeler.current.filter((d): d is HTMLButtonElement => !!d && !d.disabled);
+    if (!acik.length) return;
+    const simdi = acik.indexOf(document.activeElement as HTMLButtonElement);
+    const sonraki = simdi < 0 ? 0 : (simdi + (e.key === "ArrowDown" ? 1 : acik.length - 1)) % acik.length;
+    acik[sonraki].focus();
+  };
 
   const gec = async (a: AlanBilgisi) => {
     if (a.bulunulan || gecilen !== null) return;
@@ -116,6 +135,7 @@ const AlanDegistirPenceresi: React.FC<{ show: boolean; onHide: () => void; alanl
       // Sol menü çekmecesi (z-index 1055) ve örtüsünün üstünde
       style={{ zIndex: 2010 }}
       backdropClassName="alan-degistir-ortu"
+      onEntered={ilkOdak}
     >
       <Modal.Header closeButton={gecilen === null}>
         <Modal.Title className="fs-6 d-flex align-items-center gap-2">
@@ -124,10 +144,11 @@ const AlanDegistirPenceresi: React.FC<{ show: boolean; onHide: () => void; alanl
         </Modal.Title>
       </Modal.Header>
       <Modal.Body>
-        <div className="d-flex flex-column gap-2">
-          {alanlar.map((a) => (
+        <div className="d-flex flex-column gap-2" onKeyDown={okTusu}>
+          {alanlar.map((a, i) => (
             <button
               key={a.firmaId}
+              ref={(el) => { dugmeler.current[i] = el; }}
               type="button"
               disabled={a.bulunulan || gecilen !== null}
               onClick={() => gec(a)}
@@ -161,41 +182,62 @@ const AlanDegistirPenceresi: React.FC<{ show: boolean; onHide: () => void; alanl
 };
 
 /**
- * Alan Değiştir düğmesi. yerlesim "kenar": sol menünün en üstü (daraltılmış menüde yalnız simge); "ust": üst menü çubuğu.
- * Yetkisiz ya da tek alanlı kullanıcıda hiç çizilmez.
+ * Sol menüdeki alan yazısı (28.11.2026, docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md AL2): eskiden "Alan Değiştir" düğmesiydi;
+ * alan artık yalnız klavyeyle (Ctrl+Alt+Z, AlanKisayolu) değişir; burada tıklanmayan "Alan R2026" yazısı kalır.
+ * yerlesim "kenar": sol menünün en üstü (daraltılmış menüde yalnız simge); "ust": üst menü çubuğu — orada yazıya yer yok ve
+ * bulunulan alan hemen alttaki sağ üst rozette yazdığı için bir şey çizilmez. Yetkisiz ya da tek alanlı kullanıcıda çizilmez.
  */
 export const AlanDegistirDugmesi: React.FC<{ yerlesim?: "kenar" | "ust" }> = ({ yerlesim = "kenar" }) => {
   const liste = useAlanListesi();
-  const [acik, setAcik] = useState(false);
-  const { handleCollapsed } = useMenu();
-  if (!liste?.gecebilir) return null;
+  if (!liste?.gecebilir || yerlesim === "ust") return null;
   const kod = liste.alanlar.find((a) => a.bulunulan)?.alanKodu || bulunulanAlanKodu();
-
-  const ac = () => {
-    // Dar ekranda sol menü çekmece olarak açık durur ve örtüsü pencerenin önüne geçer: önce çekmece kapanır
-    if (window.innerWidth < 1200) handleCollapsed("collapsed");
-    setAcik(true);
-  };
-
-  const dugme = (
-    <button
-      type="button"
-      className={`alan-degistir-dugme ${yerlesim === "ust" ? "ust" : ""}`}
-      onClick={ac}
-      title={`Alan Değiştir (bulunulan alan: ${kod})`}
-    >
-      <IconArrowsExchange size={yerlesim === "ust" ? 15 : 18} strokeWidth={2.2} className="alan-degistir-ikon" />
-      {/* Üst menü satırında yer yok (8 ana menü tam sığıyor): orada yalnız simge; bulunulan alan sağ üstteki rozette,
-          yazı simgenin üstüne gelince çıkar */}
-      {yerlesim !== "ust" && <span className="alan-degistir-metin">Alan Değiştir</span>}
-      {yerlesim !== "ust" && <span className="alan-degistir-kod alan-degistir-metin">{kod}</span>}
-    </button>
-  );
-
+  if (!kod) return null;
   return (
     <>
       <style>{STIL}</style>
-      {yerlesim === "ust" ? dugme : <div className="alan-degistir-kutu flex-shrink-0">{dugme}</div>}
+      <div className="alan-degistir-kutu flex-shrink-0">
+        <div className="alan-degistir-dugme alan-yazisi" title={`Bulunulan alan: ${kod}`} aria-label={`Bulunulan alan ${kod}`}>
+          <IconDatabase size={17} strokeWidth={2.2} className="alan-degistir-ikon" />
+          <span className="alan-degistir-metin">Alan</span>
+          <span className="alan-degistir-kod alan-degistir-metin">{kod}</span>
+        </div>
+      </div>
+    </>
+  );
+};
+
+/**
+ * Alan değiştirme kısayolu (AL1, AL3): uygulama kökünde bir kez çizilir. Ctrl+Alt+Z seçim penceresini açar; yetkisiz ya da tek
+ * alanlı kullanıcıda, oturum yokken ve ERP dışı sayfalarda bir şey yapmaz. Liste ilk basışta sorulur (oturum başına bir kez).
+ */
+export const AlanKisayolu: React.FC = () => {
+  const [liste, setListe] = useState<AlanListesi | null>(null);
+  const [acik, setAcik] = useState(false);
+  const acikRef = useRef(false);
+  acikRef.current = acik;
+
+  useEffect(() => {
+    const dinle = (e: KeyboardEvent) => {
+      if (!alanKisayoluMu(e)) return;
+      if (!AuthService.getToken() || kisayolDisiMi(window.location.pathname)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (acikRef.current) return;
+      alanListesiniGetir().then((l) => {
+        if (!l.gecebilir) return;
+        setListe(l);
+        setAcik(true);
+      });
+    };
+    // Yakalama evresinde: sayfaların kendi tuş dinleyicileri (fiş ekranları vb.) olayı yutmadan önce
+    window.addEventListener("keydown", dinle, true);
+    return () => window.removeEventListener("keydown", dinle, true);
+  }, []);
+
+  if (!liste) return null;
+  return (
+    <>
+      <style>{STIL}</style>
       <AlanDegistirPenceresi show={acik} onHide={() => setAcik(false)} alanlar={liste.alanlar} />
     </>
   );

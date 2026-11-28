@@ -90,6 +90,9 @@ export interface UserModel {
   altinHesaplamaSekli?: number;
   paraUstuVar?: boolean;
   dovizFisiSatirModu?: boolean;
+  /** Fiş dizaynı (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md FD3, FD6): null istatistiğe göre, 0–3 sabit, 9 son seçilen */
+  dovizFisDizayn?: number | null;
+  sarrafFisDizayn?: number | null;
   sadeceDovizFisiGorebilir?: boolean;
   onayAlinacakVezneId?: number | null;
   cariSinirlamaTipi?: number;
@@ -201,6 +204,8 @@ export interface TodvzKullaniciEntity {
   ALTIN_HESAPLAMA_SEKLI?: number | null;
   PARA_USTU_VAR?: number | boolean | null;
   DOVIZ_FISI_SATIR_MODU?: number | boolean | null;
+  DOVIZ_FIS_DIZAYN?: number | null;
+  SARRAF_FIS_DIZAYN?: number | null;
   SADECE_DOVIZ_FISI_GOREBILIR?: number | boolean | null;
   ONAY_ALINACAK_VEZNE_ID?: number | null;
   VEZNE_SON_ISLEMLER_YETKISI?: number | boolean | null;

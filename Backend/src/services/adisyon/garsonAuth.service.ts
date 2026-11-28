@@ -96,9 +96,9 @@ export const GarsonAuthService = {
     return { musteriNo: musteriNoTemizle(musteriNo), kisaAd: f.kisaAd };
   },
 
-  jeton(p: Omit<GarsonJwt, "tur" | "iat" | "exp" | "jti">): string {
-    // jti (Y10): çıkışta bu jeton süresi dolana kadar geçersiz yazılır
-    return jwt.sign({ tur: "GARSON", ...p, jti: crypto.randomBytes(12).toString("hex") }, gizi(), { expiresIn: JETON_SURESI as SignOptions["expiresIn"] });
+  jeton(p: Omit<GarsonJwt, "tur" | "iat" | "exp" | "jti">, jti: string = crypto.randomBytes(12).toString("hex")): string {
+    // jti (Y10): çıkışta bu jeton süresi dolana kadar geçersiz yazılır; tek oturumda garson kartına da yazılır (TO1)
+    return jwt.sign({ tur: "GARSON", ...p, jti }, gizi(), { expiresIn: JETON_SURESI as SignOptions["expiresIn"] });
   },
 
   /** Hatalı deneme sayacı reddedilen girişte de kalmalı: hata "kalici" ise işlem yine de onaylanır */
@@ -183,9 +183,13 @@ export const GarsonAuthService = {
         return await this.islem(f.ctx, async (tx) => {
           const k = await this.sifreDenetle(tx, f, garsonId, sifre, istemci.ip);
           await this.sinirDenetle(f.ctx, tx, garsonId);
+          // Tek oturum (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md TO1): yeni jetonun kimliği karta yazılır; aynı garsonun başka
+          // cihazdaki eski jetonu bir sonraki isteğinde (canlı akışta en geç 15 sn'de) "başka bir yerden giriş yapıldı" ile düşer
+          const jti = crypto.randomBytes(12).toString("hex");
+          await new sql.Request(tx).input("G", sql.Int, garsonId).input("J", sql.VarChar(32), jti).query(`UPDATE dbo.TODVZ_ADISYON_GARSON SET OTURUM_JTI = @J WHERE GARSON_ID = @G`);
           await this.logla(f.firmaId, kayit, true, istemci);
           return {
-            token: this.jeton({ fid: f.firmaId, gid: garsonId, uid: k.kullanici.kullaniciId, pv: k.surum }),
+            token: this.jeton({ fid: f.firmaId, gid: garsonId, uid: k.kullanici.kullaniciId, pv: k.surum }, jti),
             garson: { garsonId, ad: k.ad, seviye: k.seviye, yetkiler: [...yetkiKumesi(k.seviye, k.ekYetki)], kullaniciAdi: k.kullanici.ad },
             kisaAd: f.kisaAd,
           };
@@ -212,7 +216,7 @@ export const GarsonAuthService = {
     if (!f) throw new ApiError(HttpStatus.FORBIDDEN, "Firma Restorant'a açık değil.", { kod: "MODUL_KAPALI" });
     const pool = await AdisyonTanimSqlRepository.havuz(f.ctx);
     const jti = typeof p.jti === "string" ? p.jti.slice(0, 32) : null;
-    const r = await pool.request().input("G", sql.Int, p.gid).input("J", sql.VarChar(32), jti).query(`${secim(false, "CASE WHEN @J IS NOT NULL AND EXISTS (SELECT 1 FROM dbo.TODVZ_ADISYON_OTURUM_IPTAL WHERE JTI = @J) THEN 1 ELSE 0 END AS IPTAL, ")} WHERE G.GARSON_ID = @G`);
+    const r = await pool.request().input("G", sql.Int, p.gid).input("J", sql.VarChar(32), jti).query(`${secim(false, "CASE WHEN @J IS NOT NULL AND EXISTS (SELECT 1 FROM dbo.TODVZ_ADISYON_OTURUM_IPTAL WHERE JTI = @J) THEN 1 ELSE 0 END AS IPTAL, RTRIM(G.OTURUM_JTI) AS OTURUM_JTI, ")} WHERE G.GARSON_ID = @G`);
     const g = r.recordset[0];
     if (!g || !g.AKTIF) throw ApiError.unauthorized("Garson kartı pasif, silinmiş ya da kullanıcısı kaldırılmış.");
     if (Number(g.KULLANICI_ID) !== p.uid) throw ApiError.unauthorized("Garson kartı başka kullanıcıya bağlandı. Yeniden giriş yapın.");
@@ -220,6 +224,10 @@ export const GarsonAuthService = {
     const k = bagli(g);
     const surum = await GarsonSifre.guncelSurum(f.firmaId, k);
     if (!surum || surum !== p.pv) throw ApiError.unauthorized("Şifreniz değişti ya da hesabınız kapatıldı. Yeniden giriş yapın.");
+    // Tek oturum (TO1; şifre / kart denetimlerinden sonra): kartta başka bir jeton kimliği varsa aynı garson başka cihazdan girmiştir (kart henüz hiç yazılmadıysa denetlenmez)
+    if (g.OTURUM_JTI && g.OTURUM_JTI !== jti) {
+      throw new ApiError(HttpStatus.UNAUTHORIZED, "Hesabınıza başka bir cihazdan giriş yapıldı; bu oturum kapatıldı. Devam etmek için yeniden giriş yapın.", { kod: "BASKA_GIRIS" });
+    }
     return { firmaId: f.firmaId, ctx: f.ctx, jti, exp: p.exp ?? null, garson: { garsonId: p.gid, ad: temiz(g.AD), seviye: Number(g.SEVIYE), yetkiler: [...yetkiKumesi(Number(g.SEVIYE), g.EK_YETKI)], kullaniciAdi: k.ad } };
   },
 

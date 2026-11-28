@@ -89,7 +89,9 @@ export function fisBelgeVerisi(b: Record<string, any>, kod: string, s: BelgeVeri
   const usdKuru = sayi(b.DOLAR_KARSILIK_KURU ?? b.DOLAR_KURU ?? b.PricingExchangeRate);
   // XSLT görünümü yoksa fişin kendi tutarlarına düşülür (FIS_* kolonları fisDetay'dan gelir).
   const net = sayi(b.TaxInclusiveAmount ?? b.PayableAmount ?? b.FIS_ODEME_TUTARI ?? b.FIS_TOPLAM_TUTAR);
-  const tl = sayi(b.LineExtensionAmount ?? b.PayableAmount ?? b.FIS_TOPLAM_TUTAR ?? net);
+  // TL karşılığı GİB CreditNote düzenine göre: ALIM'da LineExtensionAmount TL'dir; SATIM'da LineExtensionAmount satılan
+  // döviz miktarıdır (görünümde 6.795/6.795 satımda MIKTAR'a eşit), TL tutarı TaxExclusiveAmount'tadır.
+  const tl = sayi((satim ? b.TaxExclusiveAmount : b.LineExtensionAmount) ?? b.PayableAmount ?? b.FIS_TOPLAM_TUTAR ?? net);
   const bsmv = sayi(b.TaxAmount ?? b.BMV);
   const tutar = {
     miktar, kod: temiz(b.PARA_KODU || b.CurrencyCode), kur, usdKuru,

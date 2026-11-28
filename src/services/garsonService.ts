@@ -63,6 +63,9 @@ export const GarsonService = {
   ikram: (adisyonId: number, kalemler: KalemSecimi[], g: { ikram?: boolean; neden?: string; aciklama?: string; istekId?: string }) => istek<AdisyonAyrinti>(`/kayit/${adisyonId}/ikram`, "POST", { kalemler, ...g }),
   iptal: (adisyonId: number, kalemler: KalemSecimi[], g: { neden: string; aciklama?: string; istekId?: string }) => istek<AdisyonAyrinti>(`/kayit/${adisyonId}/iptal`, "POST", { kalemler, ...g }),
   adisyonIptal: (adisyonId: number, g: { neden: string; aciklama?: string; istekId?: string }) => istek<AdisyonAyrinti>(`/kayit/${adisyonId}/adisyon-iptal`, "POST", g),
+  // Oturuldu durumu (MS3–MS4)
+  masaAc: (g: { masaId: number; kisi: number | null }) => istek<AdisyonAyrinti & { tekrar: boolean }>("/masa-ac", "POST", g),
+  masaKapat: (adisyonId: number) => istek<AdisyonAyrinti>(`/kayit/${adisyonId}/masa-kapat`, "POST", {}),
   masaTasi: (adisyonId: number, masaId: number) => istek<AdisyonAyrinti>(`/kayit/${adisyonId}/masa-tasi`, "POST", { masaId }),
   birlestir: (adisyonId: number, hedefAdisyonId: number) => istek<AdisyonAyrinti>(`/kayit/${adisyonId}/birlestir`, "POST", { hedefAdisyonId }),
   urunTasi: (adisyonId: number, kalemler: KalemSecimi[], hedef: { masaId?: number; adisyonId?: number; istekId?: string }) => istek<UrunTasimaSonucu>(`/kayit/${adisyonId}/urun-tasi`, "POST", { kalemler, ...hedef }),

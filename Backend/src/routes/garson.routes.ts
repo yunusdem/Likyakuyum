@@ -66,6 +66,9 @@ router.post("/kalem/servis", sar(async (req) => {
 router.post("/kayit/:id/ikram", sar(async (req) => IS.ikram(gb(req).ctx, id(req), req.body?.kalemler, req.body || {}, kimlik(req))));
 router.post("/kayit/:id/iptal", sar(async (req) => IS.iptal(gb(req).ctx, id(req), req.body?.kalemler, req.body || {}, kimlik(req))));
 router.post("/kayit/:id/adisyon-iptal", sar(async (req) => IS.adisyonIptal(gb(req).ctx, id(req), req.body || {}, kimlik(req))));
+// Oturuldu durumu (MS3–MS4): siparişsiz masa açma / kapatma
+router.post("/masa-ac", sar(async (req) => IS.masaAc(gb(req).ctx, req.body || {}, kimlik(req))));
+router.post("/kayit/:id/masa-kapat", sar(async (req) => IS.masaKapat(gb(req).ctx, id(req), kimlik(req))));
 router.post("/kayit/:id/masa-tasi", sar(async (req) => IS.masaTasi(gb(req).ctx, id(req), Number(req.body?.masaId), kimlik(req))));
 router.post("/kayit/:id/birlestir", sar(async (req) => IS.birlestir(gb(req).ctx, id(req), Number(req.body?.hedefAdisyonId), kimlik(req))));
 // Hesap / tahsilat (D7): garsonun yetkisiyle (hesap iste: herkes; tahsilat / bölme: kasiyer seviyesi ya da ek yetki); vezne ayardan
@@ -106,7 +109,8 @@ router.get("/olaylar", async (req: Request, res: Response) => {
   const yaz = (s: string) => { if (!kapali) { try { res.write(s); } catch { /* kapandı */ } } };
   let birak: (() => void) | null = null;
   const ping = setInterval(() => yaz(": ping\n\n"), 15000);
-  // Y10: akış uzun açık kalır; oturum dakikada bir yeniden denetlenir (çıkış / şifre değişikliği / garson pasif → akış kapanır)
+  // Y10: akış uzun açık kalır; oturum 15 sn'de bir yeniden denetlenir (çıkış / şifre değişikliği / garson pasif / başka cihazdan
+  // giriş — tek oturum TO1 → akış kapanır)
   const jeton = String(req.headers.authorization || "").slice(7);
   const denetim = setInterval(() => {
     GarsonAuthService.baglam(jeton).catch((e: any) => {
@@ -115,7 +119,7 @@ router.get("/olaylar", async (req: Request, res: Response) => {
       kapali = true; clearInterval(ping); clearInterval(denetim); birak?.();
       try { res.end(); } catch { /* kapandı */ }
     });
-  }, 60000);
+  }, 15000);
   req.on("close", () => { kapali = true; clearInterval(ping); clearInterval(denetim); birak?.(); });
   try {
     const a = await olaylaraAbone(gb(req).ctx, (olaylar) => yaz(`data: ${JSON.stringify(olaylar)}\n\n`));

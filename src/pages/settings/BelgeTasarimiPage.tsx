@@ -204,10 +204,11 @@ const BelgeTasarimiPage: React.FC = () => {
             ) : (
               <ListGroup variant="flush">
                 {turler.map((t) => (
-                  <ListGroup.Item key={t.tur} action active={t.tur === secili} onClick={() => setSecili(t.tur)} className="py-2">
+                  <ListGroup.Item key={t.tur} action active={t.tur === secili} onClick={() => setSecili(t.tur)} className={`py-2 ${t.dizayn ? "ps-4" : ""}`}>
                     <div className="fw-semibold small">{t.ad}</div>
                     <div className="d-flex align-items-center gap-1 mt-1" style={{ fontSize: 11 }}>
-                      {t.firmaSablonu ? <Badge bg="success">Firma düzeni</Badge> : <Badge bg="secondary">Varsayılan</Badge>}
+                      {/* Dizayn 1–3 düzenlenmediyse dizayn 0'ın düzenini kullanır (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md FD2) */}
+                      {t.firmaSablonu ? <Badge bg="success">Firma düzeni</Badge> : t.dizayn ? <Badge bg="secondary">Dizayn 0 ile aynı</Badge> : <Badge bg="secondary">Varsayılan</Badge>}
                       {t.surumSayisi > 0 && <span className="opacity-75">{t.surumSayisi} eski sürüm</span>}
                     </div>
                   </ListGroup.Item>
@@ -224,7 +225,7 @@ const BelgeTasarimiPage: React.FC = () => {
                 {seciliTur?.ad || "-"}
                 {etkin && (
                   <span className="ms-2 fw-normal text-muted">
-                    {etkin.kaynak === "FIRMA" ? `Firma düzeni · ${tarihYaz(seciliTur?.guncelleme)}` : "Varsayılan düzen"}
+                    {etkin.kaynak === "FIRMA" ? `Firma düzeni · ${tarihYaz(seciliTur?.guncelleme)}` : etkin.kaynak === "DIZAYN0" ? "Dizayn 0'ın düzeni kullanılıyor (bu dizayn henüz ayrı düzenlenmedi)" : "Varsayılan düzen"}
                   </span>
                 )}
               </div>

@@ -1,5 +1,6 @@
 import { apiClient, getEffectiveApiUrl } from "./apiClient";
 import type { BelgeSablon as BelgeDuzeni } from "../../Backend/src/services/belge/sablonCekirdek";
+import { dizaynliGirdi } from "../utils/belgeSablon/fisDizaynSecimi";
 
 /**
  * Belge (fiş PDF) servisleri — Backend: /api/v1/belge
@@ -40,13 +41,17 @@ export interface BelgeIstek { fisId?: number | null; belgeNo?: string | null; ko
 export interface BelgeArsivSonucu { belgeNo: string; sablon: string; kaynak: "ICE" | "SABLON"; onizleme: boolean; yol: string; boyut: number }
 
 /** Yazıcıya giden fişin şablonu + verisi (docs/FIS_TASARIM_YOL_HARITASI.md). */
-export interface FisCiktisi { tur: string; sablon: BelgeDuzeni; veri: Record<string, any>; gorseller: Record<string, string> }
+export interface FisCiktisi {
+  tur: string; sablon: BelgeDuzeni; veri: Record<string, any>; gorseller: Record<string, string>;
+  /** Döviz / sarraf fişinde basılan dizayn (0–3) ve nereden seçildiği (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md FD3) */
+  dizayn?: number; dizaynKaynagi?: "PENCERE" | "KULLANICI" | "ISTATISTIK" | "VARSAYILAN";
+}
 
 /** Firmanın düzenleyebildiği belge türü (docs/FIS_TASARIM_YOL_HARITASI.md, Faz 3). */
-export interface SablonTuru { tur: string; ad: string; grup: string; bicim: "80" | "A4"; firmaSablonu: boolean; guncelleme: string | null; surumSayisi: number }
+export interface SablonTuru { tur: string; ad: string; grup: string; bicim: "80" | "A4"; firmaSablonu: boolean; guncelleme: string | null; surumSayisi: number; taban?: string; dizayn?: number }
 export interface SablonSurumu { ad: string; tarih: string; boyut: number }
 export interface SablonDenetimHatasi { oge?: string; alan?: string; mesaj: string }
-export interface EtkinSablon { tur: string; ad: string; sablon: BelgeDuzeni; kaynak: "FIRMA" | "VARSAYILAN"; uyari?: string; surumler: SablonSurumu[] }
+export interface EtkinSablon { tur: string; ad: string; sablon: BelgeDuzeni; kaynak: "FIRMA" | "VARSAYILAN" | "DIZAYN0"; uyari?: string; surumler: SablonSurumu[] }
 export interface SablonOnizleme { gecerli: boolean; hatalar: SablonDenetimHatasi[]; tur?: string; sablon?: BelgeDuzeni; veri?: Record<string, any>; gorseller?: Record<string, string> }
 export interface AlanKatalogu { alanlar: string[]; listeler: Record<string, string[]>; ornek: Record<string, any>; aciklamalar?: Record<string, string> }
 export interface OrnekSablonBilgisi { kod: string; ad: string; aciklama: string }
@@ -111,7 +116,8 @@ export const BelgeService = {
     const res = await korumaliGetir("/belge/pdf/onizleme", "application/pdf", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tur, bicim, ...girdi }),
+      // Döviz / sarraf: kart "son seçilen" ise son seçilen dizayn (FD3)
+      body: JSON.stringify({ tur, bicim, ...(tur === "doviz" || tur === "sarraf" ? dizaynliGirdi(tur, girdi) : girdi) }),
     });
     return res.blob();
   },
@@ -152,13 +158,14 @@ export const BelgeService = {
 
   /** Döviz fişi ekranının yazdırma anındaki görüntüsünden termal fiş şablonu + verisi. */
   async dovizCikti(girdi: Record<string, any>): Promise<FisCiktisi> {
-    const r = await apiClient.post<FisCiktisi>("/belge/cikti/doviz", girdi);
+    // Dizayn (FD3): pencerede seçilen ya da (kart "son seçilen" ise) son seçim; yoksa sunucu kart → istatistikten bulur
+    const r = await apiClient.post<FisCiktisi>("/belge/cikti/doviz", dizaynliGirdi("doviz", girdi));
     return r.data;
   },
 
   /** Sarraf fişi ekranının yazdırma anındaki görüntüsünden 80 mm / A4 şablon + veri. */
   async sarrafCikti(girdi: Record<string, any>, bicim: "80" | "A4"): Promise<FisCiktisi> {
-    const r = await apiClient.post<FisCiktisi>("/belge/cikti/sarraf", { ...girdi, bicim });
+    const r = await apiClient.post<FisCiktisi>("/belge/cikti/sarraf", { ...dizaynliGirdi("sarraf", girdi), bicim });
     return r.data;
   },
 

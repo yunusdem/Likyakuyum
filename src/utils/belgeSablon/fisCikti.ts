@@ -6,12 +6,12 @@ import { parseDecimal, parseKur } from "../numericInput";
  * Yazıcıya giden fişin HTML'i — firmanın şablonuyla (docs/FIS_TASARIM_YOL_HARITASI.md).
  * Önizleme penceresi (F9) ve kaydet-yazdır (F10) aynı yolu kullanır; böylece fiş her yerde aynı basılır.
  */
-export interface FisHtml extends SablonHtmlSonucu { baslik: string; veri: Record<string, any>; tur: string }
+export interface FisHtml extends SablonHtmlSonucu { baslik: string; veri: Record<string, any>; tur: string; /** basılan dizayn (döviz / sarraf, FD3) */ dizayn?: number }
 export type FisBicimi = "80" | "A4";
 
 async function ciz(c: FisCiktisi, baslik: string): Promise<FisHtml> {
   const sonuc = await sablonHtml(c.sablon, c.veri, c.gorseller);
-  return { ...sonuc, veri: c.veri, tur: c.tur, baslik };
+  return { ...sonuc, veri: c.veri, tur: c.tur, baslik, ...(c.dizayn !== undefined && { dizayn: c.dizayn }) };
 }
 
 /** Döviz fişi: ekranın yazdırma anındaki görüntüsü (DovizFisiPrintModal'ın aldığı alanlar). */

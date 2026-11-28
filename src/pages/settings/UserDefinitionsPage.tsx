@@ -2,6 +2,7 @@ import React, { useState, useMemo, useCallback, useRef } from "react";
 import MenuYetkileriAlani from "./MenuYetkileriAlani";
 import KisayolYetkileriAlani, { digerKodlar, kisayolKodlari } from "./KisayolYetkileriAlani";
 import { KullaniciGorunumService } from "../../services/kullaniciGorunumService";
+import { DIZAYN_AYAR_SECENEKLERI, kartAyariOku } from "../../../Backend/src/services/belge/fisDizayn";
 
 import {
   Card,
@@ -334,6 +335,8 @@ const defaultNewUserTemplate: UserProfile = {
   altinHesaplamaSekli: 0,
   paraUstuVar: true,
   dovizFisiSatirModu: false,
+  dovizFisDizayn: null,
+  sarrafFisDizayn: null,
   sadeceDovizFisiGorebilir: false,
   onayAlinacakVezneId: null,
 
@@ -421,6 +424,8 @@ const ensureUserSidebarStyle = (u: any): UserProfile => {
     altinHesaplamaSekli: u.altinHesaplamaSekli !== undefined ? Number(u.altinHesaplamaSekli) : 0,
     paraUstuVar: u.paraUstuVar !== undefined ? Boolean(u.paraUstuVar) : true,
     dovizFisiSatirModu: Boolean(u.dovizFisiSatirModu),
+    dovizFisDizayn: u.dovizFisDizayn ?? null,
+    sarrafFisDizayn: u.sarrafFisDizayn ?? null,
     sadeceDovizFisiGorebilir: Boolean(u.sadeceDovizFisiGorebilir),
     onayAlinacakVezneId: u.onayAlinacakVezneId != null && Number(u.onayAlinacakVezneId) > 0 ? Number(u.onayAlinacakVezneId) : null,
     cariSinirlamaTipi: u.cariSinirlamaTipi !== undefined ? Number(u.cariSinirlamaTipi) : 0,
@@ -1111,6 +1116,8 @@ const UserDefinitionsPage: React.FC = () => {
           altinHesaplamaSekli: currentUser.altinHesaplamaSekli !== undefined ? Number(currentUser.altinHesaplamaSekli) : 0,
           paraUstuVar: currentUser.paraUstuVar !== undefined ? Boolean(currentUser.paraUstuVar) : true,
           dovizFisiSatirModu: Boolean(currentUser.dovizFisiSatirModu),
+          dovizFisDizayn: currentUser.dovizFisDizayn ?? null,
+          sarrafFisDizayn: currentUser.sarrafFisDizayn ?? null,
           sadeceDovizFisiGorebilir: Boolean(currentUser.sadeceDovizFisiGorebilir),
           onayAlinacakVezneId: currentUser.onayAlinacakVezneId != null && Number(currentUser.onayAlinacakVezneId) > 0 ? Number(currentUser.onayAlinacakVezneId) : null,
         };
@@ -1195,6 +1202,8 @@ const UserDefinitionsPage: React.FC = () => {
           altinHesaplamaSekli: currentUser.altinHesaplamaSekli !== undefined ? Number(currentUser.altinHesaplamaSekli) : 0,
           paraUstuVar: currentUser.paraUstuVar !== undefined ? Boolean(currentUser.paraUstuVar) : true,
           dovizFisiSatirModu: Boolean(currentUser.dovizFisiSatirModu),
+          dovizFisDizayn: currentUser.dovizFisDizayn ?? null,
+          sarrafFisDizayn: currentUser.sarrafFisDizayn ?? null,
           sadeceDovizFisiGorebilir: Boolean(currentUser.sadeceDovizFisiGorebilir),
           onayAlinacakVezneId: currentUser.onayAlinacakVezneId != null && Number(currentUser.onayAlinacakVezneId) > 0 ? Number(currentUser.onayAlinacakVezneId) : null,
         };
@@ -2240,6 +2249,29 @@ const UserDefinitionsPage: React.FC = () => {
                             onChange={(e) => updateField("dovizFisiSatirModu", e.target.checked)}
                           />
                         </div>
+
+                        {/* Fiş dizaynı (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md FD3, FD6): döviz / sarraf fişi hangi dizaynla basılır */}
+                        {([["dovizFisDizayn", "Döviz fiş dizaynı"], ["sarrafFisDizayn", "Sarraf fiş dizaynı"]] as const).map(([alan, etiket]) => (
+                          <div key={alan} className="py-1 px-2 bg-white rounded border">
+                            <div className="d-flex align-items-center justify-content-between gap-2">
+                              <span className="small text-secondary fw-semibold d-flex align-items-center gap-1 flex-shrink-0">
+                                <IconPrinter size={15} /> {etiket}:
+                              </span>
+                              <Form.Select
+                                size="sm"
+                                aria-label={etiket}
+                                disabled={!kartYoneticisi}
+                                style={{ maxWidth: "185px", fontSize: "12px" }}
+                                value={currentUser[alan] === null || currentUser[alan] === undefined ? "" : String(currentUser[alan])}
+                                onChange={(e) => updateField(alan, kartAyariOku(e.target.value))}
+                              >
+                                {DIZAYN_AYAR_SECENEKLERI.map((o) => (
+                                  <option key={String(o.deger)} value={o.deger === null ? "" : String(o.deger)}>{o.ad}</option>
+                                ))}
+                              </Form.Select>
+                            </div>
+                          </div>
+                        ))}
 
                         {/* Onay Alınacak Vezne */}
                         <div className="py-1 px-2 bg-white rounded border">

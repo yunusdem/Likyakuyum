@@ -121,9 +121,13 @@ class ApiClient {
         // Yalnız isteğin taşıdığı jeton hâlâ geçerli olansa: şifre değişiminde eski jetonla yolda olan bir istek 401
         // alınca az önce saklanan yeni jeton da silinip oturum kapanıyordu
         if (response.status === 401 && !url.includes("/auth/login") && localStorage.getItem("kuyumcu_erp_access_token") === token) {
+          // Kapanma nedeni (ör. BASKA_GIRIS — tek oturum, docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md TO3): pencere doğru metni
+          // göstersin; jeton silinince öteki sekmeler de aynı nedeni okur
+          const neden = { kod: json?.errors?.kod || null, mesaj: errorMessage, zaman: Date.now() };
+          try { localStorage.setItem("kuyumcu_erp_oturum_nedeni", JSON.stringify(neden)); } catch { /* yer yok */ }
           localStorage.removeItem("kuyumcu_erp_access_token");
           localStorage.removeItem("kuyumcu_erp_user");
-          window.dispatchEvent(new CustomEvent("kuyumcu_session_expired"));
+          window.dispatchEvent(new CustomEvent("kuyumcu_session_expired", { detail: neden }));
         }
 
         // Sunucunun hata kodu (ör. giriş reddinde errors.kod = FIRMA_DONDURULDU) çağırana taşınır

@@ -16,6 +16,8 @@ export interface JwtPayload {
   firmaId?: number;
   /** Kurulum (exe): jeton verildiği andaki şifrenin damgası; şifre değişince eski jetonlar reddedilir (services/kurulum/kurulumKart.ts) */
   sd?: string;
+  /** Kurulum (exe) tek oturum: girişte kullanıcı kartına yazılan oturum kimliği; başka yerden girilince kart değişir, bu jeton düşer */
+  ok?: string;
   iat?: number;
   exp?: number;
 }

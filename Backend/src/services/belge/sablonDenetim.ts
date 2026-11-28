@@ -1,6 +1,7 @@
 import { HESAP_TERIMI, YAZI_TIPLERI, kagitOlcusu, renkGecerli, type BelgeOge, type BelgeSablon } from "./sablonCekirdek.js";
 import { alanKatalogu } from "./alanKatalogu.js";
 import type { FisTuru } from "./belgeTurleri.js";
+import { dizaynBilgisi } from "./belgeTurleri.js";
 
 /**
  * Firmanın yüklediği / editörde kaydettiği şablonun denetimi (docs/FIS_TASARIM_YOL_HARITASI.md, 4.5 ve 4.6).
@@ -77,7 +78,7 @@ export function sablonDenetle(ham: unknown, tur: FisTuru, varsayilan: BelgeSablo
   const icG = kg - 2 * kenar;
   const icH = kh > 0 ? kh - 2 * kenar : Infinity;
 
-  const katalog = alanKatalogu(tur);
+  const katalog = alanKatalogu(dizaynBilgisi(tur).taban);
   const genel = new Set(katalog.alanlar);
   const idler = new Set<string>();
 

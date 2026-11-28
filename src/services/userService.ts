@@ -76,6 +76,9 @@ export interface UserProfileDto {
   altinHesaplamaSekli?: number;
   paraUstuVar?: boolean;
   dovizFisiSatirModu?: boolean;
+  /** Fiş dizaynı (FD3, FD6): null istatistiğe göre, 0–3 sabit, 9 yazdırırken son seçilen */
+  dovizFisDizayn?: number | null;
+  sarrafFisDizayn?: number | null;
   sadeceDovizFisiGorebilir?: boolean;
   onayAlinacakVezneId?: number | null;
 

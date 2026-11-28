@@ -54,6 +54,8 @@ router.get("/yetkilerim", C.yetkilerim);
 router.post("/kayit/:id/ikram", C.ikram);
 router.post("/kayit/:id/iptal", C.iptal);
 router.post("/kayit/:id/adisyon-iptal", C.adisyonIptal);
+router.post("/masa-ac", C.masaAc);
+router.post("/kayit/:id/masa-kapat", C.masaKapat);
 router.post("/kayit/:id/masa-tasi", C.masaTasi);
 router.post("/kayit/:id/birlestir", C.birlestir);
 router.post("/kayit/:id/urun-tasi", C.urunTasi);

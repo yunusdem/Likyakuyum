@@ -163,7 +163,7 @@ import { useAuth } from "./context/AuthContext";
 import { getAppBrand } from "./utils/brandHelper";
 import { SistemService } from "./services/sistemService";
 import { CompanyService } from "./services/companyService";
-import { alanliBaslik } from "./components/alan/AlanDegistir";
+import { AlanKisayolu, alanliBaslik } from "./components/alan/AlanDegistir";
 
 /** Kök adres: kurulumda (exe) tanıtım sayfası yerine giriş ekranı (tanıtım ve iletişim formu bulut sitesine aittir) */
 const KokSayfa: React.FC = () => {
@@ -450,6 +450,8 @@ export default function App({ isErpSite: isErpSiteProp }: AppProps = {}) {
         <YerlesimDuzenleyici />
         {/* Adisyon mutfak yazıcı istasyonu (D5): yalnız "bu bilgisayar basar" işaretli PC'de arka planda çalışır */}
         <MutfakYaziciIstasyonu />
+        {/* Alan değiştirme yalnız klavyeyle: Ctrl+Alt+Z (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md AL1) */}
+        <AlanKisayolu />
         <Routes>
 
           {/* Public Routes */}

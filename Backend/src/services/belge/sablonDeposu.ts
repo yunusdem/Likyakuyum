@@ -5,7 +5,7 @@ import { ApiError } from "../../utils/ApiError.js";
 import { logger } from "../../utils/logger.js";
 import { firmaKlasoru, firmaKoku, guvenliBirlestir, zamanDamgasi } from "../firmaKlasoru.js";
 import { sablonOku } from "./belgeMotor.js";
-import { FIS_TURLERI, type FisTuru } from "./belgeTurleri.js";
+import { FIS_TURLERI, dizaynBilgisi, type FisTuru } from "./belgeTurleri.js";
 import type { BelgeSablon } from "./sablonCekirdek.js";
 import { sablonDenetle } from "./sablonDenetim.js";
 
@@ -16,7 +16,8 @@ import { sablonDenetle } from "./sablonDenetim.js";
  */
 
 export const SURUM_AZAMI = 30;
-export type SablonKaynagi = "FIRMA" | "VARSAYILAN";
+/** DIZAYN0: dizayn 1–3 henüz düzenlenmedi, dizayn 0'ın etkin şablonu kullanılıyor (FD2) */
+export type SablonKaynagi = "FIRMA" | "VARSAYILAN" | "DIZAYN0";
 export interface SablonSurumu { ad: string; tarih: string; boyut: number }
 
 /** Okuma yolları klasör oluşturmaz (her fiş basımında okunur); yazma yolları oluşturur. */
@@ -32,18 +33,26 @@ async function dosyaOku(yol: string): Promise<string | null> {
   try { return await readFile(yol, "utf8"); } catch (e: any) { if (e?.code === "ENOENT") return null; throw e; }
 }
 
-/** Etkin şablon: firma şablonu geçerliyse o, değilse varsayılan. Bozuk firma dosyası fişi durdurmaz (günlüğe yazılır). */
+/**
+ * Etkin şablon: firma şablonu geçerliyse o, değilse varsayılan. Bozuk firma dosyası fişi durdurmaz (günlüğe yazılır).
+ * Dizayn 1–3 (FD2): firma o dizaynı düzenlemediyse (ya da dosyası bozuksa) dizayn 0'ın etkin şablonu (firmanın bugünkü düzeni).
+ */
 export async function etkinSablon(tur: FisTuru, ctx?: DbContext): Promise<{ sablon: BelgeSablon; kaynak: SablonKaynagi; uyari?: string }> {
-  const varsayilan = varsayilanSablon(tur);
+  const { taban, dizayn } = dizaynBilgisi(tur);
+  const geriDus = async (uyari?: string): Promise<{ sablon: BelgeSablon; kaynak: SablonKaynagi; uyari?: string }> => {
+    if (!dizayn) return { sablon: varsayilanSablon(tur), kaynak: "VARSAYILAN", ...(uyari && { uyari }) };
+    const t = await etkinSablon(taban, ctx);
+    return { sablon: t.sablon, kaynak: "DIZAYN0", ...((uyari || t.uyari) && { uyari: uyari || t.uyari }) };
+  };
   let ham: string | null = null;
   try { ham = await dosyaOku(await etkinYol(ctx, tur)); }
   catch (e: any) { logger.warn(`Şablon: ${tur} firma şablonu okunamadı, varsayılan kullanılıyor. ${e?.message || e}`); }
-  if (ham === null) return { sablon: varsayilan, kaynak: "VARSAYILAN" };
-  const d = sablonDenetle(ham, tur, varsayilan);
+  if (ham === null) return geriDus();
+  const d = sablonDenetle(ham, tur, varsayilanSablon(tur));
   if (!d.gecerli || !d.sablon) {
-    const uyari = `Firma şablonu geçersiz, varsayılan kullanıldı: ${d.hatalar.slice(0, 3).map(h => h.mesaj).join(" · ")}`;
+    const uyari = `Firma şablonu geçersiz, ${dizayn ? "dizayn 0'ın şablonu" : "varsayılan"} kullanıldı: ${d.hatalar.slice(0, 3).map(h => h.mesaj).join(" · ")}`;
     logger.warn(`Şablon: ${tur} ${uyari}`);
-    return { sablon: varsayilan, kaynak: "VARSAYILAN", uyari };
+    return geriDus(uyari);
   }
   return { sablon: d.sablon, kaynak: "FIRMA" };
 }
@@ -76,7 +85,8 @@ export async function varsayilanaDon(tur: FisTuru, ctx?: DbContext): Promise<{ o
 /** Sürümler, yeniden eskiye. */
 export async function surumler(tur: FisTuru, ctx?: DbContext): Promise<SablonSurumu[]> {
   const klasor = await eskiKlasor(ctx);
-  const adlar = (await readdir(klasor).catch(() => [] as string[])).filter(a => a.startsWith(`${tur}_`) && a.endsWith(".json"));
+  // Ön ekten sonra zaman damgası (rakam) gelmeli: DOVIZ_FIS sürümleri DOVIZ_FIS_D1_… dosyalarını kapsamasın (FD2)
+  const adlar = (await readdir(klasor).catch(() => [] as string[])).filter(a => a.startsWith(`${tur}_`) && /^\d/.test(a.slice(tur.length + 1)) && a.endsWith(".json"));
   const liste: SablonSurumu[] = [];
   for (const ad of adlar) {
     try { const st = await stat(path.join(klasor, ad)); liste.push({ ad, tarih: st.mtime.toISOString(), boyut: st.size }); } catch { /* atla */ }

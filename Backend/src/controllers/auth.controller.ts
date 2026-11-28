@@ -107,7 +107,7 @@ export class AuthController {
 
   public static changePassword = asyncHandler(async (req: Request, res: Response) => {
     const tokens = await AuthService.changePassword(
-      { userId: req.user!.userId, dbServer: req.user?.dbServer, dbName: req.user?.dbName },
+      { userId: req.user!.userId, dbServer: req.user?.dbServer, dbName: req.user?.dbName, sid: req.user?.sid },
       req.body
     );
     // Kurulumda eski jeton şifre damgası yüzünden düşer; istemci yenisini saklar

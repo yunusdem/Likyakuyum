@@ -3864,6 +3864,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       if (andPrint) {
         const snapObj = {
           fisId: result.sarrafFisiId,
+          // Fiş dizaynı istatistikten (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md FD3)
+          istatistikId: istatistikId || null,
+          istatistikKodu: istatistikKodu || "",
           fisNo: result.fisNo || fisNo,
           seriNo: seriNo,
           belgeNo: fisNo,
@@ -8474,6 +8477,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
     const snapObj = {
       fisId: fisId || undefined,
+      // Fiş dizaynı istatistikten (FD3); kaydedilmemiş fişte de
+      istatistikId: istatistikId || null,
+      istatistikKodu: istatistikKodu || "",
       fisNo: fisNo || "",
       seriNo: seriNo,
       belgeNo: fisNo,
@@ -12959,6 +12965,8 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         toplamHas={printSnapshot?.toplamHas ?? alisHas}
         odenenTutar={printSnapshot?.odenenTutar ?? totalOdemeTutar}
         kalanTutar={printSnapshot?.kalanTutar ?? farkTL}
+        istatistikId={printSnapshot?.istatistikId ?? istatistikId}
+        istatistikKodu={printSnapshot?.istatistikKodu ?? istatistikKodu}
       />
       )}
 

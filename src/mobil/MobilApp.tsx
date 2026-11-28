@@ -231,7 +231,12 @@ const MobilApp: React.FC = () => {
 
   useEffect(() => {
     void benYukle();
-    const bitti = () => setBen(null);
+    // Oturum düşünce giriş ekranına; ileti (ör. başka cihazdan giriş — tek oturum) giriş ekranının üstünde
+    const bitti = (e: Event) => {
+      setBen(null);
+      const m = (e as CustomEvent).detail?.mesaj;
+      if (m) setHata(String(m));
+    };
     window.addEventListener(OTURUM_BITTI, bitti);
     return () => window.removeEventListener(OTURUM_BITTI, bitti);
   }, [benYukle]);

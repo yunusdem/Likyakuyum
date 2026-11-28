@@ -40,5 +40,8 @@ async function adisyonSemaHazirlaKur(pool: sql.ConnectionPool): Promise<void> {
     for (const b of dosya.batchler) await pool.request().batch(b);
     logger.info("[Adisyon] Adisyon tabloları kuruldu (göç 050 ilk kullanımda uygulandı).");
   }
+  // Garson tek oturumu (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md TO1; göç 053): göç almamış veritabanında ilk kullanımda eklenir
+  await pool.request().batch(`IF COL_LENGTH('dbo.TODVZ_ADISYON_GARSON', 'OTURUM_JTI') IS NULL
+    ALTER TABLE dbo.TODVZ_ADISYON_GARSON ADD OTURUM_JTI VARCHAR(32) NULL;`);
   hazir.add(pool);
 }

@@ -64,7 +64,8 @@ export async function istek<T>(yontem: "GET" | "POST" | "PUT" | "DELETE", yol: s
   if (!y.ok) {
     if (y.status === 401 && yol !== "/giris") {
       jetonYaz(null);
-      window.dispatchEvent(new Event(OTURUM_BITTI));
+      // İleti (ör. başka cihazdan giriş — tek oturum, TO1) giriş ekranında gösterilir
+      window.dispatchEvent(new CustomEvent(OTURUM_BITTI, { detail: { mesaj: j?.message || null, kod: j?.errors?.kod || null } }));
     }
     throw new MobilHata(y.status, j?.message || `İstek başarısız (${y.status}).`, j?.errors?.kod);
   }

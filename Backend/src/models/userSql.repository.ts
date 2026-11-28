@@ -4,6 +4,7 @@ import { getDbPool } from "../config/mssql.config.js";
 import { TodvzKullaniciEntity, UserModel, UserResponseDto } from "../types/user.types.js";
 import { logger } from "../utils/logger.js";
 import { UserRole } from "../constants/roles.js";
+import { kartAyariOku } from "../services/belge/fisDizayn.js";
 
 /**
  * Converts Hex color string (#RRGGBB) to Delphi/Windows COLORREF integer.
@@ -196,6 +197,12 @@ export class UserSqlRepository {
           ALTER TABLE dbo.TODVZ_KULLANICI ADD [SADECE_DOVIZ_FISI_GOREBILIR] BIT NOT NULL CONSTRAINT DF_TODVZ_KULLANICI_SADECE_DOVIZ_FISI_GOREBILIR DEFAULT 0;
         END;
 
+        -- Fiş dizaynı (göç 053; docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md FD6)
+        IF COL_LENGTH('dbo.TODVZ_KULLANICI', 'DOVIZ_FIS_DIZAYN') IS NULL
+          ALTER TABLE dbo.TODVZ_KULLANICI ADD [DOVIZ_FIS_DIZAYN] TINYINT NULL;
+        IF COL_LENGTH('dbo.TODVZ_KULLANICI', 'SARRAF_FIS_DIZAYN') IS NULL
+          ALTER TABLE dbo.TODVZ_KULLANICI ADD [SARRAF_FIS_DIZAYN] TINYINT NULL;
+
         IF COL_LENGTH('dbo.TODVZ_KULLANICI', 'ONAY_ALINACAK_VEZNE_ID') IS NULL
         BEGIN
           ALTER TABLE dbo.TODVZ_KULLANICI ADD [ONAY_ALINACAK_VEZNE_ID] INT NULL;
@@ -274,6 +281,8 @@ export class UserSqlRepository {
       altinHesaplamaSekli: Number(entity.ALTIN_HESAPLAMA_SEKLI ?? 0),
       paraUstuVar: entity.PARA_USTU_VAR != null ? toBool(entity.PARA_USTU_VAR) : true,
       dovizFisiSatirModu: toBool(entity.DOVIZ_FISI_SATIR_MODU),
+      dovizFisDizayn: kartAyariOku(entity.DOVIZ_FIS_DIZAYN),
+      sarrafFisDizayn: kartAyariOku(entity.SARRAF_FIS_DIZAYN),
       sadeceDovizFisiGorebilir: toBool(entity.SADECE_DOVIZ_FISI_GOREBILIR),
       onayAlinacakVezneId: entity.ONAY_ALINACAK_VEZNE_ID != null && Number(entity.ONAY_ALINACAK_VEZNE_ID) > 0 ? Number(entity.ONAY_ALINACAK_VEZNE_ID) : null,
       cariSinirlamaTipi: Number(entity.CARI_SINIRLAMA_TIPI ?? 0),
@@ -1050,6 +1059,25 @@ export class UserSqlRepository {
   /**
    * Converts a UserModel into safe UserResponseDto
    */
+  /**
+   * Fiş dizaynı ayarı (FD6): kullanıcı kaydından sonra ayrı yazılır (kayıt sorgusu / yordamı değişmez). undefined alan dokunulmaz.
+   * Kolon yoksa (göç 053 uygulanmamış ve çalışma anı ekleme yapılamamışsa) sessizce geçer.
+   */
+  public static async fisDizaynKaydet(
+    id: string | number,
+    g: { dovizFisDizayn?: number | null; sarrafFisDizayn?: number | null },
+    dbContext?: { dbServer?: string; dbName?: string }
+  ): Promise<void> {
+    const alanlar: string[] = [];
+    const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+    const request = pool.request().input("id", sql.Int, toInt(id));
+    if (g.dovizFisDizayn !== undefined) { alanlar.push("DOVIZ_FIS_DIZAYN = @d"); request.input("d", sql.TinyInt, kartAyariOku(g.dovizFisDizayn)); }
+    if (g.sarrafFisDizayn !== undefined) { alanlar.push("SARRAF_FIS_DIZAYN = @s"); request.input("s", sql.TinyInt, kartAyariOku(g.sarrafFisDizayn)); }
+    if (!alanlar.length) return;
+    await request.query(`IF COL_LENGTH('dbo.TODVZ_KULLANICI', 'DOVIZ_FIS_DIZAYN') IS NOT NULL AND COL_LENGTH('dbo.TODVZ_KULLANICI', 'SARRAF_FIS_DIZAYN') IS NOT NULL
+      EXEC sp_executesql N'UPDATE dbo.TODVZ_KULLANICI SET ${alanlar.join(", ")} WHERE KULLANICI_ID = @id', N'@id INT, @d TINYINT = NULL, @s TINYINT = NULL', @id = @id${g.dovizFisDizayn !== undefined ? ", @d = @d" : ""}${g.sarrafFisDizayn !== undefined ? ", @s = @s" : ""};`);
+  }
+
   public static toDto(user: UserModel): UserResponseDto {
     // Entegratör ve MASAK şifreleri de yanıta konmaz (kullanıcı listesi, kart ve oturum profili hepsi buradan geçer); boş
     // gelen alan kayıtta mevcut değeri korur (UserService.updateUser) (ortak alan denetimi 19.11.2026, #23)

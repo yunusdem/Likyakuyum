@@ -132,6 +132,13 @@ export const AdisyonService = {
   async adisyonIptal(adisyonId: number, g: { neden: string; aciklama?: string; istekId?: string }): Promise<AdisyonAyrinti> {
     return (await apiClient.post(`/adisyon/kayit/${adisyonId}/adisyon-iptal`, g)).data;
   },
+  // Oturuldu durumu (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md MS3–MS4)
+  async masaAc(g: { masaId: number; kisi: number | null }): Promise<AdisyonAyrinti & { tekrar: boolean }> {
+    return (await apiClient.post("/adisyon/masa-ac", g)).data;
+  },
+  async masaKapat(adisyonId: number): Promise<AdisyonAyrinti> {
+    return (await apiClient.post(`/adisyon/kayit/${adisyonId}/masa-kapat`, {})).data;
+  },
   async masaTasi(adisyonId: number, masaId: number): Promise<AdisyonAyrinti> {
     return (await apiClient.post(`/adisyon/kayit/${adisyonId}/masa-tasi`, { masaId })).data;
   },

@@ -14,7 +14,7 @@ import { OturumService } from "./oturum.service.js";
 import { env } from "../config/env.config.js";
 import { kurulumBaglantisiniKaydet, kurulumDbContext, kurulumHavuzu } from "./kurulum/kurulumDb.js";
 import { KurulumLisansService } from "./kurulum/kurulumLisans.service.js";
-import { kurulumKartOnbelleginiTemizle, sifreDamgasi } from "./kurulum/kurulumKart.js";
+import { kurulumKartOnbelleginiTemizle, kurulumOturumKimligi, kurulumOturumuAc, sifreDamgasi } from "./kurulum/kurulumKart.js";
 import { kullaniciKapalilari } from "./gorunum/kullaniciGorunum.service.js";
 import { logger } from "../utils/logger.js";
 import { alanKodu } from "../utils/alanKodu.js";
@@ -89,7 +89,9 @@ export class AuthService {
     if (!user || !dogru) throw ApiError.unauthorized(ResponseMessages.INVALID_CREDENTIALS);
     // Limit dışında (ör. veritabanına doğrudan) eklenen kullanıcı girmesin; lisans düşürülmesinde mevcutlar girer
     await KurulumLisansService.girisLimitiDenetle(Number(user.id));
-    return this.oturumAc(user, { ...dbContext, firmaId: 0 }, await this.kurulumOturumBilgisi(user));
+    // Tek oturum (TO1): yeni oturum kimliği karta yazılır, başka yerdeki eski jeton düşer
+    const ok = await kurulumOturumuAc(user.id);
+    return this.oturumAc(user, { ...dbContext, firmaId: 0 }, await this.kurulumOturumBilgisi(user), undefined, ok);
   }
 
   /** Kurulumun ilk açılışı: hiç kullanıcı yokken ilk yönetici (sistem yöneticisi) açılır; sonra bu uç kapanır. */
@@ -113,7 +115,7 @@ export class AuthService {
     });
     const user = await UserSqlRepository.findById(String(yeni.id), dbContext);
     if (!user) throw ApiError.internal("İlk yönetici oluşturulamadı.");
-    return this.oturumAc(user, { ...dbContext, firmaId: 0 }, await this.kurulumOturumBilgisi(user));
+    return this.oturumAc(user, { ...dbContext, firmaId: 0 }, await this.kurulumOturumBilgisi(user), undefined, await kurulumOturumuAc(user.id));
   }
 
   /** Kurulumda henüz kullanıcı yok mu (giriş ekranı "ilk yönetici" formunu buna göre açar). */
@@ -186,7 +188,8 @@ export class AuthService {
     }
     await MerkezGirisService.alanGecisiKaydet(baglam, istemci);
     // Önce yeni oturum açılır: kapatma başarısız olsa da kullanıcı oturumsuz kalmaz
-    const sid = await OturumService.ac(baglam.kullanici.kullaniciId, baglam.firma.firmaId, istemci);
+    // Tek oturum (TO4): yeni oturum açılırken kişinin bütün açık oturumları kapanır; bırakılan bu oturum "ALAN_DEGISTI" yazılır
+    const sid = await OturumService.ac(baglam.kullanici.kullaniciId, baglam.firma.firmaId, istemci, oturum.sid ?? null);
     await OturumService.bitir(oturum.sid).catch((err) => logger.warn(`Alan değiştirmede eski oturum kapatılamadı:`, err?.message));
     return this.oturumAc(
       user,
@@ -210,14 +213,16 @@ export class AuthService {
     kurulumKartOnbelleginiTemizle(userId);
     const user = await UserSqlRepository.findById(userId, ctx);
     if (!user) throw ApiError.unauthorized("Kullanıcı kartınız bulunamadı. Lütfen yeniden giriş yapın.");
-    return (await this.oturumAc(user, { ...ctx, firmaId: 0 })).tokens;
+    // Şifreyi değiştiren oturum sürer: yeni jeton kartın şu anki oturum kimliğiyle (tek oturum, TO1)
+    return (await this.oturumAc(user, { ...ctx, firmaId: 0 }, undefined, undefined, await kurulumOturumKimligi(userId))).tokens;
   }
 
   private static async oturumAc(
     user: UserModel,
     dbContext: { dbServer: string; dbName: string; firmaId: number },
     merkez?: MerkezOturumBilgisi,
-    sid?: string
+    sid?: string,
+    kurulumOturum?: string | null
   ): Promise<AuthResponseData> {
     // DB kullanıcı adı / şifresi token'a yazılmaz; authenticate bağlantıyı firmaId'den çözer.
     // Kurulumda şifre damgası: şifre değişince bu jeton reddedilir (services/kurulum/kurulumKart.ts)
@@ -231,6 +236,7 @@ export class AuthService {
       firmaId: dbContext.firmaId,
       ...(sid && { sid }),
       ...(env.KURULUM_MODU && { sd: AuthService.kurulumSifreDamgasi(user) }),
+      ...(env.KURULUM_MODU && kurulumOturum && { ok: kurulumOturum }),
     });
 
     // Kullanıcı görünümü (docs/KULLANICI_GORUNUM_YOL_HARITASI.md, G2/G5): yöneticiye kapalı kod yok
@@ -366,6 +372,10 @@ export class AuthService {
       if (env.KURULUM_MODU && decoded.sd && decoded.sd !== AuthService.kurulumSifreDamgasi(user)) {
         throw ApiError.unauthorized("Şifreniz değiştirildi. Lütfen yeniden giriş yapın.");
       }
+      // Tek oturum (TO1): başka yerden girişle kapanmış oturum yenilenmez
+      const kurulumOturum = env.KURULUM_MODU ? await kurulumOturumKimligi(user.id) : null;
+      if (kurulumOturum && decoded.ok !== kurulumOturum) throw ApiError.unauthorized("Hesabınıza başka bir yerden giriş yapıldı.");
+      if (!env.KURULUM_MODU) await OturumService.dogrula(decoded, `${env.API_PREFIX}/auth/refresh-token`);
 
       const newTokens = generateAuthTokens({
         userId: user.id,
@@ -377,6 +387,7 @@ export class AuthService {
         ...(decoded.firmaId && { firmaId: decoded.firmaId }),
         ...(decoded.sid && { sid: decoded.sid }),
         ...(env.KURULUM_MODU && { sd: AuthService.kurulumSifreDamgasi(user) }),
+        ...(kurulumOturum && { ok: kurulumOturum }),
       });
 
       return newTokens;
@@ -429,7 +440,7 @@ export class AuthService {
    * ilk girişteki zorunlu değişim de buradan geçer; kapalıysa yalnızca firma veritabanındaki alan güncellenir.
    */
   public static async changePassword(
-    oturum: { userId: string; dbServer?: string; dbName?: string },
+    oturum: { userId: string; dbServer?: string; dbName?: string; sid?: string },
     girdi: { currentPassword: string; newPassword: string }
   ): Promise<TokenPair | null> {
     const dbContext = { dbServer: oturum.dbServer, dbName: oturum.dbName };
@@ -452,6 +463,8 @@ export class AuthService {
       ? await MerkezGirisService.sifreYaz(baglam.kullanici.kullaniciId, girdi.newPassword, false)
       : await hashPassword(girdi.newPassword);
     await UserSqlRepository.updatePassword(user.id, ozet, dbContext);
+    // Bulut: kişinin öteki oturumları "şifre değişti" nedeniyle kapanır, şifreyi değiştiren bu oturum (jetondaki sid) sürer
+    if (baglam && !env.KURULUM_MODU) await OturumService.sifreDegisti(baglam.kullanici.kullaniciId, oturum.sid ?? null);
     OturumService.onbellegiTemizle(); // "şifre değişmeli" kilidi hemen kalksın
     // Kurulum: diğer cihazlardaki eski oturumlar düşer; şifreyi değiştiren bu oturum yeni jetonla sürer
     return env.KURULUM_MODU ? this.kurulumJetonu(String(user.id)) : null;

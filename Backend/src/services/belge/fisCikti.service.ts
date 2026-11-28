@@ -4,7 +4,8 @@ import { etkinSablon } from "./sablonDeposu.js";
 import { sarrafSablonunaIscilikEkle } from "./sarrafIscilikSablon.js";
 import { BelgeGorselService } from "./belgeGorsel.service.js";
 import type { BelgeSablon } from "./sablonCekirdek.js";
-import { turBul, type FisBicimi, type FisTuru } from "./belgeTurleri.js";
+import { dizaynliTur, turBul, type FisBicimi, type FisTuru } from "./belgeTurleri.js";
+import { dizaynOku, dizaynSec, type DizaynKaynagi, type FisDizayni } from "./fisDizayn.js";
 import {
   dovizFisVerisi, firmaKimlikOku, perakendeFisVerisi, sarrafFisVerisi, ticariFisVerisi,
   type DovizFisGirdisi, type PerakendeFisGirdisi, type SarrafFisGirdisi, type TicariFisGirdisi,
@@ -16,6 +17,9 @@ export interface FisCiktisi {
   sablon: BelgeSablon;
   veri: Record<string, any>;
   gorseller: Record<string, string>;
+  /** Döviz / sarraf fişinde basılan dizayn ve nereden seçildiği (FD3); pencere düğmesi buna göre işaretlenir */
+  dizayn?: FisDizayni;
+  dizaynKaynagi?: DizaynKaynagi;
 }
 
 const MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg" };
@@ -43,21 +47,38 @@ export class FisCiktiService {
     return { tur, sablon, veri, gorseller: { ...sablonGorselleri(sablon), ...(await BelgeGorselService.harita(sablon, ctx)) } };
   }
 
-  /** Döviz fişi: ekran görüntüsü + firma kimliği + (kayıtlıysa) belge no / ETTN. */
-  static async doviz(girdi: DovizFisGirdisi, ctx?: DbContext): Promise<FisCiktisi> {
-    const [firmaSatiri, kayit] = await Promise.all([
-      BelgeSqlRepository.firmaKimlikSatiri(ctx),
-      girdi.fisId ? BelgeSqlRepository.dovizFisKimligi(Number(girdi.fisId), ctx) : Promise.resolve(null),
-    ]);
-    return this.paketle("DOVIZ_FIS", dovizFisVerisi(girdi, firmaKimlikOku(firmaSatiri), kayit || {}), ctx);
+  /**
+   * Basılacak dizayn (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md FD3–FD4): istekteki `dizayn` (pencerede seçilen / son seçilen)
+   * → kullanıcı kartındaki sabit dizayn → fişin istatistiğinin Fiş Dizayn Tipi → 0.
+   */
+  static async dizaynCoz(tur: "DOVIZ" | "SARRAF", girdi: any, ctx?: DbContext, kullaniciId?: number | null): Promise<{ dizayn: FisDizayni; kaynak: DizaynKaynagi }> {
+    const acik = dizaynOku(girdi?.dizayn);
+    if (acik !== null) return { dizayn: acik, kaynak: "PENCERE" };
+    const b = await BelgeSqlRepository.fisDizaynBilgisi(
+      { tur, fisId: girdi?.fisId ?? null, istatistikId: girdi?.istatistikId ?? null, istatistikKodu: girdi?.istatistikKodu ?? null, kullaniciId: kullaniciId ?? null },
+      ctx
+    );
+    return dizaynSec({ kart: b.kart, istatistik: b.istatistik });
   }
 
-  /** Sarraf fişi: ekran görüntüsü + firma kimliği; kâğıt 80 mm veya A4. */
-  static async sarraf(girdi: SarrafFisGirdisi, bicim: FisBicimi, ctx?: DbContext): Promise<FisCiktisi> {
-    const firma = firmaKimlikOku(await BelgeSqlRepository.firmaKimlikSatiri(ctx));
-    const paket = await this.paketle(turBul("SARRAF", bicim), sarrafFisVerisi(girdi, firma), ctx);
+  /** Döviz fişi: ekran görüntüsü + firma kimliği + (kayıtlıysa) belge no / ETTN; dizayn FD3'e göre. */
+  static async doviz(girdi: DovizFisGirdisi, ctx?: DbContext, kullaniciId?: number | null): Promise<FisCiktisi> {
+    const [firmaSatiri, kayit, d] = await Promise.all([
+      BelgeSqlRepository.firmaKimlikSatiri(ctx),
+      girdi.fisId ? BelgeSqlRepository.dovizFisKimligi(Number(girdi.fisId), ctx) : Promise.resolve(null),
+      this.dizaynCoz("DOVIZ", girdi, ctx, kullaniciId),
+    ]);
+    const paket = await this.paketle(dizaynliTur("DOVIZ_FIS", d.dizayn), dovizFisVerisi(girdi, firmaKimlikOku(firmaSatiri), kayit || {}), ctx);
+    return { ...paket, dizayn: d.dizayn, dizaynKaynagi: d.kaynak };
+  }
+
+  /** Sarraf fişi: ekran görüntüsü + firma kimliği; kâğıt 80 mm veya A4; dizayn FD3'e göre. */
+  static async sarraf(girdi: SarrafFisGirdisi, bicim: FisBicimi, ctx?: DbContext, kullaniciId?: number | null): Promise<FisCiktisi> {
+    const [firmaSatiri, d] = await Promise.all([BelgeSqlRepository.firmaKimlikSatiri(ctx), this.dizaynCoz("SARRAF", girdi, ctx, kullaniciId)]);
+    const firma = firmaKimlikOku(firmaSatiri);
+    const paket = await this.paketle(turBul("SARRAF", bicim, d.dizayn), sarrafFisVerisi(girdi, firma), ctx);
     // İşçilik satırları firma şablonunda da (docs/YETKI_DASHBOARD_ISCILIK_YOL_HARITASI.md Y1)
-    return { ...paket, ...sarrafSablonunaIscilikEkle(paket.sablon, paket.veri) };
+    return { ...paket, ...sarrafSablonunaIscilikEkle(paket.sablon, paket.veri), dizayn: d.dizayn, dizaynKaynagi: d.kaynak };
   }
 
   /** Perakende fişi / fatura: kayıtlı fatura veya kayıt yükü + firma kimliği; kâğıt 80 mm veya A4. */

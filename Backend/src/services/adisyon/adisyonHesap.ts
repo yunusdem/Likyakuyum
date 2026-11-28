@@ -152,8 +152,15 @@ export function siparisMiktariDenetle(miktar: unknown, tartili: boolean): string
 }
 
 /** Masa kutusunun durumu: boş / dolu / hesap istendi (TA26) */
-export type MasaGorunum = "bos" | "dolu" | "hesap";
-export const masaGorunumu = (durum: number | null | undefined): MasaGorunum => (durum === null || durum === undefined ? "bos" : durum === ADISYON_DURUM.HESAP_ISTENDI ? "hesap" : "dolu");
+/**
+ * Masa kutusunun görünümü (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md MS2): boş / oturuldu (açık adisyon, iptal dışı kalem yok) /
+ * dolu (siparişli) / hesap istendi. kalemSayisi verilmezse (eski çağrı) açık adisyon dolu sayılır.
+ */
+export type MasaGorunum = "bos" | "oturuldu" | "dolu" | "hesap";
+export const masaGorunumu = (durum: number | null | undefined, kalemSayisi?: number | null): MasaGorunum =>
+  durum === null || durum === undefined ? "bos" : durum === ADISYON_DURUM.HESAP_ISTENDI ? "hesap" : kalemSayisi === 0 ? "oturuldu" : "dolu";
+/** Siparişsiz kapanan (oturulup kalkılan) masa adisyonunun açıklaması (MS4); raporda iptal sayılmaz */
+export const MASA_BOS_KAPANIS = "Sipariş verilmeden kalkıldı";
 
 // ───────────── Masa işlemleri (D6) ─────────────
 

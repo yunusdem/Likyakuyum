@@ -265,6 +265,46 @@ export class BelgeSqlRepository {
     } catch (e) { logger.warn(`Belge: fiş ${fisId} kimliği okunamadı.`, e); return null; }
   }
 
+  /**
+   * Fiş dizaynı (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md FD3–FD4): fişin istatistiğinin Fiş Dizayn Tipi (kayıtlı fişte fiş
+   * kaydından, değilse istekteki istatistikten) ve kullanıcı kartındaki ayar. Kolonlar göç 053 / eski veritabanında yoksa null.
+   * Okuma hatası baskıyı durdurmaz (dizayn 0).
+   */
+  static async fisDizaynBilgisi(
+    g: { tur: "DOVIZ" | "SARRAF"; fisId?: number | null; istatistikId?: number | null; istatistikKodu?: string | null; kullaniciId?: number | null },
+    ctx?: DbContext
+  ): Promise<{ istatistik: number | null; kart: number | null }> {
+    try {
+      const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
+      const kolon = g.tur === "DOVIZ" ? "DOVIZ_FIS_DIZAYN" : "SARRAF_FIS_DIZAYN";
+      const tamsayi = (v: unknown) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
+      const res = await pool.request()
+        .input("tur", sql.VarChar(10), g.tur)
+        .input("fisId", sql.Int, tamsayi(g.fisId))
+        .input("istId", sql.Int, tamsayi(g.istatistikId))
+        .input("kod", sql.VarChar(20), String(g.istatistikKodu ?? "").trim() || null)
+        .input("kid", sql.Int, tamsayi(g.kullaniciId)).query(`
+        DECLARE @ist INT = @istId, @dz INT = NULL, @kart INT = NULL;
+        IF @fisId IS NOT NULL AND @tur = 'DOVIZ'
+          SELECT @ist = ISNULL(ISTATISTIK_ID, @ist) FROM dbo.TODVZ_FIS WHERE FIS_ID = @fisId;
+        IF @fisId IS NOT NULL AND @tur = 'SARRAF' AND COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'ISTATISTIK_ID') IS NOT NULL
+          EXEC sp_executesql N'SELECT @i = ISNULL(ISTATISTIK_ID, @i) FROM dbo.TODVZ_SARRAF_FISI WHERE SARRAF_FISI_ID = @f',
+            N'@f INT, @i INT OUTPUT', @f = @fisId, @i = @ist OUTPUT;
+        IF @ist IS NOT NULL
+          SELECT @dz = FIS_DIZAYN_TIPI FROM dbo.TODVZ_ISTATISTIK WHERE ISTATISTIK_ID = @ist;
+        IF @ist IS NULL AND @kod IS NOT NULL
+          SELECT TOP 1 @dz = FIS_DIZAYN_TIPI FROM dbo.TODVZ_ISTATISTIK WHERE RTRIM(KOD) = @kod ORDER BY ISTATISTIK_ID;
+        IF @kid IS NOT NULL AND COL_LENGTH('dbo.TODVZ_KULLANICI', '${kolon}') IS NOT NULL
+          EXEC sp_executesql N'SELECT @k = ${kolon} FROM dbo.TODVZ_KULLANICI WHERE KULLANICI_ID = @u', N'@u INT, @k INT OUTPUT', @u = @kid, @k = @kart OUTPUT;
+        SELECT @dz AS DIZAYN, @kart AS KART;`);
+      const r = res.recordset[0] || {};
+      return { istatistik: r.DIZAYN ?? null, kart: r.KART ?? null };
+    } catch (e) {
+      logger.warn("Belge: fiş dizaynı okunamadı, dizayn 0 kullanılıyor.", e);
+      return { istatistik: null, kart: null };
+    }
+  }
+
   /** Firma tanımındaki belge dizini (arşiv kökü için ikinci öncelik). */
   static async firmaBelgeDizini(ctx?: DbContext): Promise<string | null> {
     try {

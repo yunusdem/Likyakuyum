@@ -17,6 +17,7 @@ import {
   IconInfoCircle,
 } from "@tabler/icons-react";
 import ERPToolbar from "../../components/common/ERPToolbar";
+import { isCtrlNEvent } from "../../utils/keyboardShortcuts";
 import LookupModal, { LookupColumn } from "../../components/common/LookupModal";
 import FisDurbunModal from "../../components/common/FisDurbunModal";
 import {
@@ -803,6 +804,27 @@ export const KasaHareketPage: React.FC = () => {
         return;
       }
 
+      // Araç çubuğunun kısayolları çift kayıt yüzünden kapalı (disableShortcuts); onun karşıladığı Ctrl+N, F5, F9, F10 burada.
+      // Yoksa F5 tarayıcıda sayfayı baştan yükler (girilen bilgiler gider), F9/F10 yazdırmaz.
+      if (isCtrlNEvent(e)) {
+        if (!isEditPage) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat && !savingRef.current) handleNew();
+        }
+        return;
+      }
+      if (e.key === "F5") {
+        e.preventDefault();
+        if (!e.repeat && !savingRef.current) void loadAll();
+        return;
+      }
+      if (e.key === "F9" || e.key === "F10") {
+        e.preventDefault();
+        if (!e.repeat && !savingRef.current) window.print();
+        return;
+      }
+
       if (e.key === "F1") {
         e.preventDefault();
         if (e.repeat || savingRef.current) return;
@@ -851,6 +873,7 @@ export const KasaHareketPage: React.FC = () => {
     handleNext,
     handleFirst,
     handleLast,
+    loadAll,
   ]);
 
   // ─── Lookup Kolonları ────────────────────────────────────────────────────────
