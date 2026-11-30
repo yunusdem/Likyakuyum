@@ -82,8 +82,9 @@ export class AdisyonRaporSqlRepository {
       FROM dbo.TODVZ_ADISYON_KALEM K JOIN dbo.TODVZ_ADISYON A ON A.ADISYON_ID = K.ADISYON_ID LEFT JOIN dbo.TODVZ_ADISYON_MASA M ON M.MASA_ID = A.MASA_ID
       WHERE (K.IKRAM = 1 OR K.IPTAL = 1) AND A.DURUM IN (2, 9) AND A.KAPANIS_ZAMANI >= @SB AND A.KAPANIS_ZAMANI < @SS
       ORDER BY A.KAPANIS_ZAMANI, K.KALEM_ID;
-      -- 4) iptal edilen (birleşme dışı) adisyonlar
+      -- 4) iptal edilen (birleşme dışı) adisyonlar; hiç kalemi olmayan (oturulup sipariş verilmeden kalkılan, MS4) sayılmaz
       SELECT COUNT(*) AS SAYI FROM dbo.TODVZ_ADISYON A WHERE A.DURUM = 9 AND A.BIRLESTIGI_ADISYON_ID IS NULL
+        AND EXISTS (SELECT 1 FROM dbo.TODVZ_ADISYON_KALEM K WHERE K.ADISYON_ID = A.ADISYON_ID)
         AND A.KAPANIS_ZAMANI >= @SB AND A.KAPANIS_ZAMANI < @SS;
       -- 5) açık adisyonlar (o an)
       SELECT A.ADISYON_ID, RTRIM(A.ADISYON_NO) AS NO, A.TUR, RTRIM(M.AD) AS MASA, A.MUSTERI_AD, RTRIM(G.AD) AS GARSON, A.DURUM,

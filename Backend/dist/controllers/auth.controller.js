@@ -82,7 +82,7 @@ export class AuthController {
         return ApiResponse.ok(res, "Alan değiştirildi.", result);
     });
     static changePassword = asyncHandler(async (req, res) => {
-        const tokens = await AuthService.changePassword({ userId: req.user.userId, dbServer: req.user?.dbServer, dbName: req.user?.dbName }, req.body);
+        const tokens = await AuthService.changePassword({ userId: req.user.userId, dbServer: req.user?.dbServer, dbName: req.user?.dbName, sid: req.user?.sid }, req.body);
         // Kurulumda eski jeton şifre damgası yüzünden düşer; istemci yenisini saklar
         return ApiResponse.ok(res, "Şifreniz değiştirildi.", tokens ? { tokens } : undefined);
     });

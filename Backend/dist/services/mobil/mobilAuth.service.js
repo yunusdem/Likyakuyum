@@ -106,8 +106,13 @@ export class MobilAuthService {
         await MobilSqlRepository.semaGerekli();
         const p = mobilTokenDogrula(token);
         const k = await MobilKullaniciSqlRepository.gecerliOturum(p.sid, p.mk);
-        if (!k)
+        if (!k) {
+            // Tek oturum (TO1): başka cihazdan girişle kapanan oturum ayrı iletiyle döner
+            if ((await MobilKullaniciSqlRepository.kapanmaNedeni(p.sid).catch(() => null)) === "BASKA_GIRIS") {
+                throw new ApiError(HttpStatus.UNAUTHORIZED, "Hesabınıza başka bir cihazdan giriş yapıldı; bu oturum kapatıldı. Devam etmek için yeniden giriş yapınız.", { kod: "BASKA_GIRIS" });
+            }
             throw ApiError.unauthorized("Oturumunuz sonlandırılmış. Lütfen tekrar giriş yapınız.");
+        }
         const bos = { sid: p.sid, kullanici: k, erisim: null, firma: null, ctx: null };
         if (k.sifreDegismeli || !p.fid)
             return bos;

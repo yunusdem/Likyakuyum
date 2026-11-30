@@ -4,7 +4,7 @@ import { ApiError } from "../utils/ApiError.js";
 import { AdisyonTanimSqlRepository } from "./adisyonTanimSql.repository.js";
 import { AdisyonSqlRepository } from "./adisyonSql.repository.js";
 import { AdisyonMutfakSqlRepository, MUTFAK_FIS_TUR } from "./adisyonMutfakSql.repository.js";
-import { ADISYON_DURUM, ADISYON_TUR, IKRAM_NEDENLERI, IPTAL_NEDENLERI, YETKI_ADI, kismiMiktar, nedenMetni } from "../services/adisyon/adisyonHesap.js";
+import { ADISYON_DURUM, ADISYON_TUR, IKRAM_NEDENLERI, IPTAL_NEDENLERI, MASA_BOS_KAPANIS, YETKI_ADI, kismiMiktar, nedenMetni } from "../services/adisyon/adisyonHesap.js";
 import { tartiBirimi } from "../services/ticari/ticariHesap.js";
 import { olayTetikle, olayYaz } from "../services/adisyon/adisyonOlay.service.js";
 import { odemeAsimiDenetle, odendiyseKapat } from "./adisyonHesapSql.repository.js";
@@ -253,6 +253,60 @@ export class AdisyonIslemSqlRepository {
             await new sql.Request(tx).input("A", sql.Int, adisyonId).input("AC", sql.NVarChar(250), `İptal: ${n.metin}`.slice(0, 250)).input("Y", sql.NVarChar(60), temiz(kim.ad).slice(0, 60))
                 .query(`UPDATE dbo.TODVZ_ADISYON SET DURUM = 9, KAPANIS_ZAMANI = GETDATE(), ACIKLAMA = @AC, SURUM = SURUM + 1 WHERE ADISYON_ID = @A`);
             await olayYaz(tx, "kapandi", { adisyonId, masaId: a.masaId, veri: { iptal: true } });
+        });
+        return AdisyonSqlRepository.getir(ctx, adisyonId);
+    }
+    /**
+     * Masayı aç (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md MS3): müşteri oturunca sipariş girilmeden kişi sayısıyla adisyon
+     * açılır; masa "Oturuldu" görünür. Yetki "masa-ac". Masa kilidi siparişle aynı: iki cihaz aynı anda açsa da tek adisyon olur;
+     * masada açık adisyon varsa yenisi açılmaz, o döner (tekrar: true).
+     */
+    static async masaAc(ctx, g, kim) {
+        yetki(kim, "masa-ac");
+        const masaId = Number(g.masaId);
+        if (!Number.isInteger(masaId) || masaId <= 0)
+            throw ApiError.badRequest("Masa seçilmeli.");
+        const kisi = g.kisi === null || g.kisi === undefined || String(g.kisi) === "" ? null : Number(g.kisi);
+        if (kisi !== null && (!Number.isInteger(kisi) || kisi < 1 || kisi > 99))
+            throw ApiError.badRequest("Kişi sayısı 1 ile 99 arasında olmalı.");
+        const ayar = await AdisyonTanimSqlRepository.ayarlar(ctx, await havuz(ctx));
+        const sonuc = await islem(ctx, async (tx) => {
+            await masalariSiraylaKilitle(tx, [masaId]);
+            const m = await new sql.Request(tx).input("M", sql.Int, masaId).query(`SELECT M.AKTIF, B.AKTIF AS BA,
+        (SELECT TOP 1 ADISYON_ID FROM dbo.TODVZ_ADISYON WHERE MASA_ID = @M AND DURUM IN (0, 1)) AS ACIK
+        FROM dbo.TODVZ_ADISYON_MASA M JOIN dbo.TODVZ_ADISYON_BOLGE B ON B.BOLGE_ID = M.BOLGE_ID WHERE M.MASA_ID = @M`);
+            const x = m.recordset[0];
+            if (!x)
+                throw ApiError.notFound("Masa bulunamadı.");
+            if (!x.AKTIF || !x.BA)
+                throw ApiError.badRequest("Masa pasif.");
+            if (x.ACIK)
+                return { adisyonId: Number(x.ACIK), tekrar: true };
+            const id = await AdisyonSqlRepository.yeniAdisyon(tx, { tur: ADISYON_TUR.MASA, masaId, kisi, servisOrani: ayar.servisAcik ? ayar.servisOrani : null, birimKodu: ayar.birimKodu }, kim);
+            return { adisyonId: id, tekrar: false };
+        });
+        return { ...(await AdisyonSqlRepository.getir(ctx, sonuc.adisyonId)), tekrar: sonuc.tekrar };
+    }
+    /**
+     * Masayı kapat (MS4): oturulmuş ama hiç sipariş girilmemiş (iptal edilmiş kalemi de olmayan, ödemesiz, fişsiz) masa boşalır.
+     * Adisyon iptal sayılır ("Sipariş verilmeden kalkıldı"); ciroya ve iptal sayısına girmez. Kalem girilmişse adisyon iptali kullanılır.
+     */
+    static async masaKapat(ctx, adisyonId, kim) {
+        yetki(kim, "masa-ac");
+        await islem(ctx, async (tx) => {
+            await masalariSiraylaKilitle(tx, [await adisyonMasasi(tx, adisyonId)]);
+            const a = await adisyonKilitle(tx, adisyonId);
+            if (a.tur !== ADISYON_TUR.MASA)
+                throw ApiError.badRequest("Yalnız masa adisyonu bu yolla kapatılır.");
+            const s = (await new sql.Request(tx).input("A", sql.Int, adisyonId).query(`SELECT (SELECT COUNT(*) FROM dbo.TODVZ_ADISYON_KALEM WHERE ADISYON_ID = @A) AS K,
+        (SELECT COUNT(*) FROM dbo.TODVZ_ADISYON_ODEME WHERE ADISYON_ID = @A) AS O, (SELECT COUNT(*) FROM dbo.TODVZ_ADISYON_FIS WHERE ADISYON_ID = @A) AS F`)).recordset[0];
+            if (Number(s.K))
+                throw ApiError.badRequest("Masaya sipariş girilmiş; masayı boşaltmak için adisyon iptalini kullanın.");
+            if (Number(s.O) || Number(s.F))
+                throw ApiError.badRequest("Bu adisyonda ödeme var; masa bu yolla kapatılamaz.");
+            await new sql.Request(tx).input("A", sql.Int, adisyonId).input("AC", sql.NVarChar(250), MASA_BOS_KAPANIS)
+                .query(`UPDATE dbo.TODVZ_ADISYON SET DURUM = 9, KAPANIS_ZAMANI = GETDATE(), ACIKLAMA = @AC, SURUM = SURUM + 1 WHERE ADISYON_ID = @A`);
+            await olayYaz(tx, "kapandi", { adisyonId, masaId: a.masaId, veri: { iptal: true, bos: true } });
         });
         return AdisyonSqlRepository.getir(ctx, adisyonId);
     }

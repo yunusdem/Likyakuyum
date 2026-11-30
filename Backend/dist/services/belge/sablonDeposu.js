@@ -4,7 +4,7 @@ import { ApiError } from "../../utils/ApiError.js";
 import { logger } from "../../utils/logger.js";
 import { firmaKlasoru, firmaKoku, guvenliBirlestir, zamanDamgasi } from "../firmaKlasoru.js";
 import { sablonOku } from "./belgeMotor.js";
-import { FIS_TURLERI } from "./belgeTurleri.js";
+import { FIS_TURLERI, dizaynBilgisi } from "./belgeTurleri.js";
 import { sablonDenetle } from "./sablonDenetim.js";
 /**
  * Firmanın fiş şablonları (docs/FIS_TASARIM_YOL_HARITASI.md, K5–K6): firma klasöründe `Sablonlar\{TUR}.json`,
@@ -29,9 +29,18 @@ async function dosyaOku(yol) {
         throw e;
     }
 }
-/** Etkin şablon: firma şablonu geçerliyse o, değilse varsayılan. Bozuk firma dosyası fişi durdurmaz (günlüğe yazılır). */
+/**
+ * Etkin şablon: firma şablonu geçerliyse o, değilse varsayılan. Bozuk firma dosyası fişi durdurmaz (günlüğe yazılır).
+ * Dizayn 1–3 (FD2): firma o dizaynı düzenlemediyse (ya da dosyası bozuksa) dizayn 0'ın etkin şablonu (firmanın bugünkü düzeni).
+ */
 export async function etkinSablon(tur, ctx) {
-    const varsayilan = varsayilanSablon(tur);
+    const { taban, dizayn } = dizaynBilgisi(tur);
+    const geriDus = async (uyari) => {
+        if (!dizayn)
+            return { sablon: varsayilanSablon(tur), kaynak: "VARSAYILAN", ...(uyari && { uyari }) };
+        const t = await etkinSablon(taban, ctx);
+        return { sablon: t.sablon, kaynak: "DIZAYN0", ...((uyari || t.uyari) && { uyari: uyari || t.uyari }) };
+    };
     let ham = null;
     try {
         ham = await dosyaOku(await etkinYol(ctx, tur));
@@ -40,12 +49,12 @@ export async function etkinSablon(tur, ctx) {
         logger.warn(`Şablon: ${tur} firma şablonu okunamadı, varsayılan kullanılıyor. ${e?.message || e}`);
     }
     if (ham === null)
-        return { sablon: varsayilan, kaynak: "VARSAYILAN" };
-    const d = sablonDenetle(ham, tur, varsayilan);
+        return geriDus();
+    const d = sablonDenetle(ham, tur, varsayilanSablon(tur));
     if (!d.gecerli || !d.sablon) {
-        const uyari = `Firma şablonu geçersiz, varsayılan kullanıldı: ${d.hatalar.slice(0, 3).map(h => h.mesaj).join(" · ")}`;
+        const uyari = `Firma şablonu geçersiz, ${dizayn ? "dizayn 0'ın şablonu" : "varsayılan"} kullanıldı: ${d.hatalar.slice(0, 3).map(h => h.mesaj).join(" · ")}`;
         logger.warn(`Şablon: ${tur} ${uyari}`);
-        return { sablon: varsayilan, kaynak: "VARSAYILAN", uyari };
+        return geriDus(uyari);
     }
     return { sablon: d.sablon, kaynak: "FIRMA" };
 }
@@ -81,7 +90,8 @@ export async function varsayilanaDon(tur, ctx) {
 /** Sürümler, yeniden eskiye. */
 export async function surumler(tur, ctx) {
     const klasor = await eskiKlasor(ctx);
-    const adlar = (await readdir(klasor).catch(() => [])).filter(a => a.startsWith(`${tur}_`) && a.endsWith(".json"));
+    // Ön ekten sonra zaman damgası (rakam) gelmeli: DOVIZ_FIS sürümleri DOVIZ_FIS_D1_… dosyalarını kapsamasın (FD2)
+    const adlar = (await readdir(klasor).catch(() => [])).filter(a => a.startsWith(`${tur}_`) && /^\d/.test(a.slice(tur.length + 1)) && a.endsWith(".json"));
     const liste = [];
     for (const ad of adlar) {
         try {

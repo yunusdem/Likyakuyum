@@ -262,10 +262,25 @@ export class MobilKullaniciSqlRepository {
             .input("id", sql.Int, mobilKullaniciId)
             .input("ip", sql.VarChar(64), ip)
             .input("tarayici", sql.NVarChar(400), tarayici).query(`
+        SET XACT_ABORT ON;
+        BEGIN TRAN;
+        -- Tek oturum (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md TO1): kullanıcının öteki açık oturumları kapanır
+        UPDATE dbo.ADM_MOBIL_OTURUM SET BITIS = GETDATE(), KAPANMA_NEDENI = 'BASKA_GIRIS' WHERE MOBIL_KULLANICI_ID = @id AND BITIS IS NULL;
         DECLARE @sid uniqueidentifier = NEWID();
         INSERT INTO dbo.ADM_MOBIL_OTURUM (OTURUM_ID, MOBIL_KULLANICI_ID, IP, TARAYICI) VALUES (@sid, @id, @ip, @tarayici);
+        COMMIT;
         SELECT CAST(@sid AS varchar(36)) AS SID;`);
         return String(r.recordset[0].SID).toLowerCase();
+    }
+    /** Kapanmış oturumun nedeni (geçersiz oturumda doğru iletiyi göstermek için; yalnız red yolunda okunur) */
+    static async kapanmaNedeni(sid) {
+        if (!/^[0-9a-f-]{36}$/i.test(sid))
+            return null;
+        const r = await (await havuz())
+            .request()
+            .input("sid", sql.VarChar(36), sid)
+            .query(`SELECT KAPANMA_NEDENI FROM dbo.ADM_MOBIL_OTURUM WHERE OTURUM_ID = @sid AND BITIS IS NOT NULL`);
+        return r.recordset[0]?.KAPANMA_NEDENI ? String(r.recordset[0].KAPANMA_NEDENI).trim() : null;
     }
     /**
      * Oturum açık ve kullanıcı aktif mi; açıksa son işlem zamanı (dakikada bir) yenilenir ve kullanıcı döner.

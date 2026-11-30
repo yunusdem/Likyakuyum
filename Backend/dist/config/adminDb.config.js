@@ -159,6 +159,19 @@ const ensureAdminSchema = async (pool) => {
     catch (err) {
         logger.warn(`[ADMIN DB] Otomatik şema güncelleme uyarısı: ${err?.message}`);
     }
+    // Tek oturum (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md TO2–TO3): ayrı partiler — yukarıdaki güncellemelerden biri hata
+    // verse de kurulur. Kapanan oturumun nedeni (BASKA_GIRIS / ALAN_DEGISTI) + kişinin açık oturumları kullanıcı kimliğiyle aranır.
+    try {
+        await pool.request().query(`
+      IF OBJECT_ID('dbo.ADM_OTURUM', 'U') IS NOT NULL AND COL_LENGTH('dbo.ADM_OTURUM', 'KAPANMA_NEDENI') IS NULL
+        ALTER TABLE [dbo].[ADM_OTURUM] ADD [KAPANMA_NEDENI] VARCHAR(30) NULL;`);
+        await pool.request().query(`
+      IF OBJECT_ID('dbo.ADM_OTURUM', 'U') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_ADM_OTURUM_KULLANICI')
+        CREATE INDEX [IX_ADM_OTURUM_KULLANICI] ON [dbo].[ADM_OTURUM]([KULLANICI_ID], [BITIS]);`);
+    }
+    catch (err) {
+        logger.warn(`[ADMIN DB] Tek oturum şema güncelleme uyarısı: ${err?.message}`);
+    }
 };
 export const closeAdminPool = async () => {
     if (!poolPromise)

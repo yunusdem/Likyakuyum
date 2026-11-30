@@ -2,6 +2,7 @@ import sql from "mssql";
 import { EVRAK_TURU_DOVIZ, gibeGonderildiMi } from "./ebelgeGonderimKilidi.js";
 import crypto from "crypto";
 import { getDbPool } from "../config/mssql.config.js";
+import { adminYapilandirildiMi, getAdminPool } from "../config/adminDb.config.js";
 import { logger } from "../utils/logger.js";
 import { ApiError } from "../utils/ApiError.js";
 import { FisDurbunFiltre, FisDurbunKolonlari, durbunFiltresiVar, durbunParametreleriniBagla, fisDurbunKosullari } from "../utils/fisDurbunFiltre.js";
@@ -3563,20 +3564,53 @@ export class DovizFisSqlRepository {
   }
 
   /**
-   * Fiş aktarma hedef veritabanı: yalnız TODVZ_TANIM.DIGER_VERITABANI_ADI; istekteki ad hedef olarak kullanılmaz (ortak alan
-   * denetimi 19.11.2026, #49). Ekranın gönderdiği ad tanımla aynıysa sorun yok; farklıysa sessizce başka alana yazılmasın diye
-   * anlaşılır hatayla durulur (Fiş Aktarma ekranında alan seçilebiliyor).
+   * Fiş aktarma hedef veritabanı çözümleme ve ortak alan (cross-tenant) güvenlik kontrolü:
+   * - İstekten hedef verilmediyse TODVZ_TANIM.DIGER_VERITABANI_ADI kullanılır.
+   * - İstekten farklı bir hedef seçildiyse, ADM_FIRMA üzerinde aktif veritabanı ile AYNI MUSTERI_NO'ya ait
+   *   olduğu doğrulanır; başka müşterinin veritabanına aktarım kesinlikle reddedilir.
    */
-  private static aktarmaHedefi(tanim: any, istenen?: string | null): string {
+  private static async aktarmaHedefi(
+    tanim: any,
+    istenen?: string | null,
+    currentDbName?: string | null
+  ): Promise<string> {
     const temizle = (v: unknown) => String(v ?? "").trim().replace(/[\[\]]/g, "");
-    const hedef = temizle(tanim?.DIGER_VERITABANI_ADI);
+    const tanimHedef = temizle(tanim?.DIGER_VERITABANI_ADI);
     const istek = temizle(istenen);
-    if (istek && istek.toLowerCase() !== hedef.toLowerCase()) {
-      throw ApiError.badRequest(
-        `Fiş aktarma hedefi Firma Tanımları'ndaki fiş aktarma alanıdır (${hedef || "tanımlı değil"}); seçilen '${istek}' kullanılamaz. Hedefi Firma Tanımları'ndan değiştirin.`
-      );
+    const currentDb = temizle(currentDbName);
+
+    if (!istek) return tanimHedef;
+    if (tanimHedef && istek.toLowerCase() === tanimHedef.toLowerCase()) return tanimHedef;
+
+    // İstekten farklı bir hedef DB seçildiyse aynı müşteriye (MUSTERI_NO) ait olduğunu doğrula
+    if (adminYapilandirildiMi() && currentDb) {
+      try {
+        const adminPool = await getAdminPool();
+        const curRes = await adminPool
+          .request()
+          .input("curDb", sql.NVarChar(128), currentDb)
+          .query("SELECT TOP 1 MUSTERI_NO FROM dbo.ADM_FIRMA WHERE LOWER(DB_NAME) = LOWER(@curDb)");
+        const musteriNo = String(curRes.recordset?.[0]?.MUSTERI_NO || "").trim();
+        if (musteriNo) {
+          const targetRes = await adminPool
+            .request()
+            .input("mno", sql.VarChar(50), musteriNo)
+            .input("targetDb", sql.NVarChar(128), istek)
+            .query(
+              "SELECT TOP 1 DB_NAME FROM dbo.ADM_FIRMA WHERE MUSTERI_NO = @mno AND LOWER(DB_NAME) = LOWER(@targetDb) AND DURUM IN ('AKTIF', 'DONDURULMUS') AND BAGLANTI_MODU <> 'setup'"
+            );
+          if (targetRes.recordset && targetRes.recordset.length > 0) {
+            return String(targetRes.recordset[0].DB_NAME).trim();
+          }
+        }
+      } catch {
+        // Admin DB erişilemiyorsa aşağıda güvenli red çalışır
+      }
     }
-    return hedef;
+
+    throw ApiError.badRequest(
+      `Seçilen hedef veritabanı ('${istek}') bu müşteriye ait geçerli bir hedef alan değil. Yalnızca firmanıza ait diğer veritabanları seçilebilir.`
+    );
   }
 
   /**
@@ -3624,7 +3658,7 @@ export class DovizFisSqlRepository {
 
     // Hedef yalnız firma tanımındaki fiş aktarma alanı (DIGER_VERITABANI_ADI); istekteki ad hedef olarak kullanılmaz (farklıysa
     // reddedilir) — istekten gelen ad başka firmanın veritabanına yazdırabiliyordu (ortak alan denetimi 19.11.2026, #49)
-    let targetDb = DovizFisSqlRepository.aktarmaHedefi(tanim, params.hedefVeritabani);
+    let targetDb = await DovizFisSqlRepository.aktarmaHedefi(tanim, params.hedefVeritabani, dbContext?.dbName);
     if (targetDb && targetDb.toLowerCase() === currentDb) {
       targetDb = "";
     }
@@ -3856,7 +3890,14 @@ export class DovizFisSqlRepository {
     aktarilanSayisi?: number;
     yeniEklenenSayisi?: number;
     guncellenenSayisi?: number;
-    hatalar?: Array<{ fisId: number; hata: string }>;
+    hatalar?: Array<{
+      fisId: number;
+      seriNo?: string;
+      belgeNo?: string;
+      tarih?: string;
+      unvan?: string;
+      hata: string;
+    }>;
     aktarilanDetaylar?: any[];
   }> {
     const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
@@ -3868,7 +3909,7 @@ export class DovizFisSqlRepository {
     const tanim = tanimRes.recordset?.[0] || {};
 
     // Hedef yalnız firma tanımındaki fiş aktarma alanı; istekteki ad hedef olarak kullanılmaz (farklıysa reddedilir) (ortak alan denetimi 19.11.2026, #49)
-    let targetDb = DovizFisSqlRepository.aktarmaHedefi(tanim, payload.hedefVeritabani);
+    let targetDb = await DovizFisSqlRepository.aktarmaHedefi(tanim, payload.hedefVeritabani, dbContext?.dbName);
     if (!targetDb || (currentDb && targetDb.toLowerCase() === currentDb)) {
       throw new Error("Aktif çalışılan veritabanına fiş aktarımı yapılamaz. Lütfen firmanıza ait farklı bir hedef veritabanı alanı seçiniz.");
     }
@@ -3957,10 +3998,9 @@ export class DovizFisSqlRepository {
       } catch { }
     }
 
-    // 3. Find source slips to transfer
-    const req = pool.request();
-
-    let query = `
+    // 3. Find source slips to transfer (büyük ID listelerinde 500'lük parçalara böl)
+    let sourceSlips: any[] = [];
+    const baseSelectSql = `
       SELECT F.*, IST.KOD AS ISTATISTIK_KOD, IST.FIS_DIZAYN_TIPI AS DIZAYN_TIPI
       FROM [dbo].[TODVZ_FIS] F
       LEFT JOIN [dbo].[TODVZ_ISTATISTIK] IST ON IST.ISTATISTIK_ID = F.ISTATISTIK_ID
@@ -3969,11 +4009,28 @@ export class DovizFisSqlRepository {
     `;
 
     if (payload.secilenFisIdler && payload.secilenFisIdler.length > 0) {
-      const ids = payload.secilenFisIdler.filter((x) => !isNaN(Number(x))).map(Number);
-      if (ids.length > 0) {
-        query += ` AND F.FIS_ID IN (${ids.join(",")})`;
+      const uniqueIds = Array.from(
+        new Set(payload.secilenFisIdler.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0))
+      );
+      const CHUNK_SIZE = 500;
+      for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
+        const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
+        const chunkRes = await pool.request().query(
+          `${baseSelectSql} AND F.FIS_ID IN (${chunk.join(",")}) ORDER BY F.TARIH ASC, F.FIS_ID ASC`
+        );
+        if (chunkRes.recordset?.length) {
+          sourceSlips.push(...chunkRes.recordset);
+        }
       }
+      sourceSlips.sort((a, b) => {
+        const ta = a.TARIH ? new Date(a.TARIH).getTime() : 0;
+        const tb = b.TARIH ? new Date(b.TARIH).getTime() : 0;
+        if (ta !== tb) return ta - tb;
+        return Number(a.FIS_ID) - Number(b.FIS_ID);
+      });
     } else {
+      const req = pool.request();
+      let query = baseSelectSql;
       if (payload.ilkTarih && String(payload.ilkTarih).trim() !== "") {
         req.input("ILK_TARIH", sql.VarChar(10), String(payload.ilkTarih).trim());
         query += ` AND CAST(F.TARIH AS DATE) >= CAST(@ILK_TARIH AS DATE)`;
@@ -4006,12 +4063,10 @@ export class DovizFisSqlRepository {
           query += ` AND (${conds.join(" OR ")})`;
         }
       }
+      query += ` ORDER BY F.TARIH ASC, F.FIS_ID ASC`;
+      const sourceRes = await req.query(query);
+      sourceSlips = sourceRes.recordset || [];
     }
-
-    query += ` ORDER BY F.TARIH ASC, F.FIS_ID ASC`;
-
-    const sourceRes = await req.query(query);
-    const sourceSlips = sourceRes.recordset || [];
 
     if (sourceSlips.length === 0) {
       return {
@@ -4024,14 +4079,118 @@ export class DovizFisSqlRepository {
         aktarilanToplam: 0,
         yeniKayit: 0,
         guncellenen: 0,
+        aktarilanDetaylar: [],
         message: "Seçilen kriterlere uygun aktarılacak fiş bulunamadı.",
       };
     }
 
-    // 4. Perform transfer in transaction
-    const transaction = new sql.Transaction(pool);
-    await transaction.begin();
+    // 3.5 Hedef veritabanındaki referans tablolarını (FK) önceden yükle — FK uyumsuzluklarından kaynaklı hataları önle
+    const loadIdSet = async (q: string): Promise<Set<number>> => {
+      try {
+        const r = await pool.request().query(q);
+        return new Set((r.recordset || []).map((row: any) => Number(Object.values(row)[0])).filter((n) => Number.isFinite(n)));
+      } catch {
+        return new Set<number>();
+      }
+    };
 
+    const [
+      validVezneIds,
+      validKullaniciIds,
+      validCariIds,
+      validTabloMaddesiIds,
+      validUlkeIds,
+      targetIstatistikRes,
+      targetParaRes,
+      sourceParaRes,
+    ] = await Promise.all([
+      loadIdSet(`SELECT VEZNE_ID FROM ${targetDbPrefix}[dbo].[TODVZ_VEZNE]`),
+      loadIdSet(`SELECT KULLANICI_ID FROM ${targetDbPrefix}[dbo].[TODVZ_KULLANICI]`),
+      loadIdSet(`SELECT CARI_KART_ID FROM ${targetDbPrefix}[dbo].[TODVZ_CARI_KART]`),
+      loadIdSet(`SELECT TABLO_MADDESI_ID FROM ${targetDbPrefix}[dbo].[TODVZ_TABLO_MADDESI]`),
+      loadIdSet(`SELECT ULKE_ID FROM ${targetDbPrefix}[dbo].[TODVZ_ULKE]`),
+      pool.request().query(`SELECT ISTATISTIK_ID, KOD FROM ${targetDbPrefix}[dbo].[TODVZ_ISTATISTIK]`).catch(() => ({ recordset: [] })),
+      pool.request().query(`SELECT PARA_ID, KOD FROM ${targetDbPrefix}[dbo].[TODVZ_PARA]`).catch(() => ({ recordset: [] })),
+      pool.request().query(`SELECT PARA_ID, KOD FROM [dbo].[TODVZ_PARA]`).catch(() => ({ recordset: [] })),
+    ]);
+
+    const defaultVezneId = validVezneIds.size > 0 ? Array.from(validVezneIds).sort((a, b) => a - b)[0] : 1;
+    const defaultKullaniciId = validKullaniciIds.size > 0 ? Array.from(validKullaniciIds).sort((a, b) => a - b)[0] : 1;
+    const safeKullaniciId = validKullaniciIds.has(Number(kullaniciId)) ? Number(kullaniciId) : defaultKullaniciId;
+
+    const validIstatistikIds = new Set<number>();
+    const targetIstatistikByKod = new Map<string, number>();
+    for (const row of targetIstatistikRes.recordset || []) {
+      const id = Number(row.ISTATISTIK_ID);
+      if (Number.isFinite(id)) {
+        validIstatistikIds.add(id);
+        const kod = String(row.KOD || "").trim().toUpperCase();
+        if (kod) targetIstatistikByKod.set(kod, id);
+      }
+    }
+
+    const validParaIds = new Set<number>();
+    const targetParaByKod = new Map<string, number>();
+    for (const row of targetParaRes.recordset || []) {
+      const id = Number(row.PARA_ID);
+      if (Number.isFinite(id)) {
+        validParaIds.add(id);
+        const kod = String(row.KOD || "").trim().toUpperCase();
+        if (kod) targetParaByKod.set(kod, id);
+      }
+    }
+
+    const sourceParaKodById = new Map<number, string>();
+    for (const row of sourceParaRes.recordset || []) {
+      const id = Number(row.PARA_ID);
+      const kod = String(row.KOD || "").trim().toUpperCase();
+      if (Number.isFinite(id) && kod) sourceParaKodById.set(id, kod);
+    }
+
+    const safeCariId = (id: any): number | null => {
+      const n = Number(id);
+      return Number.isFinite(n) && n > 0 && validCariIds.has(n) ? n : null;
+    };
+    const safeTabloId = (id: any): number | null => {
+      const n = Number(id);
+      return Number.isFinite(n) && n > 0 && validTabloMaddesiIds.has(n) ? n : null;
+    };
+    const safeUlkeId = (id: any): number | null => {
+      const n = Number(id);
+      return Number.isFinite(n) && n > 0 && validUlkeIds.has(n) ? n : null;
+    };
+    const trunc = (v: any, max: number): string | null => {
+      if (v === null || v === undefined) return null;
+      const s = String(v);
+      return s.length > max ? s.slice(0, max) : s;
+    };
+    const truncStr = (v: any, max: number, fallback = ""): string => {
+      const s = v === null || v === undefined ? fallback : String(v);
+      return s.length > max ? s.slice(0, max) : s;
+    };
+    const formatSqlError = (err: any): string => {
+      const msg = String(err?.originalError?.info?.message || err?.message || err || "Bilinmeyen aktarım hatası");
+      if (msg.includes("FOREIGN KEY") || msg.includes("REFERENCE constraint")) {
+        const tblMatch = msg.match(/table "([^"]+)"/);
+        const colMatch = msg.match(/column '([^']+)'/);
+        return `Hedef veritabanında ilişkili kayıt bulunamadı${tblMatch ? ` (${tblMatch[1]}${colMatch ? `.${colMatch[1]}` : ""})` : ""}: ${msg}`;
+      }
+      if (msg.includes("String or binary data would be truncated")) {
+        return `Metin uzunluğu hedef tablo kolon sınırını aşıyor: ${msg}`;
+      }
+      if (msg.includes("Cannot insert the value NULL")) {
+        return `Zorunlu bir alan boş (NULL) geldi: ${msg}`;
+      }
+      if (msg.includes("UNIQUE") || msg.includes("duplicate key")) {
+        return `Hedef veritabanında aynı anahtar/kayıt zaten mevcut: ${msg}`;
+      }
+      return msg;
+    };
+
+    const resolvedTargetCariId = safeCariId(targetCariKartId);
+    const resolvedTargetBankaId = safeCariId(targetBankaHesabiId);
+
+    // 4. Perform transfer — HER FİŞ KENDİ İZOLE TRANSACTION'INDA AKTARILIR (tek fişte hata olursa diğerleri etkilenmez)
     let yeniKayit = 0;
     let guncellenen = 0;
     const aktarilanDetaylar: Array<{
@@ -4043,23 +4202,67 @@ export class DovizFisSqlRepository {
       unvan?: string;
       durum: "eklendi" | "guncellendi";
     }> = [];
+    const hatalar: Array<{
+      fisId: number;
+      seriNo?: string;
+      belgeNo?: string;
+      tarih?: string;
+      unvan?: string;
+      hata: string;
+    }> = [];
 
-    try {
-      for (const slip of sourceSlips) {
+    for (const slip of sourceSlips) {
+      const slipTransaction = new sql.Transaction(pool);
+      let txStarted = false;
+      try {
         // Fetch source lines
-        const linesReq = new sql.Request(transaction);
-        linesReq.input("FIS_ID", sql.Int, slip.FIS_ID);
-        const linesRes = await linesReq.query(`
-          SELECT * FROM [dbo].[TODVZ_FIS_SATIRI] WHERE FIS_ID = @FIS_ID ORDER BY SATIR_NO ASC
-        `);
+        const linesRes = await pool
+          .request()
+          .input("FIS_ID", sql.Int, slip.FIS_ID)
+          .query(`SELECT * FROM [dbo].[TODVZ_FIS_SATIRI] WHERE FIS_ID = @FIS_ID ORDER BY SATIR_NO ASC`);
         const sourceLines = linesRes.recordset || [];
 
+        // Resolve target PARA_ID for each line BEFORE starting transaction
+        const resolvedLines: Array<{ line: any; targetParaId: number }> = [];
+        for (const line of sourceLines) {
+          const srcParaId = Number(line.PARA_ID);
+          const srcKod = sourceParaKodById.get(srcParaId);
+          let targetParaId: number | null = null;
+          if (srcKod && targetParaByKod.has(srcKod)) {
+            targetParaId = targetParaByKod.get(srcKod)!;
+          } else if (validParaIds.has(srcParaId)) {
+            targetParaId = srcParaId;
+          }
+          if (!targetParaId) {
+            throw new Error(
+              `Satır #${line.SATIR_NO ?? 1} para birimi (${srcKod || `PARA_ID=${srcParaId}`}) hedef veritabanında (${targetDb}) tanımlı değil.`
+            );
+          }
+          resolvedLines.push({ line, targetParaId });
+        }
+
+        const safeVezneId = validVezneIds.has(Number(slip.VEZNE_ID)) ? Number(slip.VEZNE_ID) : defaultVezneId;
+        const srcIstKod = String(slip.ISTATISTIK_KOD || "").trim().toUpperCase();
+        let safeIstatistikId: number | null = null;
+        if (validIstatistikIds.has(Number(slip.ISTATISTIK_ID))) {
+          safeIstatistikId = Number(slip.ISTATISTIK_ID);
+        } else if (srcIstKod && targetIstatistikByKod.has(srcIstKod)) {
+          safeIstatistikId = targetIstatistikByKod.get(srcIstKod)!;
+        }
+        const safeCariKartId = resolvedTargetCariId ?? safeCariId(slip.CARI_KART_ID);
+        const safeBankaHesabiId = resolvedTargetBankaId ?? safeCariId(slip.BANKA_HESABI_ID);
+        const safeTarih = slip.TARIH || new Date();
+        const safeZaman = slip.ZAMAN || safeTarih;
+
+        await slipTransaction.begin();
+        txStarted = true;
+
         // Check if exists in target
-        const checkReq = new sql.Request(transaction);
+        const checkReq = new sql.Request(slipTransaction);
         checkReq.input("SOURCE_FIS_ID", sql.Int, slip.FIS_ID);
-        checkReq.input("SERI_NO", sql.VarChar(20), slip.SERI_NO || "");
-        checkReq.input("BELGE_NO", sql.VarChar(50), slip.BELGE_NO || "");
-        checkReq.input("TARIH", sql.DateTime, slip.TARIH);
+        checkReq.input("SERI_NO", sql.VarChar(20), truncStr(slip.SERI_NO, 20));
+        checkReq.input("BELGE_NO", sql.VarChar(50), truncStr(slip.BELGE_NO, 50));
+        checkReq.input("TARIH", sql.DateTime, safeTarih);
 
         const targetCheckSql = targetDbPrefix
           ? `SELECT TOP 1 FIS_ID FROM ${targetDbPrefix}[dbo].[TODVZ_FIS]
@@ -4077,26 +4280,26 @@ export class DovizFisSqlRepository {
 
         if (targetFisId) {
           // UPDATE EXISTING IN TARGET
-          const updateReq = new sql.Request(transaction);
+          const updateReq = new sql.Request(slipTransaction);
           updateReq.input("TARGET_FIS_ID", sql.Int, targetFisId);
-          updateReq.input("TIP", sql.TinyInt, slip.TIP);
-          updateReq.input("TARIH", sql.DateTime, slip.TARIH);
-          updateReq.input("ZAMAN", sql.DateTime, slip.ZAMAN);
-          updateReq.input("SERI_NO", sql.VarChar(20), slip.SERI_NO || "");
-          updateReq.input("BELGE_NO", sql.VarChar(50), slip.BELGE_NO || "");
-          updateReq.input("GELIS_NEDENI", sql.VarChar(200), slip.GELIS_NEDENI || "Fiş Aktarımı");
-          updateReq.input("KUR_TURU", sql.TinyInt, slip.KUR_TURU ?? 0);
-          updateReq.input("CARI_KART_ID", sql.Int, targetCariKartId || slip.CARI_KART_ID || null);
-          updateReq.input("BANKA_HESABI_ID", sql.Int, targetBankaHesabiId || slip.BANKA_HESABI_ID || null);
-          updateReq.input("UNVAN", sql.VarChar(200), (targetCariKartId ? targetUnvan : null) || slip.UNVAN || "");
-          updateReq.input("VERGI_KIMLIK_NO", sql.VarChar(50), (targetCariKartId ? targetVkn : null) || slip.VERGI_KIMLIK_NO || "");
-          updateReq.input("TOPLAM_TUTAR", sql.Float, slip.TOPLAM_TUTAR || 0);
-          updateReq.input("YUVARLAMA", sql.Float, slip.YUVARLAMA || 0);
-          updateReq.input("ODEME_TUTARI", sql.Float, slip.ODEME_TUTARI || 0);
-          updateReq.input("MERKEZ_USD_KURU", sql.Float, slip.MERKEZ_USD_KURU || 1.0);
-          updateReq.input("GISE_USD_KURU", sql.Float, slip.GISE_USD_KURU || 1.0);
+          updateReq.input("TIP", sql.TinyInt, Number(slip.TIP) || 0);
+          updateReq.input("TARIH", sql.DateTime, safeTarih);
+          updateReq.input("ZAMAN", sql.DateTime, safeZaman);
+          updateReq.input("SERI_NO", sql.VarChar(20), truncStr(slip.SERI_NO, 20));
+          updateReq.input("BELGE_NO", sql.VarChar(50), truncStr(slip.BELGE_NO, 50));
+          updateReq.input("GELIS_NEDENI", sql.VarChar(200), truncStr(slip.GELIS_NEDENI, 200, "Fiş Aktarımı"));
+          updateReq.input("KUR_TURU", sql.TinyInt, Number(slip.KUR_TURU) || 0);
+          updateReq.input("CARI_KART_ID", sql.Int, safeCariKartId);
+          updateReq.input("BANKA_HESABI_ID", sql.Int, safeBankaHesabiId);
+          updateReq.input("UNVAN", sql.VarChar(200), truncStr((resolvedTargetCariId ? targetUnvan : null) || slip.UNVAN, 200));
+          updateReq.input("VERGI_KIMLIK_NO", sql.VarChar(50), truncStr((resolvedTargetCariId ? targetVkn : null) || slip.VERGI_KIMLIK_NO, 50));
+          updateReq.input("TOPLAM_TUTAR", sql.Float, Number(slip.TOPLAM_TUTAR) || 0);
+          updateReq.input("YUVARLAMA", sql.Float, Number(slip.YUVARLAMA) || 0);
+          updateReq.input("ODEME_TUTARI", sql.Float, Number(slip.ODEME_TUTARI) || 0);
+          updateReq.input("MERKEZ_USD_KURU", sql.Float, Number(slip.MERKEZ_USD_KURU) || 1.0);
+          updateReq.input("GISE_USD_KURU", sql.Float, Number(slip.GISE_USD_KURU) || 1.0);
           updateReq.input("KAYNAK_FIS_ID", sql.Int, slip.FIS_ID);
-          updateReq.input("KULLANICI_ID", sql.Int, kullaniciId);
+          updateReq.input("KULLANICI_ID", sql.Int, safeKullaniciId);
 
           await updateReq.query(`
             UPDATE ${targetDbPrefix}[dbo].[TODVZ_FIS] SET
@@ -4123,31 +4326,31 @@ export class DovizFisSqlRepository {
           `);
 
           // Delete old lines in target and re-insert
-          const delLinesReq = new sql.Request(transaction);
+          const delLinesReq = new sql.Request(slipTransaction);
           delLinesReq.input("TARGET_FIS_ID", sql.Int, targetFisId);
           await delLinesReq.query(`DELETE FROM ${targetDbPrefix}[dbo].[TODVZ_FIS_SATIRI] WHERE FIS_ID = @TARGET_FIS_ID`);
 
-          for (const line of sourceLines) {
-            const insLineReq = new sql.Request(transaction);
+          for (const { line, targetParaId } of resolvedLines) {
+            const insLineReq = new sql.Request(slipTransaction);
             insLineReq.input("FIS_ID", sql.Int, targetFisId);
-            insLineReq.input("SATIR_NO", sql.Int, line.SATIR_NO);
-            insLineReq.input("PARA_ID", sql.Int, line.PARA_ID);
-            insLineReq.input("MIKTAR", sql.Float, line.MIKTAR);
-            insLineReq.input("KUR", sql.Float, line.KUR);
-            insLineReq.input("ISCILIK", sql.Float, line.ISCILIK || 0);
-            insLineReq.input("GISE_KURU", sql.Float, line.GISE_KURU || 1.0);
-            insLineReq.input("TUTAR", sql.Float, line.TUTAR);
-            insLineReq.input("KOMISYON_ORANI", sql.Float, line.KOMISYON_ORANI || 0);
-            insLineReq.input("KOMISYON", sql.Float, line.KOMISYON || 0);
-            insLineReq.input("BMV_ORANI", sql.Float, line.BMV_ORANI || 0);
-            insLineReq.input("BMV", sql.Float, line.BMV || 0);
-            insLineReq.input("KMV_ORANI", sql.Float, line.KMV_ORANI || 0);
-            insLineReq.input("KMV", sql.Float, line.KMV || 0);
-            insLineReq.input("KDV_ORANI", sql.Float, line.KDV_ORANI || 0);
-            insLineReq.input("KDV", sql.Float, line.KDV || 0);
-            insLineReq.input("BANKA_HESABI_ID", sql.Int, line.BANKA_HESABI_ID || null);
-            insLineReq.input("SERI_NO", sql.VarChar(20), line.SERI_NO || "");
-            insLineReq.input("BELGE_NO", sql.VarChar(50), line.BELGE_NO || "");
+            insLineReq.input("SATIR_NO", sql.Int, Number(line.SATIR_NO) || 0);
+            insLineReq.input("PARA_ID", sql.Int, targetParaId);
+            insLineReq.input("MIKTAR", sql.Float, Number(line.MIKTAR) || 0);
+            insLineReq.input("KUR", sql.Float, Number(line.KUR) || 0);
+            insLineReq.input("ISCILIK", sql.Float, Number(line.ISCILIK) || 0);
+            insLineReq.input("GISE_KURU", sql.Float, Number(line.GISE_KURU) || 1.0);
+            insLineReq.input("TUTAR", sql.Float, Number(line.TUTAR) || 0);
+            insLineReq.input("KOMISYON_ORANI", sql.Float, Number(line.KOMISYON_ORANI) || 0);
+            insLineReq.input("KOMISYON", sql.Float, Number(line.KOMISYON) || 0);
+            insLineReq.input("BMV_ORANI", sql.Float, Number(line.BMV_ORANI) || 0);
+            insLineReq.input("BMV", sql.Float, Number(line.BMV) || 0);
+            insLineReq.input("KMV_ORANI", sql.Float, Number(line.KMV_ORANI) || 0);
+            insLineReq.input("KMV", sql.Float, Number(line.KMV) || 0);
+            insLineReq.input("KDV_ORANI", sql.Float, Number(line.KDV_ORANI) || 0);
+            insLineReq.input("KDV", sql.Float, Number(line.KDV) || 0);
+            insLineReq.input("BANKA_HESABI_ID", sql.Int, safeCariId(line.BANKA_HESABI_ID));
+            insLineReq.input("SERI_NO", sql.VarChar(20), truncStr(line.SERI_NO, 20));
+            insLineReq.input("BELGE_NO", sql.VarChar(50), truncStr(line.BELGE_NO, 50));
 
             await insLineReq.query(`
               INSERT INTO ${targetDbPrefix}[dbo].[TODVZ_FIS_SATIRI] (
@@ -4162,6 +4365,18 @@ export class DovizFisSqlRepository {
             `);
           }
 
+          // Mark source slip as transferred
+          const markReq = new sql.Request(slipTransaction);
+          markReq.input("SOURCE_FIS_ID", sql.Int, slip.FIS_ID);
+          await markReq.query(`
+            UPDATE [dbo].[TODVZ_FIS]
+            SET AKTARILDI = 1, AKTARIM_TARIHI = GETDATE()
+            WHERE FIS_ID = @SOURCE_FIS_ID
+          `);
+
+          await slipTransaction.commit();
+          txStarted = false;
+
           guncellenen++;
           aktarilanDetaylar.push({
             fisId: Number(slip.FIS_ID),
@@ -4174,60 +4389,60 @@ export class DovizFisSqlRepository {
           });
         } else {
           // INSERT NEW INTO TARGET
-          const insReq = new sql.Request(transaction);
-          insReq.input("VEZNE_ID", sql.Int, slip.VEZNE_ID || 1);
-          insReq.input("TIP", sql.TinyInt, slip.TIP);
-          insReq.input("TARIH", sql.DateTime, slip.TARIH);
-          insReq.input("ZAMAN", sql.DateTime, slip.ZAMAN);
-          insReq.input("SERI_NO", sql.VarChar(20), slip.SERI_NO || "");
-          insReq.input("BELGE_NO", sql.VarChar(50), slip.BELGE_NO || "");
-          insReq.input("GELIS_NEDENI", sql.VarChar(200), slip.GELIS_NEDENI || "Fiş Aktarımı");
-          insReq.input("KUR_TURU", sql.TinyInt, slip.KUR_TURU ?? 0);
-          insReq.input("ISTATISTIK_ID", sql.Int, slip.ISTATISTIK_ID || null);
-          insReq.input("CARI_KART_ID", sql.Int, targetCariKartId || slip.CARI_KART_ID || null);
-          insReq.input("BANKA_HESABI_ID", sql.Int, targetBankaHesabiId || slip.BANKA_HESABI_ID || null);
-          insReq.input("UNVAN", sql.VarChar(200), (targetCariKartId ? targetUnvan : null) || slip.UNVAN || "");
-          insReq.input("KISILIK_TIPI", sql.TinyInt, slip.KISILIK_TIPI ?? 0);
-          insReq.input("UYRUK_ID", sql.Int, slip.UYRUK_ID || null);
-          insReq.input("ULKE_ID", sql.Int, slip.ULKE_ID || null);
-          insReq.input("HUKUKI_YAPI_ID", sql.Int, slip.HUKUKI_YAPI_ID || null);
-          insReq.input("VERGI_DAIRESI_ID", sql.Int, slip.VERGI_DAIRESI_ID || null);
-          insReq.input("VERGI_KIMLIK_NO", sql.VarChar(50), (targetCariKartId ? targetVkn : null) || slip.VERGI_KIMLIK_NO || "");
-          insReq.input("BABA_ADI", sql.VarChar(100), slip.BABA_ADI || null);
-          insReq.input("ADRES", sql.VarChar(500), slip.ADRES || null);
-          insReq.input("ILCE_ID", sql.Int, slip.ILCE_ID || null);
-          insReq.input("POSTA_KODU_ID", sql.Int, slip.POSTA_KODU_ID || null);
-          insReq.input("IL_ID", sql.Int, slip.IL_ID || null);
+          const insReq = new sql.Request(slipTransaction);
+          insReq.input("VEZNE_ID", sql.Int, safeVezneId);
+          insReq.input("TIP", sql.TinyInt, Number(slip.TIP) || 0);
+          insReq.input("TARIH", sql.DateTime, safeTarih);
+          insReq.input("ZAMAN", sql.DateTime, safeZaman);
+          insReq.input("SERI_NO", sql.VarChar(20), truncStr(slip.SERI_NO, 20));
+          insReq.input("BELGE_NO", sql.VarChar(50), truncStr(slip.BELGE_NO, 50));
+          insReq.input("GELIS_NEDENI", sql.VarChar(200), truncStr(slip.GELIS_NEDENI, 200, "Fiş Aktarımı"));
+          insReq.input("KUR_TURU", sql.TinyInt, Number(slip.KUR_TURU) || 0);
+          insReq.input("ISTATISTIK_ID", sql.Int, safeIstatistikId);
+          insReq.input("CARI_KART_ID", sql.Int, safeCariKartId);
+          insReq.input("BANKA_HESABI_ID", sql.Int, safeBankaHesabiId);
+          insReq.input("UNVAN", sql.VarChar(200), truncStr((resolvedTargetCariId ? targetUnvan : null) || slip.UNVAN, 200));
+          insReq.input("KISILIK_TIPI", sql.TinyInt, Number(slip.KISILIK_TIPI) || 0);
+          insReq.input("UYRUK_ID", sql.Int, safeUlkeId(slip.UYRUK_ID));
+          insReq.input("ULKE_ID", sql.Int, safeUlkeId(slip.ULKE_ID));
+          insReq.input("HUKUKI_YAPI_ID", sql.Int, safeTabloId(slip.HUKUKI_YAPI_ID));
+          insReq.input("VERGI_DAIRESI_ID", sql.Int, safeTabloId(slip.VERGI_DAIRESI_ID));
+          insReq.input("VERGI_KIMLIK_NO", sql.VarChar(50), truncStr((resolvedTargetCariId ? targetVkn : null) || slip.VERGI_KIMLIK_NO, 50));
+          insReq.input("BABA_ADI", sql.VarChar(100), trunc(slip.BABA_ADI, 100));
+          insReq.input("ADRES", sql.VarChar(500), trunc(slip.ADRES, 500));
+          insReq.input("ILCE_ID", sql.Int, safeTabloId(slip.ILCE_ID));
+          insReq.input("POSTA_KODU_ID", sql.Int, safeTabloId(slip.POSTA_KODU_ID));
+          insReq.input("IL_ID", sql.Int, safeTabloId(slip.IL_ID));
           insReq.input("VEKIL_TURU", sql.TinyInt, slip.VEKIL_TURU ?? null);
           insReq.input("VEKIL_KISILIK_TIPI", sql.TinyInt, slip.VEKIL_KISILIK_TIPI ?? null);
-          insReq.input("VEKIL_ADI", sql.VarChar(100), slip.VEKIL_ADI || null);
-          insReq.input("VEKIL_KIMLIK_NO", sql.VarChar(50), slip.VEKIL_KIMLIK_NO || null);
-          insReq.input("TOPLAM_TUTAR", sql.Float, slip.TOPLAM_TUTAR || 0);
-          insReq.input("YUVARLAMA", sql.Float, slip.YUVARLAMA || 0);
-          insReq.input("ODEME_TUTARI", sql.Float, slip.ODEME_TUTARI || 0);
-          insReq.input("PASAPORT_NO", sql.VarChar(50), slip.PASAPORT_NO || null);
-          insReq.input("EPOSTA", sql.VarChar(100), slip.EPOSTA || null);
-          insReq.input("TELEFON_NO", sql.VarChar(50), slip.TELEFON_NO || null);
+          insReq.input("VEKIL_ADI", sql.VarChar(100), trunc(slip.VEKIL_ADI, 100));
+          insReq.input("VEKIL_KIMLIK_NO", sql.VarChar(50), trunc(slip.VEKIL_KIMLIK_NO, 50));
+          insReq.input("TOPLAM_TUTAR", sql.Float, Number(slip.TOPLAM_TUTAR) || 0);
+          insReq.input("YUVARLAMA", sql.Float, Number(slip.YUVARLAMA) || 0);
+          insReq.input("ODEME_TUTARI", sql.Float, Number(slip.ODEME_TUTARI) || 0);
+          insReq.input("PASAPORT_NO", sql.VarChar(50), trunc(slip.PASAPORT_NO, 50));
+          insReq.input("EPOSTA", sql.VarChar(100), trunc(slip.EPOSTA, 100));
+          insReq.input("TELEFON_NO", sql.VarChar(50), trunc(slip.TELEFON_NO, 50));
           insReq.input("DOGUM_TARIHI", sql.DateTime, slip.DOGUM_TARIHI || null);
-          insReq.input("KIMLIK_SERI_NO", sql.VarChar(50), slip.KIMLIK_SERI_NO || null);
-          insReq.input("ANNE_ADI", sql.VarChar(100), slip.ANNE_ADI || null);
-          insReq.input("DOGUM_YERI", sql.VarChar(100), slip.DOGUM_YERI || null);
-          insReq.input("MESLEK_ID", sql.Int, slip.MESLEK_ID || null);
+          insReq.input("KIMLIK_SERI_NO", sql.VarChar(50), trunc(slip.KIMLIK_SERI_NO, 50));
+          insReq.input("ANNE_ADI", sql.VarChar(100), trunc(slip.ANNE_ADI, 100));
+          insReq.input("DOGUM_YERI", sql.VarChar(100), trunc(slip.DOGUM_YERI, 100));
+          insReq.input("MESLEK_ID", sql.Int, safeTabloId(slip.MESLEK_ID));
           insReq.input("KIMLIK_GECERLILIK_TARIHI", sql.DateTime, slip.KIMLIK_GECERLILIK_TARIHI || null);
-          insReq.input("KIMLIK_BELGE_TURU", sql.TinyInt, slip.KIMLIK_BELGE_TURU ?? 0);
-          insReq.input("DERNEK_AMACI", sql.VarChar(200), slip.DERNEK_AMACI || null);
-          insReq.input("YETKILI_KISI", sql.VarChar(200), slip.YETKILI_KISI || null);
-          insReq.input("YETKILI_KISI_ID", sql.Int, slip.YETKILI_KISI_ID || null);
-          insReq.input("BELGE_TURU", sql.TinyInt, slip.BELGE_TURU ?? 0);
-          insReq.input("KMV_UYGULAMA_SEKLI", sql.TinyInt, slip.KMV_UYGULAMA_SEKLI || 0);
-          insReq.input("KIMLIK_KAYNAGI", sql.VarChar(100), slip.KIMLIK_KAYNAGI || null);
-          insReq.input("POSTA_KODU", sql.VarChar(20), slip.POSTA_KODU || null);
-          insReq.input("ILCE", sql.VarChar(100), slip.ILCE || null);
-          insReq.input("IL", sql.VarChar(100), slip.IL || null);
-          insReq.input("MERKEZ_USD_KURU", sql.Float, slip.MERKEZ_USD_KURU || 1.0);
-          insReq.input("GISE_USD_KURU", sql.Float, slip.GISE_USD_KURU || 1.0);
+          insReq.input("KIMLIK_BELGE_TURU", sql.TinyInt, Number(slip.KIMLIK_BELGE_TURU) || 0);
+          insReq.input("DERNEK_AMACI", sql.VarChar(200), trunc(slip.DERNEK_AMACI, 200));
+          insReq.input("YETKILI_KISI", sql.VarChar(200), trunc(slip.YETKILI_KISI, 200));
+          insReq.input("YETKILI_KISI_ID", sql.Int, safeCariId(slip.YETKILI_KISI_ID));
+          insReq.input("BELGE_TURU", sql.TinyInt, Number(slip.BELGE_TURU) || 0);
+          insReq.input("KMV_UYGULAMA_SEKLI", sql.TinyInt, Number(slip.KMV_UYGULAMA_SEKLI) || 0);
+          insReq.input("KIMLIK_KAYNAGI", sql.VarChar(100), trunc(slip.KIMLIK_KAYNAGI, 100));
+          insReq.input("POSTA_KODU", sql.VarChar(20), trunc(slip.POSTA_KODU, 20));
+          insReq.input("ILCE", sql.VarChar(100), trunc(slip.ILCE, 100));
+          insReq.input("IL", sql.VarChar(100), trunc(slip.IL, 100));
+          insReq.input("MERKEZ_USD_KURU", sql.Float, Number(slip.MERKEZ_USD_KURU) || 1.0);
+          insReq.input("GISE_USD_KURU", sql.Float, Number(slip.GISE_USD_KURU) || 1.0);
           insReq.input("KAYNAK_FIS_ID", sql.Int, slip.FIS_ID);
-          insReq.input("KULLANICI_ID", sql.Int, kullaniciId);
+          insReq.input("KULLANICI_ID", sql.Int, safeKullaniciId);
 
           const insRes = await insReq.query(`
             INSERT INTO ${targetDbPrefix}[dbo].[TODVZ_FIS] (
@@ -4257,28 +4472,31 @@ export class DovizFisSqlRepository {
           `);
 
           const newTargetFisId = Number(insRes.recordset?.[0]?.newFisId);
+          if (!Number.isFinite(newTargetFisId) || newTargetFisId <= 0) {
+            throw new Error("Hedef veritabanında yeni fiş ID'si alınamadı.");
+          }
 
-          for (const line of sourceLines) {
-            const insLineReq = new sql.Request(transaction);
+          for (const { line, targetParaId } of resolvedLines) {
+            const insLineReq = new sql.Request(slipTransaction);
             insLineReq.input("FIS_ID", sql.Int, newTargetFisId);
-            insLineReq.input("SATIR_NO", sql.Int, line.SATIR_NO);
-            insLineReq.input("PARA_ID", sql.Int, line.PARA_ID);
-            insLineReq.input("MIKTAR", sql.Float, line.MIKTAR);
-            insLineReq.input("KUR", sql.Float, line.KUR);
-            insLineReq.input("ISCILIK", sql.Float, line.ISCILIK || 0);
-            insLineReq.input("GISE_KURU", sql.Float, line.GISE_KURU || 1.0);
-            insLineReq.input("TUTAR", sql.Float, line.TUTAR);
-            insLineReq.input("KOMISYON_ORANI", sql.Float, line.KOMISYON_ORANI || 0);
-            insLineReq.input("KOMISYON", sql.Float, line.KOMISYON || 0);
-            insLineReq.input("BMV_ORANI", sql.Float, line.BMV_ORANI || 0);
-            insLineReq.input("BMV", sql.Float, line.BMV || 0);
-            insLineReq.input("KMV_ORANI", sql.Float, line.KMV_ORANI || 0);
-            insLineReq.input("KMV", sql.Float, line.KMV || 0);
-            insLineReq.input("KDV_ORANI", sql.Float, line.KDV_ORANI || 0);
-            insLineReq.input("KDV", sql.Float, line.KDV || 0);
-            insLineReq.input("BANKA_HESABI_ID", sql.Int, line.BANKA_HESABI_ID || null);
-            insLineReq.input("SERI_NO", sql.VarChar(20), line.SERI_NO || "");
-            insLineReq.input("BELGE_NO", sql.VarChar(50), line.BELGE_NO || "");
+            insLineReq.input("SATIR_NO", sql.Int, Number(line.SATIR_NO) || 0);
+            insLineReq.input("PARA_ID", sql.Int, targetParaId);
+            insLineReq.input("MIKTAR", sql.Float, Number(line.MIKTAR) || 0);
+            insLineReq.input("KUR", sql.Float, Number(line.KUR) || 0);
+            insLineReq.input("ISCILIK", sql.Float, Number(line.ISCILIK) || 0);
+            insLineReq.input("GISE_KURU", sql.Float, Number(line.GISE_KURU) || 1.0);
+            insLineReq.input("TUTAR", sql.Float, Number(line.TUTAR) || 0);
+            insLineReq.input("KOMISYON_ORANI", sql.Float, Number(line.KOMISYON_ORANI) || 0);
+            insLineReq.input("KOMISYON", sql.Float, Number(line.KOMISYON) || 0);
+            insLineReq.input("BMV_ORANI", sql.Float, Number(line.BMV_ORANI) || 0);
+            insLineReq.input("BMV", sql.Float, Number(line.BMV) || 0);
+            insLineReq.input("KMV_ORANI", sql.Float, Number(line.KMV_ORANI) || 0);
+            insLineReq.input("KMV", sql.Float, Number(line.KMV) || 0);
+            insLineReq.input("KDV_ORANI", sql.Float, Number(line.KDV_ORANI) || 0);
+            insLineReq.input("KDV", sql.Float, Number(line.KDV) || 0);
+            insLineReq.input("BANKA_HESABI_ID", sql.Int, safeCariId(line.BANKA_HESABI_ID));
+            insLineReq.input("SERI_NO", sql.VarChar(20), truncStr(line.SERI_NO, 20));
+            insLineReq.input("BELGE_NO", sql.VarChar(50), truncStr(line.BELGE_NO, 50));
 
             await insLineReq.query(`
               INSERT INTO ${targetDbPrefix}[dbo].[TODVZ_FIS_SATIRI] (
@@ -4293,6 +4511,18 @@ export class DovizFisSqlRepository {
             `);
           }
 
+          // Mark source slip as transferred
+          const markReq = new sql.Request(slipTransaction);
+          markReq.input("SOURCE_FIS_ID", sql.Int, slip.FIS_ID);
+          await markReq.query(`
+            UPDATE [dbo].[TODVZ_FIS]
+            SET AKTARILDI = 1, AKTARIM_TARIHI = GETDATE()
+            WHERE FIS_ID = @SOURCE_FIS_ID
+          `);
+
+          await slipTransaction.commit();
+          txStarted = false;
+
           yeniKayit++;
           aktarilanDetaylar.push({
             fisId: Number(slip.FIS_ID),
@@ -4304,38 +4534,42 @@ export class DovizFisSqlRepository {
             durum: "eklendi",
           });
         }
-
-        // Mark source slip as transferred
-        const markReq = new sql.Request(transaction);
-        markReq.input("SOURCE_FIS_ID", sql.Int, slip.FIS_ID);
-        await markReq.query(`
-          UPDATE [dbo].[TODVZ_FIS]
-          SET AKTARILDI = 1, AKTARIM_TARIHI = GETDATE()
-          WHERE FIS_ID = @SOURCE_FIS_ID
-        `);
+      } catch (slipErr: any) {
+        if (txStarted) {
+          await slipTransaction.rollback().catch(() => undefined);
+        }
+        const detayHata = formatSqlError(slipErr);
+        logger.warn(`[Fiş Aktarma] Fiş #${slip.FIS_ID} aktarılamadı: ${detayHata}`);
+        hatalar.push({
+          fisId: Number(slip.FIS_ID),
+          seriNo: slip.SERI_NO || undefined,
+          belgeNo: slip.BELGE_NO || undefined,
+          tarih: slip.TARIH ? new Date(slip.TARIH).toLocaleDateString("tr-TR") : undefined,
+          unvan: slip.UNVAN || undefined,
+          hata: detayHata,
+        });
       }
-
-      await transaction.commit();
-
-      const aktarilanToplam = yeniKayit + guncellenen;
-      return {
-        success: true,
-        toplamIstek: aktarilanToplam,
-        aktarilanSayisi: aktarilanToplam,
-        yeniEklenenSayisi: yeniKayit,
-        guncellenenSayisi: guncellenen,
-        hatalar: [],
-        aktarilanToplam,
-        yeniKayit,
-        guncellenen,
-        aktarilanDetaylar,
-        message: `✅ Başarılı: ${aktarilanToplam} adet döviz fişi aktarıldı (${yeniKayit} yeni kayıt, ${guncellenen} güncelleme). Fişler "${targetUnvan}" hesabına işlendi.`,
-      };
-    } catch (err: any) {
-      await transaction.rollback();
-      logger.error("Fiş aktarma işlem hatası:", err);
-      throw ApiError.internal(`Fiş aktarımı sırasında bir hata oluştu: ${err.message}`);
     }
+
+    const aktarilanToplam = yeniKayit + guncellenen;
+    const message =
+      hatalar.length > 0
+        ? `${aktarilanToplam} adet fiş aktarıldı (${yeniKayit} yeni, ${guncellenen} güncelleme), ${hatalar.length} adet fiş aktarılamadı.`
+        : `✅ Başarılı: ${aktarilanToplam} adet döviz fişi aktarıldı (${yeniKayit} yeni kayıt, ${guncellenen} güncelleme).${targetUnvan ? ` Fişler "${targetUnvan}" hesabına işlendi.` : ""}`;
+
+    return {
+      success: hatalar.length === 0 || aktarilanToplam > 0,
+      toplamIstek: sourceSlips.length,
+      aktarilanSayisi: aktarilanToplam,
+      yeniEklenenSayisi: yeniKayit,
+      guncellenenSayisi: guncellenen,
+      hatalar,
+      aktarilanToplam,
+      yeniKayit,
+      guncellenen,
+      aktarilanDetaylar,
+      message,
+    };
   }
 }
 

@@ -69,9 +69,15 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
 
   const [loadingPreview, setLoadingPreview] = useState<boolean>(false);
   const [loadingAktar, setLoadingAktar] = useState<boolean>(false);
+  const [aktarProgress, setAktarProgress] = useState<{ done: number; total: number } | null>(null);
   const [aktarResult, setAktarResult] = useState<DovizFisAktarmaCalistirResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statsList, setStatsList] = useState<StatisticItem[]>([]);
+  const [confirmModalState, setConfirmModalState] = useState<{
+    show: boolean;
+    count: number;
+    targetDb: string;
+  }>({ show: false, count: 0, targetDb: "" });
 
   // Fiş listesi helper
   const fislerList: DovizFisAktarmaItem[] = useMemo(() => {
@@ -236,7 +242,7 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
     });
   };
 
-  const handleCalistirAktarma = async () => {
+  const handleCalistirAktarma = () => {
     if (selectedIds.size === 0) {
       setErrorMsg("Lütfen aktarılacak en az bir fiş seçiniz.");
       return;
@@ -257,57 +263,115 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
       return;
     }
 
-    if (
-      !window.confirm(
-        `${selectedIds.size} adet fiş hedef veritabanına (${targetDb}) kopyalanacak/aktarılacaktır. Devam etmek istiyor musunuz?`
-      )
-    ) {
-      return;
-    }
+    setConfirmModalState({
+      show: true,
+      count: selectedIds.size,
+      targetDb,
+    });
+  };
 
+  const executeAktarma = async () => {
+    setConfirmModalState((prev) => ({ ...prev, show: false }));
     setErrorMsg(null);
     setAktarResult(null);
     setLoadingAktar(true);
 
-    try {
-      const res = await DovizFisService.calistirAktarma({
-        fisIdler: Array.from(selectedIds),
-        ilkTarih,
-        sonTarih,
-        dizaynKodu: dizaynKodu || undefined,
-        hedefVeritabani: hedefVeritabani.trim() || undefined,
-      });
+    const allIds = Array.from(selectedIds);
+    const fisById = new Map<number, DovizFisAktarmaItem>(fislerList.map((f) => [f.fisId, f]));
+    const CHUNK_SIZE = 200;
 
-      if (res.hatalar && res.hatalar.length > 0) {
-        const detay = res.hatalar.map((h) => `Fiş #${h.fisId}: ${h.hata}`).join("\n");
-        const errMsg = `${res.hatalar.length} adet fiş aktarılamadı:\n${detay}`;
-        setErrorMsg(errMsg);
-        showError(errMsg, 6000);
-        setAktarResult(res);
-        if (onSuccess) {
-          onSuccess(res);
+    let toplamYeni = 0;
+    let toplamGuncellenen = 0;
+    const tumDetaylar: NonNullable<DovizFisAktarmaCalistirResult["aktarilanDetaylar"]> = [];
+    const tumHatalar: DovizFisAktarmaCalistirResult["hatalar"] = [];
+
+    setAktarProgress({ done: 0, total: allIds.length });
+
+    try {
+      for (let i = 0; i < allIds.length; i += CHUNK_SIZE) {
+        const chunkIds = allIds.slice(i, i + CHUNK_SIZE);
+        try {
+          const res = await DovizFisService.calistirAktarma({
+            fisIdler: chunkIds,
+            ilkTarih,
+            sonTarih,
+            dizaynKodu: dizaynKodu || undefined,
+            hedefVeritabani: hedefVeritabani.trim() || undefined,
+          });
+          toplamYeni += res.yeniEklenenSayisi ?? res.yeniKayit ?? 0;
+          toplamGuncellenen += res.guncellenenSayisi ?? res.guncellenen ?? 0;
+          if (Array.isArray(res.aktarilanDetaylar)) {
+            tumDetaylar.push(...res.aktarilanDetaylar);
+          }
+          if (Array.isArray(res.hatalar)) {
+            tumHatalar.push(...res.hatalar);
+          }
+        } catch (chunkErr: any) {
+          const chunkMsg =
+            chunkErr?.response?.data?.message ||
+            chunkErr?.response?.data?.error ||
+            chunkErr?.message ||
+            "Sunucu / bağlantı hatası nedeniyle bu grup aktarılamadı.";
+          for (const fid of chunkIds) {
+            const fInfo = fisById.get(fid);
+            tumHatalar.push({
+              fisId: fid,
+              seriNo: fInfo?.seriNo,
+              belgeNo: fInfo?.belgeNo,
+              tarih: fInfo?.tarih,
+              unvan: fInfo?.unvan,
+              hata: chunkMsg,
+            });
+          }
         }
+        setAktarProgress({ done: Math.min(i + chunkIds.length, allIds.length), total: allIds.length });
+      }
+
+      const toplamAktarilan = toplamYeni + toplamGuncellenen;
+      const mergedResult: DovizFisAktarmaCalistirResult = {
+        toplamIstek: allIds.length,
+        aktarilanSayisi: toplamAktarilan,
+        aktarilanToplam: toplamAktarilan,
+        yeniEklenenSayisi: toplamYeni,
+        yeniKayit: toplamYeni,
+        guncellenenSayisi: toplamGuncellenen,
+        guncellenen: toplamGuncellenen,
+        hatalar: tumHatalar,
+        aktarilanDetaylar: tumDetaylar,
+        message:
+          tumHatalar.length > 0
+            ? `${toplamAktarilan} adet fiş aktarıldı, ${tumHatalar.length} adet fiş aktarılamadı.`
+            : `✅ ${toplamAktarilan} adet döviz fişi başarıyla hedef veritabanına aktarıldı.`,
+      };
+
+      if (onSuccess) {
+        onSuccess(mergedResult);
+      }
+
+      if (tumHatalar.length > 0) {
+        const detay = tumHatalar
+          .slice(0, 10)
+          .map((h) => {
+            const belge = [h.seriNo, h.belgeNo].filter(Boolean).join("-") || `ID #${h.fisId}`;
+            return `Fiş ${belge}: ${h.hata}`;
+          })
+          .join("\n");
+        const kalan = tumHatalar.length > 10 ? `\n...ve ${tumHatalar.length - 10} hata daha (tüm detaylar Hata mesajları bölümünde).` : "";
+        const errMsg = `${toplamAktarilan} fiş aktarıldı, ${tumHatalar.length} adet fiş aktarılamadı:\n${detay}${kalan}`;
+        setErrorMsg(errMsg);
+        showError(`${tumHatalar.length} adet fiş aktarılamadı. Detaylar Hata mesajları bölümüne yazıldı.`, 6000);
+        setAktarResult(mergedResult);
         await handleFetchPreview();
       } else {
-        const basariMesaji =
-          res.message ||
-          `✅ ${res.aktarilanSayisi || selectedIds.size} adet döviz fişi başarıyla diğer veritabanına aktarıldı.`;
-        showSuccess(basariMesaji, 3500);
-        if (onSuccess) {
-          onSuccess(res);
-        }
+        showSuccess(
+          mergedResult.message || `✅ ${toplamAktarilan} adet döviz fişi başarıyla diğer veritabanına aktarıldı.`,
+          3500
+        );
         onClose();
       }
-    } catch (err: any) {
-      const errMsg =
-        err.response?.data?.message ||
-        err.response?.data?.error ||
-        err.message ||
-        "Aktarım işlemi sırasında bir hata oluştu.";
-      setErrorMsg(errMsg);
-      showError(`⚠️ Aktarım Hatası: ${errMsg}`, 6000);
     } finally {
       setLoadingAktar(false);
+      setAktarProgress(null);
     }
   };
 
@@ -315,6 +379,7 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
     fislerList.length > 0 && selectedIds.size === fislerList.length;
 
   return (
+    <>
     <Modal
       show={show}
       onHide={onClose}
@@ -703,7 +768,11 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
                   {loadingAktar ? (
                     <>
                       <Spinner animation="border" size="sm" />
-                      <span>Aktarılıyor...</span>
+                      <span>
+                        {aktarProgress
+                          ? `Aktarılıyor... (${aktarProgress.done} / ${aktarProgress.total})`
+                          : "Aktarılıyor..."}
+                      </span>
                     </>
                   ) : (
                     <>
@@ -718,6 +787,55 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
         })()}
       </Modal.Footer>
     </Modal>
+
+    {/* Aktarım Onay Popup Modalı */}
+    <Modal
+      show={confirmModalState.show}
+      onHide={() => setConfirmModalState((prev) => ({ ...prev, show: false }))}
+      centered
+      backdrop="static"
+      style={{ zIndex: 1080 }}
+    >
+      <Modal.Header closeButton className="bg-light py-2 px-3 border-bottom">
+        <Modal.Title className="fs-6 fw-bold d-flex align-items-center gap-2 text-primary">
+          <IconArrowsExchange size={18} />
+          <span>Fiş Aktarma Onayı</span>
+        </Modal.Title>
+      </Modal.Header>
+      <Modal.Body className="py-3 px-3">
+        <div className="d-flex align-items-start gap-2.5">
+          <div className="text-primary mt-0.5 flex-shrink-0">
+            <IconDatabase size={22} />
+          </div>
+          <div className="small text-dark" style={{ lineHeight: 1.5 }}>
+            <strong>{confirmModalState.count} adet fiş</strong> hedef veritabanına (
+            <strong className="font-monospace text-primary">{confirmModalState.targetDb}</strong>)
+            kopyalanacak/aktarılacaktır.
+            <div className="mt-1 text-secondary">Devam etmek istiyor musunuz?</div>
+          </div>
+        </div>
+      </Modal.Body>
+      <Modal.Footer className="bg-light py-2 px-3 border-top">
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => setConfirmModalState((prev) => ({ ...prev, show: false }))}
+        >
+          Vazgeç
+        </Button>
+        <Button
+          variant="success"
+          size="sm"
+          className="d-inline-flex align-items-center gap-1.5 fw-semibold px-3"
+          onClick={executeAktarma}
+          autoFocus
+        >
+          <IconArrowsExchange size={16} />
+          <span>Evet, Aktar</span>
+        </Button>
+      </Modal.Footer>
+    </Modal>
+    </>
   );
 };
 

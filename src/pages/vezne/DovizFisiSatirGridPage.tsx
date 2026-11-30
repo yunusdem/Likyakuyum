@@ -282,6 +282,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
   const [activeRowIndex, setActiveRowIndex] = useState<number>(0);
   const [invalidRowIds, setInvalidRowIds] = useState<Record<string, { kod?: boolean; qty?: boolean }>>({});
   const lastFocusedKodRef = useRef<string>("");
+  const pointerDownRowIdRef = useRef<string | null>(null);
 
   // UI & Modals
   const [isSaving, setIsSaving] = useState(false);
@@ -772,6 +773,75 @@ export const DovizFisiSatirGridPage: React.FC = () => {
     [rows, createEmptyRow, focusCell]
   );
 
+  const isRowEmpty = useCallback((r: SatirGridRow): boolean => {
+    return (
+      !r.paraId &&
+      !String(r.paraKodu || "").trim() &&
+      !String(r.paraAdi || "").trim() &&
+      !String(r.adet || "").trim() &&
+      !String(r.miktar || "").trim() &&
+      !String(r.kur || "").trim() &&
+      !String(r.tutar || "").trim()
+    );
+  }, []);
+
+  const anyModalOpen =
+    showParaModal ||
+    showIstatistikModal ||
+    showFisSecimModal ||
+    showDeleteConfirm ||
+    showNewConfirm ||
+    paraUstuPrompt !== null;
+
+  const cleanupEmptyExtraRows = useCallback(
+    (keepRowId: string | null) => {
+      if (isLocked) return;
+      setRows((prev) => {
+        if (prev.length <= 1) return prev;
+        const removedIds: string[] = [];
+        const next = prev.filter((r, i) => {
+          if (i > 0 && r.id !== keepRowId && isRowEmpty(r)) {
+            removedIds.push(r.id);
+            return false;
+          }
+          return true;
+        });
+        if (removedIds.length === 0) return prev;
+        setInvalidRowIds((inv) => {
+          let changed = false;
+          const copy = { ...inv };
+          for (const id of removedIds) {
+            if (copy[id]) {
+              delete copy[id];
+              changed = true;
+            }
+          }
+          return changed ? copy : inv;
+        });
+        setActiveRowIndex((curr) => Math.min(curr, Math.max(0, next.length - 1)));
+        return next;
+      });
+    },
+    [isLocked, isRowEmpty]
+  );
+
+  // İlk satır haricindeki boş satırlar başka bir yere tıklanınca otomatik kapanır
+  useEffect(() => {
+    const onWindowMouseDown = (e: MouseEvent) => {
+      if (isLocked || anyModalOpen) return;
+      const target = e.target as HTMLElement | null;
+      const clickedTr = target?.closest("tr[data-row-id]") as HTMLElement | null;
+      const clickedRowId = clickedTr?.getAttribute("data-row-id") || null;
+      pointerDownRowIdRef.current = clickedRowId;
+      window.setTimeout(() => {
+        pointerDownRowIdRef.current = null;
+        cleanupEmptyExtraRows(clickedRowId);
+      }, 0);
+    };
+    window.addEventListener("mousedown", onWindowMouseDown, { capture: true });
+    return () => window.removeEventListener("mousedown", onWindowMouseDown, { capture: true });
+  }, [isLocked, anyModalOpen, cleanupEmptyExtraRows]);
+
   const removeRow = useCallback(
     (rowId: string) => {
       setInvalidRowIds((prev) => {
@@ -932,6 +1002,11 @@ export const DovizFisiSatirGridPage: React.FC = () => {
           }
           const exact = paraList.find((p) => (p.kod || "").trim().toLowerCase() === val);
           if (exact) {
+            const ek = (exact.kod || "").trim().toUpperCase();
+            if (ek === "TL" || ek === "TRY" || ek === "TRL" || ek === "YTL") {
+              showNotif("warning", "Döviz fişinde TL seçilemez. Lütfen döviz veya maden seçiniz.");
+              return;
+            }
             lastFocusedKodRef.current = (exact.kod || "").trim();
             applyParaToRow(row.id, exact, rowIndex);
             return;
@@ -942,6 +1017,11 @@ export const DovizFisiSatirGridPage: React.FC = () => {
               (p.ad || "").toLowerCase().includes(val)
           );
           if (matches.length === 1) {
+            const mk = (matches[0].kod || "").trim().toUpperCase();
+            if (mk === "TL" || mk === "TRY" || mk === "TRL" || mk === "YTL") {
+              showNotif("warning", "Döviz fişinde TL seçilemez. Lütfen döviz veya maden seçiniz.");
+              return;
+            }
             lastFocusedKodRef.current = (matches[0].kod || "").trim();
             applyParaToRow(row.id, matches[0], rowIndex);
             return;
@@ -1093,10 +1173,16 @@ export const DovizFisiSatirGridPage: React.FC = () => {
     };
   }, [rows, isRowFilled]);
 
-  // Toplu Kaydet (F1 / F10)
+  // Toplu Kaydet (F1: tüm satırları kaydet | F10: tüm satırları kaydet + sadece odaklanılan satırı yazdır)
   const handleSave = useCallback(
     async (andDirectPrint: boolean = false) => {
       if (savingRef.current || isLocked) return;
+
+      // İmlecin bulunduğu (odaklanılan) satırı modal/işlem öncesi yakala
+      const activeElId = (document.activeElement as HTMLElement | null)?.id || "";
+      const activeMatch = activeElId.match(/^dg-cell-(\d+)-/);
+      const focusedRowIndex = activeMatch ? Number(activeMatch[1]) : activeRowIndex;
+      const focusedRow = rows[focusedRowIndex] ?? null;
 
       const filledRows = rows.filter(isRowFilled);
       if (filledRows.length === 0) {
@@ -1138,6 +1224,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
           : yerelGun();
         const saat = isDuzeltmeMode && loadedFis?.zaman ? loadedFis.zaman : getNowTime();
         const savedList: DovizFisModel[] = [];
+        const savedByRowId = new Map<string, DovizFisModel>();
 
         const existingFisRows = isDuzeltmeMode && loadedFis
           ? filledRows.filter((r) => r.fisId === loadedFis.fisId)
@@ -1213,6 +1300,9 @@ export const DovizFisiSatirGridPage: React.FC = () => {
           };
           const saved = await DovizFisService.saveFis(payload);
           savedList.push(saved);
+          for (const er of existingFisRows) {
+            savedByRowId.set(er.id, saved);
+          }
         }
 
         for (const r of newSeparateRows) {
@@ -1244,30 +1334,26 @@ export const DovizFisiSatirGridPage: React.FC = () => {
           };
           const saved = await DovizFisService.saveFis(payload);
           savedList.push(saved);
+          savedByRowId.set(r.id, saved);
         }
 
-        showNotif(
-          "success",
-          isDuzeltmeMode
-            ? `Fiş güncellendi (${savedList.length} kayıt).`
-            : `${savedList.length} adet döviz fişi kaydedildi.`
-        );
+        const focusedSavedFis = focusedRow ? savedByRowId.get(focusedRow.id) : undefined;
 
-        if (andDirectPrint && savedList.length > 0) {
-          for (const sf of savedList) {
+        if (andDirectPrint) {
+          if (focusedSavedFis) {
             try {
               const html = await dovizFisleriHtml({
-                fisId: sf.fisId,
-                tip: sf.tip,
-                tarih: sf.tarih,
-                saat: sf.zaman,
-                seriNo: sf.seriNo,
-                belgeNo: sf.belgeNo,
-                unvan: sf.unvan || DEFAULT_CUSTOMER_NAME,
-                vergiKimlikNo: sf.vergiKimlikNo || "",
+                fisId: focusedSavedFis.fisId,
+                tip: focusedSavedFis.tip,
+                tarih: focusedSavedFis.tarih,
+                saat: focusedSavedFis.zaman,
+                seriNo: focusedSavedFis.seriNo,
+                belgeNo: focusedSavedFis.belgeNo,
+                unvan: focusedSavedFis.unvan || DEFAULT_CUSTOMER_NAME,
+                vergiKimlikNo: focusedSavedFis.vergiKimlikNo || "",
                 vezneKod,
-                istatistikKodu: sf.istatistikKodu || "",
-                lines: (sf.satirlar || []).map((l) => ({
+                istatistikKodu: focusedSavedFis.istatistikKodu || "",
+                lines: (focusedSavedFis.satirlar || []).map((l) => ({
                   paraKodu: l.paraKodu,
                   paraAdi: l.paraAdi,
                   miktar: l.miktar,
@@ -1281,10 +1367,10 @@ export const DovizFisiSatirGridPage: React.FC = () => {
                   belgeNo: l.belgeNo,
                   ettn: l.ettn,
                 })),
-                toplamTutar: sf.toplamTutar,
-                odemeTutari: sf.odemeTutari,
-                alinanPara: sf.alinanPara,
-                paraUstu: sf.paraUstu,
+                toplamTutar: focusedSavedFis.toplamTutar,
+                odemeTutari: focusedSavedFis.odemeTutari,
+                alinanPara: focusedSavedFis.alinanPara,
+                paraUstu: focusedSavedFis.paraUstu,
                 dovizKurusSayisi,
                 kurKurusSayisi,
                 tlKurusSayisi,
@@ -1297,7 +1383,27 @@ export const DovizFisiSatirGridPage: React.FC = () => {
             } catch {
               // yazdırma hatası kaydı geri almaz
             }
+            showNotif(
+              "success",
+              isDuzeltmeMode
+                ? `Fiş güncellendi (${savedList.length} kayıt) ve odaklanılan satır yazdırıldı.`
+                : `${savedList.length} adet döviz fişi kaydedildi, odaklanılan satır yazdırıldı.`
+            );
+          } else {
+            showNotif(
+              "warning",
+              isDuzeltmeMode
+                ? `Fiş güncellendi (${savedList.length} kayıt). Odaklanılan satır boş olduğu için yazdırılmadı.`
+                : `${savedList.length} adet döviz fişi kaydedildi. Odaklanılan satır boş olduğu için yazdırılmadı.`
+            );
           }
+        } else {
+          showNotif(
+            "success",
+            isDuzeltmeMode
+              ? `Fiş güncellendi (${savedList.length} kayıt).`
+              : `${savedList.length} adet döviz fişi kaydedildi.`
+          );
         }
 
         refreshBalances(vezneId);
@@ -1320,6 +1426,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
     },
     [
       isLocked,
+      activeRowIndex,
       rows,
       isRowFilled,
       user?.paraUstuVar,
@@ -1436,9 +1543,11 @@ export const DovizFisiSatirGridPage: React.FC = () => {
       }
       if (e.key === "F1") {
         e.preventDefault();
+        e.stopPropagation();
         if (!e.repeat && !savingRef.current) handleSave(false);
       } else if (e.key === "F10") {
         e.preventDefault();
+        e.stopPropagation();
         if (!e.repeat && !savingRef.current) handleSave(true);
       } else if (e.key === "F2" && isDuzeltmeMode && loadedFis?.fisId && !isLocked) {
         e.preventDefault();
@@ -1760,6 +1869,18 @@ export const DovizFisiSatirGridPage: React.FC = () => {
                 <tr
                   key={row.id}
                   data-row-id={row.id}
+                  onBlur={(e) => {
+                    if (idx === 0 || isLocked || anyModalOpen) return;
+                    if (pointerDownRowIdRef.current === row.id) return;
+                    if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget as Node)) return;
+                    if (isRowEmpty(row)) {
+                      const nextRowId =
+                        ((e.relatedTarget as HTMLElement | null)
+                          ?.closest("tr[data-row-id]")
+                          ?.getAttribute("data-row-id")) || null;
+                      cleanupEmptyExtraRows(nextRowId);
+                    }
+                  }}
                   style={{
                     height: "32px",
                     backgroundColor: activeRowIndex === idx ? "#f8fafc" : "#ffffff",
@@ -2110,7 +2231,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
           )}
         </div>
         <div className="text-muted" style={{ fontSize: "11px" }}>
-          <strong>F1</strong>: Kaydet · <strong>F10</strong>: Kaydet &amp; Yazdır ·{" "}
+          <strong>F1</strong>: Tümünü Kaydet · <strong>F10</strong>: Tümünü Kaydet &amp; Aktif Satırı Yazdır ·{" "}
           <strong>F4</strong>: Arama / Yeni · <strong>Sağ Tık</strong>: Satır Sil ·{" "}
           <strong>Enter / Oklar</strong>: Gezinme
         </div>
@@ -2120,10 +2241,14 @@ export const DovizFisiSatirGridPage: React.FC = () => {
       <LookupModal<ParaItem>
         show={showParaModal}
         initialSearchTerm={paraSearchTerm}
-        title="Para / Döviz Seçiniz"
+        title="Para / Maden Seçimi"
         selectOnDoubleClick={true}
         columns={paraColumns}
         items={paraList}
+        isItemDisabled={(item) => {
+          const k = (item.kod || "").toUpperCase().trim();
+          return k === "TL" || k === "TRY" || k === "TRL" || k === "YTL";
+        }}
         filterFn={(it, term) => {
           const t = term.toLowerCase();
           return (
@@ -2132,6 +2257,11 @@ export const DovizFisiSatirGridPage: React.FC = () => {
           );
         }}
         onSelect={(selected) => {
+          const k = (selected.kod || "").toUpperCase().trim();
+          if (k === "TL" || k === "TRY" || k === "TRL" || k === "YTL") {
+            showNotif("warning", "Döviz fişinde TL seçilemez. Lütfen döviz veya maden seçiniz.");
+            return;
+          }
           const rIdx = rows.findIndex((r) => r.id === paraModalRowId);
           if (paraModalRowId && rIdx !== -1) {
             applyParaToRow(paraModalRowId, selected, rIdx);

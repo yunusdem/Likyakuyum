@@ -22,6 +22,21 @@ export const sifreDamgasi = (sifreOzeti) => crypto
     .digest("base64url")
     .slice(0, 16);
 /** Kullanıcı kartı ve şifre damgası; kart yoksa null. `taze`: önbelleğe bakılmaz (damga uyuşmazlığında bir kez) */
+/**
+ * TODVZ_KULLANICI.OTURUM_KIMLIGI göç 053 ile gelir (kurulum açılışta göçleri uygular). Göç uygulanmamışsa ilk kullanımda eklenir;
+ * eklenemezse tek oturum denetimi yapılmaz (her istek kartı okuduğu için sorgu kolonsuz da çalışmalı).
+ */
+let oturumKolonu = null;
+const oturumKolonuVar = () => (oturumKolonu ??= kurulumHavuzu()
+    .then((pool) => pool.request().query(`
+        IF COL_LENGTH('dbo.TODVZ_KULLANICI', 'OTURUM_KIMLIGI') IS NULL
+          ALTER TABLE dbo.TODVZ_KULLANICI ADD OTURUM_KIMLIGI VARCHAR(36) NULL;
+        SELECT COL_LENGTH('dbo.TODVZ_KULLANICI', 'OTURUM_KIMLIGI') AS L;`))
+    .then((r) => !!r.recordset[0]?.L)
+    .catch(() => {
+    oturumKolonu = null;
+    return false;
+}));
 export const kurulumKarti = async (userId, taze = false) => {
     const id = Number(userId);
     if (!Number.isInteger(id) || id <= 0)
@@ -32,9 +47,12 @@ export const kurulumKarti = async (userId, taze = false) => {
         return k.kart;
     const s0 = surum.get(anahtar) ?? 0;
     const pool = await kurulumHavuzu();
-    const r = await pool.request().input("K", sql.Int, id).query(`SELECT SIFRE FROM dbo.TODVZ_KULLANICI WHERE KULLANICI_ID = @K`);
+    const oturumAlani = (await oturumKolonuVar()) ? "OTURUM_KIMLIGI" : "CAST(NULL AS VARCHAR(36)) AS OTURUM_KIMLIGI";
+    const r = await pool.request().input("K", sql.Int, id).query(`SELECT SIFRE, ${oturumAlani} FROM dbo.TODVZ_KULLANICI WHERE KULLANICI_ID = @K`);
     const satir = r.recordset[0];
-    const kart = satir ? { damga: sifreDamgasi(String(satir.SIFRE ?? "").trim()) } : null;
+    const kart = satir
+        ? { damga: sifreDamgasi(String(satir.SIFRE ?? "").trim()), oturum: satir.OTURUM_KIMLIGI ? String(satir.OTURUM_KIMLIGI).trim().toLowerCase() : null }
+        : null;
     if ((surum.get(anahtar) ?? 0) === s0)
         onbellek.set(anahtar, { zaman: Date.now(), kart });
     return kart;
@@ -45,3 +63,19 @@ export const kurulumKartOnbelleginiTemizle = (userId) => {
     onbellek.delete(anahtar);
     surum.set(anahtar, (surum.get(anahtar) ?? 0) + 1);
 };
+/**
+ * Kurulumda tek oturum (TO1): girişte kullanıcı kartına yeni oturum kimliği yazılır ve jetona (ok) konur; aynı kullanıcının başka
+ * yerdeki eski jetonu bir sonraki isteğinde kartla uyuşmaz ve düşer. Kolon yoksa null (denetim yapılmaz).
+ */
+export const kurulumOturumuAc = async (userId) => {
+    const id = Number(userId);
+    if (!Number.isInteger(id) || id <= 0 || !(await oturumKolonuVar()))
+        return null;
+    const ok = crypto.randomUUID().toLowerCase();
+    const pool = await kurulumHavuzu();
+    await pool.request().input("K", sql.Int, id).input("O", sql.VarChar(36), ok).query(`UPDATE dbo.TODVZ_KULLANICI SET OTURUM_KIMLIGI = @O WHERE KULLANICI_ID = @K`);
+    kurulumKartOnbelleginiTemizle(id);
+    return ok;
+};
+/** Kartın şu anki oturum kimliği (şifre değişiminde yeni jeton aynı oturumla verilir) */
+export const kurulumOturumKimligi = async (userId) => (await kurulumKarti(userId, true))?.oturum ?? null;

@@ -102,6 +102,9 @@ export const AdisyonController = {
     ikram: sar(async (req) => IS.ikram(baglam(req), kimlik(req), req.body?.kalemler, req.body || {}, await pcKimlikTam(req))),
     iptal: sar(async (req) => IS.iptal(baglam(req), kimlik(req), req.body?.kalemler, req.body || {}, await pcKimlikTam(req))),
     adisyonIptal: sar(async (req) => IS.adisyonIptal(baglam(req), kimlik(req), req.body || {}, await pcKimlikTam(req))),
+    // Oturuldu durumu (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md MS3–MS4): siparişsiz masa açma / kapatma
+    masaAc: sar(async (req) => IS.masaAc(baglam(req), req.body || {}, await pcKimlikTam(req))),
+    masaKapat: sar(async (req) => IS.masaKapat(baglam(req), kimlik(req), await pcKimlikTam(req))),
     masaTasi: sar(async (req) => IS.masaTasi(baglam(req), kimlik(req), Number(req.body?.masaId), await pcKimlikTam(req))),
     birlestir: sar(async (req) => IS.birlestir(baglam(req), kimlik(req), Number(req.body?.hedefAdisyonId), await pcKimlikTam(req))),
     // ── Raporlar / gün sonu (D10) ──

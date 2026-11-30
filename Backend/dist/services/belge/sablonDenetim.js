@@ -1,5 +1,6 @@
 import { HESAP_TERIMI, YAZI_TIPLERI, kagitOlcusu, renkGecerli } from "./sablonCekirdek.js";
 import { alanKatalogu } from "./alanKatalogu.js";
+import { dizaynBilgisi } from "./belgeTurleri.js";
 export const SABLON_AZAMI_BAYT = 300 * 1024;
 const OGE_AZAMI = 400;
 const METIN_AZAMI = 2000;
@@ -92,7 +93,7 @@ export function sablonDenetle(ham, tur, varsayilan, gorselAdlari) {
     const kenar = sayiMi(sablon.kenar) ? sablon.kenar : 28;
     const icG = kg - 2 * kenar;
     const icH = kh > 0 ? kh - 2 * kenar : Infinity;
-    const katalog = alanKatalogu(tur);
+    const katalog = alanKatalogu(dizaynBilgisi(tur).taban);
     const genel = new Set(katalog.alanlar);
     const idler = new Set();
     sablon.ogeler.forEach((o, i) => {

@@ -332,6 +332,7 @@ export class DovizFisService {
   }): Promise<DovizFisAktarmaOnizlemeResult> {
     const res = await apiClient.get<DovizFisAktarmaOnizlemeResult>("/doviz-fis/aktarma/onizleme", {
       params,
+      timeoutMs: 300000,
     });
     return res.data;
   }
@@ -347,7 +348,9 @@ export class DovizFisService {
     kaynakHesapId?: number | null;
     kaynakHesapUnvan?: string;
   }): Promise<DovizFisAktarmaCalistirResult> {
-    const res = await apiClient.post<DovizFisAktarmaCalistirResult>("/doviz-fis/aktarma/calistir", payload);
+    const res = await apiClient.post<DovizFisAktarmaCalistirResult>("/doviz-fis/aktarma/calistir", payload, {
+      timeoutMs: 300000,
+    });
     return res.data;
   }
 }
@@ -407,7 +410,14 @@ export interface DovizFisAktarmaCalistirResult {
   aktarilanToplam?: number;
   yeniKayit?: number;
   guncellenen?: number;
-  hatalar: Array<{ fisId: number; hata: string }>;
+  hatalar: Array<{
+    fisId: number;
+    seriNo?: string;
+    belgeNo?: string;
+    tarih?: string;
+    unvan?: string;
+    hata: string;
+  }>;
   message?: string;
   aktarilanDetaylar?: DovizFisAktarmaDetay[];
 }

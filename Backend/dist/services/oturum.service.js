@@ -12,6 +12,8 @@ const ONBELLEK_MS = 30_000;
 const onbellek = new Map();
 const NEDEN_MESAJI = {
     OTURUM_KAPALI: "Oturumunuz sonlandırıldı. Lütfen tekrar giriş yapınız.",
+    BASKA_GIRIS: "Hesabınıza başka bir yerden giriş yapıldı; bu oturum kapatıldı. Devam etmek için yeniden giriş yapınız.",
+    SIFRE_DEGISTI: "Şifreniz değiştirildi, yeniden giriş yapın.",
     KULLANICI_PASIF: "Kullanıcı hesabınız kapatılmış.",
     FIRMA_DONDURULDU: "Hesabınız donduruldu. Lütfen hizmet sağlayıcınızla iletişime geçiniz.",
     FIRMA_PASIF: "Bu hesap kullanımda değil.",
@@ -25,8 +27,32 @@ export class OturumService {
     static onbellegiTemizle() {
         onbellek.clear();
     }
-    static ac(kullaniciId, firmaId, istemci) {
-        return IzlemeSqlRepository.kullaniciOturumuAc(kullaniciId, firmaId, istemci.ip, istemci.tarayici);
+    /**
+     * Yeni oturum; kişinin öteki açık oturumları aynı işlemde kapanır (tek oturum, TO1–TO4). Kapananlar önbellekten hemen düşer:
+     * bu süreçte eski cihazın sonraki isteği 30 sn beklemeden reddedilir. oncekiSid: alan değiştirmede bırakılan oturum.
+     */
+    static async ac(kullaniciId, firmaId, istemci, oncekiSid = null) {
+        const { sid, kapananlar } = await IzlemeSqlRepository.kullaniciOturumuAc(kullaniciId, firmaId, istemci.ip, istemci.tarayici, oncekiSid);
+        for (const k of kapananlar)
+            onbellek.delete(k);
+        if (oncekiSid)
+            onbellek.delete(oncekiSid);
+        return sid;
+    }
+    /**
+     * Şifre değişti: kişinin açık oturumları SIFRE_DEGISTI nedeniyle kapanır, haricSid (şifreyi kendisi değiştiren oturum) sürer.
+     * Önbellek tümüyle temizlenir: kapanan oturumların sonraki isteği 30 sn beklemeden reddedilir, "şifre değişmeli" kilidi hemen kalkar.
+     * Kurulumda (exe) yapılmaz: orada eski jetonları şifre damgası düşürür.
+     */
+    static async sifreDegisti(kullaniciId, haricSid = null) {
+        if (!this.aktifMi())
+            return;
+        try {
+            await IzlemeSqlRepository.sifreDegistiOturumlariKapat(kullaniciId, haricSid);
+        }
+        finally {
+            this.onbellegiTemizle();
+        }
     }
     static async bitir(sid) {
         if (!sid || !this.aktifMi())
@@ -52,8 +78,9 @@ export class OturumService {
                 onbellek.clear();
         }
         const { durum } = kayit;
+        // Neden kodu yanıtta (errors.kod): ön yüz kapanma penceresinde doğru metni gösterir
         if (!durum.gecerli)
-            throw ApiError.unauthorized(NEDEN_MESAJI[durum.neden]);
+            throw new ApiError(HttpStatus.UNAUTHORIZED, NEDEN_MESAJI[durum.neden], { kod: durum.neden });
         if (durum.sifreDegismeli && !istekYolu.startsWith(`${env.API_PREFIX}/auth/`)) {
             throw new ApiError(HttpStatus.FORBIDDEN, "Devam etmeden önce şifrenizi belirlemelisiniz.", { kod: "SIFRE_DEGISMELI" });
         }

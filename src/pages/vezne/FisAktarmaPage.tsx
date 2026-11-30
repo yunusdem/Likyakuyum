@@ -175,16 +175,33 @@ export const FisAktarmaPage: React.FC = () => {
 
     setAktarilanList((prev) => [...yeniAktarilanLoglar, ...prev]);
 
-    // Hatalar listesi
+    // Hatalar listesi (aktarılmayan fişlerin detaylı nedenleri)
+    const hataSayisi = res.hatalar?.length || 0;
     if (res.hatalar && res.hatalar.length > 0) {
-      const yeniHataLoglar = res.hatalar.map((h) => `[${nowStr}] Fiş ID #${h.fisId}: ${h.hata}`);
+      const yeniHataLoglar = res.hatalar.map((h) => {
+        const belgeStr = [h.seriNo, h.belgeNo].filter(Boolean).join("-");
+        const fisBaslik = belgeStr ? `Fiş: ${belgeStr} (ID #${h.fisId})` : `Fiş ID #${h.fisId}`;
+        const tarihStr = h.tarih ? ` | Tarih: ${h.tarih}` : "";
+        const unvanStr = h.unvan ? ` | Cari: ${h.unvan}` : "";
+        return `[${nowStr}] [AKTARILAMADI] ${fisBaslik}${tarihStr}${unvanStr} — Neden: ${h.hata}`;
+      });
       setHataList((prev) => [...yeniHataLoglar, ...prev]);
     }
 
-    if (toplamAktarilan > 0) {
+    if (toplamAktarilan > 0 && hataSayisi > 0) {
+      setStatusType("warning");
+      setStatusText(
+        `⚠️ Aktarım tamamlandı: ${toplamAktarilan} fiş aktarıldı (${yeniEklenen} yeni, ${guncellenen} güncellendi), ancak ${hataSayisi} fiş aktarılamadı. Detaylar 'Hata mesajları' bölümünde listelendi.`
+      );
+    } else if (toplamAktarilan > 0) {
       setStatusType("success");
       setStatusText(
         `✅ Aktarım başarıyla tamamlandı. Toplam ${toplamAktarilan} fiş işlendi (${yeniEklenen} yeni eklendi, ${guncellenen} güncellendi).`
+      );
+    } else if (hataSayisi > 0) {
+      setStatusType("error");
+      setStatusText(
+        `❌ ${hataSayisi} adet fiş aktarılamadı. Nedenleri 'Hata mesajları' bölümünde detaylıca listelendi.`
       );
     } else {
       setStatusType("warning");
@@ -270,9 +287,8 @@ export const FisAktarmaPage: React.FC = () => {
                     size="sm"
                     value={hedefVeritabani}
                     onChange={(e) => setHedefVeritabani(e.target.value)}
-                    // Hedef yalnız Firma Tanımları › Diğer veritabanı adı; sunucu farklı seçimi reddeder (ortak alan denetimi 19.11.2026, #49)
-                    disabled
-                    title="Hedef alan Firma Tanımları'ndaki 'Diğer veritabanı adı'dır; oradan değiştirilir."
+                    disabled={loading || isLoadingDefs || !hasOtherDb}
+                    title="Fişlerin aktarılacağı hedef veritabanını seçiniz (yalnızca firmanıza ait diğer veritabanları seçilebilir)."
                     className={`font-monospace fw-bold ${alanYok ? "border-danger text-danger bg-danger bg-opacity-10" : "text-primary"}`}
                   >
                     <option value="">-- Hedef Alan Seçiniz (Tanımlı Alan Yok) --</option>

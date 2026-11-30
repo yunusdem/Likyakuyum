@@ -3,7 +3,7 @@ import { ApiError } from "../utils/ApiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { logger } from "../utils/logger.js";
 import { BelgeSqlRepository } from "../models/belgeSql.repository.js";
-import { FIS_TURLERI, FIS_TURU_KODLARI } from "../services/belge/belgeTurleri.js";
+import { FIS_TURLERI, FIS_TURU_KODLARI, dizaynBilgisi } from "../services/belge/belgeTurleri.js";
 import { ALAN_ACIKLAMALARI, alanKatalogu, ornekVeri } from "../services/belge/alanKatalogu.js";
 import { firmaKimlikOku } from "../services/belge/fisCiktiVeri.js";
 import { sablonGorselleri } from "../services/belge/fisCikti.service.js";
@@ -21,6 +21,8 @@ const ctxAl = (req) => ({
     dbName: req.user?.dbName || req.query.dbName || req.body?.dbName,
 });
 const kim = (req) => req.user?.username || "?";
+/** Dizayn 1–3 aynı fişin alanlarını / örnek verisini / hazır örneklerini kullanır (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md FD5) */
+const taban = (tur) => dizaynBilgisi(tur).taban;
 function turAl(req) {
     const tur = String(req.params.tur || "").toUpperCase();
     if (!FIS_TURU_KODLARI.includes(tur))
@@ -43,7 +45,8 @@ export class BelgeSablonController {
         const liste = await Promise.all(FIS_TURU_KODLARI.map(async (tur) => {
             const [durum, sl] = await Promise.all([sablonVarMi(tur, ctx), surumler(tur, ctx)]);
             const t = FIS_TURLERI[tur];
-            return { tur, ad: t.ad, grup: t.grup, bicim: t.bicim, firmaSablonu: durum.var, guncelleme: durum.tarih, surumSayisi: sl.length };
+            const d = dizaynBilgisi(tur);
+            return { tur, ad: t.ad, grup: t.grup, bicim: t.bicim, taban: d.taban, dizayn: d.dizayn, firmaSablonu: durum.var, guncelleme: durum.tarih, surumSayisi: sl.length };
         }));
         return ApiResponse.ok(res, "Belge türleri listelendi.", liste);
     });
@@ -66,7 +69,7 @@ export class BelgeSablonController {
     /** GET /belge/sablon/:tur/alanlar — kullanılabilir {{alan}} adları ve örnek değerleri */
     static alanlar = asyncHandler(async (req, res) => {
         const tur = turAl(req);
-        const k = alanKatalogu(tur);
+        const k = alanKatalogu(taban(tur));
         return ApiResponse.ok(res, "Alanlar listelendi.", { alanlar: k.alanlar, listeler: k.listeler, ornek: k.ornek, aciklamalar: ALAN_ACIKLAMALARI });
     });
     /** POST /belge/sablon/:tur/denetle — kaydetmeden denetler */
@@ -124,20 +127,20 @@ export class BelgeSablonController {
         else
             sablon = (await etkinSablon(tur, ctx)).sablon;
         const firma = firmaKimlikOku(await BelgeSqlRepository.firmaKimlikSatiri(ctx));
-        const veri = ornekVeri(tur, firma.unvan ? firma : undefined, b.satim !== false);
+        const veri = ornekVeri(taban(tur), firma.unvan ? firma : undefined, b.satim !== false);
         const gorseller = { ...sablonGorselleri(sablon), ...(await BelgeGorselService.harita(sablon, ctx)) };
         return ApiResponse.ok(res, "Önizleme hazırlandı.", { gecerli: true, hatalar: [], tur, sablon, veri, gorseller });
     });
     // ── Hazır örnek şablonlar (Faz 7) ──
     /** GET /belge/sablon/:tur/ornekler */
     static ornekListesi = asyncHandler(async (req, res) => {
-        return ApiResponse.ok(res, "Örnekler listelendi.", ornekler(turAl(req)));
+        return ApiResponse.ok(res, "Örnekler listelendi.", ornekler(taban(turAl(req))));
     });
     /** GET /belge/sablon/:tur/ornek/:kod — firmanın görselleriyle doldurulmuş, denetimden geçmiş örnek (kaydetmez) */
     static ornekGetir = asyncHandler(async (req, res) => {
         const tur = turAl(req), ctx = ctxAl(req);
         const gorseller = await BelgeGorselSqlRepository.listele(false, ctx).catch(() => []);
-        const s = ornekUygula(tur, String(req.params.kod || "").toUpperCase(), gorseller);
+        const s = ornekUygula(taban(tur), String(req.params.kod || "").toUpperCase(), gorseller);
         const d = sablonDenetle(s, tur, varsayilanSablon(tur), gorseller.map((g) => g.ad));
         if (!d.gecerli || !d.sablon)
             throw ApiError.badRequest("Örnek şablon bu firmada geçerli değil.", { hatalar: d.hatalar });

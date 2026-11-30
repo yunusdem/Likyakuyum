@@ -34,6 +34,8 @@ const dovizCiktiSema = z.object({
     unvan: metinAlani(300), vergiKimlikNo: metinAlani(20), detayIl: metinAlani(100), detayIlce: metinAlani(100),
     detayUyruk: metinAlani(100), detayPasaportNo: metinAlani(40), detayMeslek: metinAlani(100), detayCariTipi: metinAlani(40),
     vezneKod: metinAlani(20), istatistikKodu: metinAlani(20), guid: metinAlani(60),
+    // Fiş dizaynı (FD3): pencerede seçilen / son seçilen; yoksa sunucu kullanıcı kartı → istatistikten bulur
+    dizayn: z.coerce.number().int().min(0).max(3).optional().nullable(), istatistikId: z.coerce.number().int().nonnegative().optional().nullable(),
     lines: z.array(z.object({
         paraKodu: metinAlani(10), paraAdi: metinAlani(100), miktar: sayiAlani, kur: sayiAlani, tutar: sayiAlani,
     }).passthrough()).max(200),
@@ -49,6 +51,8 @@ const sarrafCiktiSema = z.object({
     tarih: metinAlani(30), saat: metinAlani(20), seriNo: metinAlani(40), belgeNo: metinAlani(40),
     unvan: metinAlani(300), vergiKimlikNo: metinAlani(20), detayIl: metinAlani(100), detayIlce: metinAlani(100),
     detayPasaportNo: metinAlani(40), detayAdres: metinAlani(500), detayTelefonNo: metinAlani(40), vezneKod: metinAlani(20), kullaniciAdi: metinAlani(100),
+    dizayn: z.coerce.number().int().min(0).max(3).optional().nullable(), istatistikId: z.coerce.number().int().nonnegative().optional().nullable(),
+    istatistikKodu: metinAlani(20),
     satirlar: z.array(z.object({
         urunKodu: metinAlani(60), urunAdi: metinAlani(300), aciklama: metinAlani(500),
         adet: sayiAlani, miktar: sayiAlani, milyem: sayiAlani, hasGram: sayiAlani, kur: sayiAlani, tutar: sayiAlani,
@@ -153,12 +157,12 @@ export class BelgeController {
                 res.setHeader("X-Belge-Onizleme", "0");
                 return res.status(200).end(ice.pdf);
             }
-            c = await FisCiktiService.doviz(p.data, BelgeController.getDbContext(req));
+            c = await FisCiktiService.doviz(p.data, BelgeController.getDbContext(req), Number(req.user?.userId) || null);
             onizleme = !ice.gonderildi;
             c = { ...c, veri: { ...c.veri, onizleme } };
         }
         else if (tur === "sarraf") {
-            c = await FisCiktiService.sarraf(girdi, bicim, BelgeController.getDbContext(req));
+            c = await FisCiktiService.sarraf(girdi, bicim, BelgeController.getDbContext(req), Number(req.user?.userId) || null);
         }
         else if (tur === "perakende") {
             c = await FisCiktiService.perakende((girdi.fatura || girdi), bicim, BelgeController.getDbContext(req));
@@ -188,7 +192,8 @@ export class BelgeController {
         const p = dovizCiktiSema.safeParse(req.body || {});
         if (!p.success)
             throw ApiError.badRequest(p.error.issues[0]?.message || "Fiş çıktısı isteği geçersiz.");
-        const sonuc = await FisCiktiService.doviz(p.data, BelgeController.getDbContext(req));
+        // Dizayn (FD3): istekteki "dizayn" → kullanıcı kartı → fişin istatistiği
+        const sonuc = await FisCiktiService.doviz(p.data, BelgeController.getDbContext(req), Number(req.user?.userId) || null);
         return ApiResponse.ok(res, "Fiş çıktısı hazırlandı.", sonuc);
     });
     /** POST /api/v1/belge/cikti/sarraf  { bicim: "80" | "A4", ...sarraf fişi ekran görüntüsü } */
@@ -197,7 +202,7 @@ export class BelgeController {
         if (!p.success)
             throw ApiError.badRequest(p.error.issues[0]?.message || "Fiş çıktısı isteği geçersiz.");
         const { bicim, ...girdi } = p.data;
-        const sonuc = await FisCiktiService.sarraf(girdi, bicim, BelgeController.getDbContext(req));
+        const sonuc = await FisCiktiService.sarraf(girdi, bicim, BelgeController.getDbContext(req), Number(req.user?.userId) || null);
         return ApiResponse.ok(res, "Fiş çıktısı hazırlandı.", sonuc);
     });
     /** POST /api/v1/belge/cikti/perakende  { bicim: "80" | "A4", fatura } */

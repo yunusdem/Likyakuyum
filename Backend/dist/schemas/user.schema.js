@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { UserRole } from "../constants/roles.js";
+import { kartAyariOku } from "../services/belge/fisDizayn.js";
+/** Fiş dizaynı ayarı (FD6): null / "" istatistiğe göre, 0–3, 9 son seçilen; gelmezse dokunulmaz */
+const fisDizaynAlani = z.union([z.number(), z.string(), z.null()]).optional().transform((v) => (v === undefined ? undefined : kartAyariOku(v)));
 const flexNumber = (defaultVal = 0) => z
     .union([z.number(), z.string()])
     .optional()
@@ -94,6 +97,8 @@ export const createUserSchema = z.object({
         altinHesaplamaSekli: flexNumber(0),
         paraUstuVar: z.boolean().optional().default(true),
         dovizFisiSatirModu: z.boolean().optional().default(false),
+        dovizFisDizayn: fisDizaynAlani,
+        sarrafFisDizayn: fisDizaynAlani,
         sadeceDovizFisiGorebilir: z.boolean().optional().default(false),
         onayAlinacakVezneId: z.union([z.number(), z.string(), z.null()]).optional().transform((v) => {
             if (v === undefined || v === null || v === "")
@@ -161,6 +166,8 @@ export const updateUserSchema = z.object({
         altinHesaplamaSekli: flexNumber(0),
         paraUstuVar: z.boolean().optional(),
         dovizFisiSatirModu: z.boolean().optional(),
+        dovizFisDizayn: fisDizaynAlani,
+        sarrafFisDizayn: fisDizaynAlani,
         sadeceDovizFisiGorebilir: z.boolean().optional(),
         onayAlinacakVezneId: z.union([z.number(), z.string(), z.null()]).optional().transform((v) => {
             if (v === undefined)

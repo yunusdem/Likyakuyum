@@ -20,6 +20,11 @@ router.post("/ilk-yonetici", authRateLimiter, validate(ilkYoneticiSchema), Kurul
 // Protected Auth Endpoints
 router.post("/logout", authenticate, AuthController.logout);
 router.get("/me", authenticate, AuthController.getMe);
+// Tek oturum yoklaması (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md TO3): görünür sekme 15 sn'de bir sorar; oturum başka yerden
+// girişle kapandıysa authenticate 401 + errors.kod BASKA_GIRIS döner. Gövde boş tutulur (veritabanına ek sorgu yok).
+router.get("/oturum", authenticate, (_req, res) => {
+    res.json({ success: true, data: { gecerli: true } });
+});
 router.post("/change-password", authenticate, validate(changePasswordSchema), AuthController.changePassword);
 // Alan değiştirme (sol menünün üstü): aynı müşteri noya bağlı veritabanları arasında şifresiz geçiş, yalnız yetkili kullanıcı
 router.get("/alanlar", authenticate, AuthController.alanlar);

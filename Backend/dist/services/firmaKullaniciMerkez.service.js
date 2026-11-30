@@ -5,7 +5,6 @@ import { ApiError } from "../utils/ApiError.js";
 import { geciciSifreUret, sifreHashle } from "../utils/sifre.utils.js";
 import { logger } from "../utils/logger.js";
 import { MerkezGirisService } from "./merkezGiris.service.js";
-import { IzlemeSqlRepository } from "../models/admin/izlemeSql.repository.js";
 import { OturumService } from "./oturum.service.js";
 /**
  * Firma içindeki Kullanıcı Tanımları ekranının (K- Ayarlar) merkezle eşitlenmesi. Karar K5: firma yöneticisi
@@ -119,6 +118,8 @@ export class FirmaKullaniciMerkezService {
             // Yöneticinin başkasına yazdığı şifre geçicidir: kullanıcı ilk girişte değiştirir (sifreDegismeli true; 816e79eb8 false
             // yapmıştı) (ortak alan denetimi 19.11.2026, #20)
             await KullaniciSqlRepository.sifreGuncelle(hedef.kullaniciId, await sifreHashle(yeniSifre), true);
+            // Eski şifreyle açık kalan oturumlar düşer (kişinin tümü; kendi kartı bu yoldan değişmez, guncellemeOnDenetimi)
+            await OturumService.sifreDegisti(hedef.kullaniciId);
         }
     }
     static silmeEngeli() {
@@ -142,8 +143,8 @@ export class FirmaKullaniciMerkezService {
         const geciciSifre = geciciSifreUret();
         const ozet = await MerkezGirisService.sifreYaz(hedef.kullaniciId, geciciSifre, true);
         await UserSqlRepository.updatePassword(hedefDb.id, ozet, dbContext);
-        await IzlemeSqlRepository.oturumlariIptalEt({ kullaniciId: hedef.kullaniciId }, null);
-        OturumService.onbellegiTemizle();
+        // Kartın şifre kutusuyla aynı: kişinin açık oturumları "şifre değişti" iletisiyle kapanır
+        await OturumService.sifreDegisti(hedef.kullaniciId);
         return { geciciSifre };
     }
 }

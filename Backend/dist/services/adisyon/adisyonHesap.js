@@ -141,7 +141,9 @@ export function siparisMiktariDenetle(miktar, tartili) {
         return m > 99999 || Math.abs(m * 1000 - Math.round(m * 1000)) > 1e-6 ? "Tartılı üründe miktar en çok 3 ondalık ve 99.999'dan küçük olmalı." : null;
     return Number.isInteger(m) && m <= 999 ? null : "Adetli üründe miktar 1 ile 999 arasında tam sayı olmalı (yarım porsiyon için porsiyon seçin).";
 }
-export const masaGorunumu = (durum) => (durum === null || durum === undefined ? "bos" : durum === ADISYON_DURUM.HESAP_ISTENDI ? "hesap" : "dolu");
+export const masaGorunumu = (durum, kalemSayisi) => durum === null || durum === undefined ? "bos" : durum === ADISYON_DURUM.HESAP_ISTENDI ? "hesap" : kalemSayisi === 0 ? "oturuldu" : "dolu";
+/** Siparişsiz kapanan (oturulup kalkılan) masa adisyonunun açıklaması (MS4); raporda iptal sayılmaz */
+export const MASA_BOS_KAPANIS = "Sipariş verilmeden kalkıldı";
 // ───────────── Masa işlemleri (D6) ─────────────
 /** İptal / ikram nedenleri (TA27): listeden seçilir, "Diğer"de açıklama zorunlu; rapora düşer */
 export const IPTAL_NEDENLERI = ["Müşteri vazgeçti", "Yanlış sipariş", "Ürün kalmadı", "Bekleme uzun sürdü", "Ürün beğenilmedi", "Diğer"];

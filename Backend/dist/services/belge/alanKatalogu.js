@@ -30,8 +30,9 @@ export function ornekVeri(tur, firma = ORNEK_FIRMA, satim = true) {
             Supplier_PartyIdentification: firma.vkn, TICARET_SICIL_NO: firma.ticaretSicilNo,
             Customer_PartyName: "AHMET YILMAZ", Customer_StreetName: "Cumhuriyet Mah. No: 1", Customer_CitySubdivisionName: "Fethiye", Customer_CityName: "Muğla",
             Customer_PartyIdentification_ID: "11111111111", Customer_CountryName: "Türkiye", Customer_Telephone: "0532 000 00 00",
-            MIKTAR: 1000, PARA_KODU: "EUR", TL_KARSILIK_KURU: 48.1234, DOLAR_KARSILIK_KURU: 1.08, LineExtensionAmount: 48123.4,
-            TaxInclusiveAmount: satis ? 48219.65 : 48123.4, TaxAmount: satis ? 96.25 : 0, ISTATISTIK_NO: "9249", VEZNE_KODU: "01",
+            // Görünümle aynı düzen: satışta LineExtensionAmount döviz miktarı, TL karşılığı TaxExclusiveAmount; alışta ikisi de TL
+            MIKTAR: 1000, PARA_KODU: "EUR", TL_KARSILIK_KURU: 48.1234, DOLAR_KARSILIK_KURU: 1.08, LineExtensionAmount: satis ? 1000 : 48123.4,
+            TaxExclusiveAmount: 48123.4, TaxInclusiveAmount: satis ? 48219.65 : 48123.4, TaxAmount: satis ? 96.25 : 0, ISTATISTIK_NO: "9249", VEZNE_KODU: "01",
         }, satis ? "STFIS1" : "ALFIS1", { hesapVkn: firma.vkn, dosyaNo: firma.dosyaNo, onizleme: false });
     }
     if (tur === "SARRAF_FIS_80" || tur === "SARRAF_FIS_A4") {
