@@ -320,7 +320,8 @@ export interface AdisyonAyrinti {
   yenidenAcildi?: number; yenidenAcan?: string | null; yenidenNeden?: string | null;
 }
 export interface KapananAdisyon { adisyonId: number; adisyonNo: string; tur: number; masa: string | null; musteri: string | null; kapanis: string; garson: string | null; toplam: number; yenidenAcildi: number; acilabilir: boolean }
-export interface SiparisKalemi { stokKartId: number; miktar: number; porsiyonId?: number | null; secenekIdler?: number[]; notu?: string | null }
+/** carpan: garson porsiyon çarpanı (docs/TICARI_ADISYON_YOL_HARITASI.md §12); tartılı porsiyonlu üründe miktar porsiyon adedidir */
+export interface SiparisKalemi { stokKartId: number; miktar: number; porsiyonId?: number | null; secenekIdler?: number[]; notu?: string | null; carpan?: number | null }
 export interface SiparisGirdi { istekId: string; masaId?: number | null; adisyonId?: number | null; kisi?: number | null; kalemler: SiparisKalemi[]; paket?: PaketBilgisi | null }
 export interface AdisyonOlayi { olayId: number; tur: string; adisyonId: number | null; masaId: number | null; yerId: number | null; veri: unknown }
 export type OlayBaglantisi = "baglaniyor" | "canli" | "yoklama" | "kopuk";

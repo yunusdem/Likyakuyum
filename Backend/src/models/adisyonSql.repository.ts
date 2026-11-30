@@ -6,6 +6,7 @@ import { AdisyonTanimSqlRepository } from "./adisyonTanimSql.repository.js";
 import {
   ADISYON_DURUM, ADISYON_TUR, KALEM_DURUM, SecenekGrubuTanimi, SecimSatiri, adisyonNo, adisyonToplami, kalemBirimFiyati, kalemTutari,
   masaKdvOrani, masaTabanFiyati, paketMusteriDenetle, secimDenetle, secimMetni, siparisMiktariDenetle,
+  carpanDenetle, kalemPorsiyonAdi, tartiliPorsiyonKalemi, tartiliPorsiyonYazisi,
 } from "../services/adisyon/adisyonHesap.js";
 import { tartiBirimi } from "../services/ticari/ticariHesap.js";
 import { olayTetikle, olayYaz } from "../services/adisyon/adisyonOlay.service.js";
@@ -34,7 +35,11 @@ export interface MenuUrunu {
   secenekGrupIdler: number[];
 }
 
-export interface SiparisKalemiGirdi { stokKartId: number; miktar: number | string; porsiyonId?: number | null; secenekIdler?: number[] | null; notu?: string | null }
+/**
+ * carpan: garson porsiyon çarpanı (§12): adetli üründe birim fiyat × çarpan, tartılı porsiyonlu üründe porsiyon sayısı = miktar × çarpan.
+ * Verilmezse 1. Tartılı porsiyonlu üründe miktar porsiyon adedidir (kg değil).
+ */
+export interface SiparisKalemiGirdi { stokKartId: number; miktar: number | string; porsiyonId?: number | null; secenekIdler?: number[] | null; notu?: string | null; carpan?: number | string | null }
 /** Paket / gel-al açılışı (D8): masa yerine müşteri bilgisi; ilk siparişte adisyon açılır */
 export interface PaketGirdi { tur: number; ad?: string | null; tel?: string | null; adres?: string | null; not?: string | null }
 export interface SiparisGirdi { istekId: string; masaId?: number | null; adisyonId?: number | null; kisi?: number | null; kalemler: SiparisKalemiGirdi[]; paket?: PaketGirdi | null }
@@ -92,11 +97,20 @@ export class AdisyonSqlRepository {
       if (!tlMi(k.PARA_KODU)) continue;
       const kdv = masaKdvOrani(k.ADISYON_KDV_ORANI, ayar.kdvVarsayilan, Number(k.KDV_ORANI));
       const id = Number(k.STOK_KART_ID);
+      const tartili = !!tartiBirimi(k.BIRIM);
+      let porsiyonlari = porsiyon.get(id) || [];
+      let fiyat = masaTabanFiyati({ satisFiyati: k.SATIS_FIYATI === null ? null : Number(k.SATIS_FIYATI), listeFiyati: k.LISTE_FIYATI === null ? null : Number(k.LISTE_FIYATI), fiyatKdvDahil: !!k.FIYAT_KDV_DAHIL }, kdv);
+      if (tartili) {
+        // Tartılı ürün masada restoran porsiyon fiyatıyla satılır (§12 PC5–PC6): fiyatlı porsiyonu yoksa menüde görünmez; kart (kasap) kg fiyatı
+        // gösterilmez, ürünün fiyatı ilk porsiyonun fiyatıdır
+        porsiyonlari = porsiyonlari.filter((p) => p.fiyat !== null && p.fiyat > 0);
+        if (!porsiyonlari.length) continue;
+        fiyat = porsiyonlari[0].fiyat;
+      }
       grupAdlari.set(k.STOK_GRUP_ID ?? null, k.STOK_GRUP_ID ? temiz(k.GRUP_AD) : "Grupsuz");
-      urunler.push({ stokKartId: id, kod: temiz(k.KOD), ad: temiz(k.AD), stokGrupId: k.STOK_GRUP_ID ?? null, birim: temiz(k.BIRIM) || "Adet", tartili: !!tartiBirimi(k.BIRIM),
-        fiyat: masaTabanFiyati({ satisFiyati: k.SATIS_FIYATI === null ? null : Number(k.SATIS_FIYATI), listeFiyati: k.LISTE_FIYATI === null ? null : Number(k.LISTE_FIYATI), fiyatKdvDahil: !!k.FIYAT_KDV_DAHIL }, kdv),
-        kdvOrani: kdv, barkodlar: k.BARKODLAR ? String(k.BARKODLAR).split("|").filter(Boolean) : [], receteli: !!k.RECETELI,
-        porsiyonlar: porsiyon.get(id) || [], secenekGrupIdler: (bag.get(id) || []).filter((g) => etkinGrup.has(g)) });
+      urunler.push({ stokKartId: id, kod: temiz(k.KOD), ad: temiz(k.AD), stokGrupId: k.STOK_GRUP_ID ?? null, birim: temiz(k.BIRIM) || "Adet", tartili,
+        fiyat, kdvOrani: kdv, barkodlar: k.BARKODLAR ? String(k.BARKODLAR).split("|").filter(Boolean) : [], receteli: !!k.RECETELI,
+        porsiyonlar: porsiyonlari, secenekGrupIdler: (bag.get(id) || []).filter((g) => etkinGrup.has(g)) });
     }
     return {
       bolgeId: bolgeId ?? null, fiyatListesiId: liste,
@@ -282,30 +296,55 @@ export class AdisyonSqlRepository {
           if (!kart.AKTIF) throw ApiError.badRequest(`${ad}: ürün pasif.`);
           if (!tlMi(kart.PARA_KODU)) throw ApiError.badRequest(`${ad}: adisyonda yalnız TL fiyatlı ürün satılır.`);
           const tartili = !!tartiBirimi(kart.BIRIM);
-          const mh = siparisMiktariDenetle(k.miktar, tartili);
+          const porsiyonlar = krs[1].filter((p: any) => Number(p.STOK_KART_ID) === Number(kart.STOK_KART_ID));
+          // Tartılı ürün porsiyonu tanımlıysa masada porsiyonla satılır (§12 PC5): miktar porsiyon adedidir, adetli kuralıyla denetlenir
+          const tartiPorsiyonlu = tartili && porsiyonlar.length > 0;
+          const mh = siparisMiktariDenetle(k.miktar, tartili && !tartiPorsiyonlu);
           if (mh) throw ApiError.badRequest(`${ad}: ${mh}`);
           const miktar = Number(String(k.miktar).replace(",", "."));
-          const porsiyonlar = krs[1].filter((p: any) => Number(p.STOK_KART_ID) === Number(kart.STOK_KART_ID));
           let porsiyon: any = null;
           if (k.porsiyonId) {
             porsiyon = porsiyonlar.find((p: any) => Number(p.PORSIYON_ID) === Number(k.porsiyonId));
             if (!porsiyon) throw ApiError.badRequest(`${ad}: seçilen porsiyon bu ürünün değil (tanım değişmiş olabilir; ekranı yenileyin).`);
           } else if (porsiyonlar.length) throw ApiError.badRequest(`${ad}: porsiyon seçilmeli.`);
+          // Garson porsiyon çarpanı (§12 PC1–PC4): verilmezse 1; birden çok porsiyonu tanımlı üründe ve kg ile satılan tartılı üründe verilmez
+          const carpanVar = k.carpan !== undefined && k.carpan !== null && String(k.carpan).trim() !== "";
+          if (carpanVar) {
+            const ch = carpanDenetle(k.carpan);
+            if (ch) throw ApiError.badRequest(`${ad}: ${ch}`);
+          }
+          const gc = carpanVar ? Math.round(Number(String(k.carpan).replace(",", ".")) * 100) / 100 : 1;
+          if (gc !== 1 && porsiyonlar.length > 1) throw ApiError.badRequest(`${ad}: bu üründe porsiyon seçilir; çarpan verilemez.`);
+          if (gc !== 1 && tartili && !tartiPorsiyonlu) throw ApiError.badRequest(`${ad}: tartılı üründe çarpan verilmez (restoran porsiyonu tanımlı değil).`);
           const bagli = krs[2].filter((b: any) => Number(b.STOK_KART_ID) === Number(kart.STOK_KART_ID)).map((b: any) => Number(b.SG_ID));
           const secim = secimDenetle(bagli.map((id: number) => tumGruplar.find((x) => x.sgId === id)).filter(Boolean) as SecenekGrubuTanimi[], k.secenekIdler);
           if ("hata" in secim) throw ApiError.badRequest(`${ad}: ${secim.hata}`);
           const kdv = masaKdvOrani(kart.ADISYON_KDV_ORANI, ayar.kdvVarsayilan, Number(kart.KDV_ORANI));
-          const taban = masaTabanFiyati({ satisFiyati: kart.SATIS_FIYATI === null ? null : Number(kart.SATIS_FIYATI), listeFiyati: kart.LISTE_FIYATI === null ? null : Number(kart.LISTE_FIYATI), fiyatKdvDahil: !!kart.FIYAT_KDV_DAHIL }, kdv);
-          if (taban === null) throw ApiError.badRequest(`${ad}: satış fiyatı yok.`);
-          const carpan = porsiyon ? Number(porsiyon.CARPAN) : 1;
-          const birimFiyat = kalemBirimFiyati(taban, carpan, porsiyon && porsiyon.FIYAT !== null ? Number(porsiyon.FIYAT) : null, secim.ekFiyat);
+          let yazMiktar: number, birimFiyat: number, carpan: number, porsiyonAd: string | null;
+          if (tartiPorsiyonlu) {
+            // Kartın biriminde yazılır (PC7): satış fişi / e-Belge satırı ve stok hareketi kg (gr) olarak doğru kalır; kart kg fiyatı kullanılmaz
+            const t = tartiliPorsiyonKalemi({ porsiyonMiktari: Number(porsiyon.CARPAN), porsiyonFiyati: porsiyon.FIYAT === null ? 0 : Number(porsiyon.FIYAT), sayi: miktar * gc, adet: miktar, ekFiyat: secim.ekFiyat });
+            if ("hata" in t) throw ApiError.badRequest(`${ad}: ${t.hata}`);
+            yazMiktar = t.miktar;
+            birimFiyat = t.birimFiyat;
+            carpan = 1;
+            porsiyonAd = tartiliPorsiyonYazisi(miktar * gc, temiz(porsiyon.AD), porsiyonlar.length > 1);
+          } else {
+            const taban = masaTabanFiyati({ satisFiyati: kart.SATIS_FIYATI === null ? null : Number(kart.SATIS_FIYATI), listeFiyati: kart.LISTE_FIYATI === null ? null : Number(kart.LISTE_FIYATI), fiyatKdvDahil: !!kart.FIYAT_KDV_DAHIL }, kdv);
+            if (taban === null) throw ApiError.badRequest(`${ad}: satış fiyatı yok.`);
+            const pc = porsiyon ? Number(porsiyon.CARPAN) : 1;
+            yazMiktar = miktar;
+            birimFiyat = kalemBirimFiyati(taban, pc, porsiyon && porsiyon.FIYAT !== null ? Number(porsiyon.FIYAT) : null, secim.ekFiyat, gc);
+            carpan = Math.round(pc * gc * 10000) / 10000;
+            porsiyonAd = kalemPorsiyonAdi(porsiyon ? temiz(porsiyon.AD) : null, gc);
+          }
           const notu = temiz(k.notu).slice(0, 200) || null;
           const secimJson = secim.secimler.length ? JSON.stringify(secim.secimler) : null;
           if (secimJson && secimJson.length > 1000) throw ApiError.badRequest(`${ad}: seçenekler çok uzun.`);
           const yerId = kart.YER_ID ?? null;
           const ek = await new sql.Request(tx).input("A", sql.Int, adisyonId).input("K", sql.Int, Number(kart.STOK_KART_ID)).input("AD", sql.NVarChar(200), ad.slice(0, 200))
-            .input("M", sql.Decimal(18, 4), miktar).input("B", sql.VarChar(20), (temiz(kart.BIRIM) || "Adet").slice(0, 20))
-            .input("PA", sql.NVarChar(30), porsiyon ? temiz(porsiyon.AD) : null).input("PC", sql.Decimal(9, 4), carpan).input("F", sql.Decimal(18, 4), birimFiyat).input("KDV", sql.Decimal(5, 2), kdv)
+            .input("M", sql.Decimal(18, 4), yazMiktar).input("B", sql.VarChar(20), (temiz(kart.BIRIM) || "Adet").slice(0, 20))
+            .input("PA", sql.NVarChar(30), porsiyonAd ? porsiyonAd.slice(0, 30) : null).input("PC", sql.Decimal(9, 4), carpan).input("F", sql.Decimal(18, 4), birimFiyat).input("KDV", sql.Decimal(5, 2), kdv)
             .input("S", sql.NVarChar(1000), secimJson).input("N", sql.NVarChar(200), notu).input("Y", sql.Int, yerId).input("D", sql.TinyInt, yerId ? KALEM_DURUM.HAZIRLANIYOR : KALEM_DURUM.SERVIS)
             .input("EG", sql.Int, kim.garsonId ?? null).input("EK", sql.Int, kim.kullaniciId ?? null).input("EA", sql.NVarChar(60), temiz(kim.ad).slice(0, 60) || null)
             .query(`INSERT INTO dbo.TODVZ_ADISYON_KALEM (ADISYON_ID, STOK_KART_ID, AD, MIKTAR, BIRIM, PORSIYON_AD, PORSIYON_CARPAN, BIRIM_FIYAT, KDV_ORANI, SECENEKLER, NOTU, YER_ID, DURUM,

@@ -5,6 +5,7 @@ import { AdisyonOlayi, MasaDurumu, MasaOzeti, OlayBaglantisi, adisyonOlaylarinaB
 import { GARSON_OTURUM_DUSTU, GarsonBilgisi, GarsonGirisYaniti, GarsonService, eskiCihazKaydiniSil, garsonJeton } from "../../services/garsonService";
 import { MasaIzgarasi } from "./AdisyonMasalarPage";
 import { AdisyonSiparis, SiparisApi } from "./AdisyonSiparis";
+import { bekleyenMasalar } from "./adisyonBekleyen";
 
 /** Hareketsiz kalınca oturum kapanır (paylaşılan tablet): yeniden kullanıcı adı + şifre */
 const KILIT_DAKIKA = 10;
@@ -43,6 +44,38 @@ export const GarsonPage: React.FC = () => {
   garsonRef.current = garson;
   const acikRef = useRef<MasaOzeti | null>(null);
   acikRef.current = acik;
+  // Telefonun geri tuşu (§12 PC10): masa ekranı açıkken geçmişe bir kayıt konur; geri tuşu sayfadan çıkmaz, "← Masalar" gibi davranır
+  // (gönderilmemiş sipariş varsa sorar)
+  const [geriSinyali, setGeriSinyali] = useState(0);
+  const kendiGeri = useRef(false);
+  const saklamaOnEki = `garson_${String(musteriNo || "").replace(/[^A-Za-z0-9]/g, "")}_${garson?.garsonId ?? 0}`;
+  useEffect(() => {
+    if (!acik) return;
+    kendiGeri.current = false;
+    if (history.state?.garsonMasa) history.replaceState({ garsonMasa: acik.masaId }, "");
+    else history.pushState({ garsonMasa: acik.masaId }, "");
+    const f = () => {
+      // Masadan çıkarken kendi kaydımızı geri almamız (masadanCik) da bu olayı doğurur: o sayılmaz
+      if (kendiGeri.current || !acikRef.current) { kendiGeri.current = false; return; }
+      history.pushState({ garsonMasa: acikRef.current.masaId }, ""); // karar verilene kadar masada kal
+      setGeriSinyali((x) => x + 1);
+    };
+    window.addEventListener("popstate", f);
+    return () => window.removeEventListener("popstate", f);
+  }, [acik?.masaId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const masadanCik = () => {
+    acikRef.current = null;
+    setAcik(null);
+    void oku();
+    // Masaya girerken konan geçmiş kaydı kalkar (sonraki geri tuşu boşa gitmesin)
+    if (history.state?.garsonMasa) { kendiGeri.current = true; history.back(); }
+  };
+  // Bu telefonda saklı gönderilmemiş siparişler (masa kutusunda işaret, çıkış / kilit uyarısı); masa ekranından dönünce yeniden okunur
+  const bekleyenler = ekran === "masalar" && !acik ? bekleyenMasalar(saklamaOnEki) : new Map<number, { kalem: number; tutar: number; belirsiz: boolean }>();
+  const bekleyenMasaAdlari = (m: Map<number, unknown>) => [...m.keys()].map((id) => {
+    for (const b of durum?.bolgeler || []) { const x = b.masalar.find((y) => y.masaId === id); if (x) return `Masa ${x.ad}`; }
+    return `#${id}`;
+  });
 
   const girisEkrani = useCallback((mesaj?: string) => {
     garsonJeton.sil(); setGarson(null); setSifre(""); setAcik(null);
@@ -99,6 +132,13 @@ export const GarsonPage: React.FC = () => {
     try { await GarsonService.cikis(); } catch { /* jeton zaten düşmüş olabilir */ }
     girisEkrani(mesaj);
   }, [girisEkrani]);
+
+  /** Kilitle / Çıkış (§12 PC10): gönderilmemiş sipariş varsa sorulur; çıkılırsa sipariş bu telefonda kalır (aynı garson girince görünür) */
+  const cikisDene = (mesaj?: string) => {
+    const b = bekleyenMasalar(saklamaOnEki);
+    if (b.size && !window.confirm(`Mutfağa gönderilmemiş sipariş var: ${bekleyenMasaAdlari(b).join(", ")}.\n\nÇıkarsanız sipariş bu telefonda kayıtlı kalır; yeniden girince masaya girip "Gönder"e basmanız gerekir.\n\nYine de çıkılsın mı?`)) return;
+    void cikis(mesaj);
+  };
 
   // Masalar + canlı olaylar (yalnız oturum açıkken)
   const oku = useCallback(async () => { try { setDurum(await GarsonService.masalar()); } catch { /* 401 olayı ekranı değiştirir */ } }, []);
@@ -190,8 +230,8 @@ export const GarsonPage: React.FC = () => {
       <Dropdown align="end" className="ms-auto">
         <Dropdown.Toggle variant="outline-light" size="sm">{garson?.ad}</Dropdown.Toggle>
         <Dropdown.Menu>
-          <Dropdown.Item onClick={() => void cikis("Ekran kilitlendi.")}><IconLock size={15} className="me-1" />Kilitle</Dropdown.Item>
-          <Dropdown.Item onClick={() => void cikis()}><IconLogout size={15} className="me-1" />Çıkış</Dropdown.Item>
+          <Dropdown.Item onClick={() => cikisDene("Ekran kilitlendi.")}><IconLock size={15} className="me-1" />Kilitle</Dropdown.Item>
+          <Dropdown.Item onClick={() => cikisDene()}><IconLogout size={15} className="me-1" />Çıkış</Dropdown.Item>
         </Dropdown.Menu>
       </Dropdown>
     </div>
@@ -210,7 +250,7 @@ export const GarsonPage: React.FC = () => {
         <div className="p-2">
           <AdisyonSiparis key={acik.masaId} masa={{ masaId: acik.masaId, ad: acik.ad, bolgeId: acik.bolgeId, bolgeAd: b?.ad || "" }} adisyonId={acik.adisyon?.adisyonId ?? null} yenile={yenile}
             onMasaGit={async (id) => { const d = await GarsonService.masalar().catch(() => null); if (!d) return; setDurum(d); for (const x of d.bolgeler) { const m = x.masalar.find((y) => y.masaId === id); if (m) setAcik(m); } }}
-            onGeri={() => { setAcik(null); void oku(); }} onDegisti={() => void oku()} api={GARSON_API} yerlesim="telefon" saklamaOnEki={`garson_${String(musteriNo || "").replace(/[^A-Za-z0-9]/g, "")}_${garson?.garsonId ?? 0}`} yukseklik="calc(100dvh - 64px)" />
+            onGeri={masadanCik} onDegisti={() => void oku()} api={GARSON_API} yerlesim="telefon" carpanSor cikisUyarisi geriSinyali={geriSinyali} saklamaOnEki={saklamaOnEki} yukseklik="calc(100dvh - 64px)" />
         </div>
         {bildirimKutusu}
       </div>
@@ -221,6 +261,11 @@ export const GarsonPage: React.FC = () => {
       {ust}
       {baglanti === "kopuk" && <Alert variant="danger" className="py-1 px-2 small m-2">Sunucuyla bağlantı yok.</Alert>}
       {mutfakFisUyarisi(durum?.mutfakFis) && <Alert variant="warning" className="py-1 px-2 small m-2" role="alert" aria-label="Mutfak fişi uyarısı">{mutfakFisUyarisi(durum?.mutfakFis)}</Alert>}
+      {bekleyenler.size > 0 && (
+        <Alert className="py-2 px-2 small m-2 fw-semibold" role="alert" aria-label="Gönderilmemiş sipariş uyarısı" style={{ background: "#fef3c7", borderColor: "#f59e0b", color: "#78350f" }}>
+          Mutfağa gönderilmemiş sipariş: {bekleyenMasaAdlari(bekleyenler).map((ad, i) => `${ad} (${[...bekleyenler.values()][i].kalem} kalem)`).join(", ")}. Masaya girip "Gönder"e basın.
+        </Alert>
+      )}
       <div className="p-2">
         <div className="d-flex gap-2 overflow-auto pb-2" role="tablist" aria-label="Bölgeler">
           {[{ id: "tumu" as const, ad: "Tümü" }, ...(durum?.bolgeler || []).map((x) => ({ id: x.bolgeId, ad: x.ad }))].map((x) => {
@@ -228,7 +273,7 @@ export const GarsonPage: React.FC = () => {
             return <button key={String(x.id)} type="button" role="tab" aria-selected={s} onClick={() => setBolge(x.id)} style={{ whiteSpace: "nowrap", borderRadius: 20, padding: "8px 16px", border: `1px solid ${s ? "#1e293b" : "#cbd5e1"}`, background: s ? "#1e293b" : "#fff", color: s ? "#fff" : "#1e293b", fontWeight: 600 }}>{x.ad}</button>;
           })}
         </div>
-        {!durum ? <Spinner size="sm" /> : <MasaIzgarasi durum={durum} bolge={bolge} onSec={setAcik} buyuk />}
+        {!durum ? <Spinner size="sm" /> : <MasaIzgarasi durum={durum} bolge={bolge} onSec={setAcik} buyuk bekleyen={bekleyenler} />}
       </div>
       {bildirimKutusu}
     </div>

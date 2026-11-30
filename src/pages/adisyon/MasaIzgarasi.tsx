@@ -16,8 +16,12 @@ export const MASA_RENK = {
 } as const;
 
 
-/** Masa ızgarası (PC ve garson ekranı ortak) */
-export const MasaIzgarasi: React.FC<{ durum: MasaDurumu; bolge: number | "tumu"; onSec: (m: MasaOzeti) => void; buyuk?: boolean }> = ({ durum, bolge, onSec, buyuk }) => {
+/**
+ * Masa ızgarası (PC ve garson ekranı ortak). bekleyen: bu cihazda saklı gönderilmemiş sipariş (§12 PC10, garson) — kutuda sarı
+ * kenar + "N gönderilmemiş" etiketi; boş masada da görünür.
+ */
+export const MasaIzgarasi: React.FC<{ durum: MasaDurumu; bolge: number | "tumu"; onSec: (m: MasaOzeti) => void; buyuk?: boolean;
+  bekleyen?: Map<number, { kalem: number; tutar: number; belirsiz: boolean }> }> = ({ durum, bolge, onSec, buyuk, bekleyen }) => {
   const masalar = durum.bolgeler.filter((b) => bolge === "tumu" || b.bolgeId === bolge);
   return (
     <div className="d-flex flex-column gap-3">
@@ -29,9 +33,10 @@ export const MasaIzgarasi: React.FC<{ durum: MasaDurumu; bolge: number | "tumu";
             {b.masalar.map((m) => {
               const g = masaGorunumu(m.adisyon?.durum ?? null, m.adisyon ? m.adisyon.kalemSayisi : null);
               const r = MASA_RENK[g];
+              const bk = bekleyen?.get(m.masaId);
               return (
-                <button key={m.masaId} type="button" onClick={() => onSec(m)} aria-label={`Masa ${m.ad} ${r.ad}${m.adisyon && g !== "oturuldu" ? ` ${para(m.adisyon.toplam)} TL` : ""}`}
-                  style={{ minHeight: buyuk ? 96 : 104, borderRadius: 12, border: `2px solid ${r.kenar}`, background: r.zemin, color: r.yazi, padding: "6px 8px", textAlign: "left", boxShadow: "0 1px 3px rgba(0,0,0,.06)" }}>
+                <button key={m.masaId} type="button" onClick={() => onSec(m)} aria-label={`Masa ${m.ad} ${r.ad}${m.adisyon && g !== "oturuldu" ? ` ${para(m.adisyon.toplam)} TL` : ""}${bk ? ` ${bk.kalem} kalem gönderilmemiş` : ""}`}
+                  style={{ minHeight: buyuk ? 96 : 104, borderRadius: 12, border: bk ? "4px solid #f59e0b" : `2px solid ${r.kenar}`, background: r.zemin, color: r.yazi, padding: "6px 8px", textAlign: "left", boxShadow: bk ? "0 0 0 2px #fde68a" : "0 1px 3px rgba(0,0,0,.06)" }}>
                   <div className="d-flex align-items-start">
                     <span className="fw-bold" style={{ fontSize: buyuk ? 20 : 22, lineHeight: 1 }}>{m.ad}</span>
                     {m.adisyon?.kisiSayisi ? <span className="ms-auto small d-flex align-items-center gap-1"><IconUsers size={12} />{m.adisyon.kisiSayisi}</span> : m.kisi ? <span className="ms-auto small" style={{ opacity: 0.6 }}>{m.kisi} kişilik</span> : null}
@@ -47,6 +52,7 @@ export const MasaIzgarasi: React.FC<{ durum: MasaDurumu; bolge: number | "tumu";
                   ) : (
                     <div className="small mt-3" style={{ opacity: 0.55 }}>Boş</div>
                   )}
+                  {bk && <div className="mt-1" style={{ background: "#fbbf24", color: "#451a03", borderRadius: 6, padding: "1px 6px", fontSize: 12, fontWeight: 800, width: "fit-content" }}>{bk.kalem} gönderilmemiş</div>}
                 </button>
               );
             })}

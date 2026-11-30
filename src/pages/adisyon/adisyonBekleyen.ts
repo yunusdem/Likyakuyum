@@ -16,6 +16,8 @@ export interface BekleyenKalem {
   notu: string;
   /** Önizleme fiyatı (KDV dahil); asıl fiyatı sunucu hesaplar */
   birimFiyat: number;
+  /** Garson porsiyon çarpanı (§12); yoksa 1. Tartılı porsiyonlu üründe porsiyon sayısı = miktar × çarpan */
+  carpan?: number | null;
 }
 export interface BekleyenSepet {
   istekId: string | null;
@@ -59,6 +61,25 @@ export function bekleyenOku(masaId: number, onEk?: string): BekleyenSepet {
   } catch { /* bozuk kayıt */ }
   return { ...BOS, kalemler: [] };
 }
+/**
+ * Bu cihazda saklı gönderilmemiş siparişler (§12 PC10): önek başına (garson) masa kimliği → kalem sayısı, tutar, gönderim bekliyor mu.
+ * Masa kutusundaki "gönderilmemiş" işareti ve çıkış / kilit uyarısı için; boş sepet sayılmaz.
+ */
+export function bekleyenMasalar(onEk = "pc"): Map<number, { kalem: number; tutar: number; belirsiz: boolean }> {
+  const on = `likya_adisyon_bekleyen_${onEk}_${dbAdi()}_`;
+  const m = new Map<number, { kalem: number; tutar: number; belirsiz: boolean }>();
+  for (let i = 0; i < localStorage.length; i++) {
+    const a = localStorage.key(i);
+    if (!a || !a.startsWith(on)) continue;
+    const masaId = Number(a.slice(on.length));
+    if (!(masaId > 0) || !/^\d+$/.test(a.slice(on.length))) continue;
+    const s = bekleyenOku(masaId, onEk);
+    if (!s.kalemler.length) continue;
+    const tutar = Math.round(s.kalemler.reduce((t, k) => t + Math.round((Number(k.miktar) || 0) * (Number(k.birimFiyat) || 0) * 100) / 100, 0) * 100) / 100;
+    m.set(masaId, { kalem: s.kalemler.length, tutar, belirsiz: s.belirsiz });
+  }
+  return m;
+}
 export function bekleyenYaz(masaId: number, s: BekleyenSepet, onEk?: string) {
   if (!s.kalemler.length && !s.istekId) localStorage.removeItem(anahtar(masaId, onEk));
   else localStorage.setItem(anahtar(masaId, onEk), JSON.stringify(s));
@@ -70,9 +91,9 @@ export const yeniIstekId = (): string => {
   return `i${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
 };
 
-/** Aynı ürün + porsiyon + seçenek + not tartısız satırda miktar artar; tartılı ürün her tartım ayrı satır */
+/** Aynı ürün + porsiyon + çarpan + seçenek + not tartısız satırda miktar artar; tartılı ürün her tartım / porsiyon ayrı satır */
 export function bekleyeneEkle(liste: BekleyenKalem[], k: Omit<BekleyenKalem, "anahtar">): BekleyenKalem[] {
-  const imza = (x: Omit<BekleyenKalem, "anahtar">) => `${x.stokKartId}|${x.porsiyonId ?? ""}|${[...x.secenekIdler].sort((a, b) => a - b).join(",")}|${x.notu.trim()}`;
+  const imza = (x: Omit<BekleyenKalem, "anahtar">) => `${x.stokKartId}|${x.porsiyonId ?? ""}|${Number(x.carpan) || 1}|${[...x.secenekIdler].sort((a, b) => a - b).join(",")}|${x.notu.trim()}`;
   if (!k.tartili) {
     const i = liste.findIndex((x) => !x.tartili && imza(x) === imza(k));
     if (i >= 0) return liste.map((x, j) => (j === i ? { ...x, miktar: Math.min(999, x.miktar + k.miktar) } : x));

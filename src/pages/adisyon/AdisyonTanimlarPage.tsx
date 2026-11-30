@@ -8,6 +8,7 @@ import { MasaQrModal } from "./MasaQrModal";
 import { AdisyonService, BolgeTanim, Garson, GarsonKullanicisi, GarsonListesi, GrupYer, HazirlikYeri, MasaTanim, SecenekGrubu } from "../../services/adisyonService";
 import { FiyatListesi, StokKart, TicariService, para } from "../../services/ticariService";
 import { SEVIYE_ADI, YETKILER, YETKI_ADI, Yetki, porsiyonFiyati, yetkiKumesi } from "../../../Backend/src/services/adisyon/adisyonHesap";
+import { tartiBirimi } from "../../../Backend/src/services/ticari/ticariHesap";
 import { StokKartSecici } from "../ticari/StokKartSecici";
 
 /**
@@ -403,6 +404,9 @@ const UrunAyrinti: React.FC = () => {
   };
   const satir = (i: number, d: Partial<PorsiyonSatiri>) => setPors(pors.map((p, j) => (j === i ? { ...p, ...d } : p)));
   const fiyat = kart?.satisFiyati ?? 0;
+  // Tartılı kart (§12 PC5): çarpan = porsiyon miktarı (kartın biriminde), restoran fiyatı zorunlu; fiyatsızsa ürün Adisyon menüsünde görünmez
+  const tb = kart ? tartiBirimi(kart.birim) : null;
+  const tbAd = tb === "Gr" ? "gr" : "kg";
   return (
     <>
       <Card className="border shadow-xs mb-3">
@@ -419,25 +423,28 @@ const UrunAyrinti: React.FC = () => {
               <Card.Header className="bg-light py-2 fw-bold small">Porsiyonlar</Card.Header>
               <Card.Body>
                 <Table size="sm" className="mb-2 align-middle">
-                  <thead><tr><th>Ad</th><th style={{ width: 90 }}>Çarpan</th><th style={{ width: 120 }}>Sabit fiyat</th><th className="text-end" style={{ width: 110 }}>Satış</th><th style={{ width: 30 }} /></tr></thead>
+                  <thead><tr><th>Ad</th><th style={{ width: tb ? 120 : 90 }}>{tb ? `Porsiyon miktarı (${tbAd})` : "Çarpan"}</th><th style={{ width: 120 }}>{tb ? "Restoran fiyatı" : "Sabit fiyat"}</th><th className="text-end" style={{ width: 110 }}>Satış</th><th style={{ width: 30 }} /></tr></thead>
                   <tbody>
-                    {!pors.length && <tr><td colSpan={5} className="text-muted small">Porsiyon yok: ürün tek fiyatla satılır.</td></tr>}
+                    {!pors.length && <tr><td colSpan={5} className={tb ? "small fw-semibold" : "text-muted small"} style={tb ? { color: "#b45309" } : undefined}>{tb ? "Porsiyon yok: tartılı ürün Restorant menüsünde görünmez. Porsiyon miktarı ve restoran fiyatı girin." : "Porsiyon yok: ürün tek fiyatla satılır."}</td></tr>}
                     {pors.map((p, i) => {
                       const c = miktarOku(p.carpan), f = p.fiyat ? paraOku(p.fiyat) : null;
                       return (
                         <tr key={i}>
                           <td><Form.Control size="sm" aria-label={`${i + 1}. porsiyon adı`} maxLength={30} value={p.ad} onChange={(e) => satir(i, { ad: e.target.value })} /></td>
-                          <td><Form.Control size="sm" aria-label={`${i + 1}. porsiyon çarpanı`} inputMode="decimal" className="text-end" value={p.carpan} onChange={(e) => satir(i, { carpan: sayiMetni(e.target.value) })} /></td>
-                          <td><Form.Control size="sm" aria-label={`${i + 1}. porsiyon sabit fiyatı`} inputMode="decimal" className="text-end" placeholder="çarpanla" value={p.fiyat} onChange={(e) => satir(i, { fiyat: sayiMetni(e.target.value) })} /></td>
-                          <td className="text-end fw-semibold">{Number.isFinite(c) && c > 0 ? `${para(porsiyonFiyati(fiyat, c, f))} TL` : "—"}</td>
+                          <td><Form.Control size="sm" aria-label={tb ? `${i + 1}. porsiyon miktarı` : `${i + 1}. porsiyon çarpanı`} inputMode="decimal" className="text-end" value={p.carpan} onChange={(e) => satir(i, { carpan: sayiMetni(e.target.value) })} /></td>
+                          <td><Form.Control size="sm" aria-label={tb ? `${i + 1}. porsiyon restoran fiyatı` : `${i + 1}. porsiyon sabit fiyatı`} inputMode="decimal" className="text-end" placeholder={tb ? "zorunlu" : "çarpanla"}
+                            isInvalid={!!tb && !(f !== null && f > 0)} value={p.fiyat} onChange={(e) => satir(i, { fiyat: sayiMetni(e.target.value) })} /></td>
+                          <td className="text-end fw-semibold">{tb ? (f !== null && f > 0 ? `${para(f)} TL` : "—") : Number.isFinite(c) && c > 0 ? `${para(porsiyonFiyati(fiyat, c, f))} TL` : "—"}</td>
                           <td><Button size="sm" variant="link" className="p-0 text-danger" aria-label={`${i + 1}. porsiyonu kaldır`} onClick={() => setPors(pors.filter((_, j) => j !== i))}><IconX size={14} /></Button></td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </Table>
-                <Button size="sm" variant="outline-primary" onClick={() => setPors([...pors, { ad: pors.length ? "" : "Tam", carpan: "1", fiyat: "" }])}><IconPlus size={14} className="me-1" />Porsiyon</Button>
-                <div className="small text-muted mt-2">Çarpan stoktan (reçeteden) düşülecek miktarı da belirler: yarım porsiyon 0,5, 1,5 porsiyon 1,5. Sabit fiyat yazılırsa satış o fiyattandır.</div>
+                <Button size="sm" variant="outline-primary" onClick={() => setPors([...pors, tb ? { ad: pors.length ? "" : "Porsiyon", carpan: tb === "Gr" ? "250" : "0,25", fiyat: "" } : { ad: pors.length ? "" : "Tam", carpan: "1", fiyat: "" }])}><IconPlus size={14} className="me-1" />Porsiyon</Button>
+                <div className="small text-muted mt-2">{tb
+                  ? `Tartılı ürün masada porsiyonla satılır (garson 1 / 1,5 / 2 / Az seçer). Porsiyon miktarı stoktan düşülecek miktardır (ör. 0,25 kg = 250 gr). Restoran fiyatı kart (kasap) fiyatından ayrıdır ve zorunludur; girilmezse ürün Restorant menüsünde görünmez.`
+                  : "Çarpan stoktan (reçeteden) düşülecek miktarı da belirler: yarım porsiyon 0,5, 1,5 porsiyon 1,5. Sabit fiyat yazılırsa satış o fiyattandır."}</div>
               </Card.Body>
             </Card>
           </Col>

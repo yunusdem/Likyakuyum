@@ -3,6 +3,7 @@ import { ApiError } from "../utils/ApiError.js";
 import { DbBaglam } from "./ticariStokSql.repository.js";
 import { AdisyonTanimSqlRepository } from "./adisyonTanimSql.repository.js";
 import { SEVIYE, ekYetkiMetni, yetkiKumesi } from "../services/adisyon/adisyonHesap.js";
+import { tartiBirimi } from "../services/ticari/ticariHesap.js";
 
 /**
  * Adisyon tanımları (docs/TICARI_ADISYON_YOL_HARITASI.md, D2): bölge + masa (TA26, TA31), hazırlık yeri + ürün grubu bağı (TA30),
@@ -291,7 +292,8 @@ export class AdisyonTanimlarSqlRepository {
       const ad = temiz(p.ad).slice(0, 30);
       if (!ad) throw ApiError.badRequest(`${i + 1}. porsiyonun adı yazılmalı.`);
       const c = sayi(p.carpan);
-      if (!Number.isFinite(c) || c <= 0 || c > 10 || Math.abs(c * 10000 - Math.round(c * 10000)) > 1e-6) throw ApiError.badRequest(`${i + 1}. porsiyon (${ad}): çarpan 0'dan büyük, en çok 10, en çok 4 ondalık olmalı.`);
+      // Üst sınır kartın birimine göre işlemde denetlenir (tartılı kartta çarpan porsiyon miktarıdır: 250 gr olabilir — §12 PC5)
+      if (!Number.isFinite(c) || c <= 0 || Math.abs(c * 10000 - Math.round(c * 10000)) > 1e-6) throw ApiError.badRequest(`${i + 1}. porsiyon (${ad}): çarpan 0'dan büyük, en çok 4 ondalık olmalı.`);
       const f = p.fiyat === null || p.fiyat === undefined || String(p.fiyat).trim() === "" ? null : sayi(p.fiyat);
       if (f !== null && (!Number.isFinite(f) || f <= 0)) throw ApiError.badRequest(`${i + 1}. porsiyon (${ad}): fiyat boş ya da 0'dan büyük olmalı.`);
       return { ad, carpan: Math.round(c * 10000) / 10000, fiyat: f === null ? null : Math.round(f * 10000) / 10000, sira: i + 1 };
@@ -303,8 +305,17 @@ export class AdisyonTanimlarSqlRepository {
     }
     const sgler = g.secenekGrupIdler === undefined ? undefined : [...new Set((g.secenekGrupIdler || []).map(Number).filter((x) => x > 0))];
     await islem(ctx, async (tx) => {
-      const k = await new sql.Request(tx).input("K", sql.Int, stokKartId).query(`SELECT ISNULL(RECETELI, 0) AS R FROM dbo.TODVZ_STOK_KART WITH (UPDLOCK) WHERE STOK_KART_ID = @K`);
+      const k = await new sql.Request(tx).input("K", sql.Int, stokKartId).query(`SELECT ISNULL(RECETELI, 0) AS R, RTRIM(BIRIM) AS BIRIM FROM dbo.TODVZ_STOK_KART WITH (UPDLOCK) WHERE STOK_KART_ID = @K`);
       if (!k.recordset.length) throw ApiError.notFound("Stok kartı bulunamadı.");
+      if (porsiyonlar) {
+        // Tartılı kart (§12 PC5): çarpan = porsiyon miktarı (kartın biriminde), restoran porsiyon fiyatı zorunlu; öbür kartlarda çarpan en çok 10
+        const tb = tartiBirimi(k.recordset[0].BIRIM);
+        const ust = tb === "Gr" ? 50000 : tb === "Kg" ? 50 : 10;
+        porsiyonlar.forEach((p, i) => {
+          if (p.carpan > ust) throw ApiError.badRequest(tb ? `${i + 1}. porsiyon (${p.ad}): porsiyon miktarı en çok ${ust.toLocaleString("tr-TR")} ${tb === "Gr" ? "gr" : "kg"} olabilir.` : `${i + 1}. porsiyon (${p.ad}): çarpan en çok 10 olabilir.`);
+          if (tb && p.fiyat === null) throw ApiError.badRequest(`${i + 1}. porsiyon (${p.ad}): restoran porsiyon fiyatı yazılmalı (tartılı ürün masada porsiyon fiyatıyla satılır).`);
+        });
+      }
       if (sgler) {
         if (sgler.length) {
           const v = (await new sql.Request(tx).query(`SELECT SG_ID FROM dbo.TODVZ_ADISYON_SECENEK_GRUP WHERE SG_ID IN (${sgler.join(",")})`)).recordset.map((x: any) => Number(x.SG_ID));

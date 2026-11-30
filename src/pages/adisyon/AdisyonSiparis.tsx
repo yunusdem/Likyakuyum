@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Badge, Button, Card, Dropdown, Form, InputGroup, Spinner } from "react-bootstrap";
+import { Alert, Badge, Button, Card, Dropdown, Form, InputGroup, Modal, Spinner } from "react-bootstrap";
 import { IconArrowLeft, IconBellRinging, IconCash, IconChefHat, IconCloudUpload, IconMinus, IconPlus, IconPrinter, IconScale, IconSearch, IconTrash, IconUsers, IconX } from "@tabler/icons-react";
 import { useToast } from "../../context/ToastContext";
 import { AdisyonAyrinti, AdisyonKalemi, AdisyonMenu, AdisyonService, HesapDurumu, KalemSecimi, MasaDurumu, MasaOzeti, MenuUrunu, MusteriGirdi, OdemeGirdi, PaketBilgisi, SiparisGirdi, TahsilatSonucu, UrunTasimaSonucu } from "../../services/adisyonService";
@@ -8,7 +8,7 @@ import { OdemeModal, TahsilatTuru } from "./AdisyonOdeme";
 import type { AdisyonKasa } from "./adisyonKasa";
 import { FiyatModal, HedefMasaModal, IndirimModal, KalemIslemModal, KalemIslemi, NedenModal } from "./AdisyonIslemleri";
 import { para } from "../../services/ticariService";
-import { KALEM_DURUM, PAKET_DURUM, PAKET_DURUM_ADI, kalemBirimFiyati, sureYaz, telefonYaz } from "../../../Backend/src/services/adisyon/adisyonHesap";
+import { KALEM_DURUM, PAKET_DURUM, PAKET_DURUM_ADI, kalemBirimFiyati, porsiyonMiktariYazisi, sureYaz, telefonYaz } from "../../../Backend/src/services/adisyon/adisyonHesap";
 import { tartiBirimi } from "../../../Backend/src/services/ticari/ticariHesap";
 import { TartiModal, TartiSorusu } from "../hizliSatis/TartiModal";
 import { UrunSecimModal } from "./UrunSecimModal";
@@ -95,7 +95,13 @@ export const AdisyonSiparis: React.FC<{
   paket?: PaketBilgisi | null;
   /** Yeni paket ilk gönderimde açılınca (ekran adisyon kimliğine geçer) */
   onAdisyonAcildi?: (adisyonId: number) => void;
-}> = ({ masa, adisyonId, yenile, onGeri, onDegisti, api = PC_API, yerlesim = "pc", saklamaOnEki = "pc", yukseklik, onMasaGit, kasa, paket, onAdisyonAcildi }) => {
+  /** Garson telefonu (§12 PC1): ürüne basınca porsiyon çarpanı sorulur (Az / 1 / 1,5 / 2, elle); kasa ekranında yok */
+  carpanSor?: boolean;
+  /** Garson telefonu (§12 PC10): gönderilmemiş siparişle masadan çıkarken "Gönder / Kaydet / Sil" sorulur, sayfa kapanırken uyarı */
+  cikisUyarisi?: boolean;
+  /** Artınca (telefonun geri tuşu) ekran "← Masalar"a basılmış gibi davranır (uyarı dahil) */
+  geriSinyali?: number;
+}> = ({ masa, adisyonId, yenile, onGeri, onDegisti, api = PC_API, yerlesim = "pc", saklamaOnEki = "pc", yukseklik, onMasaGit, kasa, paket, onAdisyonAcildi, carpanSor, cikisUyarisi, geriSinyali }) => {
   const { showError, showSuccess, showWarning } = useToast();
   const [menu, setMenu] = useState<AdisyonMenu | null>(null);
   const [adisyon, setAdisyon] = useState<AdisyonAyrinti | null>(null);
@@ -151,10 +157,15 @@ export const AdisyonSiparis: React.FC<{
   const urunSec = (u: MenuUrunu, tartiMiktari?: number) => {
     if (u.fiyat === null) { showWarning?.(`${u.ad}: satış fiyatı yok.`); return; }
     const tb = tartiBirimi(u.birim);
-    if (u.tartili && tb && tartiMiktari === undefined) {
+    // Tartılı ürünün restoran porsiyonu tanımlıysa porsiyonla satılır, tartı penceresi açılmaz (§12 PC5); porsiyonsuz tartılı ürün
+    // menüye gelmez (PC6) — eski sunucuya karşı tartı yolu korunur
+    const tartiPorsiyonlu = u.tartili && u.porsiyonlar.length > 0;
+    if (u.tartili && tb && !tartiPorsiyonlu && tartiMiktari === undefined) {
       setTarti({ ad: u.ad, kartBirimi: tb, birimFiyat: u.fiyat, onay: (m) => { setTarti(null); urunSec(u, m); } });
       return;
     }
+    // Garson telefonu (PC1): her üründe çarpan sorulur (varsayılan 1); birden çok porsiyonu tanımlı üründe porsiyon seçimi kalır (PC4)
+    if (carpanSor && tartiMiktari === undefined) { setSecim({ urun: u, miktar: null }); return; }
     if (u.porsiyonlar.length || u.secenekGrupIdler.length) { setSecim({ urun: u, miktar: tartiMiktari ?? null }); return; }
     sepeteEkle({ stokKartId: u.stokKartId, ad: u.ad, miktar: tartiMiktari ?? 1, birim: u.birim, tartili: u.tartili, porsiyonId: null, porsiyonAd: null, secenekIdler: [], secimMetni: "", notu: "", birimFiyat: kalemBirimFiyati(u.fiyat, 1, null, 0) });
   };
@@ -170,9 +181,17 @@ export const AdisyonSiparis: React.FC<{
     setSepet({ ...sepet, istekId: null, kalemler: sepet.kalemler.map((k) => (k.anahtar === anahtar && !k.tartili ? { ...k, miktar: Math.min(999, Math.max(1, k.miktar + fark)) } : k)) });
   };
   const sil = (anahtar: string) => { if (!sepet.belirsiz) setSepet({ ...sepet, istekId: null, kalemler: sepet.kalemler.filter((k) => k.anahtar !== anahtar) }); };
+  /** Gönderilmemiş tartılı porsiyon kaleminin miktarı (§12 PC7): porsiyon sayısı × porsiyon miktarı, ör. "375 gr" */
+  const tartiPorsiyonMiktari = (k: BekleyenKalem): string | null => {
+    if (!k.tartili || !k.porsiyonId) return null;
+    const p = menu?.urunler.find((u) => u.stokKartId === k.stokKartId)?.porsiyonlar.find((x) => x.porsiyonId === k.porsiyonId);
+    const sayi = k.miktar * (Number(k.carpan) || 1);
+    return p ? porsiyonMiktariYazisi(Math.round(p.carpan * sayi * 10000) / 10000, k.birim) : `${String(sayi).replace(".", ",")} porsiyon`;
+  };
 
-  const gonder = useCallback(async (s: BekleyenSepet) => {
-    if (!s.kalemler.length || gonderiliyor) return;
+  /** Gönderim: başarılıysa true (çıkış penceresi "Gönder ve çık" buna bakar) */
+  const gonder = useCallback(async (s: BekleyenSepet): Promise<boolean> => {
+    if (!s.kalemler.length || gonderiliyor) return false;
     const istekId = s.istekId || yeniIstekId();
     // İstek atılmadan ÖNCE sepet "belirsiz" (kilitli, kimlikli) olarak saklanır: gönderim sürerken sayfa yenilenir / masadan çıkılıp
     // geri girilirse sepet kilitsiz geri gelip yeni kimlikle ikinci kez gönderilemesin (26.11.2026 denetimi)
@@ -185,7 +204,8 @@ export const AdisyonSiparis: React.FC<{
     try {
       const yeniPaket = paketBilgisi;
       const r = await api.siparis({ istekId, masaId: yeniPaket || paket || (adisyon && adisyon.tur !== 1) ? null : masa.masaId, adisyonId: aktifAdisyonId.current, kisi: aktifAdisyonId.current || paket ? null : kisi, paket: yeniPaket,
-        kalemler: s.kalemler.map((k) => ({ stokKartId: k.stokKartId, miktar: k.miktar, porsiyonId: k.porsiyonId, secenekIdler: k.secenekIdler, notu: k.notu || null })) });
+        kalemler: s.kalemler.map((k) => ({ stokKartId: k.stokKartId, miktar: k.miktar, porsiyonId: k.porsiyonId, secenekIdler: k.secenekIdler, notu: k.notu || null,
+          ...(k.carpan && k.carpan !== 1 ? { carpan: k.carpan } : {}) })) });
       const ilkAcilis = !aktifAdisyonId.current;
       aktifAdisyonId.current = r.adisyonId;
       setAdisyon(r);
@@ -196,6 +216,7 @@ export const AdisyonSiparis: React.FC<{
       if (telefon) setSekme("adisyon");
       onDegisti?.();
       if (ilkAcilis && yeniPaket) onAdisyonAcildi?.(r.adisyonId);
+      return true;
     } catch (e: any) {
       if (kesinRetMi(e)) {
         setSepet({ ...kayitli, istekId: null, belirsiz: false, zaman: null, adisyonId: null, paket: null });
@@ -209,6 +230,7 @@ export const AdisyonSiparis: React.FC<{
         setSepet({ ...kayitli, belirsiz: true });
         setHata("Bağlantı sorunu: sipariş ulaştı mı bilinmiyor. Liste korunuyor; bağlantı gelince aynı kimlikle yeniden gönderilir (çift kayıt olmaz).");
       }
+      return false;
     } finally {
       setGonderiliyor(false);
     }
@@ -232,6 +254,47 @@ export const AdisyonSiparis: React.FC<{
     if (sepetRef.current.belirsiz && !gonderiliyor && belirsizOtomatikMi(sepetRef.current, Date.now(), aktifAdisyonId.current)) void gonder(sepetRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [yenile]);
+
+  // ── Gönderilmemiş siparişle çıkış (§12 PC10, garson): "← Masalar" / telefonun geri tuşu önce sorar; sayfa kapanırken tarayıcı uyarısı
+  const [cikisSor, setCikisSor] = useState(false);
+  const [cikisMesgul, setCikisMesgul] = useState(false);
+  const geriDene = () => {
+    if (cikisUyarisi && sepetRef.current.kalemler.length) { setCikisSor(true); return; }
+    onGeri();
+  };
+  const ilkGeriSinyali = useRef(geriSinyali);
+  useEffect(() => {
+    if (geriSinyali === undefined || geriSinyali === ilkGeriSinyali.current) return;
+    ilkGeriSinyali.current = geriSinyali;
+    if (cikisSor) return; // pencere zaten açık: ikinci geri tuşu pencereyi kapatmasın, karar beklenir
+    geriDene();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [geriSinyali]);
+  useEffect(() => {
+    if (!cikisUyarisi || !sepet.kalemler.length) return;
+    const f = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", f);
+    return () => window.removeEventListener("beforeunload", f);
+  }, [cikisUyarisi, sepet.kalemler.length]);
+  const cikisGonder = async () => {
+    setCikisMesgul(true);
+    try {
+      const ok = await gonder(sepetRef.current);
+      setCikisSor(false);
+      if (ok) onGeri();
+    } finally { setCikisMesgul(false); }
+  };
+  const cikisKaydet = () => {
+    setCikisSor(false);
+    showSuccess?.(`Sipariş bu telefonda kaydedildi; Masa ${masa.ad} kutusunda "gönderilmemiş" görünür. Masaya girip "Gönder"e basın.`);
+    onGeri();
+  };
+  const cikisSil = () => {
+    if (!window.confirm(`Masa ${masa.ad}: gönderilmemiş ${sepetRef.current.kalemler.length} kalem silinsin mi? Mutfağa gitmez, geri alınamaz.`)) return;
+    setSepet({ istekId: null, belirsiz: false, kalemler: [] });
+    setCikisSor(false);
+    onGeri();
+  };
 
   const kisiKaydet = async (k: number) => {
     setKisi(k);
@@ -446,7 +509,7 @@ export const AdisyonSiparis: React.FC<{
             )}
             {sepet.kalemler.map((k) => (
               <div key={k.anahtar} className="px-2 py-1 d-flex align-items-center gap-2">
-                {k.tartili ? <span className="fw-semibold text-nowrap"><IconScale size={14} /> {miktarYazi(k.miktar, k.birim, true)}</span> : (
+                {k.tartili ? <span className="fw-semibold text-nowrap"><IconScale size={14} /> {tartiPorsiyonMiktari(k) ?? miktarYazi(k.miktar, k.birim, true)}</span> : (
                   <span className="d-flex align-items-center gap-1">
                     <Button size="sm" variant="outline-secondary" className="py-0 px-1" disabled={sepet.belirsiz} aria-label={`${k.ad} azalt`} style={{ minHeight: telefon ? 36 : undefined }} onClick={() => miktarDegistir(k.anahtar, -1)}><IconMinus size={12} /></Button>
                     <span className="fw-bold" style={{ minWidth: 20, textAlign: "center" }}>{k.miktar}</span>
@@ -550,7 +613,7 @@ export const AdisyonSiparis: React.FC<{
               style={{ minHeight: telefon ? 76 : 68, borderRadius: 10, border: "1px solid #cbd5e1", background: u.fiyat === null ? "#f1f5f9" : "#ffffff", color: "#0f172a", textAlign: "left", padding: "6px 8px", boxShadow: "0 1px 2px rgba(0,0,0,.05)" }}>
               <div className="fw-semibold" style={{ fontSize: boyut.yazi - 1, lineHeight: 1.15 }}>{u.ad}</div>
               <div className="d-flex align-items-center gap-1 mt-1" style={{ fontSize: 12 }}>
-                <span className="fw-bold" style={{ color: u.fiyat === null ? "#94a3b8" : "#15803d" }}>{u.fiyat === null ? "fiyat yok" : `${para(u.fiyat)}${u.tartili ? `/${u.birim}` : ""}`}</span>
+                <span className="fw-bold" style={{ color: u.fiyat === null ? "#94a3b8" : "#15803d" }}>{u.fiyat === null ? "fiyat yok" : `${para(u.fiyat)}${u.tartili ? (u.porsiyonlar.length ? "/porsiyon" : `/${u.birim}`) : ""}`}</span>
                 {u.tartili && <IconScale size={13} color="#64748b" />}
                 {(u.porsiyonlar.length > 0 || u.secenekGrupIdler.length > 0) && <IconChefHat size={13} color="#64748b" />}
               </div>
@@ -564,7 +627,7 @@ export const AdisyonSiparis: React.FC<{
   return (
     <div className="d-flex flex-column" style={{ height: yukseklik || (telefon ? "calc(100dvh - 8px)" : "calc(100vh - 170px)"), minHeight: 420 }}>
       <div className="d-flex align-items-center gap-2 mb-2 flex-wrap">
-        <Button variant="outline-secondary" style={{ minHeight: boyut.min }} onClick={onGeri}><IconArrowLeft size={16} className="me-1" />{paketMi ? "Paketler" : "Masalar"}</Button>
+        <Button variant="outline-secondary" style={{ minHeight: boyut.min }} onClick={geriDene}><IconArrowLeft size={16} className="me-1" />{paketMi ? "Paketler" : "Masalar"}</Button>
         {paketMi ? <span className="fw-bold fs-5">{paketTuru === 3 ? "Gel-al" : "Paket"} · {paketMusteri?.ad}</span> : <>
           <span className="fw-bold fs-5">Masa {masa.ad}</span>
           <span className="text-muted">{masa.bolgeAd}</span></>}
@@ -593,7 +656,7 @@ export const AdisyonSiparis: React.FC<{
         </div>
       )}
       {api.misafirPin && <MisafirPinModal adisyonId={misafirPinAdisyon} getir={api.misafirPin} kapat={() => setMisafirPinAdisyon(null)} />}
-      {secim && menu && <UrunSecimModal urun={secim.urun} gruplar={menu.secenekGruplari} sabitMiktar={secim.miktar} onEkle={sepeteEkle} kapat={() => setSecim(null)} buyuk={telefon} />}
+      {secim && menu && <UrunSecimModal urun={secim.urun} gruplar={menu.secenekGruplari} sabitMiktar={secim.miktar} onEkle={sepeteEkle} kapat={() => setSecim(null)} buyuk={telefon} carpanli={carpanSor} />}
       <TartiModal soru={tarti} kapat={() => setTarti(null)} />
       <KalemIslemModal kalem={islemKalem} yetkiler={[...islemYetkileri, ...(yetkiler.includes("fiyat") && api.fiyatDegistir ? ["fiyat"] : [])]} buyuk={telefon} onSec={(i, m) => void kalemIslemi(i, m)} kapat={() => setIslemKalem(null)} />
       <FiyatModal kalem={fiyatKalem} buyuk={telefon} kapat={() => setFiyatKalem(null)}
@@ -611,6 +674,36 @@ export const AdisyonSiparis: React.FC<{
       {paketMi && adisyon && api.paketGuncelle && (
         <PaketMusteriModal acik={musteriDuzenle} tur={(paketTuru as 2 | 3) || 2} baslik="Müşteri bilgisini düzelt" ilk={paketMusteri} musteriBul={api.paketMusteri}
           onOnay={async (b) => { const a = await api.paketGuncelle!(adisyon.adisyonId, b); setAdisyon(a); setMusteriDuzenle(false); onDegisti?.(); showSuccess?.("Müşteri bilgisi düzeltildi."); }} kapat={() => setMusteriDuzenle(false)} />
+      )}
+      {cikisSor && (
+        <Modal show centered onHide={() => { if (!cikisMesgul) setCikisSor(false); }} backdrop="static" aria-labelledby="cikis-baslik">
+          <Modal.Header closeButton={!cikisMesgul} className="py-2" style={{ background: "#fffbeb" }}>
+            <Modal.Title id="cikis-baslik" className="h6 mb-0" style={{ color: "#92400e" }}>{paketMi ? "Paket" : `Masa ${masa.ad}`} — sipariş mutfağa gönderilmedi</Modal.Title>
+          </Modal.Header>
+          <Modal.Body className="py-2">
+            <div className="small mb-2">{sepet.belirsiz
+              ? "Bu siparişin gönderimi sonuçlanmadı (bağlantı). Yeniden gönderilsin mi, yoksa bu telefonda kaydedilip sonra mı gönderilsin?"
+              : "Bu ürünler henüz mutfağa ve adisyona gitmedi. Gönderilsin mi, yoksa bu telefonda kaydedilip sonra mı gönderilsin?"}</div>
+            <div className="border rounded" style={{ maxHeight: 220, overflowY: "auto" }}>
+              {sepet.kalemler.map((k) => (
+                <div key={k.anahtar} className="d-flex gap-2 px-2 py-1 border-bottom small">
+                  <span className="fw-semibold text-nowrap">{k.tartili ? tartiPorsiyonMiktari(k) ?? miktarYazi(k.miktar, k.birim, true) : `${k.miktar} ×`}</span>
+                  <span className="flex-grow-1">{k.ad}{k.porsiyonAd ? ` (${k.porsiyonAd})` : ""}</span>
+                  <span className="text-nowrap">{para(Math.round(k.miktar * k.birimFiyat * 100) / 100)}</span>
+                </div>
+              ))}
+              <div className="d-flex justify-content-between px-2 py-1 fw-bold"><span>Toplam</span><span>{para(bekleyenToplam)} TL</span></div>
+            </div>
+          </Modal.Body>
+          <Modal.Footer className="d-flex flex-column align-items-stretch gap-2 py-2">
+            <Button variant="success" className="fw-bold m-0" style={{ minHeight: 52, fontSize: 17 }} disabled={cikisMesgul} onClick={() => void cikisGonder()}>
+              {cikisMesgul ? <Spinner size="sm" className="me-1" /> : <IconCloudUpload size={19} className="me-1" />}{sepet.belirsiz ? "Yeniden gönder ve çık" : "Mutfağa gönder ve çık"}
+            </Button>
+            <Button variant="warning" className="fw-semibold m-0" style={{ minHeight: 48 }} disabled={cikisMesgul} onClick={cikisKaydet}>Kaydet, sonra gönder</Button>
+            {!sepet.belirsiz && <Button variant="outline-danger" size="sm" className="m-0" disabled={cikisMesgul} onClick={cikisSil}><IconTrash size={15} className="me-1" />Siparişi sil ve çık</Button>}
+            <Button variant="link" size="sm" className="m-0 text-secondary" disabled={cikisMesgul} onClick={() => setCikisSor(false)}>Masada kal</Button>
+          </Modal.Footer>
+        </Modal>
       )}
       <HedefMasaModal acik={!!hedefIs} durum={masaDurumu} haric={masa.masaId} buyuk={telefon} onSec={hedefSec} kapat={() => setHedefIs(null)}
         tur={hedefIs?.tur === "masa-tasi" ? "bos" : hedefIs?.tur === "birlestir" ? "dolu" : "hepsi"}
