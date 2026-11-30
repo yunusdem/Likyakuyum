@@ -12,6 +12,7 @@ import { logger } from "../../utils/logger.js";
 import { baglantiSina, firmaDbAnahtari } from "./firmaBaglanti.service.js";
 import { FirmaService } from "./firma.service.js";
 import { KullaniciService } from "./kullanici.service.js";
+import { semaGocUygula } from "../semaGoc.service.js";
 
 /**
  * Bulut firma: sunucumuzda şablon yedeğinden (LIKYA_SABLON) yeni, boş bir firma veritabanı açar.
@@ -222,7 +223,12 @@ export class KlonService {
         throw err;
       });
       yeniDbHavuzu.close().catch(() => undefined);
+      let goc: { onceki: number; sonraki: number; uygulanan: string[] } = { onceki: 0, sonraki: 0, uygulanan: [] };
       await klonIle(dbName, async (pool) => {
+        // Şablon yedeği yalnız canlı sürüm yayınında yenilenir; arada eklenen göçler (ör. kullanıcı kartı kolonları) yedekte yoktur.
+        // Firma, çalışan kodun beklediği şemayla açılsın: ilk kullanıcı kaydı eksik kolonda düşmesin (30.11.2026, OZKAN001).
+        // Veritabanının sahibi klon hesabı olduğundan DDL yetkisi vardır; bir göç hata verirse oluşturma tamamen geri alınır.
+        goc = await semaGocUygula(pool);
         await pool.request().batch(`CREATE USER ${kd(dbUser)} FOR LOGIN ${kd(dbUser)}; ALTER ROLE [db_owner] ADD MEMBER ${kd(dbUser)};`);
         await pool
           .request()
@@ -264,6 +270,7 @@ export class KlonService {
         dbSifre,
       });
       firmaId = firma.firmaId;
+      await FirmaSqlRepository.semaSurumuYaz(firmaId, goc.sonraki);
 
       await FirmaService.lisansEkle(yapan, firmaId, {
         baslangic: bugunTr(),
@@ -284,7 +291,18 @@ export class KlonService {
         islem: "FIRMA_DB_OLUSTURULDU",
         hedefTur: "FIRMA",
         hedefId: firmaId,
-        yeni: { firmaKodu, dbName, dbUser, sablon, ilkKullanici: kullanici.kullaniciAdi, lisansBitis: girdi.lisansBitis, kullaniciLimiti: girdi.kullaniciLimiti },
+        yeni: {
+          firmaKodu,
+          dbName,
+          dbUser,
+          sablon,
+          semaSurumu: goc.sonraki,
+          sablonSemaSurumu: goc.onceki,
+          uygulananGocler: goc.uygulanan,
+          ilkKullanici: kullanici.kullaniciAdi,
+          lisansBitis: girdi.lisansBitis,
+          kullaniciLimiti: girdi.kullaniciLimiti,
+        },
       });
 
       return { firma: await FirmaService.getir(firmaId), ilkKullanici: { kullaniciAdi: kullanici.kullaniciAdi, geciciSifre } };

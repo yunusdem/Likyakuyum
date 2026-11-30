@@ -7,7 +7,7 @@ import { fileURLToPath } from "url";
  * Firma veritabanı şema göçleri (docs/BULUT_VE_EXE_LISANS_YOL_HARITASI.md, K20).
  * Backend/migrations/NNN_ad.sql dosyaları numara sırasıyla, her veritabanında bir kez uygulanır; uygulananlar
  * LKY_SEMA_SURUMU tablosunda (numara + dosya adı) tutulur. Kurulum (exe) açılışta kendi veritabanına, merkez sunucu sürüm
- * yayınlarken şablona ve bulut firmalarına uygular. Her dosya tek işlemdir: biri hata verirse o dosya tamamen geri alınır.
+ * yayınlarken şablona ve bulut firmalarına, yeni bulut firması açarken de şablondan geri yüklenen veritabanına uygular. Her dosya tek işlemdir: biri hata verirse o dosya tamamen geri alınır.
  *
  * Uygulanacaklar kayıtlı en büyük numaraya göre değil, numara + adla seçilir: kaydı olmayan (sonradan araya eklenmiş küçük
  * numara) ya da aynı numarada adı değişmiş dosya (008_hizli_satis → 008_sidebar_gorunum) da uygulanır. Bu yüzden göçler
