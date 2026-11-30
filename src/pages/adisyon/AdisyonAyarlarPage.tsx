@@ -7,6 +7,7 @@ import { useToast } from "../../context/ToastContext";
 import { AdisyonAyarlari, AdisyonService } from "../../services/adisyonService";
 import { adisyonNo } from "../../../Backend/src/services/adisyon/adisyonHesap";
 import { MutfakIstasyonKarti } from "./MutfakIstasyonKarti";
+import { QrMenuAyarKarti } from "./QrMenuAyarKarti";
 import { CashDeskService, VezneItem } from "../../services/cashDeskService";
 
 /**
@@ -112,11 +113,15 @@ export const AdisyonAyarlarPage: React.FC = () => {
               </Card.Body>
             </Card>
           </Col>
-          <Col xs={12}>
-            <MutfakIstasyonKarti />
-          </Col>
           <Col xs={12} className="d-flex justify-content-end">
             <Button variant="success" disabled={kaydediliyor} onClick={() => void kaydet()}><IconDeviceFloppy size={16} className="me-1" />Kaydet</Button>
+          </Col>
+          {/* Genel QR menü (§13): kendi Kaydet'i olan ayrı kart */}
+          <Col xs={12}>
+            <QrMenuAyarKarti />
+          </Col>
+          <Col xs={12}>
+            <MutfakIstasyonKarti />
           </Col>
         </Row>
       )}

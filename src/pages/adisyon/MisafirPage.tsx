@@ -3,6 +3,7 @@ import { Alert, Badge, Button, Form, Spinner } from "react-bootstrap";
 import { IconBellRinging, IconMinus, IconPlus, IconReceipt, IconShoppingCart, IconToolsKitchen2, IconTrash } from "@tabler/icons-react";
 import { AdisyonMenu, MenuUrunu } from "../../services/adisyonService";
 import { MISAFIR_OTURUM_DUSTU, MisafirOzeti, MisafirService, misafirJeton } from "../../services/misafirService";
+import { QrMenuAcik } from "../../services/qrMenuService";
 import { para } from "../../services/ticariService";
 import { KALEM_DURUM } from "../../../Backend/src/services/adisyon/adisyonHesap";
 import { UrunSecimModal } from "./UrunSecimModal";
@@ -35,6 +36,8 @@ export const MisafirPage: React.FC = () => {
   const [istekId, setIstekId] = useState<string | null>(null);
   const [secim, setSecim] = useState<MenuUrunu | null>(null);
   const [sekme, setSekme] = useState<"menu" | "hesap">("menu");
+  /** Genel QR menü (§13 QM7): masa kodu geçerli ve QR menü yayındaysa adresi ("Menüye göz at"; sipariş kapalıysa doğrudan oraya) */
+  const [genelMenu, setGenelMenu] = useState<string | null>(null);
 
   const girisEkrani = useCallback((mesaj?: string) => { misafirJeton.sil(); setOzet(null); setPin(""); setEkran("giris"); if (mesaj) setHata(mesaj); }, []);
   useEffect(() => {
@@ -50,7 +53,15 @@ export const MisafirPage: React.FC = () => {
   useEffect(() => {
     (async () => {
       if (misafirJeton.oku()) { try { setOzet(await MisafirService.ben()); setEkran("masa"); return; } catch { /* oturum düştü */ } }
-      if (qr && musteriNo) { try { setMasaBilgi(await MisafirService.qr(musteriNo, qr)); } catch (e: any) { setHata(e?.message || "Masa kodu okunamadı."); } }
+      if (qr && musteriNo) {
+        const genel = QrMenuAcik.masadan(musteriNo, qr).then((g) => `/menu?m=${encodeURIComponent(g.m)}&k=${encodeURIComponent(g.k)}&masa=${encodeURIComponent(g.masa)}`).catch(() => null);
+        try { setMasaBilgi(await MisafirService.qr(musteriNo, qr)); setGenelMenu(await genel); }
+        catch (e: any) {
+          const adres = e?.kod === "KAPALI" ? await genel : null;
+          if (adres) { window.location.replace(adres); return; }
+          setHata(e?.message || "Masa kodu okunamadı.");
+        }
+      }
       setEkran("giris");
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -123,6 +134,7 @@ export const MisafirPage: React.FC = () => {
         style={{ fontSize: 30, letterSpacing: 10, textAlign: "center", fontWeight: 700 }} onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 6))} />
       <Button type="submit" size="lg" variant="danger" className="w-100 mt-3" disabled={pin.length !== 6 || !musteriNo.trim() || mesgul}>{mesgul ? <Spinner size="sm" /> : "Masaya gir"}</Button>
       <div className="small text-muted mt-3">PIN'i garsonunuz verir; yalnız bu masanın açık hesabında geçerlidir.</div>
+      {genelMenu && <a href={genelMenu} className="btn btn-outline-secondary w-100 mt-3">Menüye göz at (fiyatlar ve görseller)</a>}
     </Form>
   );
 

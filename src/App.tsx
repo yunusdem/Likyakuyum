@@ -99,6 +99,7 @@ import AdisyonTanimlarPage from "./pages/adisyon/AdisyonTanimlarPage";
 import AdisyonMasalarPage from "./pages/adisyon/AdisyonMasalarPage";
 import GarsonPage from "./pages/adisyon/GarsonPage";
 import MisafirPage from "./pages/adisyon/MisafirPage";
+import QrMenuPage from "./pages/adisyon/QrMenuPage";
 import MutfakPage from "./pages/adisyon/MutfakPage";
 import AdisyonMutfakPage from "./pages/adisyon/AdisyonMutfakPage";
 import AdisyonRaporPage from "./pages/adisyon/AdisyonRaporPage";
@@ -490,6 +491,8 @@ export default function App({ isErpSite: isErpSiteProp }: AppProps = {}) {
           <Route path="/garson" element={<GarsonPage />} />
           {/* Masadaki misafir (§11 M1–M8): QR / masa PIN'iyle menü + sipariş, personel oturumu istemez */}
           <Route path="/misafir" element={<MisafirPage />} />
+          {/* Genel QR menü (§13 QM1): girişsiz, siparişsiz; fiyat + görsel + ad */}
+          <Route path="/menu" element={<QrMenuPage />} />
           {/* Adisyon mutfak ekranı bağlantısı (TA30): hazırlık yeri anahtarıyla, personel oturumu istemez */}
           <Route path="/mutfak" element={<MutfakPage />} />
           <Route path="/sign-in" element={<Navigate to="/login" replace />} />

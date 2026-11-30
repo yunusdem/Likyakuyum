@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { authenticate } from "../middlewares/auth.middleware.js";
 import { AdisyonController as C, adisyonYonetici } from "../controllers/adisyon.controller.js";
+import { QrMenuController as Q } from "../controllers/qrMenu.controller.js";
 
 /** Adisyon (docs/TICARI_ADISYON_YOL_HARITASI.md): masa / garson / mutfak. Garson adresi (/garson) ayrı kimlikle D4'te. */
 const router = Router();
@@ -37,6 +38,24 @@ router.get("/tanim/garson-kullanicilari", adisyonYonetici, C.garsonKullanicilari
 router.get("/tanim/masa-qr", adisyonYonetici, C.masaQr);
 router.post("/tanim/masa/:id/qr", adisyonYonetici, C.masaQrYenile);
 router.post("/tanim/garson", adisyonYonetici, C.garsonKaydet);
+// Genel QR menü (§13 QM2–QM9): ayar, görsel, gizleme, önizleme, PDF — yalnız Restorant yöneticisi
+router.get("/qr-menu", adisyonYonetici, Q.durum);
+router.put("/qr-menu", adisyonYonetici, Q.kaydet);
+router.post("/qr-menu/anahtar", adisyonYonetici, Q.anahtarYenile);
+router.get("/qr-menu/logo", adisyonYonetici, Q.personelLogosu);
+router.put("/qr-menu/logo", adisyonYonetici, Q.logoYaz);
+router.get("/qr-menu/urunler", adisyonYonetici, Q.urunler);
+router.put("/qr-menu/urun/:id/gizli", adisyonYonetici, Q.gizle);
+router.put("/qr-menu/urun/:id/one", adisyonYonetici, Q.oneCikar);
+router.get("/qr-menu/gruplar", adisyonYonetici, Q.gruplar);
+router.put("/qr-menu/gruplar", adisyonYonetici, Q.grupSirasi);
+router.get("/qr-menu/kapak", adisyonYonetici, Q.personelKapagi);
+router.put("/qr-menu/kapak", adisyonYonetici, Q.kapakYaz);
+router.get("/qr-menu/urun/:id/resim", adisyonYonetici, Q.personelResmi);
+router.put("/qr-menu/urun/:id/resim", adisyonYonetici, Q.urunResmi);
+router.get("/qr-menu/onizleme", adisyonYonetici, Q.onizleme);
+router.get("/qr-menu/pdf/menu", adisyonYonetici, Q.menuPdf);
+router.get("/qr-menu/pdf/afis", adisyonYonetici, Q.afisPdf);
 router.put("/tanim/garson/:id", adisyonYonetici, C.garsonKaydet);
 router.delete("/tanim/garson/:id", adisyonYonetici, C.garsonSil);
 
