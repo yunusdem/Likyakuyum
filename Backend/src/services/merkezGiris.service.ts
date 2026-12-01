@@ -18,7 +18,15 @@ import { HttpStatus } from "../constants/httpStatusCodes.js";
 import { ResponseMessages } from "../constants/responseMessages.js";
 import { sahteSifreDogrula, sifreDogrula, sifreHashle, sifreKuralHatasi } from "../utils/sifre.utils.js";
 import { comparePassword, hashPassword } from "../utils/password.utils.js";
-import { baglantiSina, firmaDbAnahtari } from "./admin/firmaBaglanti.service.js";
+import {
+  autoCloseKapat,
+  baglantiDene,
+  baglantiHatasi,
+  baglantiSina,
+  firmaDbAnahtari,
+  girisReddiMi,
+  yedegeGecilirMi,
+} from "./admin/firmaBaglanti.service.js";
 import { sifreCoz } from "../utils/kripto.utils.js";
 import { ModulSqlRepository } from "../models/admin/modulSql.repository.js";
 import { AyarSqlRepository } from "../models/admin/ayarSql.repository.js";
@@ -57,8 +65,34 @@ export interface FirmaBaglantisi {
   dbSifre: string;
 }
 
+/*
+ * Firma bağlantısı önbelleği. 01.12.2026 kesintisi: Canlıya Geçir backend'i yeniden başlatınca önbellek boşaldı, açık
+ * ekranların (vezne izleme, /auth/me …) aynı anda gelen yüzlerce isteğinin HER BİRİ deneme bağlantısı açıp kapattı;
+ * AUTO_CLOSE'lu veritabanları her kapanışta kapanıp açıldı, girişler düştü, SQL ~16 dk yanıt veremedi. Bu yüzden:
+ *  - aynı firma için aynı anda tek kurulum yürür, gelen istekler onu bekler (tek uçuş);
+ *  - kurulamayınca hata kısa süre saklanır, bu sürede gelen istekler bağlantı açmadan aynı hatayı alır;
+ *  - 5 dk dolunca firma kaydı yeniden okunur; bilgi değişmemişse yeni deneme bağlantısı açılmaz.
+ */
 const BAGLANTI_ONBELLEK_MS = 5 * 60 * 1000;
-const baglantiOnbellegi = new Map<number, { baglanti: FirmaBaglantisi; zaman: number }>();
+const BAGLANTI_HATA_MS = 10 * 1000;
+/** Giriş reddinde (veritabanı o an açılıyor olabilir) yedeğe geçmeden önce bir kez daha denenir. */
+const GIRIS_RED_BEKLEME_MS = 1000;
+
+interface BaglantiKaydi {
+  baglanti: FirmaBaglantisi;
+  zaman: number;
+  /** Firma kaydından çıkan bilgi (sunucu, veritabanı, kullanıcı, şifre): değişip değişmediğine bakılır */
+  kaynak: string;
+  /** Firmanın kendi bilgisiyle değil, .env'deki girişle bağlanıldı */
+  yedek: boolean;
+}
+const baglantiOnbellegi = new Map<number, BaglantiKaydi>();
+const baglantiHatalari = new Map<number, { hata: unknown; zaman: number }>();
+const surenKurulumlar = new Map<number, Promise<FirmaBaglantisi>>();
+/** Önbellek temizlenince artar: temizlemeden önce başlamış kurulumun sonucu önbelleğe yazılmaz. */
+let onbellekNesli = 0;
+
+const bekle = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** Müşteri no yazımı: boşluksuz, büyük harf (panelde de böyle kaydedilir). */
 export const musteriNoTemizle = (v: string): string => String(v || "").replace(/\s+/g, "").toUpperCase();
@@ -235,55 +269,117 @@ export class MerkezGirisService {
   }
 
   /** Firmanın kayıtlı veritabanı bağlantısı; kullanıcı adı / şifre eksikse ya da çözülemiyorsa BAGLANTI_EKSIK. */
-  public static async firmaBaglantisi(firmaId: number): Promise<FirmaBaglantisi> {
+  public static firmaBaglantisi(firmaId: number): Promise<FirmaBaglantisi> {
     const kayit = baglantiOnbellegi.get(firmaId);
-    if (kayit && Date.now() - kayit.zaman < BAGLANTI_ONBELLEK_MS) return kayit.baglanti;
+    if (kayit && Date.now() - kayit.zaman < BAGLANTI_ONBELLEK_MS) return Promise.resolve(kayit.baglanti);
 
+    const suren = surenKurulumlar.get(firmaId);
+    if (suren) return suren;
+
+    const hata = baglantiHatalari.get(firmaId);
+    if (hata && Date.now() - hata.zaman < BAGLANTI_HATA_MS) return Promise.reject(hata.hata);
+
+    const nesil = onbellekNesli;
+    const is: Promise<FirmaBaglantisi> = MerkezGirisService.baglantiKur(firmaId, kayit)
+      .then(
+        (yeni) => {
+          if (nesil === onbellekNesli) {
+            baglantiOnbellegi.set(firmaId, yeni);
+            baglantiHatalari.delete(firmaId);
+          }
+          if (!yeni.yedek) {
+            const x = yeni.baglanti;
+            autoCloseKapat(x.dbServer, x.dbName, x.dbUser, x.dbSifre);
+          }
+          return yeni.baglanti;
+        },
+        (err) => {
+          if (nesil === onbellekNesli) {
+            baglantiOnbellegi.delete(firmaId);
+            baglantiHatalari.set(firmaId, { hata: err, zaman: Date.now() });
+          }
+          throw err;
+        }
+      )
+      .finally(() => {
+        if (surenKurulumlar.get(firmaId) === is) surenKurulumlar.delete(firmaId);
+      });
+    surenKurulumlar.set(firmaId, is);
+    return is;
+  }
+
+  /** Firma kaydını okur; gerekiyorsa deneme bağlantısıyla sınar. Önbelleğe yazmaz (firmaBaglantisi yazar). */
+  private static async baglantiKur(firmaId: number, onceki: BaglantiKaydi | undefined): Promise<BaglantiKaydi> {
     const b = await FirmaSqlRepository.baglantiBilgisi(firmaId);
-    let sifre = b?.dbSifreEnc ? sifreCoz(b.dbSifreEnc) : null;
-    if (!sifre && b?.dbSifreEnc) {
+    if (!b) throw redHatasi("BAGLANTI_EKSIK");
+    let sifre = b.dbSifreEnc ? sifreCoz(b.dbSifreEnc) : null;
+    if (!sifre && b.dbSifreEnc) {
       sifre = b.dbSifreEnc;
     }
-    let dbServer = b?.dbServer || env.ADMIN_DB_SERVER || "localhost";
-    let dbUser = b?.dbUser || env.ADMIN_DB_USER || "sa";
-    let finalSifre = sifre || env.ADMIN_DB_PASSWORD || "";
+    const kendi: FirmaBaglantisi = {
+      dbServer: b.dbServer || env.ADMIN_DB_SERVER || "localhost",
+      dbName: b.dbName,
+      dbUser: b.dbUser || env.ADMIN_DB_USER || "sa",
+      dbSifre: sifre || env.ADMIN_DB_PASSWORD || "",
+    };
+    if (!kendi.dbUser || !kendi.dbSifre) throw redHatasi("BAGLANTI_EKSIK");
+    const kaynak = JSON.stringify([kendi.dbServer, kendi.dbName, kendi.dbUser, kendi.dbSifre]);
 
-    // Test connection; if fails, try fallback to working .env credentials
-    if (b) {
+    // Bilgi değişmedi ve son seferde kendi bilgisiyle bağlanılmıştı: yeni deneme bağlantısı açmaya gerek yok
+    // (çalışan bağlantılar paylaşılan havuzda zaten açık; her 5 dk'da bir aç-kapa AUTO_CLOSE'lu DB'yi kapatıp açıyordu)
+    if (onceki && !onceki.yedek && onceki.kaynak === kaynak) return { ...onceki, zaman: Date.now() };
+
+    let ilkHata: unknown;
+    try {
+      await baglantiDene(kendi.dbServer, kendi.dbName, kendi.dbUser, kendi.dbSifre);
+      return { baglanti: kendi, zaman: Date.now(), kaynak, yedek: false };
+    } catch (err) {
+      ilkHata = err;
+    }
+    // Giriş reddi: veritabanı o an açılıyor / kurtarma yapıyor olabilir, bir kez daha denenir
+    if (girisReddiMi(ilkHata)) {
+      await bekle(GIRIS_RED_BEKLEME_MS);
       try {
-        await baglantiSina(dbServer, b.dbName, dbUser, finalSifre);
-      } catch (firstErr) {
-        if (env.ADMIN_DB_USER && env.ADMIN_DB_PASSWORD) {
-          try {
-            await baglantiSina(env.ADMIN_DB_SERVER || "localhost", b.dbName, env.ADMIN_DB_USER, env.ADMIN_DB_PASSWORD);
-            dbServer = env.ADMIN_DB_SERVER || "localhost";
-            dbUser = env.ADMIN_DB_USER;
-            finalSifre = env.ADMIN_DB_PASSWORD;
-          } catch {
-            throw firstErr;
-          }
-        } else {
-          throw firstErr;
-        }
+        await baglantiDene(kendi.dbServer, kendi.dbName, kendi.dbUser, kendi.dbSifre);
+        return { baglanti: kendi, zaman: Date.now(), kaynak, yedek: false };
+      } catch (err) {
+        ilkHata = err;
       }
     }
 
-    if (!b || !dbUser || !finalSifre) throw redHatasi("BAGLANTI_EKSIK");
-
-    const baglanti: FirmaBaglantisi = {
-      dbServer,
-      dbName: b.dbName,
-      dbUser,
-      dbSifre: finalSifre,
-    };
-    baglantiOnbellegi.set(firmaId, { baglanti, zaman: Date.now() });
-    return baglanti;
+    // Firmanın kendi bilgisi çalışmadı: .env'deki girişle dene (Yusuf, 28.09.2026), ama yalnız işe yarayacaksa
+    if (env.ADMIN_DB_USER && env.ADMIN_DB_PASSWORD) {
+      const yedek: FirmaBaglantisi = {
+        dbServer: env.ADMIN_DB_SERVER || "localhost",
+        dbName: b.dbName,
+        dbUser: env.ADMIN_DB_USER,
+        dbSifre: env.ADMIN_DB_PASSWORD,
+      };
+      const ayniGiris = yedek.dbServer === kendi.dbServer && yedek.dbUser === kendi.dbUser && yedek.dbSifre === kendi.dbSifre;
+      if (!ayniGiris && yedegeGecilirMi(ilkHata, kendi.dbServer, yedek.dbServer)) {
+        try {
+          await baglantiDene(yedek.dbServer, yedek.dbName, yedek.dbUser, yedek.dbSifre);
+          return { baglanti: yedek, zaman: Date.now(), kaynak, yedek: true };
+        } catch {
+          /* kullanıcıya firmanın kendi bilgisiyle alınan hata gösterilir */
+        }
+      }
+    }
+    throw baglantiHatasi(b.dbName, ilkHata);
   }
 
   /** Panelde firmanın bağlantı bilgisi değişince çağrılır. */
   public static baglantiOnbelleginiTemizle(firmaId?: number): void {
-    if (firmaId === undefined) baglantiOnbellegi.clear();
-    else baglantiOnbellegi.delete(firmaId);
+    onbellekNesli++;
+    if (firmaId === undefined) {
+      baglantiOnbellegi.clear();
+      baglantiHatalari.clear();
+      surenKurulumlar.clear();
+    } else {
+      baglantiOnbellegi.delete(firmaId);
+      baglantiHatalari.delete(firmaId);
+      surenKurulumlar.delete(firmaId);
+    }
   }
 
   /**

@@ -176,7 +176,8 @@ export const geciciAc = async (pool: sql.ConnectionPool, yedekYolu: string, geci
     await new sql.Request(pool).input("yol", sql.NVarChar(400), yedekYolu).input("p", sql.Int, position)
       .query(`RESTORE DATABASE ${q(geciciAd)} FROM DISK = @yol WITH FILE = @p, RECOVERY, ${move}`);
     if (sahiplik) await sahipligiAl(pool, geciciAd);
-    await new sql.Request(pool).batch(`ALTER DATABASE ${q(geciciAd)} SET RECOVERY SIMPLE WITH NO_WAIT; ALTER DATABASE ${q(geciciAd)} SET READ_ONLY WITH ROLLBACK IMMEDIATE;`);
+    // AUTO_CLOSE: Express'te geri yüklenen veritabanında açık gelir; aktarım boyunca kısa bağlantılarda kapanıp açılmasın
+    await new sql.Request(pool).batch(`ALTER DATABASE ${q(geciciAd)} SET RECOVERY SIMPLE WITH NO_WAIT; ALTER DATABASE ${q(geciciAd)} SET AUTO_CLOSE OFF WITH NO_WAIT; ALTER DATABASE ${q(geciciAd)} SET READ_ONLY WITH ROLLBACK IMMEDIATE;`);
   } catch (err: any) {
     await geciciSil(pool, geciciAd).catch(() => undefined);
     throw new Error(yedekHataMetni(err, yedekYolu));

@@ -26,11 +26,30 @@ export const hataMetni = (err: any): string => {
 };
 
 /**
- * Verilen bilgilerle kısa ömürlü bir bağlantı açıp kapatır; bağlanamazsa anlaşılır bir 400 hatası verir.
- * Paylaşılan havuza (getDbPool) gitmeden ÖNCE çağrılır: o havuz bağlanamadığında ya başka bir firmanın açık
- * bağlantısına düşüyor ya da açık bağlantı yoksa yanıt vermeden bekliyor.
+ * Sunucu girişi reddetti mi (kullanıcı adı / şifre hatalı ya da veritabanı açılamadı)? Ağ hatası, zaman aşımı
+ * ve kapalı port bu sınıfa girmez: onlarda başka bir girişle aynı sunucuyu yeniden denemek işe yaramaz, yükü artırır.
  */
-export const baglantiSina = async (dbServer: string, dbName: string, dbUser: string, dbSifre: string): Promise<void> => {
+export const girisReddiMi = (err: any): boolean => {
+  const msg = String(err?.message || "");
+  return err?.code === "ELOGIN" || msg.includes("Login failed") || msg.includes("Cannot open database");
+};
+
+/** "host:port" (küçük harf, localhost → 127.0.0.1): iki adresin aynı SQL Server'a gidip gitmediğine bakmak için. */
+const sunucuUcu = (dbServer: string): string => {
+  const { host, port } = firmaDbAnahtari(dbServer, "");
+  return `${host.toLowerCase()}:${port}`;
+};
+
+/**
+ * Firmanın kendi bilgisiyle bağlanılamayınca .env'deki girişe geçmeye değer mi? Giriş reddinde evet; ağ hatası /
+ * zaman aşımında yalnız yedek başka bir sunucuya gidiyorsa (firma kaydında sunucu adresi yanlış yazılmış olabilir).
+ * Aynı sunucu yanıt vermiyorsa başka bir girişle tekrar denemek yalnızca yükü ikiye katlar (01.12.2026 kesintisi).
+ */
+export const yedegeGecilirMi = (err: unknown, firmaSunucu: string, yedekSunucu: string): boolean =>
+  girisReddiMi(err) || sunucuUcu(firmaSunucu) !== sunucuUcu(yedekSunucu);
+
+/** baglantiSina'nın sarmasız hali: sürücünün kendi hatasını (code: ELOGIN / ETIMEOUT / ESOCKET …) olduğu gibi atar. */
+export const baglantiDene = async (dbServer: string, dbName: string, dbUser: string, dbSifre: string): Promise<void> => {
   const { host, port } = parseServerAndPort(dbServer, 1433);
   const pool = new sql.ConnectionPool({
     server: host,
@@ -44,10 +63,50 @@ export const baglantiSina = async (dbServer: string, dbName: string, dbUser: str
   });
   try {
     await pool.connect();
-  } catch (err) {
-    throw ApiError.badRequest(`Firma veritabanına (${dbName}) bağlanılamadı: ${hataMetni(err)}`);
   } finally {
     pool.close().catch(() => undefined);
+  }
+};
+
+const autoCloseBakilan = new Set<string>();
+
+/**
+ * Firma veritabanında AUTO_CLOSE açıksa kapatır; süreç başına veritabanı başına bir kez, arka planda, hata yutulur.
+ * SQL Express'te oluşturulan / geri yüklenen veritabanlarında bu ayar açık gelir: son bağlantı kapanınca veritabanı
+ * kapanır, sonraki giriş onu yeniden açıp kurtarma çalıştırır; yoğunlukta girişler düşer (01.12.2026 kesintisi).
+ * Firma girişi veritabanında db_owner olduğundan ALTER DATABASE yetkisi vardır. Paylaşılan havuz kullanılır (yeni
+ * bağlantı açılmaz); havuz başka veritabanına düşmüşse DB_NAME() denetimi yüzünden hiçbir şey yapılmaz.
+ */
+export const autoCloseKapat = (dbServer: string, dbName: string, dbUser: string, dbSifre: string): void => {
+  const { anahtar } = firmaDbAnahtari(dbServer, dbName);
+  if (autoCloseBakilan.has(anahtar)) return;
+  autoCloseBakilan.add(anahtar);
+  void (async () => {
+    const pool = await getDbPool(dbServer, dbName, dbUser, dbSifre);
+    await pool
+      .request()
+      .input("db", sql.NVarChar(128), dbName)
+      .query(
+        `IF DB_NAME() = @db AND EXISTS (SELECT 1 FROM sys.databases WHERE database_id = DB_ID() AND is_auto_close_on = 1)
+           ALTER DATABASE CURRENT SET AUTO_CLOSE OFF WITH NO_WAIT;`
+      );
+  })().catch(() => undefined);
+};
+
+/** Bağlanılamadı hatasının kullanıcıya giden hali (baglantiSina ile aynı metin). */
+export const baglantiHatasi = (dbName: string, err: unknown): ApiError =>
+  ApiError.badRequest(`Firma veritabanına (${dbName}) bağlanılamadı: ${hataMetni(err)}`);
+
+/**
+ * Verilen bilgilerle kısa ömürlü bir bağlantı açıp kapatır; bağlanamazsa anlaşılır bir 400 hatası verir.
+ * Paylaşılan havuza (getDbPool) gitmeden ÖNCE çağrılır: o havuz bağlanamadığında ya başka bir firmanın açık
+ * bağlantısına düşüyor ya da açık bağlantı yoksa yanıt vermeden bekliyor.
+ */
+export const baglantiSina = async (dbServer: string, dbName: string, dbUser: string, dbSifre: string): Promise<void> => {
+  try {
+    await baglantiDene(dbServer, dbName, dbUser, dbSifre);
+  } catch (err) {
+    throw baglantiHatasi(dbName, err);
   }
 };
 
