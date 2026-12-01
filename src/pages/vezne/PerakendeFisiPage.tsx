@@ -98,7 +98,9 @@ import {
 } from "./MusteriSecimModal";
 import { PerakendeFisiPrintModal } from "./PerakendeFisiPrintModal";
 import { DovizTeklifTaniModal } from "./DovizTeklifTaniModal";
+import { MusteriTaniYaziciModal, MusteriTaniYaziciSecimSonucu } from "../../components/vezne/MusteriTaniYaziciModal";
 import { CerceveSozlesmeModal } from "../../components/vezne/CerceveSozlesmeModal";
+import { printMusteriTaniFormu } from "../../utils/musteriTaniFormu";
 import { PrinterService, YaziciItem } from "../../services/printerService";
 import { CompanyService } from "../../services/companyService";
 import { resolveEffectivePrinter } from "../../utils/printerResolver";
@@ -1092,6 +1094,12 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
   const [showPrintModal, setShowPrintModal] = useState<boolean>(false);
   const [showTeklifTaniModal, setShowTeklifTaniModal] = useState<boolean>(false);
   const [showCerceveSozlesmeModal, setShowCerceveSozlesmeModal] = useState<boolean>(false);
+  const [taniYaziciPrompt, setTaniYaziciPrompt] = useState<{
+    defaultFisYaziciId: number | null;
+    defaultMusteriTaniYaziciId: number | null;
+    musteriUnvan?: string;
+    resolve: (res: MusteriTaniYaziciSecimSonucu | null) => void;
+  } | null>(null);
   const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
   const [deleteTarget, setDeleteTarget] = useState<{ id: number; no: string } | null>(null);
   const [isPendingDirectPrint, setIsPendingDirectPrint] = useState<boolean>(false);
@@ -6451,24 +6459,83 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
         // Bu terminalde seçilmiş yerel yazıcı tanımlardan önce gelir (Döviz F10 sırası; ortak alan denetimi 19.11.2026, #54)
         const yerel = terminalYazicisiCoz(printers);
         const isPos = yerel.tanim ? yerel.tanim.belgeYaziciModu !== 0 : resolved.recommendedPrintType === "POS";
-        // Fiş firmanın şablonundan basılır (önizlemeyle aynı düzen; çoklu satır varsa hepsi yazdırılır).
-        const finalPrinterName = yerel.ad || resolved.printer?.cihazAdi || resolved.printer?.ad || resolved.printerName || null;
-        try {
-          const fisCikti = await perakendeFisHtml(result || payload, isPos ? "80" : "A4");
-          const sonuc = await fisiYazdir(fisCikti, {
-            printerName: finalPrinterName,
-            copies: yerel.ad ? 1 : resolved.kopyaSayisi || 1,
-            isPos,
+        // Fiş firmanın şablonundan basılır; vezne tanımlarında Müşteri Tanı Formu Yazıcısı seçiliyse F10'da Yazıcı sorma açılır.
+        const hasMusteriTaniPrinter = Boolean(
+          selectedVezne?.musteriTaniFormuYaziciVar && selectedVezne?.musteriTaniFormuYaziciId
+        );
+
+        let finalPrinterName = yerel.ad || resolved.printer?.cihazAdi || resolved.printer?.ad || resolved.printerName || null;
+        let selectedTaniPrinterId: number | null = null;
+        let shouldPrintFis = true;
+        if (hasMusteriTaniPrinter) {
+          const secim = await new Promise<MusteriTaniYaziciSecimSonucu | null>((resolve) => {
+            setTaniYaziciPrompt({
+              defaultFisYaziciId: yerel.tanim?.id ?? resolved.printer?.id ?? null,
+              defaultMusteriTaniYaziciId: Number(selectedVezne!.musteriTaniFormuYaziciId),
+              musteriUnvan:
+                aliciUnvan &&
+                aliciUnvan.trim() !== "" &&
+                aliciUnvan.trim().toUpperCase() !== "NİHAİ TÜKETİCİ" &&
+                !aliciUnvan.toUpperCase().includes("İSİM BEYAN EDİLMEMİŞTİR")
+                  ? aliciUnvan
+                  : undefined,
+              resolve,
+            });
           });
-          if (!sonuc.success) {
-            printSuccess = false;
-            printErrorMessage = sonuc.message;
-            showWarning(`⚠️ Fiş veritabanına kaydedildi ANCAK YAZICIDAN ÇIKTI ALINAMADI: ${sonuc.message}`);
+          if (!secim) {
+            shouldPrintFis = false;
+          } else {
+            if (secim.fisYaziciId) {
+              const pObj = printers.find((p) => Number(p.id) === Number(secim.fisYaziciId));
+              if (pObj) {
+                finalPrinterName = pObj.cihazAdi || pObj.ad || finalPrinterName;
+              }
+            }
+            selectedTaniPrinterId = secim.musteriTaniYaziciId;
           }
-        } catch (printErr: any) {
-          printSuccess = false;
-          printErrorMessage = printErr?.message || "bilinmeyen hata";
-          showWarning(`⚠️ Fiş veritabanına kaydedildi ANCAK YAZICIDAN ÇIKTI ALINAMADI: ${printErrorMessage}`);
+        }
+
+        if (shouldPrintFis) {
+          try {
+            const fisCikti = await perakendeFisHtml(result || payload, isPos ? "80" : "A4");
+            const sonuc = await fisiYazdir(fisCikti, {
+              printerName: finalPrinterName,
+              copies: yerel.ad ? 1 : resolved.kopyaSayisi || 1,
+              isPos,
+            });
+            if (!sonuc.success) {
+              printSuccess = false;
+              printErrorMessage = sonuc.message;
+              showWarning(`⚠️ Fiş veritabanına kaydedildi ANCAK YAZICIDAN ÇIKTI ALINAMADI: ${sonuc.message}`);
+            }
+          } catch (printErr: any) {
+            printSuccess = false;
+            printErrorMessage = printErr?.message || "bilinmeyen hata";
+            showWarning(`⚠️ Fiş veritabanına kaydedildi ANCAK YAZICIDAN ÇIKTI ALINAMADI: ${printErrorMessage}`);
+          }
+        }
+
+        // 2. Yazıcı: Müşteri Tanı Formu (Gerçek / Tüzel / Dernek-Vakıf-Sendika otomatik)
+        if (shouldPrintFis && selectedTaniPrinterId) {
+          try {
+            await printMusteriTaniFormu({
+              input: {
+                cariKartId,
+                unvan: aliciUnvan,
+                vergiKimlikNo: aliciVknTckn,
+                adres,
+                ilce,
+                il,
+                telefon,
+                eposta,
+                vergiDairesi,
+                tarih,
+              },
+              printerId: selectedTaniPrinterId,
+            });
+          } catch {
+            // Müşteri tanı formu yazdırma hatası fiş kaydını geri almaz
+          }
         }
       }
 
@@ -11029,6 +11096,26 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
             vergiDairesi,
             vergiKimlikNo: aliciVknTckn,
             tarih,
+          }}
+        />
+      )}
+
+      {/* F10 Yazıcı Sorma Modalı (1. Fiş Yazıcısı + 2. Müşteri Tanı Formu Yazıcısı) */}
+      {taniYaziciPrompt && (
+        <MusteriTaniYaziciModal
+          show={true}
+          defaultFisYaziciId={taniYaziciPrompt.defaultFisYaziciId}
+          defaultMusteriTaniYaziciId={taniYaziciPrompt.defaultMusteriTaniYaziciId}
+          musteriUnvan={taniYaziciPrompt.musteriUnvan}
+          onCancel={() => {
+            const r = taniYaziciPrompt.resolve;
+            setTaniYaziciPrompt(null);
+            r(null);
+          }}
+          onConfirm={(res) => {
+            const r = taniYaziciPrompt.resolve;
+            setTaniYaziciPrompt(null);
+            r(res);
           }}
         />
       )}

@@ -49,7 +49,9 @@ import { IstatistikSecimModal } from "./IstatistikSecimModal";
 import { BankaTlHesabiModal, BankaTlHesabiApplyPayload } from "./BankaTlHesabiModal";
 import SarrafFisiPrintModal from "./SarrafFisiPrintModal";
 import { DovizTeklifTaniModal } from "./DovizTeklifTaniModal";
+import { MusteriTaniYaziciModal, MusteriTaniYaziciSecimSonucu } from "../../components/vezne/MusteriTaniYaziciModal";
 import { CerceveSozlesmeModal } from "../../components/vezne/CerceveSozlesmeModal";
+import { printMusteriTaniFormu } from "../../utils/musteriTaniFormu";
 import { PrinterService, YaziciItem } from "../../services/printerService";
 import { resolveEffectivePrinter } from "../../utils/printerResolver";
 import { sarrafFisHtml } from "../../utils/belgeSablon/fisCikti";
@@ -1712,6 +1714,12 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [showTeklifTaniModal, setShowTeklifTaniModal] = useState(false);
   const [showCerceveSozlesmeModal, setShowCerceveSozlesmeModal] = useState(false);
+  const [taniYaziciPrompt, setTaniYaziciPrompt] = useState<{
+    defaultFisYaziciId: number | null;
+    defaultMusteriTaniYaziciId: number | null;
+    musteriUnvan?: string;
+    resolve: (res: MusteriTaniYaziciSecimSonucu | null) => void;
+  } | null>(null);
   const [printSnapshot, setPrintSnapshot] = useState<any>(null);
   const [isPendingDirectPrint, setIsPendingDirectPrint] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -3977,21 +3985,82 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           ? targetPrinter.cihazAdi || targetPrinter.ad || null
           : savedTermPrinter || printerToUse?.cihazAdi || printerToUse?.ad || resolved.printerName || null;
 
-        // Fiş firmanın şablonundan basılır; satır sayısı ne olursa olsun bütün ürünler tek fişte
-        try {
-          const fisCikti = await sarrafFisHtml(snapObj, isPos ? "80" : "A4");
-          const sonuc = await fisiYazdir(fisCikti, {
-            printerName: yaziciAdi,
-            copies: copiesToUse,
-            isPos,
+        // Fiş firmanın şablonundan basılır; vezne tanımlarında Müşteri Tanı Formu Yazıcısı seçiliyse F10'da Yazıcı sorma açılır
+        const activeVezneObj = vezneList.find((v) => v.id === vezneId) || (vezneList.length > 0 ? vezneList[0] : null);
+        const hasMusteriTaniPrinter = Boolean(
+          activeVezneObj?.musteriTaniFormuYaziciVar && activeVezneObj?.musteriTaniFormuYaziciId
+        );
+        const effUnvan = unvan || detayUnvan || "";
+
+        let finalYaziciAdi = yaziciAdi;
+        let selectedTaniPrinterId: number | null = null;
+        let shouldPrintFis = true;
+        if (hasMusteriTaniPrinter) {
+          const secim = await new Promise<MusteriTaniYaziciSecimSonucu | null>((resolve) => {
+            setTaniYaziciPrompt({
+              defaultFisYaziciId: printerToUse?.id ?? null,
+              defaultMusteriTaniYaziciId: Number(activeVezneObj!.musteriTaniFormuYaziciId),
+              musteriUnvan:
+                effUnvan && !effUnvan.toUpperCase().includes("İSİM BEYAN EDİLMEMİŞTİR") && !effUnvan.toUpperCase().includes("ISIM BEYAN EDILMEMISTIR")
+                  ? effUnvan
+                  : undefined,
+              resolve,
+            });
           });
-          if (!sonuc.success) {
-            printSuccess = false;
-            printErrorMessage = sonuc.message;
+          if (!secim) {
+            shouldPrintFis = false;
+          } else {
+            if (secim.fisYaziciId) {
+              const pObj = printers.find((p) => Number(p.id) === Number(secim.fisYaziciId));
+              if (pObj) {
+                finalYaziciAdi = pObj.cihazAdi || pObj.ad || finalYaziciAdi;
+              }
+            }
+            selectedTaniPrinterId = secim.musteriTaniYaziciId;
           }
-        } catch (printErr: any) {
-          printSuccess = false;
-          printErrorMessage = printErr?.message || "bilinmeyen hata";
+        }
+
+        if (shouldPrintFis) {
+          try {
+            const fisCikti = await sarrafFisHtml(snapObj, isPos ? "80" : "A4");
+            const sonuc = await fisiYazdir(fisCikti, {
+              printerName: finalYaziciAdi,
+              copies: copiesToUse,
+              isPos,
+            });
+            if (!sonuc.success) {
+              printSuccess = false;
+              printErrorMessage = sonuc.message;
+            }
+          } catch (printErr: any) {
+            printSuccess = false;
+            printErrorMessage = printErr?.message || "bilinmeyen hata";
+          }
+        }
+
+        // 2. Yazıcı: Müşteri Tanı Formu (Gerçek / Tüzel / Dernek-Vakıf-Sendika otomatik)
+        if (shouldPrintFis && selectedTaniPrinterId) {
+          try {
+            await printMusteriTaniFormu({
+              input: {
+                cariKartId,
+                unvan: effUnvan,
+                vergiKimlikNo: detayVergiKimlikNo || (cariKartId ? (cariList.find((c) => c.id === cariKartId)?.vergiKimlikNo || "") : ""),
+                kisilikTipi: detayKisilikTipi,
+                adres: detayAdres,
+                telefon: detayTelefonNo,
+                dogumTarihi: detayDogumTarihi,
+                dogumYeri: detayDogumYeri,
+                anneAdi: detayAnneAdi,
+                babaAdi: detayBabaAdi,
+                pasaportNo: detayPasaportNo,
+                tarih,
+              },
+              printerId: selectedTaniPrinterId,
+            });
+          } catch {
+            // Müşteri tanı formu yazdırma hatası fiş kaydını geri almaz
+          }
         }
       }
 
@@ -12993,6 +13062,26 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
             telefon: detayTelefonNo,
             vergiKimlikNo: detayVergiKimlikNo || (cariKartId ? (cariList.find((c) => c.id === cariKartId)?.vergiKimlikNo || "") : ""),
             tarih,
+          }}
+        />
+      )}
+
+      {/* F10 Yazıcı Sorma Modalı (1. Fiş Yazıcısı + 2. Müşteri Tanı Formu Yazıcısı) */}
+      {taniYaziciPrompt && (
+        <MusteriTaniYaziciModal
+          show={true}
+          defaultFisYaziciId={taniYaziciPrompt.defaultFisYaziciId}
+          defaultMusteriTaniYaziciId={taniYaziciPrompt.defaultMusteriTaniYaziciId}
+          musteriUnvan={taniYaziciPrompt.musteriUnvan}
+          onCancel={() => {
+            const r = taniYaziciPrompt.resolve;
+            setTaniYaziciPrompt(null);
+            r(null);
+          }}
+          onConfirm={(res) => {
+            const r = taniYaziciPrompt.resolve;
+            setTaniYaziciPrompt(null);
+            r(res);
           }}
         />
       )}

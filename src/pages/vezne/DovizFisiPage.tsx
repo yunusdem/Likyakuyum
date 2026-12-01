@@ -50,7 +50,9 @@ import { MasakSonucModal } from "../../components/masak/MasakSonucModal";
 import MasakModal from "../../components/masak/MasakModal";
 import { DovizFisiPrintModal } from "./DovizFisiPrintModal";
 import { DovizTeklifTaniModal } from "./DovizTeklifTaniModal";
+import { MusteriTaniYaziciModal, MusteriTaniYaziciSecimSonucu } from "../../components/vezne/MusteriTaniYaziciModal";
 import { CerceveSozlesmeModal } from "../../components/vezne/CerceveSozlesmeModal";
+import { printMusteriTaniFormu } from "../../utils/musteriTaniFormu";
 import { PrinterService, YaziciItem } from "../../services/printerService";
 import { resolveEffectivePrinter } from "../../utils/printerResolver";
 import { IstatistikSecimModal } from "./IstatistikSecimModal";
@@ -494,6 +496,12 @@ export const DovizFisiPage: React.FC = () => {
   const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState<boolean>(false);
   const [showPrintModal, setShowPrintModal] = useState<boolean>(false);
   const [showCerceveSozlesmeModal, setShowCerceveSozlesmeModal] = useState<boolean>(false);
+  const [taniYaziciPrompt, setTaniYaziciPrompt] = useState<{
+    defaultFisYaziciId: number | null;
+    defaultMusteriTaniYaziciId: number | null;
+    musteriUnvan?: string;
+    resolve: (res: MusteriTaniYaziciSecimSonucu | null) => void;
+  } | null>(null);
   const [showTeklifTaniModal, setShowTeklifTaniModal] = useState<boolean>(false);
   const [printSnapshot, setPrintSnapshot] = useState<any>(null);
   const [isPendingDirectPrint, setIsPendingDirectPrint] = useState<boolean>(false);
@@ -5401,17 +5409,96 @@ export const DovizFisiPage: React.FC = () => {
         }
 
         // Fiş firmanın şablonundan basılır (önizlemeyle aynı düzen; docs/FIS_TASARIM_YOL_HARITASI.md).
-        // Çoklu satır/fiş varsa hepsi sırayla yazdırılır.
-        try {
-          const fisCikti = await dovizFisleriHtml({ ...currentSnapshot, dovizKurusSayisi, kurKurusSayisi, tlKurusSayisi });
-          const sonuc = await fisiYazdir(fisCikti, {
-            printerName: resolvedEffectiveName || printerToUse?.cihazAdi || printerToUse?.ad || null,
-            copies: copiesToUse,
-            isPos: true,
+        // Vezne tanımlarında "Müşteri tanı formu yazıcısı" seçiliyse F10'da 2 yazıcılı "Yazıcı sorma" ekranı açılır.
+        const activeVezneObj = vezneList.find((v) => v.id === vezneId) || (vezneList.length > 0 ? vezneList[0] : null);
+        const hasMusteriTaniPrinter = Boolean(
+          activeVezneObj?.musteriTaniFormuYaziciVar && activeVezneObj?.musteriTaniFormuYaziciId
+        );
+
+        let selectedTaniPrinterId: number | null = null;
+        let shouldPrintFis = true;
+        if (hasMusteriTaniPrinter) {
+          const defaultFisPrinterId =
+            printerToUse?.id ??
+            (resolvedEffectiveName
+              ? printers.find((p) => p.cihazAdi === resolvedEffectiveName || p.ad === resolvedEffectiveName)?.id ?? null
+              : null);
+          const secim = await new Promise<MusteriTaniYaziciSecimSonucu | null>((resolve) => {
+            setTaniYaziciPrompt({
+              defaultFisYaziciId: defaultFisPrinterId,
+              defaultMusteriTaniYaziciId: Number(activeVezneObj!.musteriTaniFormuYaziciId),
+              musteriUnvan:
+                unvan && !unvan.toUpperCase().includes("İSİM BEYAN EDİLMEMİŞTİR") && !unvan.toUpperCase().includes("ISIM BEYAN EDILMEMISTIR")
+                  ? unvan
+                  : undefined,
+              resolve,
+            });
           });
-          if (!sonuc.success) yazdirmaHatasi = sonuc.message;
-        } catch (printErr: any) {
-          yazdirmaHatasi = printErr?.message || "Fiş yazdırılamadı.";
+          if (!secim) {
+            shouldPrintFis = false;
+          } else {
+            if (secim.fisYaziciId) {
+              const pObj = printers.find((p) => Number(p.id) === Number(secim.fisYaziciId));
+              if (pObj) {
+                printerToUse = pObj;
+                resolvedEffectiveName = pObj.cihazAdi || pObj.ad || resolvedEffectiveName;
+              }
+            }
+            selectedTaniPrinterId = secim.musteriTaniYaziciId;
+          }
+        }
+
+        if (shouldPrintFis) {
+          try {
+            const fisCikti = await dovizFisleriHtml({ ...currentSnapshot, dovizKurusSayisi, kurKurusSayisi, tlKurusSayisi });
+            const sonuc = await fisiYazdir(fisCikti, {
+              printerName: resolvedEffectiveName || printerToUse?.cihazAdi || printerToUse?.ad || null,
+              copies: copiesToUse,
+              isPos: true,
+            });
+            if (!sonuc.success) yazdirmaHatasi = sonuc.message;
+          } catch (printErr: any) {
+            yazdirmaHatasi = printErr?.message || "Fiş yazdırılamadı.";
+          }
+        }
+
+        // 2. Yazıcı: Müşteri Tanı Formu (Gerçek / Tüzel / Dernek-Vakıf-Sendika otomatik)
+        if (shouldPrintFis && selectedTaniPrinterId) {
+          try {
+            await printMusteriTaniFormu({
+              input: {
+                cariKartId,
+                unvan,
+                vergiKimlikNo,
+                kisilikTipi: detayCariTipi === "Firma" ? 1 : 0,
+                hukukiYapiId: detayHukukiYapiId,
+                hukukiYapiAdi: detayHukukiYapi,
+                dernekAmaci: detayDernekAmaci,
+                yetkiliKisi: detayYetkiliKisi,
+                adres: detayAdres,
+                ilce: detayIlce,
+                il: detayIl,
+                telefon: detayTelefon,
+                eposta: detayEposta,
+                dogumTarihi: detayDogumTarihi,
+                dogumYeri: detayDogumYeri,
+                anneAdi: detayAnneAdi,
+                babaAdi: detayBabaAdi,
+                uyruk: detayUyruk || detayUlke,
+                pasaportNo: detayPasaportNo,
+                cinsiyet: detayCinsiyet,
+                meslek: detayMeslek,
+                meslekUnvani: detayMeslekUnvani,
+                calistigiKurum: detayCalistigiKurum,
+                vergiDairesi: lookupData.vergiDairesiList?.find((v: any) => v.id === detayVergiDairesiId)?.ad || "",
+                companyDefinitions,
+                tarih,
+              },
+              printerId: selectedTaniPrinterId,
+            });
+          } catch {
+            // Müşteri tanı formu yazdırma hatası fiş kaydını geri almaz
+          }
         }
       }
       if (andDirectPrint && yazdirmaHatasi) {
@@ -10559,6 +10646,26 @@ export const DovizFisiPage: React.FC = () => {
             vergiKimlikNo: vergiKimlikNo || (cariKartId ? (cariList.find((c) => c.id === cariKartId)?.vergiKimlikNo || "") : ""),
             tarih,
             companyDefinitions,
+          }}
+        />
+      )}
+
+      {/* F10 Yazıcı Sorma Modalı (1. Fiş Yazıcısı + 2. Müşteri Tanı Formu Yazıcısı) */}
+      {taniYaziciPrompt && (
+        <MusteriTaniYaziciModal
+          show={true}
+          defaultFisYaziciId={taniYaziciPrompt.defaultFisYaziciId}
+          defaultMusteriTaniYaziciId={taniYaziciPrompt.defaultMusteriTaniYaziciId}
+          musteriUnvan={taniYaziciPrompt.musteriUnvan}
+          onCancel={() => {
+            const r = taniYaziciPrompt.resolve;
+            setTaniYaziciPrompt(null);
+            r(null);
+          }}
+          onConfirm={(res) => {
+            const r = taniYaziciPrompt.resolve;
+            setTaniYaziciPrompt(null);
+            r(res);
           }}
         />
       )}
