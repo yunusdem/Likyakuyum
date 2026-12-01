@@ -63,7 +63,8 @@ export const MutfakEkrani: React.FC<{
   // Canlıyken de dakikada bir güvenlik yenilemesi: akış bir olayı kaçırsa ya da "hazır" kartlarının 30 dk'sı dolsa ekran bayat kalmaz
   useEffect(() => { let n = 0; const t = setInterval(() => { setSimdi(Date.now()); n++; if (baglanti !== "canli" || n % 2 === 0) void oku(); }, baglanti === "canli" ? 30_000 : 5_000); return () => clearInterval(t); }, [baglanti, oku]);
 
-  const dk = (g: MutfakGrubu) => g.dakika + Math.floor((simdi - okunma) / 60000);
+  // simdi 30 sn'de bir ilerler, okunma her okumada: okumadan hemen sonra fark eksidir → 0'ın altına inmez (yeni sipariş "−1 dk" görünüyordu)
+  const dk = (g: MutfakGrubu) => g.dakika + Math.max(0, Math.floor((simdi - okunma) / 60000));
   // Dokunuş kilidi: kart kaybolunca ızgara kayar; aynı yere gelen ikinci dokunuş başka masanın kalemini hazır yapmasın
   const sonDokunus = useRef(0);
   const degistir = async (ids: number[], h: boolean) => {

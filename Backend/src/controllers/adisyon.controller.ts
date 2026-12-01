@@ -92,6 +92,8 @@ export const AdisyonController = {
   garsonlar: sar(async (req) => T.garsonlar(baglam(req))),
   garsonKullanicilari: sar(async (req) => T.garsonKullanicilari(baglam(req))),
   masaQr: sar(async (req) => MisafirService.qrListesi(baglam(req))),
+  /** Garson uygulaması QR'ı (§14 TY4): firmanın müşteri no'su (bulutta firma, kurulumda lisans; bilinmiyorsa null, ekran sorar) */
+  garsonAdresi: sar(async (req) => ({ musteriNo: await MisafirService.musteriNo(baglam(req)) })),
   masaQrYenile: sar(async (req) => MisafirService.qrListesi(baglam(req), kimlik(req))),
   misafirPin: sar(async (req) => {
     if (!(await pcYetkileri(req)).includes("siparis")) throw ApiError.forbidden("Sipariş yetkiniz yok.");

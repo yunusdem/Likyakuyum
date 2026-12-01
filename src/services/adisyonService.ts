@@ -182,6 +182,10 @@ export const AdisyonService = {
   async masaQr(): Promise<MasaQrListesi> {
     return (await apiClient.get("/adisyon/tanim/masa-qr")).data;
   },
+  /** Garson uygulaması QR'ı (§14 TY4): firmanın müşteri no'su */
+  async garsonAdresi(): Promise<{ musteriNo: string | null }> {
+    return (await apiClient.get("/adisyon/tanim/garson-adresi")).data;
+  },
   async masaQrYenile(masaId: number): Promise<MasaQrListesi> {
     return (await apiClient.post(`/adisyon/tanim/masa/${masaId}/qr`, {})).data;
   },

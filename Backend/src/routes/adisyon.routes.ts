@@ -36,6 +36,7 @@ router.get("/tanim/garsonlar", adisyonYonetici, C.garsonlar);
 router.get("/tanim/garson-kullanicilari", adisyonYonetici, C.garsonKullanicilari);
 // Masa QR kodları (§11 M4): liste (eksikler üretilir) / bir masanın kodunu yenile
 router.get("/tanim/masa-qr", adisyonYonetici, C.masaQr);
+router.get("/tanim/garson-adresi", adisyonYonetici, C.garsonAdresi);
 router.post("/tanim/masa/:id/qr", adisyonYonetici, C.masaQrYenile);
 router.post("/tanim/garson", adisyonYonetici, C.garsonKaydet);
 // Genel QR menü (§13 QM2–QM9): ayar, görsel, gizleme, önizleme, PDF — yalnız Restorant yöneticisi

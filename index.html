@@ -23,6 +23,52 @@
     <!-- Masaüstü uygulaması olarak yüklenince tanıtım sayfası yerine giriş ekranıyla açılır (start_url /login) -->
     <link rel="manifest" href="/manifest.json" />
     <link rel="apple-touch-icon" href="/images/uygulama/ikon-192.png" />
+    <!-- Garson / mutfak ekranı telefona-tablete kendi simgesiyle yüklenir (docs/TICARI_ADISYON_YOL_HARITASI.md §14, TY6): manifest, iPhone
+         simgesi, ad ve tema rengi adrese göre sayfa okunurken seçilir; servis çalışanı yalnız bu iki kapsamda. Öbür adresler değişmez.
+         Kural src/pages/adisyon/uygulamaKurulum.ts ile aynı. -->
+    <script>
+      (function () {
+        var p = window.location.pathname;
+        var tur = /^\/garson(\/|$)/i.test(p) ? "garson" : /^\/mutfak(\/|$)/i.test(p) ? "mutfak" : "";
+        if (!tur) return;
+        var b = { garson: { ad: "Garson", tema: "#0f172a" }, mutfak: { ad: "Mutfak", tema: "#7c2d12" } }[tur];
+        var bas = document.head;
+        var link = function (rel, href) {
+          var l = bas.querySelector('link[rel="' + rel + '"]') || bas.appendChild(document.createElement("link"));
+          l.rel = rel;
+          l.href = href;
+        };
+        var meta = function (ad, deger) {
+          var m = bas.querySelector('meta[name="' + ad + '"]') || bas.appendChild(document.createElement("meta"));
+          m.name = ad;
+          m.content = deger;
+        };
+        link("manifest", "/manifest-" + tur + ".json");
+        link("apple-touch-icon", "/images/uygulama/" + tur + "-apple-180.png");
+        meta("apple-mobile-web-app-title", b.ad);
+        meta("application-name", b.ad);
+        meta("apple-mobile-web-app-capable", "yes");
+        meta("mobile-web-app-capable", "yes");
+        meta("apple-mobile-web-app-status-bar-style", "black");
+        meta("theme-color", b.tema);
+        // Chrome'un yükleme penceresi kendi "Telefona yükle" düğmemizle açılır (alttaki kendiliğinden şerit çıkmaz)
+        window.addEventListener("beforeinstallprompt", function (e) {
+          e.preventDefault();
+          window.__likyaYukleme = e;
+          window.dispatchEvent(new Event("likya-yukleme"));
+        });
+        window.addEventListener("appinstalled", function () {
+          window.__likyaYukleme = null;
+          window.__likyaYuklendi = true;
+          window.dispatchEvent(new Event("likya-yukleme"));
+        });
+        if ("serviceWorker" in navigator) {
+          window.addEventListener("load", function () {
+            navigator.serviceWorker.register("/uygulama-sw.js", { scope: "/" + tur }).catch(function () {});
+          });
+        }
+      })();
+    </script>
     <title>Likya Kuyum</title>
 
     <!-- Google Fonts: Rich & Extensive Typography Collection -->

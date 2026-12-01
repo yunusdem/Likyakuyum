@@ -1,10 +1,11 @@
 import { paraOku, miktarOku } from "../../utils/sayiGirisi";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Badge, Button, Card, Col, Form, InputGroup, Modal, Nav, Row, Tab, Table } from "react-bootstrap";
-import { IconChefHat, IconDeviceFloppy, IconLayoutGrid, IconListDetails, IconPlus, IconToolsKitchen2, IconTrash, IconUserCircle, IconX } from "@tabler/icons-react";
+import { IconChefHat, IconDeviceFloppy, IconLayoutGrid, IconListDetails, IconPlus, IconQrcode, IconToolsKitchen2, IconTrash, IconUserCircle, IconX } from "@tabler/icons-react";
 import ERPToolbar from "../../components/common/ERPToolbar";
 import { useToast } from "../../context/ToastContext";
 import { MasaQrModal } from "./MasaQrModal";
+import { GarsonUygulamaQrModal } from "./GarsonUygulamaQrModal";
 import { AdisyonService, BolgeTanim, Garson, GarsonKullanicisi, GarsonListesi, GrupYer, HazirlikYeri, MasaTanim, SecenekGrubu } from "../../services/adisyonService";
 import { FiyatListesi, StokKart, TicariService, para } from "../../services/ticariService";
 import { SEVIYE_ADI, YETKILER, YETKI_ADI, Yetki, porsiyonFiyati, yetkiKumesi } from "../../../Backend/src/services/adisyon/adisyonHesap";
@@ -477,6 +478,7 @@ const Garsonlar: React.FC = () => {
   const bos = () => ({ garsonId: null as number | null, ad: "", kullaniciId: null as number | null, seviye: 1, ekYetki: [] as string[], aktif: true });
   const [f, setF] = useState(bos());
   const [kullanicilar, setKullanicilar] = useState<GarsonKullanicisi[] | null>(null);
+  const [uygulamaQr, setUygulamaQr] = useState(false); // §14 TY4: garson uygulamasını telefona yükleme QR'ı
   const yukle = useCallback(async () => {
     try { const [g, k] = await Promise.all([AdisyonService.garsonlar(), AdisyonService.garsonKullanicilari()]); setL(g); setKullanicilar(k); }
     catch (e) { showError(hataMetni(e, "Garsonlar alınamadı.")); }
@@ -502,10 +504,12 @@ const Garsonlar: React.FC = () => {
     <Row className="g-3">
       <Col lg={7}>
         <Card className="border shadow-xs">
-          <Card.Header className="bg-light py-2 small d-flex justify-content-between">
+          <Card.Header className="bg-light py-2 small d-flex justify-content-between align-items-center gap-2">
             <span className="fw-bold">Garsonlar</span>
-            {l && <span className={sinirDolu ? "text-danger fw-bold" : "text-muted"}>Etkin garson: {l.aktifSayi}{l.limit !== null ? ` / ${l.limit} (lisans)` : ""}</span>}
+            {l && <span className={`ms-auto ${sinirDolu ? "text-danger fw-bold" : "text-muted"}`}>Etkin garson: {l.aktifSayi}{l.limit !== null ? ` / ${l.limit} (lisans)` : ""}</span>}
+            <Button size="sm" variant="outline-primary" className="py-0" onClick={() => setUygulamaQr(true)}><IconQrcode size={14} className="me-1" />Telefona yükle (QR)</Button>
           </Card.Header>
+          <GarsonUygulamaQrModal show={uygulamaQr} kapat={() => setUygulamaQr(false)} />
           <Table size="sm" hover className="mb-0 align-middle">
             <thead><tr><th>Ad</th><th>Kullanıcı</th><th>Seviye</th><th>Ek yetki</th><th>Son giriş</th><th /></tr></thead>
             <tbody>

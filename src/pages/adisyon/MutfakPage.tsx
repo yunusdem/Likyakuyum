@@ -3,18 +3,21 @@ import { Spinner } from "react-bootstrap";
 import { adisyonOlaylarinaBaglan } from "../../services/adisyonService";
 import { MutfakService, mutfakJeton } from "../../services/mutfakService";
 import { MutfakEkrani } from "./MutfakEkrani";
+import { TelefonaYukleYuzen } from "./TelefonaYukle";
+import { uygulamaKimligiKur } from "./uygulamaKurulum";
 
 /**
  * Mutfak ekranı bağlantısı (docs/TICARI_ADISYON_YOL_HARITASI.md, TA30, D5): /mutfak?m=<müşteri no>#k=<anahtar>. Mutfak tabletinde
  * açılır; personel girişi istemez. Anahtar girişten sonra adres satırından silinir, jeton bu tarayıcıda kalır.
+ * Tablete "Mutfak" simgesiyle yüklenir (§14 TY5): simgeden açılış /mutfak, saklı jetonla bağlantı yeniden istenmez.
  */
 export const MutfakPage: React.FC = () => {
   const [durum, setDurum] = useState<"giris" | "hazir" | "hata">("giris");
   const [hata, setHata] = useState<string | null>(null);
   const [yer, setYer] = useState<{ yer: string; kisaAd: string } | null>(null);
 
+  useEffect(() => uygulamaKimligiKur("mutfak"), []);
   useEffect(() => {
-    document.title = "Likya Mutfak";
     const m = new URLSearchParams(window.location.search).get("m") || "";
     const k = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("k") || "";
     const ac = async () => {
@@ -39,7 +42,13 @@ export const MutfakPage: React.FC = () => {
 
   if (durum === "giris") return <div style={{ minHeight: "100dvh", background: "#0f172a", display: "flex", alignItems: "center", justifyContent: "center" }}><Spinner variant="light" /></div>;
   if (durum === "hata") return <div style={{ minHeight: "100dvh", background: "#0f172a", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, textAlign: "center", fontSize: 18 }}>{hata}</div>;
-  return <MutfakEkrani baslik={`${yer?.yer} · ${yer?.kisaAd}`} yukle={yukle} hazir={hazir} olayBaglan={olayBaglan} tamEkran />;
+  return (
+    <>
+      <MutfakEkrani baslik={`${yer?.yer} · ${yer?.kisaAd}`} yukle={yukle} hazir={hazir} olayBaglan={olayBaglan} tamEkran />
+      {/* Uygulama içi tarayıcıda "Chrome'da aç" yok: anahtar adresten silindi, jeton yalnız bu tarayıcıda */}
+      <TelefonaYukleYuzen tur="mutfak" chromeAdresi={null} />
+    </>
+  );
 };
 
 export default MutfakPage;

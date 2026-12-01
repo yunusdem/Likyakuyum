@@ -1,15 +1,27 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Dropdown, Form, Spinner } from "react-bootstrap";
-import { IconLock, IconLogout, IconToolsKitchen2, IconWifi, IconWifiOff } from "@tabler/icons-react";
+import { IconDeviceMobileDown, IconLock, IconLogout, IconToolsKitchen2, IconWifi, IconWifiOff } from "@tabler/icons-react";
 import { AdisyonOlayi, MasaDurumu, MasaOzeti, OlayBaglantisi, adisyonOlaylarinaBaglan, mutfakFisUyarisi } from "../../services/adisyonService";
 import { GARSON_OTURUM_DUSTU, GarsonBilgisi, GarsonGirisYaniti, GarsonService, eskiCihazKaydiniSil, garsonJeton } from "../../services/garsonService";
 import { MasaIzgarasi } from "./AdisyonMasalarPage";
 import { AdisyonSiparis, SiparisApi } from "./AdisyonSiparis";
 import { bekleyenMasalar } from "./adisyonBekleyen";
+import { TelefonaYukleKarti, useTelefonaYukle } from "./TelefonaYukle";
+import { adrestekiMusteriNo, kilitDoldu, uygulamaKimligiKur } from "./uygulamaKurulum";
 
 /** Hareketsiz kalınca oturum kapanır (paylaşılan tablet): yeniden kullanıcı adı + şifre */
 const KILIT_DAKIKA = 10;
 const SON_KULLANICI = "likya_garson_kullanici";
+const MUSTERI_NO = "likya_garson_musteri_no";
+/**
+ * Son hareket zamanı (§14 TY3): uygulama kapatılıp simgeden yeniden açılınca da 10 dk kuralı işlesin (jeton 16 saat geçerli olduğu için
+ * yalnız sayfa içi sayaç yetmez)
+ */
+const SON_HAREKET = "likya_garson_son_hareket";
+const sonHareketYaz = () => { try { localStorage.setItem(SON_HAREKET, String(Date.now())); } catch { /* yok */ } };
+const sonHareketSil = () => { try { localStorage.removeItem(SON_HAREKET); } catch { /* yok */ } };
+const sonHareketOku = (): number | null => { const v = Number(localStorage.getItem(SON_HAREKET)); return Number.isFinite(v) && v > 0 ? v : null; };
+const KILIT_MESAJI = `${KILIT_DAKIKA} dakika işlem yapılmadı; oturum kapandı.`;
 const GARSON_API: SiparisApi = {
   menu: GarsonService.menu, getir: GarsonService.getir, siparis: GarsonService.siparis, kisi: GarsonService.kisi, servis: GarsonService.servis,
   yetkiler: async () => (await GarsonService.ben()).garson.yetkiler, masalar: GarsonService.masalar, ikram: GarsonService.ikram, iptal: GarsonService.iptal,
@@ -26,7 +38,8 @@ type Ekran = "yukleniyor" | "musteri" | "giris" | "masalar";
  */
 export const GarsonPage: React.FC = () => {
   const [ekran, setEkran] = useState<Ekran>("yukleniyor");
-  const [musteriNo, setMusteriNo] = useState(() => localStorage.getItem("likya_garson_musteri_no") || "");
+  const [musteriNo, setMusteriNo] = useState(() => localStorage.getItem(MUSTERI_NO) || "");
+  const yukle = useTelefonaYukle("garson");
   const [kisaAd, setKisaAd] = useState("");
   const [kullaniciAdi, setKullaniciAdi] = useState(() => localStorage.getItem(SON_KULLANICI) || "");
   const [sifre, setSifre] = useState("");
@@ -78,30 +91,37 @@ export const GarsonPage: React.FC = () => {
   });
 
   const girisEkrani = useCallback((mesaj?: string) => {
-    garsonJeton.sil(); setGarson(null); setSifre(""); setAcik(null);
+    garsonJeton.sil(); sonHareketSil(); setGarson(null); setSifre(""); setAcik(null);
     setEkran(musteriNo ? "giris" : "musteri");
     if (mesaj) setHata(mesaj);
   }, [musteriNo]);
 
-  // Telefona "ana ekrana ekle": garson uygulaması /garson ile açılsın (ana manifest /login açar)
-  useEffect(() => {
-    const l = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
-    if (!l) return;
-    const eski = l.getAttribute("href");
-    l.setAttribute("href", "/manifest-garson.json");
-    const baslik = document.title;
-    document.title = "Likya Garson";
-    return () => { if (eski) l.setAttribute("href", eski); document.title = baslik; };
-  }, []);
-  // Açılış: geçerli jeton varsa masalar, yoksa giriş (müşteri no biliniyorsa doğrudan kullanıcı adı + şifre)
+  // Telefona / tablete "Garson" simgesiyle yüklenir (§14): manifest-garson.json (start_url /garson), iPhone simgesi, servis çalışanı.
+  // Doğrudan açılışta index.html baş betiği zaten kurar; bu, sayfa içinden gelinirse de doğru olsun diye.
+  useEffect(() => uygulamaKimligiKur("garson"), []);
+  // Açılış: QR'dan gelen müşteri no (?m=, §14 TY4) → o firmanın girişi; geçerli jeton + son hareket 10 dk içindeyse masalar; yoksa giriş
   useEffect(() => {
     eskiCihazKaydiniSil();
+    const adrestenNo = adrestekiMusteriNo(window.location.search);
+    if (adrestenNo && adrestenNo.toLocaleUpperCase("en-US") !== musteriNo.toLocaleUpperCase("en-US")) {
+      void (async () => {
+        let b: Awaited<ReturnType<typeof GarsonService.bilgi>>;
+        try { b = await GarsonService.bilgi(adrestenNo); }
+        catch (e: any) { setMusteriNo(adrestenNo); setHata(e?.message || "Müşteri no bulunamadı."); setEkran("musteri"); return; } // eski oturuma dokunulmaz
+        // Müşteri no geçerli ve başka firma: önceki firmanın açık oturumu kapanır
+        if (garsonJeton.oku()) { try { await GarsonService.cikis(); } catch { /* düşmüş olabilir */ } garsonJeton.sil(); sonHareketSil(); }
+        setMusteriNo(b.musteriNo); setKisaAd(b.kisaAd); localStorage.setItem(MUSTERI_NO, b.musteriNo); setEkran("giris");
+      })();
+      return;
+    }
     if (!garsonJeton.oku()) { setEkran(musteriNo ? "giris" : "musteri"); return; }
-    GarsonService.ben().then((b) => { setGarson(b.garson); setEkran("masalar"); }).catch(() => setEkran(musteriNo ? "giris" : "musteri"));
+    if (kilitDoldu(sonHareketOku(), Date.now(), KILIT_DAKIKA)) { void cikis(KILIT_MESAJI); return; }
+    GarsonService.ben().then((b) => { sonHareketYaz(); setGarson(b.garson); setEkran("masalar"); }).catch(() => setEkran(musteriNo ? "giris" : "musteri"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // Firma adı: giriş ekranında ve oturum açıkken yeniden açılışta da (simgeden açılış girişsiz masalara gelir; üst çubukta ad boş kalmasın, §14)
   useEffect(() => {
-    if (ekran === "giris" && musteriNo && !kisaAd) GarsonService.bilgi(musteriNo).then((b) => setKisaAd(b.kisaAd)).catch(() => undefined);
+    if ((ekran === "giris" || ekran === "masalar") && musteriNo && !kisaAd) GarsonService.bilgi(musteriNo).then((b) => setKisaAd(b.kisaAd)).catch(() => undefined);
   }, [ekran, musteriNo, kisaAd]);
   useEffect(() => {
     const f = (e: Event) => girisEkrani((e as CustomEvent).detail?.mesaj || "Oturum kapandı.");
@@ -110,14 +130,14 @@ export const GarsonPage: React.FC = () => {
   }, [girisEkrani]);
 
   const girdi = (r: GarsonGirisYaniti) => {
-    garsonJeton.yaz(r.token);
+    garsonJeton.yaz(r.token); sonHareketYaz();
     setGarson(r.garson); setKisaAd(r.kisaAd); setSifre(""); setHata(null);
     localStorage.setItem(SON_KULLANICI, kullaniciAdi.trim());
     setEkran("masalar");
   };
   const musteriDevam = async () => {
     setMesgul(true); setHata(null);
-    try { const b = await GarsonService.bilgi(musteriNo.trim()); setKisaAd(b.kisaAd); setMusteriNo(b.musteriNo); localStorage.setItem("likya_garson_musteri_no", b.musteriNo); setEkran("giris"); }
+    try { const b = await GarsonService.bilgi(musteriNo.trim()); setKisaAd(b.kisaAd); setMusteriNo(b.musteriNo); localStorage.setItem(MUSTERI_NO, b.musteriNo); setEkran("giris"); }
     catch (e: any) { setHata(e?.message || "Müşteri no bulunamadı."); }
     finally { setMesgul(false); }
   };
@@ -180,15 +200,28 @@ export const GarsonPage: React.FC = () => {
     for (const b of durum.bolgeler) { const m = b.masalar.find((x) => x.masaId === acik.masaId); if (m && m.adisyon?.adisyonId !== acik.adisyon?.adisyonId) setAcik(m); }
   }, [durum, acik]);
   useEffect(() => { if (!bildirim) return; const t = setTimeout(() => setBildirim(null), 8000); return () => clearTimeout(t); }, [bildirim]);
-  // Hareketsizlik kilidi
+  // Hareketsizlik kilidi. Son hareket zamanı telefonda da saklanır (§14 TY3): uygulama arka plandan dönünce / simgeden yeniden açılınca bakılır.
   useEffect(() => {
     if (ekran !== "masalar") return;
-    const kilit = () => void cikis(`${KILIT_DAKIKA} dakika işlem yapılmadı; oturum kapandı.`);
+    let kilitlendi = false; // dönüşte visibilitychange + focus + pageshow birlikte gelir: tek çıkış
+    const kilit = () => { if (kilitlendi) return; kilitlendi = true; void cikis(KILIT_MESAJI); };
     let t = setTimeout(kilit, KILIT_DAKIKA * 60_000);
-    const hareket = () => { clearTimeout(t); t = setTimeout(kilit, KILIT_DAKIKA * 60_000); };
+    let yazilan = 0;
+    const hareket = () => {
+      clearTimeout(t); t = setTimeout(kilit, KILIT_DAKIKA * 60_000);
+      const s = Date.now();
+      if (s - yazilan > 5_000) { yazilan = s; sonHareketYaz(); }
+    };
+    const donus = () => { if (document.visibilityState === "visible" && kilitDoldu(sonHareketOku(), Date.now(), KILIT_DAKIKA)) { clearTimeout(t); kilit(); } };
     const olaylar = ["pointerdown", "keydown", "touchstart"];
     olaylar.forEach((o) => window.addEventListener(o, hareket));
-    return () => { clearTimeout(t); olaylar.forEach((o) => window.removeEventListener(o, hareket)); };
+    document.addEventListener("visibilitychange", donus);
+    window.addEventListener("pageshow", donus);
+    window.addEventListener("focus", donus);
+    return () => {
+      clearTimeout(t); olaylar.forEach((o) => window.removeEventListener(o, hareket));
+      document.removeEventListener("visibilitychange", donus); window.removeEventListener("pageshow", donus); window.removeEventListener("focus", donus);
+    };
   }, [ekran, cikis]);
 
   const kart = (icerik: React.ReactNode) => (
@@ -207,17 +240,23 @@ export const GarsonPage: React.FC = () => {
       <Form.Label className="fw-bold">Müşteri no</Form.Label>
       <Form.Control size="lg" aria-label="Müşteri no" autoFocus autoCapitalize="characters" value={musteriNo} onChange={(e) => setMusteriNo(e.target.value)} placeholder="Firmanızın müşteri numarası" />
       <Button type="submit" size="lg" className="w-100 mt-3" disabled={!musteriNo.trim() || mesgul}>{mesgul ? <Spinner size="sm" /> : "Devam"}</Button>
+      <TelefonaYukleKarti tur="garson" />
     </Form>
   );
   if (ekran === "giris") return kart(
     <Form onSubmit={(e) => { e.preventDefault(); void giris(); }}>
-      <div className="small text-muted mb-2">Müşteri no: <b>{musteriNo}</b> <Button variant="link" size="sm" className="p-0 ms-1" onClick={() => { setKisaAd(""); setEkran("musteri"); }}>değiştir</Button></div>
+      <div className="small text-muted mb-2">Müşteri no: <b>{musteriNo}</b> <Button variant="link" size="sm" className="p-0 ms-1" onClick={() => {
+        setKisaAd(""); setEkran("musteri");
+        // QR'dan gelen ?m= adreste kalırsa yenilemede eski müşteri no geri gelir
+        if (window.location.search) window.history.replaceState(window.history.state, "", window.location.pathname);
+      }}>değiştir</Button></div>
       <Form.Label className="fw-bold">Kullanıcı adı</Form.Label>
       <Form.Control size="lg" aria-label="Kullanıcı adı" value={kullaniciAdi} autoFocus={!kullaniciAdi} autoCapitalize="none" autoCorrect="off" onChange={(e) => setKullaniciAdi(e.target.value)} autoComplete="username" />
       <Form.Label className="fw-bold mt-3">Şifre</Form.Label>
       <Form.Control size="lg" aria-label="Şifre" type="password" value={sifre} autoFocus={!!kullaniciAdi} onChange={(e) => setSifre(e.target.value)} autoComplete="current-password" />
       <Button type="submit" size="lg" variant="success" className="w-100 mt-3" disabled={!kullaniciAdi.trim() || !sifre || mesgul}>{mesgul ? <Spinner size="sm" /> : "Giriş"}</Button>
       <div className="small text-muted mt-3">Programdaki kullanıcı adınız ve şifrenizle girin. Garson kartınız yoksa yöneticiniz Restorant › Tanımlar › Garsonlar'dan açar.</div>
+      <TelefonaYukleKarti tur="garson" />
     </Form>
   );
 
@@ -230,10 +269,12 @@ export const GarsonPage: React.FC = () => {
       <Dropdown align="end" className="ms-auto">
         <Dropdown.Toggle variant="outline-light" size="sm">{garson?.ad}</Dropdown.Toggle>
         <Dropdown.Menu>
+          {yukle.gorunur && !yukle.yuklendi && <Dropdown.Item onClick={() => void yukle.baslat()}><IconDeviceMobileDown size={15} className="me-1" />Telefona yükle</Dropdown.Item>}
           <Dropdown.Item onClick={() => cikisDene("Ekran kilitlendi.")}><IconLock size={15} className="me-1" />Kilitle</Dropdown.Item>
           <Dropdown.Item onClick={() => cikisDene()}><IconLogout size={15} className="me-1" />Çıkış</Dropdown.Item>
         </Dropdown.Menu>
       </Dropdown>
+      {yukle.pencere}
     </div>
   );
   // Hazır bildirimi 8 sn görünür
