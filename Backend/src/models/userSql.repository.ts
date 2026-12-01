@@ -3,6 +3,7 @@ import { kurYetkisiKoda, kurYetkisiKoddan, milyemYetkisiKoda, milyemYetkisiKodda
 import { getDbPool } from "../config/mssql.config.js";
 import { TodvzKullaniciEntity, UserModel, UserResponseDto } from "../types/user.types.js";
 import { logger } from "../utils/logger.js";
+import { ApiError } from "../utils/ApiError.js";
 import { UserRole } from "../constants/roles.js";
 import { kartAyariOku } from "../services/belge/fisDizayn.js";
 
@@ -542,6 +543,24 @@ export class UserSqlRepository {
   }
 
   /**
+   * Geçerli bir YAZICI_ID (TODVZ_KULLANICI.YAZICI_ID yabancı anahtarı): istenen yazıcı varsa o, yoksa sıradaki ilk yazıcı.
+   * Panelden açılan kullanıcı yazıcı seçilmeden 1 ile gelir; firma 1 numaralı yazıcıyı silmişse kayıt FK hatasıyla
+   * reddediliyor, panelde yalnız "Sunucu tarafında bir hata oluştu" görünüyordu (OZKAN001, 01.12.2026).
+   */
+  private static async resolveValidYaziciId(pool: sql.ConnectionPool, inputYaziciId: any): Promise<number> {
+    const istenen = toInt(inputYaziciId, 1); // boş gelen eskisi gibi 1 sayılır
+    if (istenen > 0) {
+      const var_ = await pool.request()
+        .input("yId", sql.Int, istenen)
+        .query("SELECT TOP 1 [YAZICI_ID] FROM [dbo].[TODVZ_YAZICI] WHERE [YAZICI_ID] = @yId");
+      if (var_.recordset && var_.recordset.length > 0) return istenen;
+    }
+    const ilk = await pool.request().query("SELECT TOP 1 [YAZICI_ID] FROM [dbo].[TODVZ_YAZICI] ORDER BY [SIRA_NO], [YAZICI_ID]");
+    if (ilk.recordset && ilk.recordset.length > 0) return ilk.recordset[0].YAZICI_ID;
+    throw ApiError.badRequest("Firmada tanımlı yazıcı yok; önce Yazıcı Tanımları'ndan bir yazıcı ekleyin.");
+  }
+
+  /**
    * Resolves a valid VEZNE_ID from [dbo].[TODVZ_VEZNE] to satisfy foreign key constraint
    */
   private static async resolveValidVezneId(pool: sql.ConnectionPool, inputVezneId: any): Promise<number> {
@@ -598,7 +617,7 @@ export class UserSqlRepository {
       request.input("AD", sql.VarChar(50), username);
       request.input("SIFRE", sql.VarChar(30), (user.password || "").slice(0, 30));
       request.input("SISTEM_YONETICISI", sql.Bit, isSysAdmin);
-      request.input("YAZICI_ID", sql.Int, toInt(user.printerId, 1));
+      request.input("YAZICI_ID", sql.Int, await UserSqlRepository.resolveValidYaziciId(pool, user.printerId));
       request.input("VEZNE_ID", sql.Int, validVezneId);
 
       request.input("KUR_YETKISI", sql.TinyInt, kurYetkisiToDb(user.ratePermType));
@@ -763,7 +782,7 @@ export class UserSqlRepository {
       request.input("AD", sql.VarChar(50), username);
       request.input("SIFRE", sql.VarChar(30), (user.password || "").slice(0, 30));
       request.input("SISTEM_YONETICISI", sql.Bit, isSysAdmin);
-      request.input("YAZICI_ID", sql.Int, toInt(user.printerId, 1));
+      request.input("YAZICI_ID", sql.Int, await UserSqlRepository.resolveValidYaziciId(pool, user.printerId));
       request.input("VEZNE_ID", sql.Int, validVezneId);
       request.input("KUR_YETKISI", sql.TinyInt, kurYetkisiToDb(user.ratePermType));
       request.input("KUR_TOLERANS_ORANI", sql.Float, (kurYetkisiKoddan(user.ratePermType) === "Yüzde") ? toFloat(user.ratePermValue, 0.0) : 0.0);

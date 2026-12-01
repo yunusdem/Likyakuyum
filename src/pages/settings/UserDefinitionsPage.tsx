@@ -761,16 +761,13 @@ const UserDefinitionsPage: React.FC = () => {
     return raw;
   }, [currentUser?.cashierCode, (currentUser as any)?.vezneId, cashierList]);
 
-  // Selected printer matching helper
+  // printerId = TODVZ_KULLANICI.YAZICI_ID (TODVZ_YAZICI'ya yabancı anahtar), yani yazıcının id'si; SIRA_NO değil.
+  // Eşleşme yalnız id ile: sıra no / ad ile gevşek eşleşme, SIRA_NO ≠ YAZICI_ID olan firmada kayıttakinden
+  // başka bir yazıcıyı gösteriyordu.
   const selectedPrinter = useMemo(() => {
     const raw = String(currentUser?.printerId || "").trim();
     if (!raw) return null;
-    return printerList.find(
-      (p) =>
-        String(p.siraNo) === raw ||
-        String(p.id) === raw ||
-        p.ad.toLowerCase() === raw.toLowerCase()
-    );
+    return printerList.find((p) => String(p.id) === raw) || null;
   }, [currentUser?.printerId, printerList]);
 
   // Consolidated Databases Modal State
@@ -3482,14 +3479,21 @@ const UserDefinitionsPage: React.FC = () => {
         searchPlaceholder="Yazıcı tanım adı, cihaz adı, bağlantı noktası veya sıra no ile arayın..."
         columns={[
           {
-            header: "Sıra No",
-            width: "80px",
+            // Kutuya yazılan / kaydedilen numara (YAZICI_ID)
+            header: "Yazıcı No",
+            width: "90px",
             align: "center",
             render: (p) => (
               <span className="badge bg-light text-primary border font-monospace fw-bold px-2 py-1">
-                #{p.siraNo || p.id}
+                #{p.id}
               </span>
             ),
+          },
+          {
+            header: "Sıra",
+            width: "60px",
+            align: "center",
+            render: (p) => <span className="text-secondary small font-monospace">{p.siraNo}</span>,
           },
           {
             header: "Yazıcı Tanım Adı",
@@ -3533,7 +3537,8 @@ const UserDefinitionsPage: React.FC = () => {
           );
         }}
         onSelect={(item) => {
-          updateField("printerId", String(item.siraNo || item.id));
+          // YAZICI_ID saklanır (sunucu bunu doğrudan TODVZ_KULLANICI.YAZICI_ID'ye yazar); SIRA_NO değil
+          updateField("printerId", String(item.id));
           setShowPrinterModal(false);
         }}
       />
