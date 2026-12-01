@@ -337,6 +337,43 @@ export class DovizFisService {
     return res.data;
   }
 
+  public static async getAktarmaEksikParalar(payload: {
+    fisIdler?: number[];
+    hedefVeritabani?: string;
+  }): Promise<{
+    hedefVeritabani: string;
+    eksikParalar: Array<{ paraId: number; kod: string; ad: string }>;
+    toplamKaynakPara: number;
+  }> {
+    const res = await apiClient.post<{
+      hedefVeritabani: string;
+      eksikParalar: Array<{ paraId: number; kod: string; ad: string }>;
+      toplamKaynakPara: number;
+    }>("/doviz-fis/aktarma/eksik-paralar", payload, {
+      timeoutMs: 120000,
+    });
+    return res.data;
+  }
+
+  public static async paralariAktar(payload: {
+    hedefVeritabani?: string;
+  }): Promise<{
+    hedefVeritabani: string;
+    aktarilanSayisi: number;
+    toplamKaynakPara: number;
+    message: string;
+  }> {
+    const res = await apiClient.post<{
+      hedefVeritabani: string;
+      aktarilanSayisi: number;
+      toplamKaynakPara: number;
+      message: string;
+    }>("/doviz-fis/aktarma/paralari-aktar", payload, {
+      timeoutMs: 180000,
+    });
+    return res.data;
+  }
+
   public static async calistirAktarma(payload: {
     fisIdler?: number[];
     ilkTarih?: string;

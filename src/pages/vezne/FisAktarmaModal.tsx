@@ -17,6 +17,7 @@ import {
   IconRefresh,
   IconCheck,
   IconAlertCircle,
+  IconAlertTriangle,
   IconDatabase,
 } from "@tabler/icons-react";
 import {
@@ -78,6 +79,13 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
     count: number;
     targetDb: string;
   }>({ show: false, count: 0, targetDb: "" });
+  const [missingParaModal, setMissingParaModal] = useState<{
+    show: boolean;
+    targetDb: string;
+    eksikParalar: Array<{ paraId: number; kod: string; ad: string }>;
+    toplamKaynakPara: number;
+  }>({ show: false, targetDb: "", eksikParalar: [], toplamKaynakPara: 0 });
+  const [loadingParaAktar, setLoadingParaAktar] = useState<boolean>(false);
 
   // Fiş listesi helper
   const fislerList: DovizFisAktarmaItem[] = useMemo(() => {
@@ -270,13 +278,37 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
     });
   };
 
-  const executeAktarma = async () => {
+  const executeAktarma = async (skipParaCheck: boolean = false) => {
     setConfirmModalState((prev) => ({ ...prev, show: false }));
     setErrorMsg(null);
     setAktarResult(null);
     setLoadingAktar(true);
 
     const allIds = Array.from(selectedIds);
+    const targetDb = (hedefVeritabani || previewResult?.hedefVeritabani || "").trim();
+
+    // Hedef veritabanında eksik para birimi var mı kontrol et
+    if (!skipParaCheck) {
+      try {
+        const paraCheck = await DovizFisService.getAktarmaEksikParalar({
+          fisIdler: allIds,
+          hedefVeritabani: targetDb || undefined,
+        });
+        if (paraCheck.eksikParalar && paraCheck.eksikParalar.length > 0) {
+          setLoadingAktar(false);
+          setMissingParaModal({
+            show: true,
+            targetDb: paraCheck.hedefVeritabani || targetDb,
+            eksikParalar: paraCheck.eksikParalar,
+            toplamKaynakPara: paraCheck.toplamKaynakPara || 0,
+          });
+          return;
+        }
+      } catch {
+        // Kontrol başarısız olursa normal aktarım akışına devam et
+      }
+    }
+
     const fisById = new Map<number, DovizFisAktarmaItem>(fislerList.map((f) => [f.fisId, f]));
     const CHUNK_SIZE = 200;
 
@@ -372,6 +404,29 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
     } finally {
       setLoadingAktar(false);
       setAktarProgress(null);
+    }
+  };
+
+  const handleParalariAktarVeDevamEt = async () => {
+    setLoadingParaAktar(true);
+    try {
+      const res = await DovizFisService.paralariAktar({
+        hedefVeritabani: missingParaModal.targetDb || hedefVeritabani.trim() || undefined,
+      });
+      showSuccess(`✅ ${res.message}`, 3500);
+      setMissingParaModal((prev) => ({ ...prev, show: false }));
+      // Paralar aktarıldıktan hemen sonra fiş aktarımını başlat
+      await executeAktarma(true);
+    } catch (err: any) {
+      const errMsg =
+        err?.response?.data?.message ||
+        err?.response?.data?.error ||
+        err?.message ||
+        "Para birimleri hedef veritabanına aktarılamadı.";
+      setErrorMsg(errMsg);
+      showError(`⚠️ Para Aktarma Hatası: ${errMsg}`, 6000);
+    } finally {
+      setLoadingParaAktar(false);
     }
   };
 
@@ -827,11 +882,80 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
           variant="success"
           size="sm"
           className="d-inline-flex align-items-center gap-1.5 fw-semibold px-3"
-          onClick={executeAktarma}
+          onClick={() => executeAktarma(false)}
           autoFocus
         >
           <IconArrowsExchange size={16} />
           <span>Evet, Aktar</span>
+        </Button>
+      </Modal.Footer>
+    </Modal>
+
+    {/* Eksik Para Birimleri — Paraları Aktar Popup Modalı */}
+    <Modal
+      show={missingParaModal.show}
+      onHide={() => !loadingParaAktar && setMissingParaModal((prev) => ({ ...prev, show: false }))}
+      centered
+      backdrop="static"
+      keyboard={!loadingParaAktar}
+      style={{ zIndex: 1090 }}
+    >
+      <Modal.Header closeButton={!loadingParaAktar} className="bg-warning bg-opacity-10 py-2 px-3 border-bottom">
+        <Modal.Title className="fs-6 fw-bold d-flex align-items-center gap-2 text-warning-emphasis">
+          <IconAlertTriangle size={19} className="text-warning" />
+          <span>Hedef Veritabanında Eksik Para Birimleri</span>
+        </Modal.Title>
+      </Modal.Header>
+      <Modal.Body className="py-3 px-3">
+        <div className="small text-dark mb-2" style={{ lineHeight: 1.5 }}>
+          Hedef veritabanında (
+          <strong className="font-monospace text-primary">{missingParaModal.targetDb}</strong>)
+          seçili fişlerde kullanılan aşağıdaki para birimleri tanımlı değil:
+        </div>
+        <div className="d-flex flex-wrap gap-1.5 p-2 mb-3 rounded bg-light border" style={{ maxHeight: "140px", overflowY: "auto" }}>
+          {missingParaModal.eksikParalar.map((p) => (
+            <Badge key={`${p.paraId}-${p.kod}`} bg="danger" className="font-monospace px-2 py-1 fw-semibold">
+              {p.kod}
+              {p.ad ? ` - ${p.ad}` : ""} (ID: {p.paraId})
+            </Badge>
+          ))}
+        </div>
+        <div className="small text-secondary" style={{ lineHeight: 1.5 }}>
+          <strong>Paraları Aktar</strong> butonuna basarsanız mevcut veritabanındaki tüm para birimleri
+          {missingParaModal.toplamKaynakPara > 0 ? ` (${missingParaModal.toplamKaynakPara} adet)` : ""} aynı{" "}
+          <strong>ID ve kodlar</strong> ile{" "}
+          <strong className="font-monospace text-dark">{missingParaModal.targetDb}</strong> veritabanına
+          kopyalanacak ve ardından <strong>fiş aktarımı otomatik olarak başlayacaktır</strong>.
+        </div>
+      </Modal.Body>
+      <Modal.Footer className="bg-light py-2 px-3 border-top">
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={loadingParaAktar}
+          onClick={() => setMissingParaModal((prev) => ({ ...prev, show: false }))}
+        >
+          Vazgeç
+        </Button>
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={loadingParaAktar}
+          className="d-inline-flex align-items-center gap-1.5 fw-semibold px-3"
+          onClick={handleParalariAktarVeDevamEt}
+          autoFocus
+        >
+          {loadingParaAktar ? (
+            <>
+              <Spinner animation="border" size="sm" />
+              <span>Paralar Aktarılıyor...</span>
+            </>
+          ) : (
+            <>
+              <IconDatabase size={16} />
+              <span>Paraları Aktar</span>
+            </>
+          )}
         </Button>
       </Modal.Footer>
     </Modal>

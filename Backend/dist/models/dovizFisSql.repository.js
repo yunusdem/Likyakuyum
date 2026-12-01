@@ -4125,4 +4125,191 @@ export class DovizFisSqlRepository {
             message,
         };
     }
+    /**
+     * Seçili fişlerde kullanılan para birimlerinden hedef veritabanında eksik olanları kontrol eder.
+     */
+    static async getAktarmaEksikParalar(params, dbContext) {
+        const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+        const currentDb = (dbContext?.dbName || "").trim().toLowerCase();
+        const tanimRes = await pool.request().query("SELECT TOP 1 * FROM [dbo].[TODVZ_TANIM]");
+        const tanim = tanimRes.recordset?.[0] || {};
+        const targetDb = await DovizFisSqlRepository.aktarmaHedefi(tanim, params.hedefVeritabani, dbContext?.dbName);
+        if (!targetDb || (currentDb && targetDb.toLowerCase() === currentDb)) {
+            throw ApiError.badRequest("Aktif çalışılan veritabanı hedef olarak seçilemez.");
+        }
+        const dbCheck = await pool
+            .request()
+            .input("dbName", sql.VarChar(100), targetDb)
+            .query("SELECT 1 FROM sys.databases WHERE name = @dbName");
+        if (!dbCheck.recordset || dbCheck.recordset.length === 0) {
+            throw ApiError.badRequest(`Hedef veritabanı '${targetDb}' sunucuda bulunamadı.`);
+        }
+        const [sourceParaRes, targetParaRes] = await Promise.all([
+            pool.request().query("SELECT PARA_ID, KOD, AD FROM [dbo].[TODVZ_PARA] ORDER BY PARA_ID"),
+            pool.request().query(`SELECT PARA_ID, KOD FROM [${targetDb}].[dbo].[TODVZ_PARA]`),
+        ]);
+        const sourceParaById = new Map();
+        for (const r of sourceParaRes.recordset || []) {
+            const id = Number(r.PARA_ID);
+            if (Number.isFinite(id)) {
+                sourceParaById.set(id, {
+                    paraId: id,
+                    kod: String(r.KOD || "").trim(),
+                    ad: String(r.AD || "").trim(),
+                });
+            }
+        }
+        const targetParaIds = new Set();
+        const targetParaKods = new Set();
+        for (const r of targetParaRes.recordset || []) {
+            const id = Number(r.PARA_ID);
+            if (Number.isFinite(id))
+                targetParaIds.add(id);
+            const kod = String(r.KOD || "").trim().toUpperCase();
+            if (kod)
+                targetParaKods.add(kod);
+        }
+        // Seçili fişlerde geçen PARA_ID'leri topla
+        const usedParaIds = new Set();
+        const uniqueFisIds = Array.from(new Set((params.fisIdler || []).map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0)));
+        if (uniqueFisIds.length > 0) {
+            const CHUNK = 500;
+            for (let i = 0; i < uniqueFisIds.length; i += CHUNK) {
+                const chunk = uniqueFisIds.slice(i, i + CHUNK);
+                const r = await pool
+                    .request()
+                    .query(`SELECT DISTINCT PARA_ID FROM [dbo].[TODVZ_FIS_SATIRI] WHERE FIS_ID IN (${chunk.join(",")})`);
+                for (const row of r.recordset || []) {
+                    const pid = Number(row.PARA_ID);
+                    if (Number.isFinite(pid))
+                        usedParaIds.add(pid);
+                }
+            }
+        }
+        else {
+            for (const id of sourceParaById.keys()) {
+                usedParaIds.add(id);
+            }
+        }
+        const eksikParalar = [];
+        for (const pid of usedParaIds) {
+            const src = sourceParaById.get(pid);
+            const kodUpper = (src?.kod || "").toUpperCase();
+            const hasByKod = Boolean(kodUpper) && targetParaKods.has(kodUpper);
+            const hasById = targetParaIds.has(pid);
+            if (!hasByKod && !hasById) {
+                eksikParalar.push({
+                    paraId: pid,
+                    kod: src?.kod || `#${pid}`,
+                    ad: src?.ad || "",
+                });
+            }
+        }
+        eksikParalar.sort((a, b) => a.paraId - b.paraId);
+        return {
+            hedefVeritabani: targetDb,
+            eksikParalar,
+            toplamKaynakPara: sourceParaById.size,
+        };
+    }
+    /**
+     * Kaynak veritabanındaki tüm para birimlerini (TODVZ_PARA) aynı PARA_ID ve KOD ile hedef veritabanına kopyalar.
+     */
+    static async paralariAktar(params, dbContext) {
+        const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+        const currentDb = (dbContext?.dbName || "").trim().toLowerCase();
+        const tanimRes = await pool.request().query("SELECT TOP 1 * FROM [dbo].[TODVZ_TANIM]");
+        const tanim = tanimRes.recordset?.[0] || {};
+        const targetDb = await DovizFisSqlRepository.aktarmaHedefi(tanim, params.hedefVeritabani, dbContext?.dbName);
+        if (!targetDb || (currentDb && targetDb.toLowerCase() === currentDb)) {
+            throw ApiError.badRequest("Aktif çalışılan veritabanına para aktarımı yapılamaz.");
+        }
+        const dbCheck = await pool
+            .request()
+            .input("dbName", sql.VarChar(100), targetDb)
+            .query("SELECT 1 FROM sys.databases WHERE name = @dbName");
+        if (!dbCheck.recordset || dbCheck.recordset.length === 0) {
+            throw ApiError.badRequest(`Hedef veritabanı '${targetDb}' sunucuda bulunamadı.`);
+        }
+        // Kaynak ve hedef TODVZ_PARA tablolarının ortak (computed olmayan) kolonlarını dinamik bul
+        const [srcColsRes, tgtColsRes, srcCountRes] = await Promise.all([
+            pool.request().query(`
+        SELECT c.name, c.is_identity
+        FROM sys.columns c
+        WHERE c.object_id = OBJECT_ID('dbo.TODVZ_PARA') AND c.is_computed = 0
+        ORDER BY c.column_id
+      `),
+            pool.request().query(`
+        SELECT c.name, c.is_identity
+        FROM [${targetDb}].sys.columns c
+        WHERE c.object_id = OBJECT_ID('[${targetDb}].dbo.TODVZ_PARA') AND c.is_computed = 0
+        ORDER BY c.column_id
+      `),
+            pool.request().query("SELECT COUNT(*) AS N FROM [dbo].[TODVZ_PARA]"),
+        ]);
+        const toplamKaynakPara = Number(srcCountRes.recordset?.[0]?.N || 0);
+        const tgtColSet = new Set((tgtColsRes.recordset || []).map((c) => String(c.name).toUpperCase()));
+        const tgtHasIdentity = (tgtColsRes.recordset || []).some((c) => Boolean(c.is_identity));
+        const commonCols = (srcColsRes.recordset || [])
+            .map((c) => String(c.name))
+            .filter((name) => tgtColSet.has(name.toUpperCase()));
+        if (commonCols.length === 0) {
+            throw ApiError.internal("Kaynak ve hedef TODVZ_PARA tablolarında ortak kolon bulunamadı.");
+        }
+        const colList = commonCols.map((c) => `[${c}]`).join(", ");
+        const srcColList = commonCols.map((c) => `S.[${c}]`).join(", ");
+        const nonIdCols = commonCols.filter((c) => c.toUpperCase() !== "PARA_ID");
+        const nonIdColList = nonIdCols.map((c) => `[${c}]`).join(", ");
+        const nonIdSrcColList = nonIdCols.map((c) => `S.[${c}]`).join(", ");
+        const tx = new sql.Transaction(pool);
+        await tx.begin();
+        try {
+            // 1. Tur: Aynı PARA_ID ve KOD ile eksik tüm paraları kopyala
+            const pass1Sql = `
+        ${tgtHasIdentity ? `SET IDENTITY_INSERT [${targetDb}].[dbo].[TODVZ_PARA] ON;` : ""}
+        INSERT INTO [${targetDb}].[dbo].[TODVZ_PARA] (${colList})
+        SELECT ${srcColList}
+        FROM [dbo].[TODVZ_PARA] S
+        WHERE NOT EXISTS (
+          SELECT 1 FROM [${targetDb}].[dbo].[TODVZ_PARA] T
+          WHERE T.PARA_ID = S.PARA_ID
+             OR UPPER(LTRIM(RTRIM(T.KOD))) = UPPER(LTRIM(RTRIM(S.KOD)))
+        );
+        DECLARE @p1 INT = @@ROWCOUNT;
+        ${tgtHasIdentity ? `SET IDENTITY_INSERT [${targetDb}].[dbo].[TODVZ_PARA] OFF;` : ""}
+        SELECT @p1 AS insertedCount;
+      `;
+            const p1Res = await new sql.Request(tx).query(pass1Sql);
+            let aktarilanSayisi = Number(p1Res.recordset?.[0]?.insertedCount || 0);
+            // 2. Tur: Hedefte farklı para birimi aynı PARA_ID'yi kullanıyorsa bile KOD bazında eksik kalanları ekle
+            if (nonIdCols.length > 0) {
+                const pass2Sql = `
+          INSERT INTO [${targetDb}].[dbo].[TODVZ_PARA] (${nonIdColList})
+          SELECT ${nonIdSrcColList}
+          FROM [dbo].[TODVZ_PARA] S
+          WHERE NOT EXISTS (
+            SELECT 1 FROM [${targetDb}].[dbo].[TODVZ_PARA] T
+            WHERE UPPER(LTRIM(RTRIM(T.KOD))) = UPPER(LTRIM(RTRIM(S.KOD)))
+          );
+          SELECT @@ROWCOUNT AS insertedCount;
+        `;
+                const p2Res = await new sql.Request(tx).query(pass2Sql);
+                aktarilanSayisi += Number(p2Res.recordset?.[0]?.insertedCount || 0);
+            }
+            await tx.commit();
+            return {
+                hedefVeritabani: targetDb,
+                aktarilanSayisi,
+                toplamKaynakPara,
+                message: aktarilanSayisi > 0
+                    ? `${aktarilanSayisi} adet para birimi aynı ID ve kodlar ile '${targetDb}' veritabanına kopyalandı.`
+                    : `Tüm para birimleri '${targetDb}' veritabanında zaten mevcut.`,
+            };
+        }
+        catch (err) {
+            await tx.rollback().catch(() => undefined);
+            logger.error("Para birimleri aktarım hatası:", err);
+            throw ApiError.internal(`Para birimleri hedef veritabanına aktarılamadı: ${err?.message || err}`);
+        }
+    }
 }

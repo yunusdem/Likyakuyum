@@ -477,4 +477,26 @@ export class DovizFisController {
         }, dbContext, Number(kullaniciId) || 1);
         return ApiResponse.ok(res, sonuc.message, sonuc);
     });
+    /**
+     * POST /api/v1/doviz-fis/aktarma/eksik-paralar
+     */
+    static getAktarmaEksikParalar = asyncHandler(async (req, res) => {
+        const dbContext = DovizFisController.getDbContext(req);
+        const { secilenFisIdler, fisIdler, hedefVeritabani } = req.body || {};
+        const ids = secilenFisIdler || fisIdler;
+        const sonuc = await DovizFisSqlRepository.getAktarmaEksikParalar({
+            fisIdler: Array.isArray(ids) ? ids.map(Number) : undefined,
+            hedefVeritabani: hedefVeritabani ? String(hedefVeritabani).trim() : undefined,
+        }, dbContext);
+        return ApiResponse.ok(res, "Eksik para birimi kontrolü tamamlandı.", sonuc);
+    });
+    /**
+     * POST /api/v1/doviz-fis/aktarma/paralari-aktar
+     */
+    static paralariAktar = asyncHandler(async (req, res) => {
+        const dbContext = DovizFisController.getDbContext(req);
+        const { hedefVeritabani } = req.body || {};
+        const sonuc = await DovizFisSqlRepository.paralariAktar({ hedefVeritabani: hedefVeritabani ? String(hedefVeritabani).trim() : undefined }, dbContext);
+        return ApiResponse.ok(res, sonuc.message, sonuc);
+    });
 }

@@ -160,6 +160,15 @@ export class FirmaSqlRepository {
         const r = res.recordset[0];
         return r.KOD > 0 ? "KOD" : r.DB > 0 ? "DB" : null;
     }
+    /** Firma veritabanına uygulanmış en yüksek göç numarası (sürüm yayınında ve yeni bulut firması açılırken yazılır) */
+    static async semaSurumuYaz(firmaId, surum) {
+        const pool = await getAdminPool();
+        await pool
+            .request()
+            .input("id", sql.Int, firmaId)
+            .input("s", sql.Int, surum)
+            .query(`UPDATE dbo.ADM_FIRMA SET SEMA_SURUMU = @s WHERE FIRMA_ID = @id`);
+    }
     /**
      * Bulut klonlama yarıda kalınca az önce açılan firma kaydını ve ona bağlı ilk kayıtları (kullanıcı, lisans,
      * modül ayarı) tek işlemde siler. Başka bir tablo firmaya bağlanmışsa silmez, hata fırlatır.
