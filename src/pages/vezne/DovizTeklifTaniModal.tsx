@@ -15,6 +15,13 @@ import { PrinterService, YaziciItem } from "../../services/printerService";
 import { useAuth } from "../../context/AuthContext";
 import { triggerSilentPrint } from "../../services/silentPrintService";
 import { sarrafFisHtml, dovizFisHtml, FisHtml } from "../../utils/belgeSablon/fisCikti";
+import {
+  MusteriTaniFormTipi,
+  MusteriTaniVerisi,
+  resolveMusteriTaniVerisi,
+  buildMusteriTaniFormuHtml,
+  musteriTaniFormTipiEtiket,
+} from "../../utils/musteriTaniFormu";
 
 const formatNumberTr = (val: number, decimals: number = 2) => {
   if (val === undefined || val === null || isNaN(val)) return "0,00";
@@ -57,7 +64,7 @@ const formatDateTr = (dateStr?: string | null): string => {
 };
 
 export interface DovizTeklifTaniModalProps {
-  pageType?: "doviz" | "sarraf";
+  pageType?: "doviz" | "sarraf" | "perakende";
   show: boolean;
   onHide: () => void;
   fisId?: number | null;
@@ -69,6 +76,13 @@ export interface DovizTeklifTaniModalProps {
   unvan: string;
   vergiKimlikNo?: string;
   cariKartId?: number | null;
+  kisilikTipi?: number | null;
+  hukukiYapiId?: number | null;
+  hukukiYapiAdi?: string | null;
+  dernekAmaci?: string | null;
+  yetkiliKisi?: string | null;
+  yetkiliKisiId?: number | null;
+  detayEposta?: string;
   // Detay alanları
   detayUyruk?: string;
   detayDogumTarihi?: string;
@@ -145,6 +159,13 @@ export const DovizTeklifTaniModal: React.FC<DovizTeklifTaniModalProps> = ({
   unvan = "",
   vergiKimlikNo = "",
   cariKartId,
+  kisilikTipi,
+  hukukiYapiId,
+  hukukiYapiAdi,
+  dernekAmaci,
+  yetkiliKisi,
+  yetkiliKisiId,
+  detayEposta = "",
   detayUyruk = "",
   detayDogumTarihi = "",
   detayDogumYeri = "",
@@ -196,14 +217,72 @@ export const DovizTeklifTaniModal: React.FC<DovizTeklifTaniModalProps> = ({
   const [isPrinting, setIsPrinting] = useState<boolean>(false);
   const [printSuccessMsg, setPrintSuccessMsg] = useState<string | null>(null);
 
-  // Kimlik Fotoğrafları (Kayıtlı Cari Karttan getirilir)
+  // Kimlik Fotoğrafları (Kayıtlı Cari Karttan getirilir veya kullanıcı tarafından seçilip yüklenir)
   const [frontPhoto, setFrontPhoto] = useState<string | null>(null);
   const [backPhoto, setBackPhoto] = useState<string | null>(null);
+  const frontPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const backPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const [isLoadingPhotos, setIsLoadingPhotos] = useState<boolean>(false);
+
+  const handlePhotoFileSelected = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    side: "front" | "back"
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : null;
+      if (!dataUrl) return;
+      if (side === "front") setFrontPhoto(dataUrl);
+      else setBackPhoto(dataUrl);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string>("");
 
   // Müşteri Tanı Formu alanlarının sıfırlanması için key ve düzenleme yardımcıları
   const [taniFormResetKey, setTaniFormResetKey] = useState<number>(0);
+
+  // MASAK 3 Belge Tipi (Cari kart tipine & hukuki yapısına göre otomatik belirlenir: Gerçek / Tüzel / Dernek-Vakıf-Sendika)
+  const [masakFormTipi, setMasakFormTipi] = useState<MusteriTaniFormTipi>("gercek");
+  const [masakVeri, setMasakVeri] = useState<MusteriTaniVerisi | null>(null);
+  const userOverrodeFormTipiRef = useRef<boolean>(false);
+  const formTipiSelectRef = useRef<HTMLSelectElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const masakIframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  const masakEditableHtml = useMemo(
+    () =>
+      masakFormTipi !== "gercek" && masakVeri
+        ? buildMusteriTaniFormuHtml({ ...masakVeri, formTipi: masakFormTipi }, { editable: true })
+        : "",
+    [masakFormTipi, masakVeri]
+  );
+
+  useEffect(() => {
+    if (show) {
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
+      const t = window.setTimeout(() => {
+        formTipiSelectRef.current?.focus();
+      }, 60);
+      return () => window.clearTimeout(t);
+    }
+  }, [show]);
+
+  useEffect(() => {
+    return () => {
+      const prev = previousFocusRef.current;
+      if (prev && document.contains(prev)) {
+        window.setTimeout(() => {
+          try {
+            prev.focus();
+          } catch {}
+        }, 0);
+      }
+    };
+  }, []);
 
   // Müşteri Tanı Formu Alanları (Kayıtlı cari kart varsa otomatik doldurulur)
   const [taniData, setTaniData] = useState({
@@ -552,7 +631,60 @@ export const DovizTeklifTaniModal: React.FC<DovizTeklifTaniModalProps> = ({
   const activeCompDef = companyDefinitions || internalCompDef;
 
 
-  // Yazıcıları F9'daki gibi yükle
+  // Modal yeni açıldığında manuel form tipi seçimini sıfırla
+  useEffect(() => {
+    if (show) {
+      userOverrodeFormTipiRef.current = false;
+    }
+  }, [show, cariKartId]);
+
+  // MASAK Müşteri Tanı Formu tipini (Gerçek / Tüzel / Dernek-Vakıf-Sendika) cari karttan otomatik belirle
+  useEffect(() => {
+    if (!show) return;
+    let cancelled = false;
+    resolveMusteriTaniVerisi({
+      cariKartId,
+      unvan,
+      vergiKimlikNo,
+      kisilikTipi,
+      hukukiYapiId,
+      hukukiYapiAdi,
+      dernekAmaci,
+      yetkiliKisi,
+      yetkiliKisiId,
+      adres: detayAdres,
+      ilce: detayIlce,
+      il: detayIl,
+      telefon: detayTelefon,
+      eposta: detayEposta,
+      dogumTarihi: detayDogumTarihi,
+      dogumYeri: detayDogumYeri,
+      anneAdi: detayAnneAdi,
+      babaAdi: detayBabaAdi,
+      uyruk: detayUyruk,
+      pasaportNo: detayPasaportNo,
+      cinsiyet: detayCinsiyet,
+      meslek: detayMeslek,
+      meslekUnvani: detayMeslekUnvani,
+      calistigiKurum: detayCalistigiKurum,
+      vergiDairesi: detayVergiDairesi,
+      companyDefinitions: companyDefinitions || internalCompDef,
+      tarih,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        setMasakVeri(res);
+        if (!userOverrodeFormTipiRef.current) {
+          setMasakFormTipi(res.formTipi);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [show, cariKartId, unvan, vergiKimlikNo, kisilikTipi, hukukiYapiId, hukukiYapiAdi, dernekAmaci, internalCompDef]);
+
+  // Yazıcıları F9'daki gibi yükle (veznede Müşteri Tanı Formu Yazıcısı tanımlıysa öncelikli seç)
   useEffect(() => {
     if (!show) return;
     Promise.all([
@@ -562,11 +694,21 @@ export const DovizTeklifTaniModal: React.FC<DovizTeklifTaniModalProps> = ({
       setPrinters(dbList);
       setSystemPrinters(sysList);
 
+      const vezneTaniPrinterId =
+        vezne?.musteriTaniFormuYaziciVar && vezne?.musteriTaniFormuYaziciId
+          ? Number(vezne.musteriTaniFormuYaziciId)
+          : null;
+      const vezneTaniPrinter = vezneTaniPrinterId
+        ? dbList.find((p) => Number(p.id) === vezneTaniPrinterId)
+        : null;
+
       const savedA4 =
         localStorage.getItem("likya_last_a4_printer") ||
         localStorage.getItem("likya_last_selected_printer");
 
-      if (savedA4) {
+      if (vezneTaniPrinter && (vezneTaniPrinter.cihazAdi || vezneTaniPrinter.ad)) {
+        setSelectedPrinterName(vezneTaniPrinter.cihazAdi || vezneTaniPrinter.ad);
+      } else if (savedA4) {
         setSelectedPrinterName(savedA4);
       } else if (sysList && sysList.length > 0) {
         const def = sysList.find((p) => p.isDefault) || sysList[0];
@@ -575,7 +717,7 @@ export const DovizTeklifTaniModal: React.FC<DovizTeklifTaniModalProps> = ({
         setSelectedPrinterName(dbList[0].cihazAdi || dbList[0].ad || "");
       }
     });
-  }, [show, user]);
+  }, [show, user, vezne]);
 
   const handlePrinterChange = (name: string) => {
     setSelectedPrinterName(name);
@@ -637,8 +779,48 @@ export const DovizTeklifTaniModal: React.FC<DovizTeklifTaniModalProps> = ({
   // DOĞRUDAN VE SESSİZ YAZDIRMA (CHROME ÖNİZLEMESİ AÇILMAZ, DOĞRUDAN YAZICIYA GİDER)
   // ══════════════════════════════════════════════════════════════════════════════
   const handleDirectPrint = async () => {
+    if (isPrinting) return;
+    // Tüzel kişi veya Dernek/Vakıf/Sendika formunda kullanıcının düzenlediği güncel MASAK A4 HTML'ini bas
+    if (masakFormTipi !== "gercek" && masakVeri) {
+      setIsPrinting(true);
+      setPrintSuccessMsg(null);
+      let masakHtml = buildMusteriTaniFormuHtml({ ...masakVeri, formTipi: masakFormTipi });
+      const iframeDoc = masakIframeRef.current?.contentDocument;
+      if (iframeDoc?.documentElement) {
+        const cloned = iframeDoc.documentElement.cloneNode(true) as HTMLElement;
+        cloned.querySelectorAll("[contenteditable]").forEach((el) => {
+          el.removeAttribute("contenteditable");
+          el.removeAttribute("spellcheck");
+        });
+        masakHtml = `<!DOCTYPE html>\n${cloned.outerHTML}`;
+      }
+      try {
+        const res = await triggerSilentPrint({
+          html: masakHtml,
+          printerName: selectedPrinterName || null,
+          copies: 1,
+          isPos: false,
+          title: `MASAK_Musteri_Tani_${masakFormTipi}`,
+          allowBrowserFallback: false,
+        });
+        if (res.success) {
+          setPrintSuccessMsg(
+            `✅ ${musteriTaniFormTipiEtiket(masakFormTipi)} Müşteri Tanı Formu "${selectedPrinterName || "Varsayılan Yazıcı"}" cihazına iletildi.`
+          );
+          setTimeout(() => setPrintSuccessMsg(null), 4000);
+        } else {
+          printViaHiddenIframe(masakHtml);
+        }
+      } catch {
+        printViaHiddenIframe(masakHtml);
+      } finally {
+        setIsPrinting(false);
+      }
+      return;
+    }
+
     const printArea = document.getElementById("a4-tani-formu-printable");
-    if (!printArea || isPrinting) return;
+    if (!printArea) return;
 
     setIsPrinting(true);
     setPrintSuccessMsg(null);
@@ -656,6 +838,7 @@ export const DovizTeklifTaniModal: React.FC<DovizTeklifTaniModalProps> = ({
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; background: #ffffff; color: #000000; }
     body { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    .d-print-none { display: none !important; }
     #a4-tani-formu-printable {
       margin: 0 !important;
       box-shadow: none !important;
@@ -811,6 +994,17 @@ export const DovizTeklifTaniModal: React.FC<DovizTeklifTaniModalProps> = ({
       <Modal
         show={show}
         onHide={onHide}
+        onEntered={() => {
+          formTipiSelectRef.current?.focus();
+        }}
+        onExited={() => {
+          const prev = previousFocusRef.current;
+          if (prev && document.contains(prev)) {
+            try {
+              prev.focus();
+            } catch {}
+          }
+        }}
         size="xl"
         centered
         backdrop="static"
@@ -822,8 +1016,24 @@ export const DovizTeklifTaniModal: React.FC<DovizTeklifTaniModalProps> = ({
             <div className="d-flex align-items-center gap-2">
               <IconFileText size={20} className="text-primary" />
               <span className="fw-bold fs-6">
-                Müşteri Tanı Formu & {pageType === "sarraf" ? "Sarraf" : "Döviz"} İşlem Evrakı (A4)
+                Müşteri Tanı Formu &amp; {pageType === "sarraf" ? "Sarraf" : pageType === "perakende" ? "Perakende" : "Döviz"} İşlem Evrakı (A4)
               </span>
+              <select
+                ref={formTipiSelectRef}
+                autoFocus
+                className="form-select form-select-sm fw-bold border-primary text-primary"
+                style={{ width: "auto", fontSize: "11.5px", height: "27px", paddingTop: "1px", paddingBottom: "1px" }}
+                value={masakFormTipi}
+                onChange={(e) => {
+                  userOverrodeFormTipiRef.current = true;
+                  setMasakFormTipi(e.target.value as MusteriTaniFormTipi);
+                }}
+                title="Cari kart tipine göre otomatik seçilir (Gerçek / Tüzel / Dernek-Vakıf-Sendika)"
+              >
+                <option value="gercek">Gerçek Kişi Formu</option>
+                <option value="tuzel">Tüzel Kişi Formu</option>
+                <option value="dernek">Dernek / Vakıf / Sendika Formu</option>
+              </select>
               <Badge bg="info" className="text-white fw-bold shadow-xs" style={{ fontSize: "11px" }}>
                 Shift+F10 (Kayıt Etmeden)
               </Badge>
@@ -884,8 +1094,25 @@ export const DovizTeklifTaniModal: React.FC<DovizTeklifTaniModalProps> = ({
 
 
           {/* ════════════════════════════════════════════════════════════════════════════════════════════════
-              BİREBİR A4 EVRAK ÇIKTISI (GÖRSELDEKİ TARZDA - TEK SAYFA, KALEMLE DOLDURULABİLİR)
+              BİREBİR A4 EVRAK ÇIKTISI (TÜZEL / DERNEK-VAKIF-SENDİKA veya GERÇEK KİŞİ)
           ════════════════════════════════════════════════════════════════════════════════════════════════ */}
+          {masakFormTipi !== "gercek" && masakVeri ? (
+            <div className="d-flex justify-content-center">
+              <iframe
+                ref={masakIframeRef}
+                title="MASAK Müşteri Tanı Formu Önizleme"
+                srcDoc={masakEditableHtml}
+                style={{
+                  width: "210mm",
+                  maxWidth: "100%",
+                  height: "297mm",
+                  border: "1px solid #cbd5e1",
+                  backgroundColor: "#fff",
+                  boxShadow: "0 2px 8px rgba(0,0,0,0.08)",
+                }}
+              />
+            </div>
+          ) : (
           <div className="d-flex justify-content-center">
             <div
               id="a4-tani-formu-printable"
@@ -1258,7 +1485,22 @@ export const DovizTeklifTaniModal: React.FC<DovizTeklifTaniModalProps> = ({
                     KİMLİK / PASAPORT FOTOKOPİSİ
                   </div>
 
-                  {/* Fotoğraf Kutusu: Üstte Arka Yüz, Altta Ön Yüz */}
+                  <input
+                    ref={frontPhotoInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="d-none d-print-none"
+                    onChange={(e) => handlePhotoFileSelected(e, "front")}
+                  />
+                  <input
+                    ref={backPhotoInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="d-none d-print-none"
+                    onChange={(e) => handlePhotoFileSelected(e, "back")}
+                  />
+
+                  {/* Fotoğraf Kutusu: Üst Yarı Ön Yüz, Alt Yarı Arka Yüz — Yüklenen Görsel Yarısını Tam Kaplar */}
                   <div
                     style={{
                       border: "1.5px solid #000",
@@ -1270,90 +1512,122 @@ export const DovizTeklifTaniModal: React.FC<DovizTeklifTaniModalProps> = ({
                       overflow: "hidden",
                     }}
                   >
-                    {backPhoto && frontPhoto ? (
-                      <>
-                        <div
-                          style={{
-                            height: "50%",
-                            width: "100%",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            borderBottom: "1px solid #e2e8f0",
-                            overflow: "hidden",
-                            padding: "2px",
-                          }}
-                        >
-                          <img
-                            src={backPhoto}
-                            alt="Kimlik Arka Yüz"
-                            style={{ maxHeight: "100%", maxWidth: "100%", objectFit: "contain" }}
-                          />
-                        </div>
-                        <div
-                          style={{
-                            height: "50%",
-                            width: "100%",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            overflow: "hidden",
-                            padding: "2px",
-                          }}
-                        >
+                    {/* ÜST YARI: ÖN YÜZ */}
+                    <div
+                      style={{
+                        position: "relative",
+                        height: "50%",
+                        width: "100%",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        borderBottom: "1px dashed #cbd5e1",
+                        overflow: "hidden",
+                        backgroundColor: frontPhoto ? "#ffffff" : "#fafafa",
+                      }}
+                    >
+                      {frontPhoto ? (
+                        <>
                           <img
                             src={frontPhoto}
                             alt="Kimlik Ön Yüz"
-                            style={{ maxHeight: "100%", maxWidth: "100%", objectFit: "contain" }}
+                            style={{ height: "100%", width: "auto", maxWidth: "100%", objectFit: "contain", display: "block" }}
                           />
-                        </div>
-                      </>
-                    ) : frontPhoto ? (
-                      <div
-                        style={{
-                          height: "100%",
-                          width: "100%",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          padding: "2px",
-                        }}
-                      >
-                        <img
-                          src={frontPhoto}
-                          alt="Kimlik Fotoğrafı"
-                          style={{ maxHeight: "100%", maxWidth: "100%", objectFit: "contain" }}
-                        />
-                      </div>
-                    ) : backPhoto ? (
-                      <div
-                        style={{
-                          height: "100%",
-                          width: "100%",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          padding: "2px",
-                        }}
-                      >
-                        <img
-                          src={backPhoto}
-                          alt="Kimlik Fotoğrafı"
-                          style={{ maxHeight: "100%", maxWidth: "100%", objectFit: "contain" }}
-                        />
-                      </div>
-                    ) : (
-                      <div
-                        style={{
-                          height: "100%",
-                          width: "100%",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          backgroundColor: "#fafafa",
-                        }}
-                      ></div>
-                    )}
+                          <button
+                            type="button"
+                            className="d-print-none"
+                            onClick={() => setFrontPhoto(null)}
+                            title="Ön Yüzü Kaldır"
+                            style={{
+                              position: "absolute",
+                              top: "4px",
+                              right: "4px",
+                              width: "20px",
+                              height: "20px",
+                              borderRadius: "50%",
+                              border: "none",
+                              backgroundColor: "#dc2626",
+                              color: "#ffffff",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              cursor: "pointer",
+                              padding: 0,
+                              boxShadow: "0 1px 3px rgba(0,0,0,0.35)",
+                            }}
+                          >
+                            <IconX size={13} stroke={2.5} />
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-outline-primary btn-sm d-print-none py-1 px-2.5 fw-semibold"
+                          style={{ fontSize: "10.5px" }}
+                          onClick={() => frontPhotoInputRef.current?.click()}
+                        >
+                          Ön Yüz Ekle
+                        </button>
+                      )}
+                    </div>
+
+                    {/* ALT YARI: ARKA YÜZ */}
+                    <div
+                      style={{
+                        position: "relative",
+                        height: "50%",
+                        width: "100%",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        overflow: "hidden",
+                        backgroundColor: backPhoto ? "#ffffff" : "#fafafa",
+                      }}
+                    >
+                      {backPhoto ? (
+                        <>
+                          <img
+                            src={backPhoto}
+                            alt="Kimlik Arka Yüz"
+                            style={{ height: "100%", width: "auto", maxWidth: "100%", objectFit: "contain", display: "block" }}
+                          />
+                          <button
+                            type="button"
+                            className="d-print-none"
+                            onClick={() => setBackPhoto(null)}
+                            title="Arka Yüzü Kaldır"
+                            style={{
+                              position: "absolute",
+                              top: "4px",
+                              right: "4px",
+                              width: "20px",
+                              height: "20px",
+                              borderRadius: "50%",
+                              border: "none",
+                              backgroundColor: "#dc2626",
+                              color: "#ffffff",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              cursor: "pointer",
+                              padding: 0,
+                              boxShadow: "0 1px 3px rgba(0,0,0,0.35)",
+                            }}
+                          >
+                            <IconX size={13} stroke={2.5} />
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-outline-secondary btn-sm d-print-none py-1 px-2.5 fw-semibold"
+                          style={{ fontSize: "10.5px" }}
+                          onClick={() => backPhotoInputRef.current?.click()}
+                        >
+                          Arka Yüz Ekle
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {/* Beyan ve İmza Alanı */}
@@ -1466,6 +1740,7 @@ export const DovizTeklifTaniModal: React.FC<DovizTeklifTaniModalProps> = ({
               </div>
             </div>
           </div>
+          )}
         </Modal.Body>
 
         {/* Yazdırma ve Düzenleme Stilleri */}

@@ -13,6 +13,8 @@ import ERPToolbar from "../../components/common/ERPToolbar";
 import LookupModal, { LookupColumn } from "../../components/common/LookupModal";
 import FisDurbunModal from "../../components/common/FisDurbunModal";
 import { ParaUstuModal } from "./ParaUstuModal";
+import { DovizFisiPrintModal } from "./DovizFisiPrintModal";
+import { CerceveSozlesmeModal } from "../../components/vezne/CerceveSozlesmeModal";
 import { ParaItem, isDovizOrZiynetItem } from "./DovizFisiPage";
 import { useAuth } from "../../context/AuthContext";
 import { AuthService } from "../../services/authService";
@@ -304,6 +306,37 @@ export const DovizFisiSatirGridPage: React.FC = () => {
   const [showFisSecimModal, setShowFisSecimModal] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showNewConfirm, setShowNewConfirm] = useState(false);
+  const [showPrintModal, setShowPrintModal] = useState(false);
+  const [showCerceveSozlesmeModal, setShowCerceveSozlesmeModal] = useState(false);
+  const [printPreviewData, setPrintPreviewData] = useState<{
+    fisId?: number | null;
+    tip: number;
+    tarih: string;
+    saat?: string;
+    seriNo?: string;
+    belgeNo?: string;
+    unvan?: string;
+    vergiKimlikNo?: string;
+    istatistikKodu?: string;
+    lines: Array<{
+      paraKodu: string;
+      paraAdi?: string;
+      miktar: number;
+      kur: number;
+      tutar: number;
+      bmv?: number;
+      kmv?: number;
+      kmvOrani?: number;
+      komisyon?: number;
+      seriNo?: string;
+      belgeNo?: string;
+    }>;
+    toplamTutar: number;
+    odemeTutari: number;
+    bsmvTutari: number;
+    kmvTutari: number;
+    komisyonTutari: number;
+  } | null>(null);
 
   const [paraUstuPrompt, setParaUstuPrompt] = useState<{
     toplam: number;
@@ -796,6 +829,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
     showFisSecimModal ||
     showDeleteConfirm ||
     showNewConfirm ||
+    showPrintModal ||
     paraUstuPrompt !== null;
 
   const cleanupEmptyExtraRows = useCallback(
@@ -1454,6 +1488,103 @@ export const DovizFisiSatirGridPage: React.FC = () => {
     ]
   );
 
+  // F9 Yazdır Önizleme Modalı (direkt yazdırmaz, önce modalda açar)
+  const handleOpenPrintPreviewF9 = useCallback(() => {
+    const activeElId = (document.activeElement as HTMLElement | null)?.id || "";
+    const activeMatch = activeElId.match(/^dg-cell-(\d+)-/);
+    const focusedIdx = activeMatch ? Number(activeMatch[1]) : activeRowIndex;
+    const focusedRow = rows[focusedIdx];
+
+    const targetRow =
+      focusedRow && isRowFilled(focusedRow)
+        ? focusedRow
+        : rows.find(isRowFilled) || null;
+
+    if (!targetRow) {
+      showNotif("warning", "Yazdırma önizlemesi için geçerli bir satır giriniz (Kod, Miktar ve Kur zorunludur).");
+      return;
+    }
+
+    const isExistingGroup = Boolean(isDuzeltmeMode && loadedFis && targetRow.fisId === loadedFis.fisId);
+    const groupRows = isExistingGroup
+      ? rows.filter((r) => isRowFilled(r) && r.fisId === loadedFis!.fisId)
+      : [targetRow];
+
+    const lines = groupRows.map((r) => {
+      const isPZ = isDovizOrZiynetItem(r.paraKodu, r.paraAdi, r.urunTipi);
+      const qty =
+        isPZ && userDovizZiynetGirisSekli === 0
+          ? parseDecimal(r.adet || r.miktar)
+          : parseDecimal(r.miktar || r.adet);
+      const kurNum = parseKur(r.kur);
+      const tutarNum = parseDecimal(r.tutar) || round2(qty * kurNum);
+      const komNum = parseDecimal(r.komisyon);
+      const bmvNum = r.tip === 1 ? parseDecimal(r.bmv) : 0;
+      const kmvNum = r.tip === 1 ? parseDecimal(r.kmv) : 0;
+      const kmvOran = r.tip === 1 ? parseDecimal(r.kmvOrani) : 0;
+      return {
+        paraKodu: r.paraKodu,
+        paraAdi: r.paraAdi,
+        miktar: qty,
+        kur: kurNum,
+        tutar: tutarNum,
+        bmv: bmvNum,
+        kmv: kmvNum,
+        kmvOrani: kmvOran,
+        komisyon: komNum,
+        seriNo: isExistingGroup ? loadedFis?.seriNo : undefined,
+        belgeNo: isExistingGroup ? loadedFis?.belgeNo : undefined,
+      };
+    });
+
+    const firstRow = groupRows[0];
+    const toplamTutar = round2(lines.reduce((acc, l) => acc + l.tutar, 0));
+    const bsmvTutari = round2(lines.reduce((acc, l) => acc + (l.bmv || 0), 0));
+    const kmvTutari = round2(lines.reduce((acc, l) => acc + (l.kmv || 0), 0));
+    const komisyonTutari = round2(lines.reduce((acc, l) => acc + (l.komisyon || 0), 0));
+    const odemeTutari = round2(
+      firstRow.tip === 1
+        ? toplamTutar + bsmvTutari + kmvTutari + komisyonTutari
+        : Math.max(0, toplamTutar - komisyonTutari)
+    );
+
+    const tarih =
+      isExistingGroup && loadedFis?.tarih
+        ? String(loadedFis.tarih).slice(0, 10)
+        : yerelGun();
+    const saat =
+      isExistingGroup && loadedFis?.zaman
+        ? loadedFis.zaman
+        : getNowTime();
+
+    setPrintPreviewData({
+      fisId: isExistingGroup ? loadedFis?.fisId : null,
+      tip: firstRow.tip,
+      tarih,
+      saat,
+      seriNo: isExistingGroup ? loadedFis?.seriNo : "",
+      belgeNo: isExistingGroup ? loadedFis?.belgeNo : "",
+      unvan: (isExistingGroup && loadedFis?.unvan) || DEFAULT_CUSTOMER_NAME,
+      vergiKimlikNo: (isExistingGroup && loadedFis?.vergiKimlikNo) || "",
+      istatistikKodu: firstRow.istatistikKodu || (isExistingGroup ? loadedFis?.istatistikKodu : "") || "",
+      lines,
+      toplamTutar,
+      odemeTutari,
+      bsmvTutari,
+      kmvTutari,
+      komisyonTutari,
+    });
+    setShowPrintModal(true);
+  }, [
+    activeRowIndex,
+    rows,
+    isRowFilled,
+    isDuzeltmeMode,
+    loadedFis,
+    userDovizZiynetGirisSekli,
+    showNotif,
+  ]);
+
   // Sil (Düzeltme modu)
   const handleDelete = useCallback(async () => {
     if (!loadedFis?.fisId || isLocked) return;
@@ -1537,6 +1668,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
         showFisSecimModal ||
         showDeleteConfirm ||
         showNewConfirm ||
+        showPrintModal ||
         paraUstuPrompt !== null
       ) {
         return;
@@ -1551,6 +1683,10 @@ export const DovizFisiSatirGridPage: React.FC = () => {
         e.preventDefault();
         e.stopPropagation();
         if (!e.repeat && !savingRef.current) handleSave(false);
+      } else if (e.key === "F9") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) handleOpenPrintPreviewF9();
       } else if (e.key === "F10") {
         e.preventDefault();
         e.stopPropagation();
@@ -1584,11 +1720,13 @@ export const DovizFisiSatirGridPage: React.FC = () => {
     showFisSecimModal,
     showDeleteConfirm,
     showNewConfirm,
+    showPrintModal,
     paraUstuPrompt,
     isDuzeltmeMode,
     loadedFis?.fisId,
     isLocked,
     handleSave,
+    handleOpenPrintPreviewF9,
     requestNew,
     handlePrev,
     handleNext,
@@ -1701,6 +1839,8 @@ export const DovizFisiSatirGridPage: React.FC = () => {
         onSave={isLocked ? undefined : () => handleSave(false)}
         hideSave={isLocked}
         onSaveAndPrint={isLocked ? undefined : () => handleSave(true)}
+        onDirectPrint={handleOpenPrintPreviewF9}
+        onPreview={handleOpenPrintPreviewF9}
         onSearch={isDuzeltmeMode ? () => setShowFisSecimModal(true) : undefined}
         onDelete={isDuzeltmeMode && !isLocked && loadedFis?.fisId ? () => setShowDeleteConfirm(true) : undefined}
         hideSearch={!isDuzeltmeMode}
@@ -2236,10 +2376,22 @@ export const DovizFisiSatirGridPage: React.FC = () => {
             </span>
           )}
         </div>
-        <div className="text-muted" style={{ fontSize: "11px" }}>
-          <strong>F1</strong>: Tümünü Kaydet · <strong>F10</strong>: Tümünü Kaydet &amp; Aktif Satırı Yazdır ·{" "}
-          <strong>F4</strong>: Arama / Yeni · <strong>Sağ Tık</strong>: Satır Sil ·{" "}
-          <strong>Enter / Oklar</strong>: Gezinme
+        <div className="d-flex flex-wrap align-items-center gap-2">
+          <Button
+            size="sm"
+            variant="dark"
+            className="px-2.5 py-0.5 border text-white fw-bold shadow-xs d-inline-flex align-items-center gap-1"
+            style={{ fontSize: "11.5px", backgroundColor: "#334155", borderColor: "#1e293b" }}
+            onClick={() => setShowCerceveSozlesmeModal(true)}
+            title="Yabancı Para Alım – Satım Çerçeve Sözleşmesi (A4 / PDF)"
+          >
+            Çerçeve Sözleşme
+          </Button>
+          <div className="text-muted" style={{ fontSize: "11px" }}>
+            <strong>F1</strong>: Tümünü Kaydet · <strong>F9</strong>: Yazdır (Önizleme) · <strong>F10</strong>: Tümünü Kaydet &amp; Aktif Satırı Yazdır ·{" "}
+            <strong>F4</strong>: Arama / Yeni · <strong>Sağ Tık</strong>: Satır Sil ·{" "}
+            <strong>Enter / Oklar</strong>: Gezinme
+          </div>
         </div>
       </div>
 
@@ -2369,6 +2521,52 @@ export const DovizFisiSatirGridPage: React.FC = () => {
           </Button>
         </Modal.Footer>
       </Modal>
+
+      {/* Çerçeve Sözleşme (A4 / PDF) Modalı */}
+      {showCerceveSozlesmeModal && (
+        <CerceveSozlesmeModal
+          show={showCerceveSozlesmeModal}
+          onHide={() => setShowCerceveSozlesmeModal(false)}
+          musteri={{
+            unvan: loadedFis?.unvan || "",
+            vergiKimlikNo: loadedFis?.vergiKimlikNo || "",
+            companyDefinitions: tanim,
+          }}
+        />
+      )}
+
+      {/* F9 Yazdırma Önizleme Modalı (direkt yazdırmaz, önce modalda açar) */}
+      {showPrintModal && printPreviewData && (
+        <DovizFisiPrintModal
+          show={showPrintModal}
+          autoPrint={false}
+          onHide={() => {
+            setShowPrintModal(false);
+            setPrintPreviewData(null);
+          }}
+          fisId={printPreviewData.fisId}
+          tip={printPreviewData.tip}
+          tarih={printPreviewData.tarih}
+          saat={printPreviewData.saat}
+          seriNo={printPreviewData.seriNo}
+          belgeNo={printPreviewData.belgeNo}
+          unvan={printPreviewData.unvan}
+          vergiKimlikNo={printPreviewData.vergiKimlikNo}
+          vezneKod={vezneKod}
+          vezne={vezneList.find((v) => v.id === vezneId) || (vezneList.length > 0 ? vezneList[0] : null)}
+          istatistikKodu={printPreviewData.istatistikKodu}
+          lines={printPreviewData.lines}
+          toplamTutar={printPreviewData.toplamTutar}
+          odemeTutari={printPreviewData.odemeTutari}
+          sonToplam={printPreviewData.odemeTutari}
+          bsmvTutari={printPreviewData.bsmvTutari}
+          kmvTutari={printPreviewData.kmvTutari}
+          komisyonTutari={printPreviewData.komisyonTutari}
+          dovizKurusSayisi={dovizKurusSayisi}
+          kurKurusSayisi={kurKurusSayisi}
+          tlKurusSayisi={tlKurusSayisi}
+        />
+      )}
 
       {/* Silme Onay Modalı */}
       <Modal show={showDeleteConfirm} onHide={() => setShowDeleteConfirm(false)} centered size="sm">

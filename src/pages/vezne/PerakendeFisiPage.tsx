@@ -97,6 +97,8 @@ import {
   CustomerSearchField,
 } from "./MusteriSecimModal";
 import { PerakendeFisiPrintModal } from "./PerakendeFisiPrintModal";
+import { DovizTeklifTaniModal } from "./DovizTeklifTaniModal";
+import { CerceveSozlesmeModal } from "../../components/vezne/CerceveSozlesmeModal";
 import { PrinterService, YaziciItem } from "../../services/printerService";
 import { CompanyService } from "../../services/companyService";
 import { resolveEffectivePrinter } from "../../utils/printerResolver";
@@ -1088,6 +1090,8 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
 
   // Print Preview Modal
   const [showPrintModal, setShowPrintModal] = useState<boolean>(false);
+  const [showTeklifTaniModal, setShowTeklifTaniModal] = useState<boolean>(false);
+  const [showCerceveSozlesmeModal, setShowCerceveSozlesmeModal] = useState<boolean>(false);
   const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
   const [deleteTarget, setDeleteTarget] = useState<{ id: number; no: string } | null>(null);
   const [isPendingDirectPrint, setIsPendingDirectPrint] = useState<boolean>(false);
@@ -5179,6 +5183,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
         e.stopPropagation();
         closeAllModals();
         handleOpenPrintPreview();
+      } else if (isF10 && e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowTeklifTaniModal(true);
       } else if (isF10) {
         e.preventDefault();
         e.stopPropagation();
@@ -6444,10 +6452,11 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
         const yerel = terminalYazicisiCoz(printers);
         const isPos = yerel.tanim ? yerel.tanim.belgeYaziciModu !== 0 : resolved.recommendedPrintType === "POS";
         // Fiş firmanın şablonundan basılır (önizlemeyle aynı düzen; çoklu satır varsa hepsi yazdırılır).
+        const finalPrinterName = yerel.ad || resolved.printer?.cihazAdi || resolved.printer?.ad || resolved.printerName || null;
         try {
           const fisCikti = await perakendeFisHtml(result || payload, isPos ? "80" : "A4");
           const sonuc = await fisiYazdir(fisCikti, {
-            printerName: yerel.ad || resolved.printer?.cihazAdi || resolved.printer?.ad || resolved.printerName || null,
+            printerName: finalPrinterName,
             copies: yerel.ad ? 1 : resolved.kopyaSayisi || 1,
             isPos,
           });
@@ -9868,6 +9877,27 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
             <kbd className="bg-warning text-dark px-1.5 py-0.5 rounded me-1 fw-bold">Ctrl+K</kbd>
             <strong className="text-dark">Kalanı Kapat</strong>
           </span>
+          <span className="text-secondary">•</span>
+          <Button
+            size="sm"
+            variant="info"
+            className="px-2 py-0 border text-white fw-bold d-inline-flex align-items-center gap-1 text-nowrap flex-shrink-0"
+            style={{ fontSize: "11px", backgroundColor: "#0284c7", borderColor: "#0369a1" }}
+            onClick={() => setShowTeklifTaniModal(true)}
+            title="Müşteri Tanı Formu (A4 - Shift+F10)"
+          >
+            Shift+F10) Müşteri Tanı Formu
+          </Button>
+          <Button
+            size="sm"
+            variant="dark"
+            className="px-2 py-0 border text-white fw-bold d-inline-flex align-items-center gap-1 text-nowrap flex-shrink-0"
+            style={{ fontSize: "11px", backgroundColor: "#334155", borderColor: "#1e293b" }}
+            onClick={() => setShowCerceveSozlesmeModal(true)}
+            title="Yabancı Para Alım – Satım Çerçeve Sözleşmesi (A4 / PDF)"
+          >
+            Çerçeve Sözleşme
+          </Button>
 
           {isMasakLimitExceeded && (
             <>
@@ -10983,6 +11013,48 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
         initialBankaAciklama={bankaAciklama}
         onApply={handleApplyBankaTlHesabi}
       />
+      )}
+
+      {/* Çerçeve Sözleşme (A4 / PDF) Modalı */}
+      {showCerceveSozlesmeModal && (
+        <CerceveSozlesmeModal
+          show={showCerceveSozlesmeModal}
+          onHide={() => setShowCerceveSozlesmeModal(false)}
+          musteri={{
+            unvan: aliciUnvan,
+            adres,
+            ilce,
+            il,
+            telefon: telefon || detayTelefon,
+            vergiDairesi,
+            vergiKimlikNo: aliciVknTckn,
+            tarih,
+          }}
+        />
+      )}
+
+      {/* Shift+F10 MASAK Müşteri Tanı Formu Modalı */}
+      {showTeklifTaniModal && (
+        <DovizTeklifTaniModal
+          pageType="perakende"
+          show={showTeklifTaniModal}
+          onHide={() => setShowTeklifTaniModal(false)}
+          fisId={currentFaturaId}
+          tip={faturaTipi}
+          tarih={tarih}
+          belgeNo={faturaNo || "TEKLİF"}
+          unvan={aliciUnvan}
+          vergiKimlikNo={aliciVknTckn}
+          cariKartId={cariKartId}
+          detayAdres={adres}
+          detayIlce={ilce}
+          detayIl={il}
+          detayTelefon={telefon}
+          detayEposta={eposta}
+          detayVergiDairesi={vergiDairesi}
+          vezne={selectedVezne}
+          lines={[]}
+        />
       )}
 
       {/* Silme Onay Modalı */}

@@ -50,6 +50,7 @@ import { MasakSonucModal } from "../../components/masak/MasakSonucModal";
 import MasakModal from "../../components/masak/MasakModal";
 import { DovizFisiPrintModal } from "./DovizFisiPrintModal";
 import { DovizTeklifTaniModal } from "./DovizTeklifTaniModal";
+import { CerceveSozlesmeModal } from "../../components/vezne/CerceveSozlesmeModal";
 import { PrinterService, YaziciItem } from "../../services/printerService";
 import { resolveEffectivePrinter } from "../../utils/printerResolver";
 import { IstatistikSecimModal } from "./IstatistikSecimModal";
@@ -98,6 +99,8 @@ interface VezneItem {
   id: number;
   kod: string;
   ad: string;
+  musteriTaniFormuYaziciId?: number | null;
+  musteriTaniFormuYaziciVar?: boolean;
 }
 
 export interface ParaItem {
@@ -490,6 +493,7 @@ export const DovizFisiPage: React.FC = () => {
   const [showSearchModal, setShowSearchModal] = useState<boolean>(false);
   const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState<boolean>(false);
   const [showPrintModal, setShowPrintModal] = useState<boolean>(false);
+  const [showCerceveSozlesmeModal, setShowCerceveSozlesmeModal] = useState<boolean>(false);
   const [showTeklifTaniModal, setShowTeklifTaniModal] = useState<boolean>(false);
   const [printSnapshot, setPrintSnapshot] = useState<any>(null);
   const [isPendingDirectPrint, setIsPendingDirectPrint] = useState<boolean>(false);
@@ -8935,34 +8939,34 @@ export const DovizFisiPage: React.FC = () => {
                 className="p-1.5 rounded d-flex flex-wrap align-items-center justify-content-center gap-1.5 border shadow-2xs"
                 style={{ backgroundColor: "#e0f2fe", color: "#0369a1" }}
               >
-                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold" style={{ fontSize: "11.5px" }} onClick={() => openIstatistikModalWithTerm("")}>
+                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold text-nowrap flex-shrink-0" style={{ fontSize: "11.5px" }} onClick={() => openIstatistikModalWithTerm("")}>
                   F3) İst.
                 </Button>
-                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold" style={{ fontSize: "11.5px" }} onClick={() => setShowKurListesiModal(true)}>
+                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold text-nowrap flex-shrink-0" style={{ fontSize: "11.5px" }} onClick={() => setShowKurListesiModal(true)}>
                   F4) Kur
                 </Button>
-                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold" style={{ fontSize: "11.5px" }} onClick={() => { fetchVezneBalances(vezneId); setShowVezneBakiyeModal(true); }}>
+                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold text-nowrap flex-shrink-0" style={{ fontSize: "11.5px" }} onClick={() => { fetchVezneBalances(vezneId); setShowVezneBakiyeModal(true); }}>
                   F5) Vezne
                 </Button>
-                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold" style={{ fontSize: "11.5px" }} onClick={() => setShowBankaTlHesabiModal(true)} title="Banka TL Hesabı (Shift+F5)">
+                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold text-nowrap flex-shrink-0" style={{ fontSize: "11.5px" }} onClick={() => setShowBankaTlHesabiModal(true)} title="Banka TL Hesabı (Shift+F5)">
                   Shift+F5) Banka TL Hesabı
                 </Button>
-                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold" style={{ fontSize: "11.5px" }} onClick={handleOpenTlHesabi}>
+                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold text-nowrap flex-shrink-0" style={{ fontSize: "11.5px" }} onClick={handleOpenTlHesabi}>
                   F6) TL Hesabı
                 </Button>
-                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold" style={{ fontSize: "11.5px" }} onClick={() => setShowArbitrajModal(true)}>
+                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold text-nowrap flex-shrink-0" style={{ fontSize: "11.5px" }} onClick={() => setShowArbitrajModal(true)}>
                   F7) Arbitraj
                 </Button>
-                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold" style={{ fontSize: "11.5px" }} onClick={handleOpenDetayModal}>
+                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold text-nowrap flex-shrink-0" style={{ fontSize: "11.5px" }} onClick={handleOpenDetayModal}>
                   F8) Detay
                 </Button>
-                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold" style={{ fontSize: "11.5px" }} onClick={handleOpenBanknotSay}>
+                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold text-nowrap flex-shrink-0" style={{ fontSize: "11.5px" }} onClick={handleOpenBanknotSay}>
                   F9) Banknot Say
                 </Button>
                 <Button
                   size="sm"
                   variant="primary"
-                  className="px-2.5 py-0.5 border text-white fw-bold shadow-xs d-inline-flex align-items-center gap-1"
+                  className="px-2.5 py-0.5 border text-white fw-bold shadow-xs d-inline-flex align-items-center gap-1 text-nowrap flex-shrink-0"
                   style={{ fontSize: "11.5px", backgroundColor: "#2563eb", borderColor: "#1d4ed8" }}
                   onClick={handleOpenPrintPreview}
                   title="Fişi kaydetmeden standart döviz fişi olarak yazdır / önizle (Teklif)"
@@ -8972,17 +8976,27 @@ export const DovizFisiPage: React.FC = () => {
                 <Button
                   size="sm"
                   variant="info"
-                  className="px-2.5 py-0.5 border text-white fw-bold shadow-xs d-inline-flex align-items-center gap-1"
+                  className="px-2.5 py-0.5 border text-white fw-bold shadow-xs d-inline-flex align-items-center gap-1 text-nowrap flex-shrink-0"
                   style={{ fontSize: "11.5px", backgroundColor: "#0284c7", borderColor: "#0369a1" }}
                   onClick={handleOpenTeklifTaniModal}
-                  title="Gerçek Kişiler İçin Müşteri Tanı Formu ve Döviz Fişi (A4 - Shift+F10)"
+                  title="Müşteri Tanı Formu ve Döviz Fişi (A4 - Shift+F10)"
                 >
                   <IconFileText size={14} /> Shift+F10) Müşteri Tanı Formu
                 </Button>
                 <Button
                   size="sm"
+                  variant="dark"
+                  className="px-2.5 py-0.5 border text-white fw-bold shadow-xs d-inline-flex align-items-center gap-1 text-nowrap flex-shrink-0"
+                  style={{ fontSize: "11.5px", backgroundColor: "#334155", borderColor: "#1e293b" }}
+                  onClick={() => setShowCerceveSozlesmeModal(true)}
+                  title="Yabancı Para Alım – Satım Çerçeve Sözleşmesi (A4 / PDF)"
+                >
+                  <IconFileText size={14} /> Çerçeve Sözleşme
+                </Button>
+                <Button
+                  size="sm"
                   variant="light"
-                  className="px-2 py-0.5 border text-success fw-bold"
+                  className="px-2 py-0.5 border text-success fw-bold text-nowrap flex-shrink-0"
                   style={{ fontSize: "11.5px" }}
                   onClick={handleToolbarNew}
                   title="Yeni Fiş / Kayıt (Ctrl+N)"
@@ -10530,6 +10544,25 @@ export const DovizFisiPage: React.FC = () => {
       />
       )}
 
+      {/* Çerçeve Sözleşme (A4 / PDF) Modalı */}
+      {showCerceveSozlesmeModal && (
+        <CerceveSozlesmeModal
+          show={showCerceveSozlesmeModal}
+          onHide={() => setShowCerceveSozlesmeModal(false)}
+          musteri={{
+            unvan,
+            adres: detayAdres,
+            ilce: detayIlce,
+            il: detayIl,
+            telefon: detayTelefon,
+            vergiDairesi: lookupData.vergiDairesiList?.find((v: any) => v.id === detayVergiDairesiId)?.ad || "",
+            vergiKimlikNo: vergiKimlikNo || (cariKartId ? (cariList.find((c) => c.id === cariKartId)?.vergiKimlikNo || "") : ""),
+            tarih,
+            companyDefinitions,
+          }}
+        />
+      )}
+
       {/* A4 Teklif & Müşteri Tanı Formu Modalı (Kayıt etmeden çıkartır) */}
       {showTeklifTaniModal && (
       <DovizTeklifTaniModal
@@ -10544,6 +10577,12 @@ export const DovizFisiPage: React.FC = () => {
         unvan={unvan}
         vergiKimlikNo={vergiKimlikNo || (cariKartId ? (cariList.find((c) => c.id === cariKartId)?.vergiKimlikNo || "") : "")}
         cariKartId={cariKartId}
+        kisilikTipi={detayCariTipi === "Firma" ? 1 : 0}
+        hukukiYapiId={detayHukukiYapiId}
+        hukukiYapiAdi={detayHukukiYapi}
+        dernekAmaci={detayDernekAmaci}
+        yetkiliKisi={detayYetkiliKisi}
+        detayEposta={detayEposta}
         detayUyruk={detayUyruk || detayUlke}
         detayDogumTarihi={detayDogumTarihi}
         detayDogumYeri={detayDogumYeri}

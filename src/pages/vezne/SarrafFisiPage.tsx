@@ -49,6 +49,7 @@ import { IstatistikSecimModal } from "./IstatistikSecimModal";
 import { BankaTlHesabiModal, BankaTlHesabiApplyPayload } from "./BankaTlHesabiModal";
 import SarrafFisiPrintModal from "./SarrafFisiPrintModal";
 import { DovizTeklifTaniModal } from "./DovizTeklifTaniModal";
+import { CerceveSozlesmeModal } from "../../components/vezne/CerceveSozlesmeModal";
 import { PrinterService, YaziciItem } from "../../services/printerService";
 import { resolveEffectivePrinter } from "../../utils/printerResolver";
 import { sarrafFisHtml } from "../../utils/belgeSablon/fisCikti";
@@ -72,7 +73,7 @@ import { ALTIN_KODU, kuyumKoduBul } from "../../../Backend/src/services/kuyumKod
 const sarrafDurbunYeniOnce = yeniOnceKarsilastirici<SarrafFisListItem>((f) => f.tarih, (f) => f.sarrafFisiId);
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-interface VezneItem { id: number; kod: string; ad: string; }
+interface VezneItem { id: number; kod: string; ad: string; musteriTaniFormuYaziciId?: number | null; musteriTaniFormuYaziciVar?: boolean; }
 
 interface GridRow {
   id: string;
@@ -1710,6 +1711,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const [bankaAciklama, setBankaAciklama] = useState<string>("");
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [showTeklifTaniModal, setShowTeklifTaniModal] = useState(false);
+  const [showCerceveSozlesmeModal, setShowCerceveSozlesmeModal] = useState(false);
   const [printSnapshot, setPrintSnapshot] = useState<any>(null);
   const [isPendingDirectPrint, setIsPendingDirectPrint] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -11670,11 +11672,11 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
             </Row>
 
             {/* ─── Alt Kısayol Çubuğu (Kaydet, F8 Detay ve Sağda Belge Türü) ───────── */}
-            <div className="d-flex gap-3 flex-wrap mt-2 pt-2 border-top align-items-center justify-content-between">
-              <div className="d-flex align-items-center gap-2">
+            <div className="d-flex gap-2 flex-wrap mt-2 pt-2 border-top align-items-center justify-content-between">
+              <div className="d-flex flex-wrap align-items-center gap-2" style={{ rowGap: "6px" }}>
                 {/* Kayıt sürerken düğme pasif (çift kayıt engeli; ortak alan denetimi 19.11.2026, #35) */}
                 <span
-                  className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs"
+                  className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
                   style={{ fontSize: "11.5px", cursor: isSaving ? "wait" : "pointer", opacity: isSaving ? 0.6 : 1, pointerEvents: isSaving ? "none" : undefined }}
                   onClick={() => { if (!isSaving) void handleSave(false, false); }}
                   aria-disabled={isSaving}
@@ -11684,7 +11686,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                   <span className="fw-bold text-dark">{isSaving ? "Kaydediliyor…" : "Kaydet"}</span>
                 </span>
                 <span
-                  className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs"
+                  className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
                   style={{ fontSize: "11.5px", cursor: "pointer" }}
                   onClick={openDetayModal}
                   title="Müşteri Detayı Aç (F8)"
@@ -11693,7 +11695,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                   <span className="fw-bold text-dark">Detay</span>
                 </span>
                 <span
-                  className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs"
+                  className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
                   style={{ fontSize: "11.5px", cursor: "pointer" }}
                   onClick={() => setShowBankaTlHesabiModal(true)}
                   title="Banka TL Hesabı ve Dağıtımı (Shift+F5)"
@@ -11702,7 +11704,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                   <span className="fw-bold text-dark">Banka TL Hesabı</span>
                 </span>
                 <span
-                  className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs"
+                  className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
                   style={{ fontSize: "11.5px", cursor: "pointer" }}
                   onClick={handleTriggerF10}
                   title="Fişi Kaydet / Yazdır (F10)"
@@ -11713,7 +11715,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                 <Button
                   size="sm"
                   variant="primary"
-                  className="px-2.5 py-0.5 border text-white fw-bold shadow-xs d-inline-flex align-items-center gap-1"
+                  className="px-2.5 py-0.5 border text-white fw-bold shadow-xs d-inline-flex align-items-center gap-1 text-nowrap flex-shrink-0"
                   style={{ fontSize: "11.5px", backgroundColor: "#2563eb", borderColor: "#1d4ed8" }}
                   onClick={openPrintPreview}
                   title="Fişi kaydetmeden standart sarraf fişi olarak yazdır / önizle (Teklif)"
@@ -11723,15 +11725,25 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                 <Button
                   size="sm"
                   variant="info"
-                  className="px-2.5 py-0.5 border text-white fw-bold shadow-xs d-inline-flex align-items-center gap-1"
+                  className="px-2.5 py-0.5 border text-white fw-bold shadow-xs d-inline-flex align-items-center gap-1 text-nowrap flex-shrink-0"
                   style={{ fontSize: "11.5px", backgroundColor: "#0284c7", borderColor: "#0369a1" }}
                   onClick={() => setShowTeklifTaniModal(true)}
-                  title="Gerçek Kişiler İçin Müşteri Tanı Formu ve Sarraf Fişi (A4 - Shift+F10)"
+                  title="Müşteri Tanı Formu ve Sarraf Fişi (A4 - Shift+F10)"
                 >
                   <IconFileText size={14} /> Shift+F10) Müşteri Tanı Formu
                 </Button>
+                <Button
+                  size="sm"
+                  variant="dark"
+                  className="px-2.5 py-0.5 border text-white fw-bold shadow-xs d-inline-flex align-items-center gap-1 text-nowrap flex-shrink-0"
+                  style={{ fontSize: "11.5px", backgroundColor: "#334155", borderColor: "#1e293b" }}
+                  onClick={() => setShowCerceveSozlesmeModal(true)}
+                  title="Yabancı Para Alım – Satım Çerçeve Sözleşmesi (A4 / PDF)"
+                >
+                  <IconFileText size={14} /> Çerçeve Sözleşme
+                </Button>
                 <span
-                  className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs"
+                  className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
                   style={{ fontSize: "11.5px", cursor: "pointer" }}
                   onClick={handleNew}
                   title="Yeni Fiş / Kayıt (Ctrl+N)"
@@ -11740,7 +11752,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                   <span className="fw-bold text-dark">Yeni Kayıt</span>
                 </span>
                 <span
-                  className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs"
+                  className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
                   style={{ fontSize: "11.5px", cursor: "pointer" }}
                   onClick={() => triggerKalaniKapat()}
                   title="Ödeme / Tahsilat Kalanını Kapat (Ctrl+K)"
@@ -12970,6 +12982,21 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       />
       )}
 
+      {/* Çerçeve Sözleşme (A4 / PDF) Modalı */}
+      {showCerceveSozlesmeModal && (
+        <CerceveSozlesmeModal
+          show={showCerceveSozlesmeModal}
+          onHide={() => setShowCerceveSozlesmeModal(false)}
+          musteri={{
+            unvan: unvan || detayUnvan,
+            adres: detayAdres,
+            telefon: detayTelefonNo,
+            vergiKimlikNo: detayVergiKimlikNo || (cariKartId ? (cariList.find((c) => c.id === cariKartId)?.vergiKimlikNo || "") : ""),
+            tarih,
+          }}
+        />
+      )}
+
       {/* A4 Teklif & Müşteri Tanı Formu Modalı (Kayıt etmeden çıkartır) */}
       {showTeklifTaniModal && (
       <DovizTeklifTaniModal
@@ -12985,6 +13012,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         unvan={unvan || detayUnvan}
         vergiKimlikNo={detayVergiKimlikNo || (cariKartId ? (cariList.find((c) => c.id === cariKartId)?.vergiKimlikNo || "") : "")}
         cariKartId={cariKartId}
+        kisilikTipi={detayKisilikTipi}
         detayUyruk={""}
         detayDogumTarihi={detayDogumTarihi}
         detayDogumYeri={detayDogumYeri}
