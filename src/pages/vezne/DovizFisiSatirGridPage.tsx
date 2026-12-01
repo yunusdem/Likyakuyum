@@ -323,7 +323,11 @@ export const DovizFisiSatirGridPage: React.FC = () => {
   const tlKurusSayisi = Math.max(2, Number((tanim as any)?.TL_KURUS_SAYISI ?? (tanim as any)?.tlKurusSayisi) || 2);
   const kurKurusSayisi = Number((tanim as any)?.KUR_KURUS_SAYISI ?? (tanim as any)?.kurKurusSayisi) || 4;
   const dovizKurusSayisi = Number((tanim as any)?.DOVIZ_KURUS_SAYISI ?? (tanim as any)?.dovizKurusSayisi) || 2;
-  const kmvUygulamaSekli = Number((tanim as any)?.KMV_UYGULAMA_SEKLI ?? (tanim as any)?.kmvUygulamaSekli) || 0;
+  // Firma tanımı (DovizFisiPage ile aynı anlam): 1 uygulanmasın, 2 kura dahil (KMV yalnız bilgi, tahsil edilmez), 3 kurdan hariç (varsayılan)
+  const kmvHam = Number((tanim as any)?.KMV_UYGULAMA_SEKLI ?? (tanim as any)?.kmvUygulamaSekli);
+  const kmvUygulamaSekli: 1 | 2 | 3 = kmvHam === 1 || kmvHam === 2 ? kmvHam : 3;
+  /** Ödenecek / alınacak tutara giren KMV: yalnız kurdan hariçte */
+  const kmvTahsil = useCallback((kmv: number) => (kmvUygulamaSekli === 3 ? kmv : 0), [kmvUygulamaSekli]);
 
   const createEmptyRow = useCallback(
     (tipVal: 0 | 1 = 0, kurTuruVal: 0 | 1 = 0, list: IstatistikSecimItem[] = istatistikList) =>
@@ -384,9 +388,10 @@ export const DovizFisiSatirGridPage: React.FC = () => {
 
       const kmvOran = row.tip === 1 ? parseDecimal(row.kmvOrani) : 0;
       let kmvTutar = 0;
-      if (row.tip === 1 && rawTutar > 0 && kmvOran > 0) {
-        const base = kmvUygulamaSekli === 1 ? rawTutar + komTutar : rawTutar;
-        kmvTutar = round2((base * kmvOran) / 100);
+      if (row.tip === 1 && rawTutar > 0 && kmvOran > 0 && kmvUygulamaSekli !== 1) {
+        // DovizFisiPage ile aynı oran: 1–10 arası binde (2 → ‰2), değilse yüzde (0,2 → %0,2)
+        const carpan = kmvOran >= 1 && kmvOran <= 10 ? kmvOran / 1000 : kmvOran / 100;
+        kmvTutar = round2(rawTutar * carpan);
       }
 
       return {
@@ -1159,7 +1164,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
         alisTutar += Math.max(0, t - k);
       } else {
         satisCount++;
-        satisTutar += t + k + b + km;
+        satisTutar += t + k + b + kmvTahsil(km);
       }
     }
     return {
@@ -1171,7 +1176,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
       bmv: round2(bmv),
       kmv: round2(kmv),
     };
-  }, [rows, isRowFilled]);
+  }, [rows, isRowFilled, kmvTahsil]);
 
   // Toplu Kaydet (F1: tüm satırları kaydet | F10: tüm satırları kaydet + sadece odaklanılan satırı yazdır)
   const handleSave = useCallback(
@@ -1200,7 +1205,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
             parseDecimal(r.tutar) +
             parseDecimal(r.komisyon) +
             parseDecimal(r.bmv) +
-            parseDecimal(r.kmv),
+            kmvTahsil(parseDecimal(r.kmv)),
           0
         );
 
@@ -1273,7 +1278,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
           const satirlar = existingFisRows.map((r, i) => buildSatirPayload(r, i));
           const toplamTutar = round2(satirlar.reduce((a, s) => a + s.tutar, 0));
           const toplamEk = round2(
-            satirlar.reduce((a, s) => a + s.bmv + s.kmv + (firstRow.tip === 1 ? s.komisyon : -s.komisyon), 0)
+            satirlar.reduce((a, s) => a + s.bmv + kmvTahsil(s.kmv) + (firstRow.tip === 1 ? s.komisyon : -s.komisyon), 0)
           );
           const odemeTutari = round2(Math.max(0, toplamTutar + toplamEk));
           const payload: SaveDovizFisPayload = {
@@ -1310,7 +1315,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
           const toplamTutar = satir.tutar;
           const odemeTutari = round2(
             r.tip === 1
-              ? toplamTutar + satir.bmv + satir.kmv + satir.komisyon
+              ? toplamTutar + satir.bmv + kmvTahsil(satir.kmv) + satir.komisyon
               : Math.max(0, toplamTutar - satir.komisyon)
           );
           const payload: SaveDovizFisPayload = {
@@ -1435,6 +1440,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
       isDuzeltmeMode,
       loadedFis,
       userDovizZiynetGirisSekli,
+      kmvTahsil,
       vezneId,
       vezneKod,
       dovizKurusSayisi,
