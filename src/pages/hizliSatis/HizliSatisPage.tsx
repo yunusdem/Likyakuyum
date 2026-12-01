@@ -1060,14 +1060,15 @@ export const HizliSatisPage: React.FC = () => {
 
           {/* ───── Ürün kutuları ───── */}
           <div className="card border shadow-xs d-flex flex-column" style={{ flex: "1 1 40%", minWidth: 280, minHeight: 0 }}>
-            <Nav variant="pills" className="p-1 border-bottom gap-1 flex-nowrap overflow-auto" activeKey={aktifSekme ?? undefined} onSelect={(k) => setAktifSekme(Number(k))}>
+            {/* flex-shrink-0: sekme çubuğu kaydırılabilir (overflow-auto) olduğu için flex sütununda küçülebiliyordu; ürün çoksa sekme yazıları kesiliyordu */}
+            <Nav variant="pills" className="p-1 border-bottom gap-1 flex-nowrap flex-shrink-0 overflow-auto" activeKey={aktifSekme ?? undefined} onSelect={(k) => setAktifSekme(Number(k))}>
               {modul === "ticari" && <Nav.Item key="tumu"><Nav.Link eventKey={TUMU_SEKME} className="text-nowrap fw-semibold py-2">Tümü</Nav.Link></Nav.Item>}
               {duzen.map((s) => (
                 <Nav.Item key={s.sekmeId}><Nav.Link eventKey={s.sekmeId} className="text-nowrap fw-semibold py-2">{s.ad}</Nav.Link></Nav.Item>
               ))}
             </Nav>
             {tumuAcik && (
-              <div className="p-2 border-bottom">
+              <div className="p-2 border-bottom flex-shrink-0">
                 <Form.Control size="sm" aria-label="Tümü sekmesinde ürün ara" placeholder="Ürün adı ya da kodu ile süz" value={tumArama} onChange={(e) => setTumArama(e.target.value)} />
               </div>
             )}
