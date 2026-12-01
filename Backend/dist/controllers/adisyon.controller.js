@@ -71,6 +71,7 @@ export const AdisyonController = {
     masaKaydet: sar(async (req) => ({ masaId: await T.masaKaydet({ ...(req.body || {}), masaId: req.params.id ? kimlik(req) : null }, baglam(req)) })),
     masaTopluEkle: sar(async (req) => T.masaTopluEkle(req.body || {}, baglam(req))),
     masaSil: sar(async (req) => T.masaSil(kimlik(req), baglam(req))),
+    masaPlanKaydet: sar(async (req) => T.masaPlanKaydet(req.body || {}, baglam(req))),
     yerler: sar(async (req) => T.yerler(baglam(req))),
     yerKaydet: sar(async (req) => ({ yerId: await T.yerKaydet({ ...(req.body || {}), yerId: req.params.id ? kimlik(req) : null }, baglam(req)) })),
     yerSil: sar(async (req) => T.yerSil(kimlik(req), baglam(req))),
@@ -100,7 +101,8 @@ export const AdisyonController = {
     getir: sar(async (req) => A.getir(baglam(req), kimlik(req))),
     siparis: sar(async (req) => A.siparis(baglam(req), req.body || {}, await pcKimlikTam(req))),
     // ── Masa işlemleri (D6) ──
-    yetkilerim: sar(async (req) => ({ yetkiler: await pcYetkileri(req) })),
+    // yonetici: masa planını düzenleme (§15 RD17) vb. yalnız yönetici düğmeleri için
+    yetkilerim: sar(async (req) => ({ yetkiler: await pcYetkileri(req), yonetici: await yoneticiMi(req) })),
     ikram: sar(async (req) => IS.ikram(baglam(req), kimlik(req), req.body?.kalemler, req.body || {}, await pcKimlikTam(req))),
     iptal: sar(async (req) => IS.iptal(baglam(req), kimlik(req), req.body?.kalemler, req.body || {}, await pcKimlikTam(req))),
     adisyonIptal: sar(async (req) => IS.adisyonIptal(baglam(req), kimlik(req), req.body || {}, await pcKimlikTam(req))),
@@ -133,7 +135,8 @@ export const AdisyonController = {
     }),
     secimTutari: sar(async (req) => HS.secimTutari(baglam(req), kimlik(req), req.body?.kalemler)),
     kapananlar: sar(async (req) => RP.kapananlar(baglam(req), req.query.gun)),
-    hesapIste: sar(async (req) => HS.hesapIste(baglam(req), kimlik(req), await pcKimlikTam(req))),
+    // §15 RD8 Adisyon Al: kasa fişi kendisi basıyorsa (kuyruk=false) fiş basan bilgisayarın kuyruğuna yazılmaz
+    hesapIste: sar(async (req) => HS.hesapIste(baglam(req), kimlik(req), await pcKimlikTam(req), { kuyruk: req.body?.kuyruk !== false })),
     odemeEkle: sar(async (req) => HS.odemeEkle(baglam(req), kimlik(req), await tahsilatGirdisi(req, true), await pcKimlikTam(req))),
     odemeSil: sar(async (req) => HS.odemeSil(baglam(req), kimlik(req), await pcKimlikTam(req))),
     kapat: sar(async (req) => HS.kapat(baglam(req), kimlik(req), await tahsilatGirdisi(req), await pcKimlikTam(req))),

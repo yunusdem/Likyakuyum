@@ -10,6 +10,7 @@ import { ticariFisHesapla, yuvarla2, type IskontoTuru } from "../ticari/ticariHe
 import { hesapla, type UblFaturaSatiri } from "../ice/ubl/invoiceBuilder.js";
 import { iscilikSizSatir, kuyumSatirAdi, kuyumUblSatirlari, sarrafKuyumCoz, yalnizYazisi } from "../kuyumFatura.js";
 import { kuyumFaturaTipi, kuyumKodAdi } from "../kuyumKodlari.js";
+import { isKiymetliMadenIslem, isKiymetliMadenXmlKodu } from "./kiymetliMaden.js";
 
 export interface FirmaKimlik {
   unvan: string; adres: string; ilce: string; sehir: string; telefon: string; web: string; eposta: string;
@@ -26,18 +27,24 @@ export interface DovizFisGirdisi {
   unvan?: string; vergiKimlikNo?: string; detayIl?: string; detayIlce?: string; detayUyruk?: string;
   detayPasaportNo?: string; detayMeslek?: string; detayCariTipi?: string; vezneKod?: string; istatistikKodu?: string;
   guid?: string; ettn?: string; gelisNedeni?: string; isArbitraj?: boolean; geldigiUlke?: string;
-  lines: { paraKodu?: string; paraAdi?: string; miktar?: number | string; kur?: number | string; tutar?: number | string; bmv?: number | string; kmv?: number | string; komisyon?: number | string }[];
+  lines: { paraKodu?: string; paraAdi?: string; xmlParaKodu?: string; aciklama?: string; miktar?: number | string; kur?: number | string; tutar?: number | string; bmv?: number | string; kmv?: number | string; komisyon?: number | string }[];
+  dizayn?: number | null;
   toplamTutar?: number | null; totalMasraf?: number | null; sonToplam?: number | null; odemeTutari?: number | null; alinanPara?: number | null; paraUstu?: number | null; bsmvTutari?: number | null; kmvTutari?: number | null; komisyonTutari?: number | null;
   giseUsdKuru?: number | null;
   dovizKurusSayisi?: number | null; kurKurusSayisi?: number | null; tlKurusSayisi?: number | null;
 }
 
-export interface DovizFisSatiri { kod: string; ad: string; miktar: number; kur: number; tl: number; usd: number; usdVar: boolean }
+export interface DovizFisSatiri { kod: string; ad: string; xmlKodu?: string; aciklama?: string; aciklamaVar?: boolean; miktar: number; kur: number; tl: number; usd: number; usdVar: boolean }
 
 export interface DovizFisVerisi {
   belgeTuru: "DOVIZ_FIS"; fisId: number; satim: boolean; fisTipi: 0 | 1; tipAdi: "ALIM" | "SATIM";
   belgeBaslikEki: string; tipSeriBilgisi: string; islemTuru: string; belgeKutuBaslik: string;
   belgeNo: string; ettn: string; tarih: string; saat: string; seri: string;
+  isKiymetliMaden?: boolean;
+  musteriBaslik?: string;
+  kalemBaslik?: string;
+  miktarEtiketi?: string;
+  kurEtiketi?: string;
   subeKodu: string; dosyaNo: string; subeNo: string; istatistikNo: string; vezne: string;
   geldigiUlke: string; satisDayanagi: string;
   gelisNedeni?: string; isArbitraj?: boolean;
@@ -175,13 +182,34 @@ export function dovizFisVerisi(g: DovizFisGirdisi, firma: FirmaKimlik, kayit: { 
     tl: kurusAyari(g.tlKurusSayisi, firma.basamak.tl),
   };
   const usdKuru = sayiOku(g.giseUsdKuru);
-  const satirlar: DovizFisSatiri[] = (Array.isArray(g.lines) ? g.lines : [])
+  const belgeNo = kodBuyuk(yazi(g.belgeNo) || yazi(kayit.belgeNo) || yazi(g.seriNo));
+  const rawLines = Array.isArray(g.lines) ? g.lines : [];
+  const isKiymetliMaden = rawLines.some((l) =>
+    isKiymetliMadenIslem({ xmlParaKodu: l.xmlParaKodu, paraKodu: l.paraKodu, belgeNo, dizayn: g.dizayn })
+  ) || isKiymetliMadenIslem({ belgeNo, dizayn: g.dizayn });
+
+  const satirlar: DovizFisSatiri[] = rawLines
     .map(l => {
       const miktar = sayiOku(l.miktar), kur = sayiOku(l.kur);
       const tl = l.tutar === undefined || l.tutar === null || l.tutar === "" ? miktar * kur : sayiOku(l.tutar);
-      const kod = kodBuyuk(yazi(l.paraKodu) || "USD");
-      const usdVar = kod !== "USD" && kod !== "TL" && kod !== "TRY" && usdKuru > 0;
-      return { kod, ad: yazi(l.paraAdi), miktar, kur, tl, usd: usdVar ? yuvarla(tl / usdKuru) : 0, usdVar };
+      const xmlKodu = kodBuyuk(yazi(l.xmlParaKodu));
+      const satirKm = isKiymetliMadenXmlKodu(xmlKodu) || isKiymetliMadenXmlKodu(l.paraKodu);
+      const kod = satirKm && xmlKodu ? xmlKodu : kodBuyuk(yazi(l.paraKodu) || "USD");
+      const paraAdi = yazi(l.paraAdi);
+      const aciklama = yazi(l.aciklama) || (satirKm || isKiymetliMaden ? paraAdi : "");
+      const usdVar = !satirKm && !isKiymetliMaden && kod !== "USD" && kod !== "TL" && kod !== "TRY" && usdKuru > 0;
+      return {
+        kod,
+        ad: paraAdi,
+        xmlKodu: xmlKodu || undefined,
+        aciklama: aciklama || undefined,
+        aciklamaVar: Boolean(aciklama && (satirKm || isKiymetliMaden)),
+        miktar,
+        kur,
+        tl,
+        usd: usdVar ? yuvarla(tl / usdKuru) : 0,
+        usdVar,
+      };
     })
     .filter(s => s.miktar > 0 && s.kur > 0);
 
@@ -207,7 +235,6 @@ export function dovizFisVerisi(g: DovizFisGirdisi, firma: FirmaKimlik, kayit: { 
   const paraUstuHam = yuvarla(Math.max(0, sayiOku(g.paraUstu)));
   const alinanParaHam = sayiOku(g.alinanPara);
 
-  const belgeNo = kodBuyuk(yazi(g.belgeNo) || yazi(kayit.belgeNo) || yazi(g.seriNo));
   const ettn = kodBuyuk(yazi(g.ettn) || yazi(g.guid) || yazi(kayit.ettn));
   const tarihHam = yazi(g.tarih);
   const tarih = /^\d{4}-\d{2}-\d{2}/.test(tarihHam) ? tarihHam.slice(0, 10).split("-").reverse().join("/") : tarihHam;
@@ -247,10 +274,21 @@ export function dovizFisVerisi(g: DovizFisGirdisi, firma: FirmaKimlik, kayit: { 
   const paraUstu = !satim || isArbitraj ? null : paraUstuHam;
   const alinanPara = satim && !isArbitraj && alinanParaHam > 0 ? yuvarla(alinanParaHam) : genel;
 
+  const seri = isKiymetliMaden ? "EKIYMETLIMADENBELGE" : "EDOVIZBELGE";
+  const musteriBaslik = isKiymetliMaden
+    ? (satim ? "KIYMETLİ MADEN ALAN KİŞİ / KURULUŞ BİLGİLERİ" : "KIYMETLİ MADEN SATAN KİŞİ / KURULUŞ BİLGİLERİ")
+    : (satim ? "DÖVİZ ALAN KİŞİ / KURULUŞ BİLGİLERİ" : "DÖVİZ SATAN KİŞİ/KURULUŞ BİLGİLERİ");
+  const kalemBaslik = isKiymetliMaden
+    ? (satim ? "SATILAN KIYMETLİ MADENE AİT BİLGİLER" : "SATIN ALINAN KIYMETLİ MADENE AİT BİLGİLER")
+    : (satim ? "SATILAN DÖVİZE/EFEKTİFE AİT BİLGİLER" : "SATIN ALINAN DÖVİZE/EFEKTİFE AİT BİLGİLER");
+  const miktarEtiketi = isKiymetliMaden ? "Kıymetli Madenin Mik. / Brm" : "Döviz/Efektifin Mik. / Brm";
+  const kurEtiketi = isKiymetliMaden ? "Birim Fiyatı" : "Uygulanan Kur";
+
   return {
     belgeTuru: "DOVIZ_FIS", fisId: Number(g.fisId) || 0, satim, fisTipi: satim ? 1 : 0, tipAdi,
     belgeBaslikEki, tipSeriBilgisi, islemTuru, belgeKutuBaslik,
-    belgeNo, ettn, tarih, saat, seri: "EDOVIZBELGE",
+    belgeNo, ettn, tarih, saat, seri,
+    isKiymetliMaden, musteriBaslik, kalemBaslik, miktarEtiketi, kurEtiketi,
     subeKodu, dosyaNo: firma.dosyaNo, subeNo: firma.dosyaNo ? `${subeKodu} - ${firma.dosyaNo}` : subeKodu,
     istatistikNo: yazi(g.istatistikKodu), vezne: yazi(g.vezneKod) || "01",
     geldigiUlke: yazi(g.geldigiUlke) || (g.gelisNedeni && !satim ? yazi(g.gelisNedeni) : "Türkiye"),
@@ -424,8 +462,12 @@ export function sarrafFisVerisi(g: SarrafFisGirdisi, firma: FirmaKimlik) {
     .filter(l => sayiOku(l.miktar) > 0 || sayiOku(l.tutar) > 0 || sayiOku(l.adet) > 0 || yazi(l.urunAdi) !== "")
     .map((l, i) => {
       const miktar = sayiOku(l.miktar), adet = sayiOku(l.adet), milyem = sayiOku(l.milyem), has = sayiOku(l.hasGram), kur = sayiOku(l.kur), tutar = sayiOku(l.tutar);
+      const xmlKodu = kodBuyuk(yazi((l as any).xmlParaKodu));
+      const satirKm = isKiymetliMadenXmlKodu(xmlKodu);
+      const urunAdi = yazi(l.urunAdi) || yazi(l.urunKodu) || `Satır ${i + 1}`;
+      const aciklama = yazi(l.aciklama) || (satirKm ? urunAdi : "");
       return {
-        sira: i + 1, kod: yazi(l.urunKodu), ad: yazi(l.urunAdi) || yazi(l.urunKodu) || `Satır ${i + 1}`, aciklama: yazi(l.aciklama),
+        sira: i + 1, kod: satirKm && xmlKodu ? xmlKodu : yazi(l.urunKodu), xmlKodu: xmlKodu || undefined, ad: urunAdi, aciklama,
         adet, miktar, milyem, has, kur, tutar, hasVar: has > 0,
         miktarYazi: miktar > 0 ? `${tr(miktar)} gr` : adet > 0 ? `${adet} ad` : "-",
         ayarKur: milyem > 0 ? String(milyem) : kur > 0 ? tr(kur) : "-",
@@ -515,8 +557,11 @@ export interface PerakendeFisGirdisi {
 export function perakendeFisVerisi(g: PerakendeFisGirdisi, firma: FirmaKimlik) {
   const satirlar = (Array.isArray(g.satirlar) ? g.satirlar : []).map((s, i) => {
     const gram = sayiOku(s.gram), has = sayiOku(s.hasGram), birimFiyat = sayiOku(s.birimFiyat);
+    const xmlKodu = kodBuyuk(yazi((s as any).xmlParaKodu));
+    const satirKm = isKiymetliMadenXmlKodu(xmlKodu);
     return {
-      sira: sayiOku(s.satirNo) || i + 1, barkod: yazi(s.barkod), ad: yazi(s.urunAdi), ayar: yazi(s.ayar), miktar: sayiOku(s.miktar), birim: yazi(s.birim),
+      sira: sayiOku(s.satirNo) || i + 1, barkod: yazi(s.barkod), xmlKodu: xmlKodu || undefined, ad: yazi(s.urunAdi), ayar: yazi(s.ayar), miktar: sayiOku(s.miktar), birim: satirKm && xmlKodu ? xmlKodu : yazi(s.birim),
+      aciklama: yazi((s as any).aciklama) || (satirKm ? yazi(s.urunAdi) : ""),
       gram, has, birimFiyat, kdvOrani: sayiOku(s.kdvOrani), kdvTutari: sayiOku(s.kdvTutari), toplam: sayiOku(s.toplamTutar),
       barkodAyar: [yazi(s.barkod), yazi(s.ayar)].join(" | "), gramYazi: `${tr(gram)}g`,
     };

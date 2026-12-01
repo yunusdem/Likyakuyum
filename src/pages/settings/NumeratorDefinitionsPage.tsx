@@ -207,19 +207,22 @@ export const NumeratorDefinitionsPage: React.FC = () => {
   const handleToggleActive = (tur: number) => {
     const currentRow = rows.find((r) => r.tur === tur);
     const willBeActive = !currentRow?.isActive;
+    const currentYear = new Date().getFullYear();
 
     setRows((prev) =>
       prev.map((r) => {
         if (r.tur !== tur) return r;
         const std = STANDARD_NUMERATORS.find((s) => s.tur === tur);
         const defUzunluk = std ? std.defaultUzunluk : 10;
+        const defaultOnek =
+          tur === 16 ? `KAB${currentYear}` : tur === 20 ? `KSB${currentYear}` : "";
 
         return {
           ...r,
           isActive: willBeActive,
           yaziciId: willBeActive ? r.yaziciId : null,
           yaziciAdi: willBeActive ? r.yaziciAdi : null,
-          onek: willBeActive ? r.onek : "",
+          onek: willBeActive ? (r.onek || defaultOnek) : "",
           baslangic: willBeActive ? (r.baslangic !== "" ? r.baslangic : 1) : "",
           bitis: willBeActive ? r.bitis : "",
           uzunluk: willBeActive ? (r.uzunluk !== "" ? r.uzunluk : defUzunluk) : "",
@@ -228,6 +231,29 @@ export const NumeratorDefinitionsPage: React.FC = () => {
           existingId: r.existingId,
         };
       })
+    );
+  };
+
+  /** Kıymetli maden geçiş ayarları: e-Alış #3 (KAB{YIL}) ve e-Satış #3 (KSB{YIL}) numaratörlerini hazırlar */
+  const handleSetupKiymetliMaden = () => {
+    const currentYear = new Date().getFullYear();
+    setRows((prev) =>
+      prev.map((r) => {
+        if (r.tur !== 16 && r.tur !== 20) return r;
+        const defOnek = r.tur === 16 ? `KAB${currentYear}` : `KSB${currentYear}`;
+        return {
+          ...r,
+          isActive: true,
+          onek: r.onek && r.onek.trim() !== "" ? r.onek : defOnek,
+          baslangic: r.baslangic !== "" && Number(r.baslangic) > 0 ? r.baslangic : 1,
+          uzunluk: 16,
+          onuneSifirKoy: true,
+          isDirty: true,
+        };
+      })
+    );
+    setAlertSuccess(
+      `Kıymetli maden (#3) numaratörleri hazırlandı (KAB${currentYear} / KSB${currentYear}, uzunluk: 16). Kaydet ile onaylayın.`
     );
   };
 
@@ -277,9 +303,9 @@ export const NumeratorDefinitionsPage: React.FC = () => {
       let deletedCount = 0;
 
       for (const row of rows) {
-        const hasValues = (row.onek && row.onek.trim().length > 0) || 
-                          (row.baslangic !== "" && row.baslangic !== null && Number(row.baslangic) > 0) ||
-                          (row.bitis !== "" && row.bitis !== null && Number(row.bitis) > 0);
+        const hasValues = (row.onek && row.onek.trim().length > 0) ||
+          (row.baslangic !== "" && row.baslangic !== null && Number(row.baslangic) > 0) ||
+          (row.bitis !== "" && row.bitis !== null && Number(row.bitis) > 0);
         const shouldSave = row.isActive || hasValues;
 
         if (shouldSave) {
@@ -308,7 +334,7 @@ export const NumeratorDefinitionsPage: React.FC = () => {
           savedCount++;
         } else if (row.existingId) {
           // If deactivated explicitly and existed in DB, delete cleanly
-          await NumeratorService.deleteNumerator(`${row.tur}_${row.yaziciId ?? "null"}`).catch(() => {});
+          await NumeratorService.deleteNumerator(`${row.tur}_${row.yaziciId ?? "null"}`).catch(() => { });
           deletedCount++;
         }
       }
@@ -379,6 +405,24 @@ export const NumeratorDefinitionsPage: React.FC = () => {
           borderRadius: "4px",
         }}
       >
+        <div className="d-flex align-items-center justify-content-between px-2.5 py-1.5 bg-light border-bottom flex-wrap gap-2">
+          <div className="small text-secondary" style={{ fontSize: "12px" }}>
+            <strong className="text-dark">Kıymetli Maden (#3):</strong>{" "}
+            <code>e-Alış fişi belge no #3</code> (KAB{new Date().getFullYear()}) ve{" "}
+            <code>e-Satış fişi belge no #3</code> (KSB{new Date().getFullYear()}), Uzunluk: <strong>16</strong>, Önünde sıfır: <strong>✓</strong>
+          </div>
+          <Button
+            variant="outline-warning"
+            size="sm"
+            className="fw-semibold text-dark py-0.5 px-2.5"
+            style={{ fontSize: "12px" }}
+            onClick={handleSetupKiymetliMaden}
+            disabled={isLoading || isSaving}
+            title="e-Alış #3 (KAB) ve e-Satış #3 (KSB) kıymetli maden numaratörlerini otomatik doldurur"
+          >
+            Kıymetli Maden (#3) Hazırla
+          </Button>
+        </div>
         {/* Tablo Alanı */}
         <div
           style={{
@@ -533,9 +577,25 @@ export const NumeratorDefinitionsPage: React.FC = () => {
                           overflow: "hidden",
                           textOverflow: "ellipsis",
                           color: "#1e293b",
+                          backgroundColor: row.tur === 16 || row.tur === 20 ? "#fffbeb" : undefined,
+                          fontWeight: row.tur === 16 || row.tur === 20 ? 600 : 400,
                         }}
                       >
-                        {row.ad}
+                        <span>{row.ad}</span>
+                        {(row.tur === 16 || row.tur === 20) && (
+                          <span
+                            className="ms-2 px-1.5 py-0 rounded border"
+                            style={{
+                              fontSize: "10px",
+                              backgroundColor: "#fef3c7",
+                              borderColor: "#f59e0b",
+                              color: "#92400e",
+                              fontWeight: 600,
+                            }}
+                          >
+                            Kıymetli Maden
+                          </span>
+                        )}
                       </td>
 
                       {/* 2. Aktif / Kullanımda Onay Kutusu */}

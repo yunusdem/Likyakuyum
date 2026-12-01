@@ -190,6 +190,12 @@ export class KlonService {
                 if (String(sahip.recordset[0]?.SAHIP || "").toLowerCase() !== env.KLON_DB_USER.toLowerCase()) {
                     throw new Error("Yeni veritabanının sahibi doğrulanamadı.");
                 }
+                // SQL Express'te geri yüklenen veritabanı AUTO_CLOSE açık gelir: son bağlantı kapanınca kapanır, sonraki girişte
+                // yeniden açılıp kurtarma çalıştırır; yoğunlukta girişler düşer (01.12.2026 kesintisi). Firma veritabanı açık kalmalı.
+                await pool
+                    .request()
+                    .batch(`ALTER DATABASE ${kd(dbName)} SET AUTO_CLOSE OFF WITH NO_WAIT;`)
+                    .catch((err) => logger.warn(`[KLON] ${dbName} AUTO_CLOSE kapatılamadı: ${err?.message || err}`));
                 await pool.request().batch(`CREATE LOGIN ${kd(dbUser)} WITH PASSWORD = ${nm(dbSifre)}, CHECK_POLICY = ON, CHECK_EXPIRATION = OFF, DEFAULT_DATABASE = ${kd(dbName)};`);
                 girisAcildi = true;
             });

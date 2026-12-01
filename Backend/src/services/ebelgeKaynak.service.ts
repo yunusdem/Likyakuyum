@@ -17,6 +17,7 @@ import { SarrafFisService } from "./sarrafFis.service.js";
 import { DovizFisService } from "./dovizFis.service.js";
 import { PerakendeService } from "./perakende.service.js";
 import { TicariSatisSqlRepository } from "../models/ticariSatisSql.repository.js";
+import { isKiymetliMadenIslem, isKiymetliMadenXmlKodu } from "./belge/kiymetliMaden.js";
 
 const temiz = (v: unknown) => String(v ?? "").trim();
 export const kaynakParmakizi = (kaynak: unknown) => createHash("sha256").update(JSON.stringify(kaynak)).digest("hex");
@@ -569,8 +570,18 @@ export function dovizGirdisi(kaynak: { baslik: any }, gonderici?: { vknTckn?: st
   if (!/^[A-Z]{3}\d{13}$/.test(belgeNo)) {
     throw ApiError.badRequest("Döviz belge numarası 3 harf ve 13 rakam olmalıdır; kaynak kayıt düzeltilmelidir.");
   }
-  const dovizKodu = temiz(b.PARA_KODU || b.CurrencyCode);
-  if (!/^[A-Z]{3}$/.test(dovizKodu)) throw ApiError.badRequest("Döviz kodu okunamadı.");
+  const xmlParaKodu = temiz(b.XML_PARA_KODU).toUpperCase();
+  const hamKod = temiz(b.PARA_KODU || b.CurrencyCode).toUpperCase();
+  const dovizKodu = isKiymetliMadenXmlKodu(xmlParaKodu) ? xmlParaKodu : hamKod;
+  const isKiymetliMaden = isKiymetliMadenIslem({
+    xmlParaKodu,
+    paraKodu: dovizKodu,
+    belgeNo,
+    profileId: b.ProfileId,
+  });
+  if (!/^[A-Z]{3}$/.test(dovizKodu) && !isKiymetliMadenXmlKodu(dovizKodu)) {
+    throw ApiError.badRequest("Döviz / kıymetli maden XML kodu okunamadı.");
+  }
 
   const payable = zorunluSayi(b.PayableAmount, "Ödenecek tutar");
   const lineExt = sayi(b.LineExtensionAmount) ?? payable;
@@ -676,10 +687,15 @@ export function dovizGirdisi(kaynak: { baslik: any }, gonderici?: { vknTckn?: st
     }
   }
 
+  const paraAdi = temiz(b.PARA_ADI);
+  const notListesi: string[] = [];
+  if (isKiymetliMaden && paraAdi) notListesi.push(paraAdi);
+  if (eBelgeNot && !notListesi.includes(eBelgeNot)) notListesi.push(eBelgeNot);
+
   return {
     belgeNo,
     uuid: kaynakEttn || temiz(b.UUID) || randomUUID(),
-    profileId: temiz(b.ProfileId) || "TEMELDOVIZ",
+    profileId: isKiymetliMaden ? "EKIYMETLIMADENBELGE" : (temiz(b.ProfileId) || "TEMELDOVIZ"),
     // ICE'nin kabul ettiği belge tipi kodları yalnızca DOVIZALIMBELGESI ve
     // DOVIZSATIMBELGESI (dokuman.iceteknoloji.com.tr, send_edoviz_basic
     // parametreleri). Görünümdeki "DOVIZALIM" değeri ICE'de eşleşmeyip null
@@ -688,7 +704,7 @@ export function dovizGirdisi(kaynak: { baslik: any }, gonderici?: { vknTckn?: st
     creditNoteTypeCode: Number(b.FIS_TIPI) === 1 ? "DOVIZSATIMBELGESI" : "DOVIZALIMBELGESI",
     duzenlemeTarihi: isoTarih(b.IssueDate || b.TARIH, "Düzenleme tarihi"),
     duzenlemeSaati: isoTarih(b.IssueTime || b.TARIH, "Düzenleme saati"),
-    notlar: eBelgeNot ? [eBelgeNot] : [],
+    notlar: notListesi,
     yetkiliMuessese: {
       vknTckn: yetkiliVkn,
       unvan: temiz(b.Supplier_PartyName),

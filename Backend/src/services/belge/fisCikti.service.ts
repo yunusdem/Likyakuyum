@@ -10,6 +10,7 @@ import {
   dovizFisVerisi, firmaKimlikOku, perakendeFisVerisi, sarrafFisVerisi, ticariFisVerisi,
   type DovizFisGirdisi, type PerakendeFisGirdisi, type SarrafFisGirdisi, type TicariFisGirdisi,
 } from "./fisCiktiVeri.js";
+import { paraXmlBilgisiHaritasi } from "./kiymetliMaden.js";
 
 /** Tarayıcının fişi çizmesi için gereken her şey: şablon, veri ve şablondaki görseller (data URL). */
 export interface FisCiktisi {
@@ -63,28 +64,77 @@ export class FisCiktiService {
 
   /** Döviz fişi: ekran görüntüsü + firma kimliği + (kayıtlıysa) belge no / ETTN; dizayn FD3'e göre. */
   static async doviz(girdi: DovizFisGirdisi, ctx?: DbContext, kullaniciId?: number | null): Promise<FisCiktisi> {
-    const [firmaSatiri, kayit, d] = await Promise.all([
+    const paraKodlari = (Array.isArray(girdi.lines) ? girdi.lines : [])
+      .map((l: any) => String(l?.paraKodu || l?.kod || "").trim())
+      .filter(Boolean);
+    const [firmaSatiri, kayit, d, paraMap] = await Promise.all([
       BelgeSqlRepository.firmaKimlikSatiri(ctx),
       girdi.fisId ? BelgeSqlRepository.dovizFisKimligi(Number(girdi.fisId), ctx) : Promise.resolve(null),
       this.dizaynCoz("DOVIZ", girdi, ctx, kullaniciId),
+      paraXmlBilgisiHaritasi(paraKodlari, ctx),
     ]);
-    const paket = await this.paketle(dizaynliTur("DOVIZ_FIS", d.dizayn), dovizFisVerisi(girdi, firmaKimlikOku(firmaSatiri), kayit || {}), ctx);
+    const zenginLines = (Array.isArray(girdi.lines) ? girdi.lines : []).map((l: any) => {
+      const k = String(l?.paraKodu || l?.kod || "").trim().toUpperCase();
+      const info = k ? paraMap.get(k) : undefined;
+      return {
+        ...l,
+        xmlParaKodu: l?.xmlParaKodu || info?.xmlParaKodu || undefined,
+        paraAdi: l?.paraAdi || info?.ad || undefined,
+      };
+    });
+    const paket = await this.paketle(
+      dizaynliTur("DOVIZ_FIS", d.dizayn),
+      dovizFisVerisi({ ...girdi, lines: zenginLines, dizayn: d.dizayn } as any, firmaKimlikOku(firmaSatiri), kayit || {}),
+      ctx
+    );
     return { ...paket, dizayn: d.dizayn, dizaynKaynagi: d.kaynak };
   }
 
   /** Sarraf fişi: ekran görüntüsü + firma kimliği; kâğıt 80 mm veya A4; dizayn FD3'e göre. */
   static async sarraf(girdi: SarrafFisGirdisi, bicim: FisBicimi, ctx?: DbContext, kullaniciId?: number | null): Promise<FisCiktisi> {
-    const [firmaSatiri, d] = await Promise.all([BelgeSqlRepository.firmaKimlikSatiri(ctx), this.dizaynCoz("SARRAF", girdi, ctx, kullaniciId)]);
+    const urunKodlari = (Array.isArray(girdi.satirlar) ? girdi.satirlar : [])
+      .map((l: any) => String(l?.urunKodu || "").trim())
+      .filter(Boolean);
+    const [firmaSatiri, d, paraMap] = await Promise.all([
+      BelgeSqlRepository.firmaKimlikSatiri(ctx),
+      this.dizaynCoz("SARRAF", girdi, ctx, kullaniciId),
+      paraXmlBilgisiHaritasi(urunKodlari, ctx),
+    ]);
+    const zenginSatirlar = (Array.isArray(girdi.satirlar) ? girdi.satirlar : []).map((l: any) => {
+      const k = String(l?.urunKodu || "").trim().toUpperCase();
+      const info = k ? paraMap.get(k) : undefined;
+      return {
+        ...l,
+        xmlParaKodu: l?.xmlParaKodu || info?.xmlParaKodu || undefined,
+        urunAdi: l?.urunAdi || info?.ad || undefined,
+      };
+    });
     const firma = firmaKimlikOku(firmaSatiri);
-    const paket = await this.paketle(turBul("SARRAF", bicim, d.dizayn), sarrafFisVerisi(girdi, firma), ctx);
+    const paket = await this.paketle(turBul("SARRAF", bicim, d.dizayn), sarrafFisVerisi({ ...girdi, satirlar: zenginSatirlar }, firma), ctx);
     // İşçilik satırları firma şablonunda da (docs/YETKI_DASHBOARD_ISCILIK_YOL_HARITASI.md Y1)
     return { ...paket, ...sarrafSablonunaIscilikEkle(paket.sablon, paket.veri), dizayn: d.dizayn, dizaynKaynagi: d.kaynak };
   }
 
   /** Perakende fişi / fatura: kayıtlı fatura veya kayıt yükü + firma kimliği; kâğıt 80 mm veya A4. */
   static async perakende(girdi: PerakendeFisGirdisi, bicim: FisBicimi, ctx?: DbContext): Promise<FisCiktisi> {
-    const firma = firmaKimlikOku(await BelgeSqlRepository.firmaKimlikSatiri(ctx));
-    return this.paketle(turBul("PERAKENDE", bicim), perakendeFisVerisi(girdi, firma), ctx);
+    const kodlar = (Array.isArray(girdi.satirlar) ? girdi.satirlar : [])
+      .map((s: any) => String(s?.barkod || s?.urunKodu || "").trim())
+      .filter(Boolean);
+    const [firmaSatiri, paraMap] = await Promise.all([
+      BelgeSqlRepository.firmaKimlikSatiri(ctx),
+      paraXmlBilgisiHaritasi(kodlar, ctx),
+    ]);
+    const zenginSatirlar = (Array.isArray(girdi.satirlar) ? girdi.satirlar : []).map((s: any) => {
+      const k = String(s?.barkod || s?.urunKodu || "").trim().toUpperCase();
+      const info = k ? paraMap.get(k) : undefined;
+      return {
+        ...s,
+        xmlParaKodu: s?.xmlParaKodu || info?.xmlParaKodu || undefined,
+        urunAdi: s?.urunAdi || info?.ad || undefined,
+      };
+    });
+    const firma = firmaKimlikOku(firmaSatiri);
+    return this.paketle(turBul("PERAKENDE", bicim), perakendeFisVerisi({ ...girdi, satirlar: zenginSatirlar }, firma), ctx);
   }
 
   /** Ticari satış fişi (docs/TICARI_ISLEMLER_YOL_HARITASI.md, T17): kayıtlı fiş ya da ekrandaki fiş; kâğıt 80 mm veya A4. */

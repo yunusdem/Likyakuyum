@@ -164,5 +164,16 @@ async function ticariSemaHazirlaKur(pool) {
     }
     // Göç 050'nin stok kartı kolonu (Adisyon KDV oranı, TA32): kart sorguları onu okur; Adisyon şeması kurulmamış firmada da bulunsun
     await pool.request().query(`IF COL_LENGTH('dbo.TODVZ_STOK_KART','ADISYON_KDV_ORANI') IS NULL ALTER TABLE dbo.TODVZ_STOK_KART ADD ADISYON_KDV_ORANI DECIMAL(5,2) NULL;`);
+    // Göç 055'in stok kartı kolonları (masa fiyatı + porsiyon ölçüsü, docs/TICARI_ADISYON_YOL_HARITASI.md §15 RD20–RD23): kart sorguları
+    // okur; Adisyon şeması kurulmamış firmada da bulunsun (aktarım Adisyon şemasıyla bir kez yapılır)
+    const kartKolonYok = Number((await pool.request().query(`SELECT CASE WHEN COL_LENGTH('dbo.TODVZ_STOK_KART','MASADA_SATILIR') IS NULL OR COL_LENGTH('dbo.TODVZ_STOK_KART','MASA_FIYAT_TURU') IS NULL
+    OR COL_LENGTH('dbo.TODVZ_STOK_KART','MASA_FIYAT_DEGERI') IS NULL OR COL_LENGTH('dbo.TODVZ_STOK_KART','PORSIYON_OLCU') IS NULL OR COL_LENGTH('dbo.TODVZ_STOK_KART','PORSIYON_MIKTARI') IS NULL THEN 1 ELSE 0 END AS EKSIK`)).recordset[0]?.EKSIK);
+    if (kartKolonYok) {
+        const dosya = gocDosyalari().find((d) => d.no === 55);
+        if (!dosya)
+            throw new Error("Şema dosyası (migrations/055_restoran_duzeni.sql) bulunamadı.");
+        await pool.request().batch(dosya.batchler[0]);
+        logger.info("[Ticari] Stok kartı masa fiyatı kolonları kuruldu (göç 055 ilk kullanımda uygulandı).");
+    }
     hazir.add(pool);
 }

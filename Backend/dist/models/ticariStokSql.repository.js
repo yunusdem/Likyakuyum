@@ -5,6 +5,7 @@ import { HttpStatus } from "../constants/httpStatusCodes.js";
 import { ticariSemaHazirla } from "../services/ticari/ticariSema.js";
 import { GECERLI_KDV_ORANLARI, SKT_UYARI_GUN_VARSAYILAN, receteDenetle, birimAdiDuzelt, ekBirimleriDenetle, tartiBirimi, teraziBarkodCoz, teraziDuzeniDenetle } from "../services/ticari/ticariHesap.js";
 import { UrunResimSqlRepository } from "./urunResimSql.repository.js";
+import { kartMasaAlanlari, masaAlanlariDenetle } from "../services/adisyon/masaFiyat.js";
 import { TicariFiyatSqlRepository } from "./ticariFiyatSql.repository.js";
 /** Stok hareketi belge türleri */
 /** TODVZ_STOK_HAREKET.BELGE_TURU: 1 giriş, 2 satış / satış iadesi (fatura), 3 sayım (TA11), 4 fire (TA12), 5 tedarikçiye iade (TA13) */
@@ -179,6 +180,7 @@ export function kartGirdisiDenetle(g) {
 /** Kart kolonları: barkodlar tek alanda, bakiye hareket defterinden (yalnız seçilen satırlar için hesaplanır) */
 const KART_KOLONLARI = `K.STOK_KART_ID, K.KOD, K.AD, K.STOK_GRUP_ID, G.AD AS GRUP_ADI, K.BIRIM, K.KDV_ORANI, K.SATIS_FIYATI, K.FIYAT_KDV_DAHIL,
     K.PARA_ID, RTRIM(P.KOD) AS PARA_KODU, K.ALIS_FIYATI, K.SON_ALIS_FIYATI, K.SON_ALIS_TARIHI, K.EN_AZ_STOK, K.AKTIF, K.ACIKLAMA, K.STOK_KONTROL, K.TERAZI_KODU, ISNULL(K.SKT_TAKIBI, 0) AS SKT_TAKIBI, ISNULL(K.RECETELI, 0) AS RECETELI, K.ADISYON_KDV_ORANI,
+    K.MASADA_SATILIR, K.MASA_FIYAT_TURU, K.MASA_FIYAT_DEGERI, K.PORSIYON_OLCU, K.PORSIYON_MIKTARI,
     K.TEDARIKCI_CARI_ID, RTRIM(TC.AD) AS TEDARIKCI_AD, LF.FIYAT AS LISTE_FIYATI,
     CASE WHEN K.RESIM IS NULL THEN 0 ELSE 1 END AS RESIM_VAR,
     ISNULL(H.BAKIYE, 0) AS BAKIYE,
@@ -252,6 +254,7 @@ const kartModeli = (r) => ({
     sktTakibi: !!r.SKT_TAKIBI,
     receteli: !!r.RECETELI,
     adisyonKdvOrani: r.ADISYON_KDV_ORANI === null || r.ADISYON_KDV_ORANI === undefined ? null : Number(r.ADISYON_KDV_ORANI),
+    masa: kartMasaAlanlari(r),
 });
 /** Terazi PLU kodu girdisi: boş → null, 1–999999 tam sayı, değilse "hata" */
 const teraziKoduOku = (v) => {
@@ -565,6 +568,9 @@ export class TicariStokSqlRepository {
             k.birimler = await this.kartBirimleri(pool, id);
             if (k.receteli)
                 k.recete = await this.recete(pool, id);
+            // Restoran (§15): Tanımlar'daki porsiyon satırı sayısı (birden çoksa kartın masa fiyatı yerine oradaki porsiyon fiyatları geçer)
+            if (k.masa)
+                k.masa.porsiyonSayisi = Number((await pool.request().input("ID", sql.Int, id).query(`IF OBJECT_ID('dbo.TODVZ_ADISYON_PORSIYON', 'U') IS NULL SELECT 0 AS N ELSE SELECT COUNT(*) AS N FROM dbo.TODVZ_ADISYON_PORSIYON WHERE STOK_KART_ID = @ID`)).recordset[0]?.N) || 0;
         }
         return k;
     }
@@ -727,6 +733,15 @@ export class TicariStokSqlRepository {
         const adisyonKdv = g.adisyonKdvOrani === undefined ? undefined : g.adisyonKdvOrani === null || String(g.adisyonKdvOrani).trim() === "" ? null : Number(String(g.adisyonKdvOrani).replace(",", "."));
         if (adisyonKdv !== undefined && adisyonKdv !== null && !GECERLI_KDV_ORANLARI.includes(adisyonKdv))
             throw ApiError.badRequest(`Adisyon KDV oranı ${adisyonKdv} olamaz.`);
+        // Restoran masa alanları (§15 RD20–RD23): undefined dokunulmaz. Tanımlar'da birden çok porsiyonu olan üründe fiyatlar oradan (alanlar zorunlu değil)
+        let masa;
+        if (g.masa !== undefined && g.masa !== null) {
+            const cok = id ? Number((await new sql.Request(tx).input("ID", sql.Int, id).query(`IF OBJECT_ID('dbo.TODVZ_ADISYON_PORSIYON', 'U') IS NULL SELECT 0 AS N ELSE SELECT COUNT(*) AS N FROM dbo.TODVZ_ADISYON_PORSIYON WHERE STOK_KART_ID = @ID`)).recordset[0]?.N) > 1 : false;
+            const m = masaAlanlariDenetle(g.masa, { birim: d.birim, satisFiyati: d.satisFiyati, fiyatKdvDahil: !!d.fiyatKdvDahil, kdvOrani: d.kdvOrani }, cok);
+            if ("hata" in m)
+                throw ApiError.badRequest(m.hata);
+            masa = m;
+        }
         // Terazi PLU kodu (TA3): undefined dokunulmaz; dolu ise tekil ve yalnız tartılı (Kg / Gr) kartta
         const terazi = g.teraziKodu === undefined ? undefined : teraziKoduOku(g.teraziKodu);
         if (terazi === "hata")
@@ -837,6 +852,11 @@ export class TicariStokSqlRepository {
         if (Array.isArray(g.listeFiyatlari))
             await TicariFiyatSqlRepository.kartListeFiyatlariniYaz(tx, yeniId, g.listeFiyatlari, kullaniciId);
         await this.receteYaz(tx, yeniId, g);
+        if (masa) {
+            await new sql.Request(tx).input("ID", sql.Int, yeniId).input("S", sql.Bit, masa.satilir ? 1 : 0).input("T", sql.TinyInt, masa.fiyatTuru).input("D", sql.Decimal(18, 4), masa.fiyatDegeri)
+                .input("O", sql.TinyInt, masa.porsiyonOlcu).input("M", sql.Decimal(18, 4), masa.porsiyonMiktari)
+                .query(`UPDATE dbo.TODVZ_STOK_KART SET MASADA_SATILIR = @S, MASA_FIYAT_TURU = @T, MASA_FIYAT_DEGERI = @D, PORSIYON_OLCU = @O, PORSIYON_MIKTARI = @M WHERE STOK_KART_ID = @ID`);
+        }
         return yeniId;
     }
     /**

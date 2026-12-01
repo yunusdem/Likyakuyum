@@ -1,4 +1,5 @@
 import { tutarYaziyla } from "../ebelgeKaynakPdf.js";
+import { isKiymetliMadenIslem, isKiymetliMadenXmlKodu } from "./kiymetliMaden.js";
 
 /**
  * Döviz fişinden (VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI + VODVZ_E_DOVIZ_BELGESI_XSLT satırı)
@@ -23,6 +24,7 @@ export interface BelgeVerisi {
   tarih: string; saat: string; dosyaNo: string; istatistikNo: string; senaryo: string; vezne: string;
   firma: BelgeTaraf; musteri: BelgeTaraf;
   tutar: { miktar: number; kod: string; kur: number; usdKuru: number; usdKarsiligi: number; tl: number; bsmv: number; net: number; yaziyla: string };
+  aciklama?: string; aciklamaVar?: boolean;
   onizleme: boolean; iptal: boolean; hesapVkn: string; erisimAdresi: string; qrBuyuk: string; qrKucuk: string;
 }
 
@@ -93,8 +95,18 @@ export function fisBelgeVerisi(b: Record<string, any>, kod: string, s: BelgeVeri
   // döviz miktarıdır (görünümde 6.795/6.795 satımda MIKTAR'a eşit), TL tutarı TaxExclusiveAmount'tadır.
   const tl = sayi((satim ? b.TaxExclusiveAmount : b.LineExtensionAmount) ?? b.PayableAmount ?? b.FIS_TOPLAM_TUTAR ?? net);
   const bsmv = sayi(b.TaxAmount ?? b.BMV);
+  const xmlParaKodu = temiz(b.XML_PARA_KODU).toUpperCase();
+  const hamKod = temiz(b.PARA_KODU || b.CurrencyCode);
+  const efektifKod = isKiymetliMadenXmlKodu(xmlParaKodu) ? xmlParaKodu : hamKod;
+  const isKiymetliMaden = isKiymetliMadenIslem({
+    xmlParaKodu,
+    paraKodu: efektifKod,
+    belgeNo,
+    profileId: b.ProfileId,
+  });
+  const aciklama = isKiymetliMaden ? temiz(b.PARA_ADI || b.ACIKLAMA) : temiz(b.ACIKLAMA);
   const tutar = {
-    miktar, kod: temiz(b.PARA_KODU || b.CurrencyCode), kur, usdKuru,
+    miktar, kod: efektifKod, kur, usdKuru,
     usdKarsiligi: usdKuru > 0 ? miktar * usdKuru : (temiz(b.PARA_KODU) === "USD" ? miktar : 0),
     tl, bsmv, net, yaziyla: tutarYaziyla(net),
   };
@@ -117,8 +129,9 @@ export function fisBelgeVerisi(b: Record<string, any>, kod: string, s: BelgeVeri
     urunEtiketi: satim ? "Satılan Ürün" : "Satın Alınan Ürün",
     tarih: tarihYaz(tarihKaynak), saat: saatYaz(b.IssueTime || b.TARIH),
     dosyaNo: temiz(s.dosyaNo), istatistikNo: temiz(b.ISTATISTIK_NO || b.ISTATISTIK_KOD),
-    senaryo: temiz(b.ProfileId) || "EDOVIZBELGE", vezne: temiz(b.VEZNE_KODU || b.FIS_VEZNE_KODU),
+    senaryo: isKiymetliMaden ? "EKIYMETLIMADENBELGE" : (temiz(b.ProfileId) || "EDOVIZBELGE"), vezne: temiz(b.VEZNE_KODU || b.FIS_VEZNE_KODU),
     firma, musteri, tutar,
+    aciklama, aciklamaVar: Boolean(aciklama && isKiymetliMaden),
     onizleme: s.onizleme, iptal: Number(b.IPTAL || 0) !== 0, hesapVkn, erisimAdresi,
     qrBuyuk, qrKucuk: erisimAdresi,
   };

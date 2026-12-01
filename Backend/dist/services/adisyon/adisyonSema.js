@@ -46,5 +46,16 @@ async function adisyonSemaHazirlaKur(pool) {
     // Garson tek oturumu (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md TO1; göç 053): göç almamış veritabanında ilk kullanımda eklenir
     await pool.request().batch(`IF COL_LENGTH('dbo.TODVZ_ADISYON_GARSON', 'OTURUM_JTI') IS NULL
     ALTER TABLE dbo.TODVZ_ADISYON_GARSON ADD OTURUM_JTI VARCHAR(32) NULL;`);
+    // Restoran düzeni (göç 055, §15): masa planı kolonları + kart masa fiyatı aktarımı (bir kez, işaretli); göç almamış veritabanında ilk kullanımda
+    const g55 = Number((await pool.request().query(`SELECT CASE WHEN COL_LENGTH('dbo.TODVZ_ADISYON_MASA','PLAN_X') IS NULL OR COL_LENGTH('dbo.TODVZ_STOK_KART','MASADA_SATILIR') IS NULL
+    OR NOT EXISTS (SELECT 1 FROM dbo.TODVZ_ADISYON_AYAR WHERE ANAHTAR = 'GOC_055_AKTARIM') THEN 1 ELSE 0 END AS EKSIK`)).recordset[0]?.EKSIK);
+    if (g55) {
+        const dosya = gocDosyalari().find((d) => d.no === 55);
+        if (!dosya)
+            throw new Error("Şema dosyası (migrations/055_restoran_duzeni.sql) bulunamadı.");
+        for (const b of dosya.batchler)
+            await pool.request().batch(b);
+        logger.info("[Adisyon] Restoran düzeni kuruldu (göç 055 ilk kullanımda uygulandı).");
+    }
     hazir.add(pool);
 }

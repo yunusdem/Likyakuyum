@@ -65,7 +65,8 @@
       ["ABD Doları Karşılığı", "{{tutar.usdKarsiligi|sayi}} USD"],
       ["TL Karşılığı", "{{tutar.tl|sayi}} TL"],
       ["BSMV", "{{tutar.bsmv|sayi}}TL"],
-      ["NET TUTAR", "{{tutar.net|sayi}}TL", true]
+      ["NET TUTAR", "{{tutar.net|sayi}}TL", true],
+      { "etiket": "Açıklama", "deger": "{{aciklama}}", "kosul": "{{aciklamaVar}}" }
     ] },
 
     { "id": "alt-kutu", "tip": "kutu", "x": 0, "y": 542, "g": 539, "h": 54 },

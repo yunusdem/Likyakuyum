@@ -1,8 +1,10 @@
 import sql from "mssql";
 import { ApiError } from "../utils/ApiError.js";
-import { AdisyonTanimSqlRepository } from "./adisyonTanimSql.repository.js";
+import { AdisyonTanimSqlRepository, GRUP_YAZICI_ONEKI, YAZDIRMA_YOK } from "./adisyonTanimSql.repository.js";
 import { SEVIYE, ekYetkiMetni, yetkiKumesi } from "../services/adisyon/adisyonHesap.js";
 import { tartiBirimi } from "../services/ticari/ticariHesap.js";
+import { planDenetle, yerGecerli } from "../services/adisyon/masaPlan.js";
+import { olayTetikle, olayYaz } from "../services/adisyon/adisyonOlay.service.js";
 /**
  * Adisyon tanımları (docs/TICARI_ADISYON_YOL_HARITASI.md, D2): bölge + masa (TA26, TA31), hazırlık yeri + ürün grubu bağı (TA30),
  * seçenek grupları + karta bağlama, porsiyon (TA28), garson (TA23–TA25). Kullanılmış kayıt silinmez, pasif yapılır.
@@ -122,7 +124,10 @@ export class AdisyonTanimlarSqlRepository {
                         if (a.recordset.length)
                             throw ApiError.badRequest(`Masada açık adisyon var (${temiz(a.recordset[0].ADISYON_NO)}); kapatmadan pasif yapılamaz.`);
                     }
-                    const u = await req.query(`UPDATE dbo.TODVZ_ADISYON_MASA SET BOLGE_ID = @B, AD = @AD, SIRA = ISNULL(@S, SIRA), KISI = @K, AKTIF = @A WHERE MASA_ID = @ID; SELECT @@ROWCOUNT AS N;`);
+                    // Başka alana taşınan ya da pasif yapılan masanın plandaki yeri silinir: yeni alanda / yeniden açılınca ilk boş yere kendiliğinden
+                    // konur (§15 RD18; pasifken yerine başka masa konmuş olabilir)
+                    const u = await req.query(`UPDATE dbo.TODVZ_ADISYON_MASA SET BOLGE_ID = @B, AD = @AD, SIRA = ISNULL(@S, SIRA), KISI = @K, AKTIF = @A,
+            PLAN_X = CASE WHEN BOLGE_ID = @B AND @A = 1 THEN PLAN_X END, PLAN_Y = CASE WHEN BOLGE_ID = @B AND @A = 1 THEN PLAN_Y END WHERE MASA_ID = @ID; SELECT @@ROWCOUNT AS N;`);
                     if (!Number(u.recordset[0].N))
                         throw ApiError.notFound("Masa bulunamadı.");
                     return Number(g.masaId);
@@ -134,6 +139,58 @@ export class AdisyonTanimlarSqlRepository {
                 return tekilHatasi(e, `Bu bölgede "${ad}" adında bir masa zaten var.`);
             }
         });
+    }
+    /**
+     * Masa planı (§15 RD17): alanın masalarının yerleri (yalnız yönetici; yol adisyonYonetici). Verilmeyen masanın yeri değişmez.
+     * Alanın son hâlinde (etkin masalar) iki masa üst üste olamaz; başka alana taşınmış masa kabul edilmez (ekran eski). Bütün ekranlar
+     * olayla yenilenir.
+     */
+    static async masaPlanKaydet(g, ctx) {
+        const bolgeId = Number(g.bolgeId);
+        if (!Number.isInteger(bolgeId) || bolgeId <= 0)
+            throw ApiError.badRequest("Alan seçilmeli.");
+        if (!Array.isArray(g.yerler) || !g.yerler.length)
+            throw ApiError.badRequest("Kaydedilecek masa yeri yok.");
+        if (g.yerler.length > 500)
+            throw ApiError.badRequest("Bir alanda en çok 500 masa yeri kaydedilir.");
+        const yeni = new Map();
+        for (const y of g.yerler) {
+            const id = Number(y?.masaId), x = Number(y?.x), yy = Number(y?.y);
+            if (!Number.isInteger(id) || id <= 0)
+                throw ApiError.badRequest("Geçersiz masa.");
+            if (yeni.has(id))
+                throw ApiError.badRequest("Aynı masa iki kez gönderildi.");
+            if (!yerGecerli(x, yy))
+                throw ApiError.badRequest("Masa yeri geçersiz.");
+            yeni.set(id, { x, y: yy });
+        }
+        const sonuc = await islem(ctx, async (tx) => {
+            const b = await new sql.Request(tx).input("B", sql.Int, bolgeId).query(`SELECT 1 AS V FROM dbo.TODVZ_ADISYON_BOLGE WITH (UPDLOCK) WHERE BOLGE_ID = @B`);
+            if (!b.recordset.length)
+                throw ApiError.badRequest("Alan bulunamadı.");
+            const masalar = (await new sql.Request(tx).input("B", sql.Int, bolgeId)
+                .query(`SELECT MASA_ID, RTRIM(AD) AS AD, AKTIF, PLAN_X, PLAN_Y FROM dbo.TODVZ_ADISYON_MASA WITH (UPDLOCK, HOLDLOCK) WHERE BOLGE_ID = @B ORDER BY SIRA, MASA_ID`)).recordset;
+            const buAlanda = new Set(masalar.filter((m) => m.AKTIF).map((m) => Number(m.MASA_ID)));
+            for (const id of yeni.keys())
+                if (!buAlanda.has(id))
+                    throw ApiError.badRequest("Bir masa bu alanda değil (başka alana taşınmış, pasif yapılmış ya da silinmiş olabilir); ekranı yenileyip yeniden düzenleyin.");
+            // Alanın son hâli: yeni yerler + yeri değişmeyen etkin masaların kayıtlı yeri (yeri olmayan masa ekranda boş yere konur)
+            const son = masalar.filter((m) => m.AKTIF).flatMap((m) => {
+                const p = yeni.get(Number(m.MASA_ID)) ?? (m.PLAN_X !== null && m.PLAN_Y !== null ? { x: Number(m.PLAN_X), y: Number(m.PLAN_Y) } : null);
+                return p ? [{ masaId: Number(m.MASA_ID), ad: temiz(m.AD), x: p.x, y: p.y }] : [];
+            });
+            const hata = planDenetle(son);
+            if (hata)
+                throw ApiError.badRequest(hata);
+            // Değerler yukarıda tam sayı olarak denetlendi; tek komutla yazılır
+            const satirlar = [...yeni].map(([id, p]) => `(${id}, ${p.x}, ${p.y})`).join(", ");
+            const u = await new sql.Request(tx).input("B", sql.Int, bolgeId).query(`UPDATE M SET PLAN_X = V.X, PLAN_Y = V.Y FROM dbo.TODVZ_ADISYON_MASA M
+        JOIN (VALUES ${satirlar}) V(ID, X, Y) ON V.ID = M.MASA_ID WHERE M.BOLGE_ID = @B; SELECT @@ROWCOUNT AS N;`);
+            await olayYaz(tx, "plan", { veri: { bolgeId } });
+            return { kaydedilen: Number(u.recordset[0].N) };
+        });
+        olayTetikle(ctx ?? {});
+        return sonuc;
     }
     /** Toplu masa: "önek + numara" (1..n); bölgede var olan adlar atlanır */
     static async masaTopluEkle(g, ctx) {
@@ -167,7 +224,7 @@ export class AdisyonTanimlarSqlRepository {
             if (Number(k.ACIK) > 0)
                 throw ApiError.badRequest("Masada açık adisyon var; kapatmadan silinemez.");
             if (Number(k.K) > 0) {
-                await new sql.Request(tx).input("ID", sql.Int, id).query(`UPDATE dbo.TODVZ_ADISYON_MASA SET AKTIF = 0 WHERE MASA_ID = @ID`);
+                await new sql.Request(tx).input("ID", sql.Int, id).query(`UPDATE dbo.TODVZ_ADISYON_MASA SET AKTIF = 0, PLAN_X = NULL, PLAN_Y = NULL WHERE MASA_ID = @ID`);
                 return { silindi: false };
             }
             await new sql.Request(tx).input("ID", sql.Int, id).query(`DELETE FROM dbo.TODVZ_ADISYON_MASA WHERE MASA_ID = @ID`);
@@ -220,11 +277,20 @@ export class AdisyonTanimlarSqlRepository {
             return { silindi: true };
         });
     }
-    /** Ürün grupları ve hazırlık yerleri (grupsuz ürün: ayarda yer yoksa mutfağa gitmez, yalnız adisyonda kalır) */
+    /**
+     * Ürün grupları, hazırlık yerleri (mutfak ekranı) ve sipariş yazıcıları (§15 RD13). yazici: null = varsayılan sipariş yazıcısı
+     * (Ayarlar), "" = yazdırma yok, dolu = o yazıcı.
+     */
     static async grupYerleri(ctx) {
         const pool = await havuz(ctx);
-        const r = await pool.request().query(`SELECT G.STOK_GRUP_ID, RTRIM(G.AD) AS AD, GY.YER_ID FROM dbo.TODVZ_STOK_GRUP G LEFT JOIN dbo.TODVZ_ADISYON_GRUP_YER GY ON GY.STOK_GRUP_ID = G.STOK_GRUP_ID ORDER BY G.AD`);
-        return r.recordset.map((x) => ({ stokGrupId: Number(x.STOK_GRUP_ID), ad: temiz(x.AD), yerId: x.YER_ID ?? null }));
+        const r = await pool.request().input("O", sql.VarChar(50), `${GRUP_YAZICI_ONEKI}%`).query(`SELECT G.STOK_GRUP_ID, RTRIM(G.AD) AS AD, GY.YER_ID FROM dbo.TODVZ_STOK_GRUP G LEFT JOIN dbo.TODVZ_ADISYON_GRUP_YER GY ON GY.STOK_GRUP_ID = G.STOK_GRUP_ID ORDER BY G.AD;
+      SELECT ANAHTAR, DEGER FROM dbo.TODVZ_ADISYON_AYAR WHERE ANAHTAR LIKE @O;`);
+        const rs = r.recordsets;
+        const yazici = new Map(rs[1].map((x) => [Number(temiz(x.ANAHTAR).slice(GRUP_YAZICI_ONEKI.length)), temiz(x.DEGER)]));
+        return rs[0].map((x) => {
+            const y = yazici.get(Number(x.STOK_GRUP_ID));
+            return { stokGrupId: Number(x.STOK_GRUP_ID), ad: temiz(x.AD), yerId: x.YER_ID ?? null, yazici: y === undefined ? null : y === YAZDIRMA_YOK ? "" : y };
+        });
     }
     static async grupYerKaydet(liste, ctx) {
         if (!Array.isArray(liste))
@@ -240,6 +306,16 @@ export class AdisyonTanimlarSqlRepository {
                     throw ApiError.badRequest(`Hazırlık yeri bulunamadı (#${y}).`);
                 await new sql.Request(tx).input("G", sql.Int, g).input("Y", sql.Int, y).query(`DELETE FROM dbo.TODVZ_ADISYON_GRUP_YER WHERE STOK_GRUP_ID = @G;
           IF @Y IS NOT NULL INSERT INTO dbo.TODVZ_ADISYON_GRUP_YER (STOK_GRUP_ID, YER_ID) VALUES (@G, @Y);`);
+                // Sipariş yazıcısı (§15 RD13): verilmediyse dokunulmaz; null = varsayılan (satır silinir); "" = yazdırma yok; dolu = yazıcı adı
+                if (x.yazici !== undefined) {
+                    const yz = x.yazici === null ? null : temiz(x.yazici);
+                    if (yz && (yz.length > 200 || /[\u0000-\u001f]/.test(yz)))
+                        throw ApiError.badRequest("Yazıcı adı geçersiz.");
+                    await new sql.Request(tx).input("K", sql.VarChar(50), `${GRUP_YAZICI_ONEKI}${g}`).input("D", sql.NVarChar(400), yz === null ? null : yz || YAZDIRMA_YOK).query(`
+            IF @D IS NULL DELETE FROM dbo.TODVZ_ADISYON_AYAR WHERE ANAHTAR = @K
+            ELSE IF EXISTS (SELECT 1 FROM dbo.TODVZ_ADISYON_AYAR WITH (UPDLOCK, HOLDLOCK) WHERE ANAHTAR = @K) UPDATE dbo.TODVZ_ADISYON_AYAR SET DEGER = @D WHERE ANAHTAR = @K
+            ELSE INSERT INTO dbo.TODVZ_ADISYON_AYAR (ANAHTAR, DEGER) VALUES (@K, @D);`);
+                }
             }
         });
         return this.grupYerleri(ctx);
@@ -377,6 +453,9 @@ export class AdisyonTanimlarSqlRepository {
                     await new sql.Request(tx).input("K", sql.Int, stokKartId).input("AD", sql.NVarChar(30), p.ad).input("C", sql.Decimal(9, 4), p.carpan).input("F", sql.Decimal(18, 4), p.fiyat).input("S", sql.Int, p.sira)
                         .query(`INSERT INTO dbo.TODVZ_ADISYON_PORSIYON (STOK_KART_ID, AD, CARPAN, FIYAT, SIRA) VALUES (@K, @AD, @C, @F, @S)`);
                 }
+                // §15 RD23: masa porsiyonu tanımlanan ürün masada satılır (kart işaretli değilse işaretlenir; kaldırmak kartın penceresinden)
+                if (porsiyonlar.length)
+                    await new sql.Request(tx).input("K", sql.Int, stokKartId).query(`UPDATE dbo.TODVZ_STOK_KART SET MASADA_SATILIR = 1 WHERE STOK_KART_ID = @K AND ISNULL(MASADA_SATILIR, 0) = 0`);
             }
         });
         return this.kartAyrintisi(stokKartId, ctx);

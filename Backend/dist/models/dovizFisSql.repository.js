@@ -7,7 +7,7 @@ import { sifreCoz } from "../utils/kripto.utils.js";
 import { logger } from "../utils/logger.js";
 import { ApiError } from "../utils/ApiError.js";
 import { durbunFiltresiVar, durbunParametreleriniBagla, fisDurbunKosullari } from "../utils/fisDurbunFiltre.js";
-import { fisKmvKodu } from "../utils/kmv.utils.js";
+import { fisKmvKodu, gecerliKmvSekli } from "../utils/kmv.utils.js";
 /** Döviz fişi dürbünü: ürün = para birimi (fiş satırı), tip Alış / Satış / Arbitraj */
 export const DOVIZ_DURBUN_KOLONLARI = {
     tarih: "F.TARIH",
@@ -1361,7 +1361,19 @@ export class DovizFisSqlRepository {
         const bsmvTotal = tip === 0 ? 0 : items.reduce((acc, r) => acc + (r.bmv || 0), 0);
         const kmvTotal = tip === 0 ? 0 : items.reduce((acc, r) => acc + (r.kmv || 0), 0);
         const komTotal = items.reduce((acc, r) => acc + (r.komisyon || 0), 0);
-        const kmvMode = (dto.kmvUygulamaSekli === 1 || dto.kmvUygulamaSekli === 2 || dto.kmvUygulamaSekli === 3) ? dto.kmvUygulamaSekli : 3;
+        // KMV şekli istekte yoksa firma tanımından (ekranlar gibi; boşsa 3 - kurdan hariç). İstekte yokken fişe 0 yazılıyordu ve sağlayıcının
+        // e-Döviz görünümü "kura dahil" fişte de ödenecek tutara KMV ekliyordu (bkz. utils/kmv.utils.ts).
+        let kmvMode = gecerliKmvSekli(dto.kmvUygulamaSekli) || 3;
+        if (!gecerliKmvSekli(dto.kmvUygulamaSekli)) {
+            try {
+                const t = await pool.request().query(`IF COL_LENGTH('dbo.TODVZ_TANIM', 'KMV_UYGULAMA_SEKLI') IS NULL SELECT CAST(NULL AS INT) AS M
+          ELSE EXEC('SELECT TOP 1 KMV_UYGULAMA_SEKLI AS M FROM [dbo].[TODVZ_TANIM] WITH (NOLOCK)')`);
+                kmvMode = gecerliKmvSekli(t.recordset?.[0]?.M) || 3;
+            }
+            catch (e) {
+                logger.warn(`Döviz fişi: firma KMV uygulama şekli okunamadı, kurdan hariç sayıldı. ${e?.message || e}`);
+            }
+        }
         const effectiveKmvTotal = (tip === 1 && kmvMode === 3) ? kmvTotal : 0;
         const totalMasraf = tip === 0 ? komTotal : (bsmvTotal + effectiveKmvTotal + komTotal);
         const calculatedOdeme = tip === 1 ? (toplamTutar + totalMasraf) : (toplamTutar - totalMasraf);
@@ -1476,7 +1488,7 @@ export class DovizFisSqlRepository {
             procReq.input("ODEME_TUTARI", sql.Decimal(18, 4), finalOdemeTutari);
             procReq.input("BANKA_HESABI_ID", sql.Int, toValidId(dto.bankaHesabiId));
             // Fişe görünümün okuduğu kodlamayla yazılır (kura dahil → 1); ayrıntı utils/kmv.utils.ts
-            procReq.input("KMV_UYGULAMA_SEKLI", sql.TinyInt, fisKmvKodu(dto.kmvUygulamaSekli));
+            procReq.input("KMV_UYGULAMA_SEKLI", sql.TinyInt, fisKmvKodu(kmvMode));
             procReq.input("EPOSTA", sql.VarChar(100), cleanEposta);
             procReq.input("MERKEZ_USD_KURU", sql.Decimal(18, 6), parseSafeDecimal(dto.merkezUsdKuru, 1.0));
             procReq.input("GISE_USD_KURU", sql.Decimal(18, 6), parseSafeDecimal(dto.giseUsdKuru, 1.0));

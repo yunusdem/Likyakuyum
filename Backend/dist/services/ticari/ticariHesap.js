@@ -238,6 +238,14 @@ export const tutardanTartiMiktari = (tutar, birimFiyat, kartBirimi) => {
 /** Tuş takımından gelen metin pencerede hangi yazımla açılır: virgüllü → kilo, virgülsüz → gram (TA2: varsayılan gram) */
 export const tartiYazimiTahmin = (metin) => (/[.,]/.test(String(metin ?? "")) ? "kilo" : "gram");
 /**
+ * Tartı penceresi Kilo | Tutar (docs/TICARI_ADISYON_YOL_HARITASI.md §15 RD30): Gram sekmesi kalktı. Kilo kutusuna bu eşikten büyük
+ * sayı yazılırsa (ör. 250) "250 gr mı demek istediniz?" sorulur: Evet → 0,25 kg, Hayır → 250 kg. Teraziden okunan değer sorulmaz.
+ */
+export const KILO_GRAM_SORU_ESIGI = 5;
+export const kiloGramSorulurMu = (kiloDegeri, teraziden = false) => !teraziden && Number.isFinite(kiloDegeri) && kiloDegeri > KILO_GRAM_SORU_ESIGI;
+/** "Evet, gram" cevabında kilo kutusundaki değerin kilo karşılığı (250 → 0,25) */
+export const gramdanKilo = (deger) => yuvarla(sayi(deger) / 1000, 4);
+/**
  * Fiş hücresine yazılan tartı metni: "347gr", "347 g", "1,25kg", "1.25 kilo" → kartın biriminde miktar.
  * Soneksiz sayı kartın biriminde kabul edilir (Kg kartında "0,5" = 0,5 kg). Geçersiz / sıfır → null.
  */

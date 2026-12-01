@@ -215,7 +215,7 @@
       "x": 0,
       "y": 235,
       "g": 217.77,
-      "metin": "DÖVİZ SATAN KİŞİ/KURULUŞ BİLGİLERİ",
+      "metin": "{{musteriBaslik}}",
       "boyut": 7.5,
       "kalin": true
     },
@@ -226,7 +226,7 @@
       "x": 0,
       "y": 235,
       "g": 217.77,
-      "metin": "DÖVİZ ALAN KİŞİ / KURULUŞ BİLGİLERİ",
+      "metin": "{{musteriBaslik}}",
       "boyut": 7.5,
       "kalin": true
     },
@@ -280,7 +280,7 @@
       "x": 2,
       "y": 309,
       "g": 213.77,
-      "metin": "SATIN ALINAN DÖVİZE/EFEKTİFE AİT BİLGİLER",
+      "metin": "{{kalemBaslik}}",
       "boyut": 7.5,
       "kalin": true,
       "hiza": "center"
@@ -292,7 +292,7 @@
       "x": 2,
       "y": 309,
       "g": 213.77,
-      "metin": "SATILAN DÖVİZE/EFEKTİFE AİT BİLGİLER",
+      "metin": "{{kalemBaslik}}",
       "boyut": 7.5,
       "kalin": true,
       "hiza": "center"
@@ -326,11 +326,11 @@
       "bosMetin": "Döviz satırı bulunamadı",
       "satirlar": [
         [
-          "Döviz/Efektifin Mik. / Brm",
+          "{{miktarEtiketi}}",
           "{{s.miktar|doviz}} {{s.kod}}"
         ],
         [
-          "Uygulanan Kur",
+          "{{kurEtiketi}}",
           "{{s.kur|kurb}}"
         ],
         [
@@ -341,6 +341,11 @@
           "etiket": "ABD Doları Karşılığı",
           "deger": "{{s.usd|sayi}} USD",
           "kosul": "{{s.usdVar}}"
+        },
+        {
+          "etiket": "Açıklama",
+          "deger": "{{s.aciklama}}",
+          "kosul": "{{s.aciklamaVar}}"
         }
       ]
     },

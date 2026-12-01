@@ -1,6 +1,6 @@
 import sql from "mssql";
 import { ApiError } from "../utils/ApiError.js";
-import { AdisyonTanimSqlRepository } from "./adisyonTanimSql.repository.js";
+import { AdisyonTanimSqlRepository, GRUP_YAZICI_ONEKI, YAZDIRMA_YOK } from "./adisyonTanimSql.repository.js";
 import { KALEM_DURUM, secimMetni } from "../services/adisyon/adisyonHesap.js";
 import { olayTetikle, olayYaz } from "../services/adisyon/adisyonOlay.service.js";
 import { cihazOzeti, yeniCihazAnahtari } from "../services/adisyon/adisyonPin.js";
@@ -50,43 +50,69 @@ async function adisyonlariKilitle(tx, kalemIdler) {
 }
 export class AdisyonMutfakSqlRepository {
     /**
-     * Siparişin (ya da iptalin, D6) mutfak fişleri ve olayları — çağıranın işlemi içinde: yazıcısı olan her etkin hazırlık yeri
-     * için bir fiş; ekranı olan her yer için "mutfak" olayı (KDS yenilenir).
+     * Siparişin (ya da iptalin, D6) mutfak fişleri ve olayları — çağıranın işlemi içinde.
+     * §15 RD12–RD15 (01.12.2026): fişin yazıcısı mutfak ekranından ayrıldı. Kalemin yazıcısı: ürün grubunun yazıcısı (Tanımlar ›
+     * Hazırlık yerleri; "yazdırma yok" seçilebilir) → yoksa hazırlık yerinin yazıcısı → yoksa Ayarlar'daki varsayılan sipariş yazıcısı.
+     * Hazırlık yeri + yazıcı başına bir fiş; ekranı olan her yer için "mutfak" olayı (KDS yenilenir). Hazırlık yeri olmayan kalemin
+     * iptal fişi yalnız gönderiminden sonraki FIS_ESKIME_DK içinde basılır (mutfak fişi o yazıcıya çıkmıştı).
      */
     static async fisleriYaz(tx, adisyonId, kalemIdler, tur = MUTFAK_FIS_TUR.SIPARIS) {
         if (!kalemIdler.length)
             return 0;
-        const r = await new sql.Request(tx).input("A", sql.Int, adisyonId).query(`
+        const r = await new sql.Request(tx).input("A", sql.Int, adisyonId).input("O", sql.VarChar(50), `${GRUP_YAZICI_ONEKI}%`).input("E", sql.Int, FIS_ESKIME_DK).query(`
       SELECT A.ADISYON_NO, A.TUR AS ATUR, A.MUSTERI_AD, RTRIM(M.AD) AS MASA, RTRIM(B.AD) AS BOLGE, K.KALEM_ID, K.AD, K.MIKTAR, RTRIM(K.BIRIM) AS BIRIM, K.PORSIYON_AD, K.SECENEKLER, K.NOTU, K.EKLEYEN_AD,
-        H.YER_ID, RTRIM(H.AD) AS YER, H.YAZICI, H.EKRAN
+        H.YER_ID, RTRIM(H.AD) AS YER, H.YAZICI, H.EKRAN, SK.STOK_GRUP_ID, CASE WHEN K.GONDERIM_ZAMANI > DATEADD(minute, -@E, GETDATE()) THEN 1 ELSE 0 END AS TAZE
       FROM dbo.TODVZ_ADISYON_KALEM K JOIN dbo.TODVZ_ADISYON A ON A.ADISYON_ID = K.ADISYON_ID
-      JOIN dbo.TODVZ_ADISYON_HAZIRLIK H ON H.YER_ID = K.YER_ID AND H.AKTIF = 1
+      LEFT JOIN dbo.TODVZ_ADISYON_HAZIRLIK H ON H.YER_ID = K.YER_ID AND H.AKTIF = 1
+      LEFT JOIN dbo.TODVZ_STOK_KART SK ON SK.STOK_KART_ID = K.STOK_KART_ID
       LEFT JOIN dbo.TODVZ_ADISYON_MASA M ON M.MASA_ID = A.MASA_ID LEFT JOIN dbo.TODVZ_ADISYON_BOLGE B ON B.BOLGE_ID = M.BOLGE_ID
-      WHERE K.ADISYON_ID = @A AND K.KALEM_ID IN (${kalemIdler.map(Number).filter((x) => x > 0).join(",")}) ORDER BY H.YER_ID, K.KALEM_ID`);
-        const yerler = new Map();
-        for (const x of r.recordset)
-            yerler.set(Number(x.YER_ID), [...(yerler.get(Number(x.YER_ID)) || []), x]);
-        let fis = 0;
-        for (const [yerId, satirlar] of yerler) {
-            const ilk = satirlar[0];
-            if (ilk.YAZICI) {
-                const secimler = (v) => { try {
-                    return secimMetni(JSON.parse(String(v || "[]")));
-                }
-                catch {
-                    return "";
-                } };
-                const icerik = { tur, adisyonId, adisyonNo: temiz(ilk.ADISYON_NO), masa: ilk.MASA ? temiz(ilk.MASA) : null, bolge: ilk.BOLGE ? temiz(ilk.BOLGE) : null,
-                    adisyonTuru: Number(ilk.ATUR) || 1, musteri: ilk.MUSTERI_AD ? temiz(ilk.MUSTERI_AD) : null,
-                    ekleyen: ilk.EKLEYEN_AD ? temiz(ilk.EKLEYEN_AD) : null, zaman: new Date().toISOString(), yer: temiz(ilk.YER), yazici: temiz(ilk.YAZICI),
-                    kalemler: satirlar.map((k) => ({ kalemId: Number(k.KALEM_ID), ad: temiz(k.AD), miktar: Number(k.MIKTAR), birim: temiz(k.BIRIM), porsiyon: k.PORSIYON_AD ? temiz(k.PORSIYON_AD) : null, secim: secimler(k.SECENEKLER), notu: k.NOTU ? temiz(k.NOTU) : null })) };
-                await new sql.Request(tx).input("A", sql.Int, adisyonId).input("Y", sql.Int, yerId).input("T", sql.TinyInt, tur).input("I", sql.NVarChar(sql.MAX), JSON.stringify(icerik))
-                    .query(`INSERT INTO dbo.TODVZ_ADISYON_MUTFAK_FIS (ADISYON_ID, YER_ID, TUR, ICERIK) VALUES (@A, @Y, @T, @I)`);
-                fis++;
-            }
-            if (ilk.EKRAN)
-                await olayYaz(tx, "mutfak", { adisyonId, yerId, veri: { tur, kalem: satirlar.length } });
+      WHERE K.ADISYON_ID = @A AND K.KALEM_ID IN (${kalemIdler.map(Number).filter((x) => x > 0).join(",")}) ORDER BY H.YER_ID, K.KALEM_ID;
+      SELECT ANAHTAR, DEGER FROM dbo.TODVZ_ADISYON_AYAR WHERE ANAHTAR = 'SIPARIS_YAZICI' OR ANAHTAR LIKE @O;`);
+        const rs = r.recordsets;
+        const ayar = new Map(rs[1].map((x) => [temiz(x.ANAHTAR), temiz(x.DEGER)]));
+        const varsayilan = ayar.get("SIPARIS_YAZICI") || "";
+        const yaziciBul = (x) => {
+            const g = x.STOK_GRUP_ID ? ayar.get(`${GRUP_YAZICI_ONEKI}${Number(x.STOK_GRUP_ID)}`) : undefined;
+            if (g === YAZDIRMA_YOK)
+                return "";
+            return g || (x.YER_ID ? temiz(x.YAZICI) : "") || varsayilan;
+        };
+        // Hazırlık yeri + yazıcı kümesi başına fiş; yer olmayan kalem YER_ID 0 (fiş sırası adisyon + YER_ID içinde korunur)
+        const kumeler = new Map();
+        const ekranlar = new Map();
+        for (const x of rs[0]) {
+            const yerId = Number(x.YER_ID) || 0;
+            if (yerId && x.EKRAN)
+                ekranlar.set(yerId, (ekranlar.get(yerId) || 0) + 1);
+            const yazici = yaziciBul(x);
+            if (!yazici)
+                continue;
+            if (tur === MUTFAK_FIS_TUR.IPTAL && !yerId && !Number(x.TAZE))
+                continue;
+            const k = `${yerId}|${yazici}`;
+            const v = kumeler.get(k) || { yerId, yazici, satirlar: [] };
+            v.satirlar.push(x);
+            kumeler.set(k, v);
         }
+        let fis = 0;
+        const secimler = (v) => { try {
+            return secimMetni(JSON.parse(String(v || "[]")));
+        }
+        catch {
+            return "";
+        } };
+        for (const { yerId, yazici, satirlar } of kumeler.values()) {
+            const ilk = satirlar[0];
+            const icerik = { tur, adisyonId, adisyonNo: temiz(ilk.ADISYON_NO), masa: ilk.MASA ? temiz(ilk.MASA) : null, bolge: ilk.BOLGE ? temiz(ilk.BOLGE) : null,
+                adisyonTuru: Number(ilk.ATUR) || 1, musteri: ilk.MUSTERI_AD ? temiz(ilk.MUSTERI_AD) : null,
+                ekleyen: ilk.EKLEYEN_AD ? temiz(ilk.EKLEYEN_AD) : null, zaman: new Date().toISOString(), yer: yerId ? temiz(ilk.YER) : "Sipariş", yazici,
+                kalemler: satirlar.map((k) => ({ kalemId: Number(k.KALEM_ID), ad: temiz(k.AD), miktar: Number(k.MIKTAR), birim: temiz(k.BIRIM), porsiyon: k.PORSIYON_AD ? temiz(k.PORSIYON_AD) : null, secim: secimler(k.SECENEKLER), notu: k.NOTU ? temiz(k.NOTU) : null })) };
+            await new sql.Request(tx).input("A", sql.Int, adisyonId).input("Y", sql.Int, yerId).input("T", sql.TinyInt, tur).input("I", sql.NVarChar(sql.MAX), JSON.stringify(icerik))
+                .query(`INSERT INTO dbo.TODVZ_ADISYON_MUTFAK_FIS (ADISYON_ID, YER_ID, TUR, ICERIK) VALUES (@A, @Y, @T, @I)`);
+            fis++;
+        }
+        for (const [yerId, adet] of ekranlar)
+            await olayYaz(tx, "mutfak", { adisyonId, yerId, veri: { tur, kalem: adet } });
         if (fis)
             await olayYaz(tx, "mutfak-fis", { adisyonId, veri: { fis } });
         return fis;
@@ -129,7 +155,9 @@ export class AdisyonMutfakSqlRepository {
      * hesap fişi varken yenisi yazılmaz. Çağıranın işlemi içinde çalışır.
      */
     static async hesapFisiKuyrugu(tx, a, isteyen) {
-        const icerik = { tur: MUTFAK_FIS_TUR.HESAP, adisyonId: a.adisyonId, adisyonNo: a.no, masa: a.masa, bolge: null, ekleyen: isteyen || null, zaman: new Date().toISOString(), yer: "Hesap", yazici: "", kalemler: [] };
+        // Adisyon fişi yazıcısı (§15 RD14): Ayarlar'da seçildiyse istasyon oraya basar; boşsa kasanın fiş yazıcısına
+        const yz = (await new sql.Request(tx).query(`SELECT DEGER FROM dbo.TODVZ_ADISYON_AYAR WHERE ANAHTAR = 'ADISYON_YAZICI'`)).recordset[0]?.DEGER;
+        const icerik = { tur: MUTFAK_FIS_TUR.HESAP, adisyonId: a.adisyonId, adisyonNo: a.no, masa: a.masa, bolge: null, ekleyen: isteyen || null, zaman: new Date().toISOString(), yer: "Hesap", yazici: temiz(yz), kalemler: [] };
         const r = await new sql.Request(tx).input("A", sql.Int, a.adisyonId).input("K", sql.VarChar(50), ISTASYON_AYARI).input("D", sql.Int, ISTASYON_ETKIN_DK).input("E", sql.Int, FIS_ESKIME_DK)
             .input("I", sql.NVarChar(sql.MAX), JSON.stringify(icerik)).query(`
       IF EXISTS (SELECT 1 FROM dbo.TODVZ_ADISYON_AYAR WHERE ANAHTAR = @K AND TRY_CONVERT(datetime, DEGER, 120) > DATEADD(minute, -@D, GETDATE()))
