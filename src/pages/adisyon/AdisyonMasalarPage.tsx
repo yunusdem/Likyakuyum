@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Alert, Button, Spinner } from "react-bootstrap";
-import { IconLayoutGrid, IconRefresh, IconShoppingCart, IconWifi, IconWifiOff } from "@tabler/icons-react";
+import { IconArrowsMove, IconLayoutGrid, IconRefresh, IconShoppingCart, IconWifi, IconWifiOff } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { useSayfaErisimi } from "../../hooks/useSayfaErisimi";
 import { useToast } from "../../context/ToastContext";
@@ -13,7 +13,11 @@ import { AdisyonSiparis } from "./AdisyonSiparis";
 import { useAdisyonKasa } from "./adisyonKasa";
 
 export { MASA_RENK, MasaIzgarasi } from "./MasaIzgarasi";
-import { MASA_RENK, MasaIzgarasi } from "./MasaIzgarasi";
+import { MASA_RENK, MasaIzgarasi, alanSec, sonAlanOku, sonAlanYaz, useTelefonEkrani } from "./MasaIzgarasi";
+import { MasaPlani } from "./MasaPlani";
+
+/** Ekran en son açılan alanla açılır (§15 RD18); bu bilgisayarda saklanır */
+const SON_ALAN = "adisyon.masalar.sonAlan";
 
 const BAGLANTI: Record<OlayBaglantisi, { ad: string; renk: string }> = {
   baglaniyor: { ad: "Bağlanıyor…", renk: "#64748b" },
@@ -23,18 +27,26 @@ const BAGLANTI: Record<OlayBaglantisi, { ad: string; renk: string }> = {
 };
 
 /**
- * Adisyon › Masalar (docs/TICARI_ADISYON_YOL_HARITASI.md, D3, TA22 / TA26): bölge sekmeleri + masa ızgarası; masaya tıklanınca
+ * Adisyon › Masalar (docs/TICARI_ADISYON_YOL_HARITASI.md, D3, TA22 / TA26; §15 RD17–RD19): alan sekmeleri ("Tümü" yok) + Paket / Gel-al;
+ * bilgisayar ve tablette alanın masa planı (yönetici "Düzenle" ile masaları sürükler), telefonda kutu listesi; masaya tıklanınca
  * sipariş ekranı. Bütün cihazlar olay akışıyla anında eşitlenir; akış yoksa 5 sn'de bir yoklanır.
  */
 export const AdisyonMasalarPage: React.FC = () => {
   const [params, setParams] = useSearchParams();
-  const { showInfo, showWarning } = useToast();
+  const { showInfo, showWarning, showSuccess } = useToast();
   const kasa = useAdisyonKasa();
   const sayfaAcik = useSayfaErisimi();
   const [durum, setDurum] = useState<MasaDurumu | null>(null);
   const [hata, setHata] = useState<string | null>(null);
   const [baglanti, setBaglanti] = useState<OlayBaglantisi>("baglaniyor");
-  const [bolge, setBolge] = useState<number | "tumu">("tumu");
+  const [bolgeSecimi, setBolgeSecimi] = useState<number | null>(() => sonAlanOku(SON_ALAN));
+  const bolge = alanSec(durum, bolgeSecimi);
+  const telefon = useTelefonEkrani();
+  // Masa planını yalnız yönetici düzenler (RD17); telefonda plan yok (RD19)
+  const [yonetici, setYonetici] = useState(false);
+  const [duzenle, setDuzenle] = useState(false);
+  useEffect(() => { AdisyonService.yoneticiMi().then(setYonetici).catch(() => setYonetici(false)); }, []);
+  useEffect(() => { if (telefon) setDuzenle(false); }, [telefon]);
   const [yenile, setYenile] = useState(0);
   const acikMasaId = Number(params.get("masa")) || null;
   // Paket / gel-al (D8): ?paket=<adisyonId>; yeni paketin müşteri bilgisi adreste değil ekranda tutulur
@@ -90,7 +102,9 @@ export const AdisyonMasalarPage: React.FC = () => {
   const paketDurum = async (pk: PaketOzeti, d: number) => {
     try { await AdisyonService.paketDurum(pk.adisyonId, d); setPaketler(await AdisyonService.paketler()); } catch (e: any) { showWarning(e?.message || "Durum değiştirilemedi."); }
   };
-  const dolu = (bid: number | "tumu") => (durum?.bolgeler || []).filter((b) => bid === "tumu" || b.bolgeId === bid).reduce((t, b) => t + b.masalar.filter((m) => m.adisyon).length, 0);
+  const dolu = (bid: number) => (durum?.bolgeler || []).filter((b) => b.bolgeId === bid).reduce((t, b) => t + b.masalar.filter((m) => m.adisyon).length, 0);
+  const alanAc = (id: number) => { if (duzenle) return; setBolgeSecimi(id); sonAlanYaz(SON_ALAN, id); if (paketGorunumu) setParams({}); };
+  const seciliAlan = durum?.bolgeler.find((x) => x.bolgeId === bolge) || null;
   const b = BAGLANTI[baglanti];
 
   return (
@@ -121,6 +135,9 @@ export const AdisyonMasalarPage: React.FC = () => {
             <span className="ms-auto d-flex align-items-center gap-3 small">
               {Object.values(MASA_RENK).map((r) => <span key={r.ad} className="d-flex align-items-center gap-1"><span style={{ width: 14, height: 14, borderRadius: 4, border: `2px solid ${r.kenar}`, background: r.zemin, display: "inline-block" }} />{r.ad}</span>)}
               {/* Tezgah ↔ masa (TA33, D9): tezgah satışı Hızlı Satış (Ticari) ekranında; oradan "Masaya gönder" */}
+              {yonetici && !telefon && !paketGorunumu && seciliAlan && !duzenle && (
+                <Button size="sm" variant="outline-dark" className="d-flex align-items-center gap-1" title="Masaların yerini değiştir (yalnız yönetici)" onClick={() => setDuzenle(true)}><IconArrowsMove size={15} />Düzenle</Button>
+              )}
               {sayfaAcik("/hizli-satis/ticari") && <Link to="/hizli-satis/ticari" className="btn btn-sm btn-outline-primary d-flex align-items-center gap-1"><IconShoppingCart size={15} />Tezgah satışı</Link>}
               <Button size="sm" variant="outline-secondary" aria-label="Yenile" onClick={() => void oku()}><IconRefresh size={15} /></Button>
             </span>
@@ -131,24 +148,27 @@ export const AdisyonMasalarPage: React.FC = () => {
             <>
               {/* Bölge sekmeleri: temanın etkin sekme rengini ezmemesi için sabit renkli düğmeler */}
               <div className="d-flex flex-wrap gap-2 mb-3" role="tablist" aria-label="Bölgeler">
-                {[{ id: "tumu" as const, ad: "Tümü" }, ...durum.bolgeler.map((x) => ({ id: x.bolgeId, ad: x.ad }))].map((x) => {
+                {durum.bolgeler.map((x) => ({ id: x.bolgeId, ad: x.ad })).map((x) => {
                   const secili = !paketGorunumu && bolge === x.id;
                   return (
-                    <button key={String(x.id)} type="button" role="tab" aria-selected={secili} onClick={() => { setBolge(x.id); if (paketGorunumu) setParams({}); }}
-                      style={{ borderRadius: 20, padding: "6px 14px", border: `1px solid ${secili ? "#1e293b" : "#cbd5e1"}`, background: secili ? "#1e293b" : "#ffffff", color: secili ? "#ffffff" : "#1e293b", fontWeight: 600 }}>
+                    <button key={String(x.id)} type="button" role="tab" aria-selected={secili} disabled={duzenle && !secili} onClick={() => alanAc(x.id)}
+                      style={{ opacity: duzenle && !secili ? 0.5 : 1, borderRadius: 20, padding: "6px 14px", border: `1px solid ${secili ? "#1e293b" : "#cbd5e1"}`, background: secili ? "#1e293b" : "#ffffff", color: secili ? "#ffffff" : "#1e293b", fontWeight: 600 }}>
                       {x.ad} <span style={{ marginLeft: 4, borderRadius: 10, padding: "0 7px", fontSize: 12, background: secili ? "#ffffff" : "#e2e8f0", color: "#1e293b" }}>{dolu(x.id)}</span>
                     </button>
                   );
                 })}
                 {/* Paket / gel-al (D8): ayrı sekme, süren sipariş sayısıyla */}
-                <button type="button" role="tab" aria-selected={paketGorunumu} onClick={() => setParams({ gorunum: "paket" })}
-                  style={{ borderRadius: 20, padding: "6px 14px", border: `1px solid ${paketGorunumu ? "#0f766e" : "#99f6e4"}`, background: paketGorunumu ? "#0f766e" : "#f0fdfa", color: paketGorunumu ? "#ffffff" : "#0f766e", fontWeight: 700 }}>
+                <button type="button" role="tab" aria-selected={paketGorunumu} disabled={duzenle} onClick={() => setParams({ gorunum: "paket" })}
+                  style={{ opacity: duzenle ? 0.5 : 1, borderRadius: 20, padding: "6px 14px", border: `1px solid ${paketGorunumu ? "#0f766e" : "#99f6e4"}`, background: paketGorunumu ? "#0f766e" : "#f0fdfa", color: paketGorunumu ? "#ffffff" : "#0f766e", fontWeight: 700 }}>
                   Paket / Gel-al <span style={{ marginLeft: 4, borderRadius: 10, padding: "0 7px", fontSize: 12, background: paketGorunumu ? "#ffffff" : "#ccfbf1", color: "#0f766e" }}>{paketler?.aktif.length ?? 0}</span>
                 </button>
               </div>
               {paketGorunumu
                 ? <PaketPaneli liste={paketler} onAc={paketAc} onYeni={(t) => setPaketSorusu(t)} onDurum={paketDurum} />
-                : <MasaIzgarasi durum={durum} bolge={bolge} onSec={sec} />}
+                : !seciliAlan ? null
+                : telefon ? <MasaIzgarasi durum={durum} bolge={bolge} onSec={sec} />
+                : <MasaPlani key={seciliAlan.bolgeId} masalar={seciliAlan.masalar} onSec={sec} duzenleme={duzenle} onBitti={() => setDuzenle(false)}
+                    onKaydet={async (yerler) => { await AdisyonService.masaPlanKaydet(seciliAlan.bolgeId, yerler); await oku(); showSuccess("Masa yerleri kaydedildi."); }} />}
             </>
           )}
         </>

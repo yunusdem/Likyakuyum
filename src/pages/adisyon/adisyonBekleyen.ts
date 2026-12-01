@@ -33,6 +33,8 @@ export interface BekleyenSepet {
    * sipariş başka müşteri adına açılırdı); ekranda kimin siparişi olduğu gösterilir.
    */
   paket?: { tur: 2 | 3; ad: string; tel: string | null; adres: string | null; not: string | null } | null;
+  /** §15 RD6 "Göndermeden al": sonucu belirsiz kalıp yeniden gönderilirken de mutfağa gitmesin diye sepetle saklanır */
+  mutfakYok?: boolean;
 }
 
 /** Sonucu belirsiz sepet bu süreden eskiyse kendiliğinden yeniden gönderilmez; kullanıcıya sorulur (26.11.2026 denetimi) */

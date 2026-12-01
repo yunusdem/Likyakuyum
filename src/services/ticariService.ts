@@ -50,6 +50,8 @@ export interface StokKart {
   recete?: { malzemeKartId: number; kod: string; ad: string; birim: string; miktar: number }[];
   /** Adisyon (masa) KDV oranı (TA32); null = Adisyon ayarı */
   adisyonKdvOrani?: number | null;
+  /** Restoran (§15 RD20–RD23): masada satılır, masa fiyatı, porsiyon ölçüsü; porsiyonSayisi = Tanımlar'daki porsiyon satırı */
+  masa?: { satilir: boolean; fiyatTuru: number | null; fiyatDegeri: number | null; porsiyonOlcu: number | null; porsiyonMiktari: number | null; porsiyonSayisi?: number };
   /** kartBul terazi etiketli barkodla bulduysa barkoddaki ağırlık (kg) ya da tutar (TL) */
   terazi?: { barkod: string; plu: number; agirlikKg: number | null; fiyat: number | null };
   /** Kart ayrıntısında ek birimler (Koli = 12 Adet; TA5) */
@@ -126,6 +128,8 @@ export interface StokKartGirdi {
   receteli?: boolean;
   /** Adisyon KDV oranı (TA32); "" = varsayılan */
   adisyonKdvOrani?: number | string | null;
+  /** Restoran masa alanları (§15); verilmezse sunucu dokunmaz */
+  masa?: { satilir: boolean; fiyatTuru: number | null; fiyatDegeri: number | string | null; porsiyonMiktari: number | string | null } | null;
   recete?: { malzemeKartId: number; miktar: number | string }[];
   /** Ek birimler (TA5); verilirse hepsi yeniden yazılır */
   birimler?: { birim: string; carpan: number | string; satisFiyati?: number | string | null; barkodlar?: string[] }[];

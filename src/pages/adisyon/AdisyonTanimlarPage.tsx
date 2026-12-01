@@ -6,6 +6,8 @@ import ERPToolbar from "../../components/common/ERPToolbar";
 import { useToast } from "../../context/ToastContext";
 import { MasaQrModal } from "./MasaQrModal";
 import { GarsonUygulamaQrModal } from "./GarsonUygulamaQrModal";
+import { YaziciSecici, useYaziciTanimlari } from "./YaziciSecici";
+import { buBilgisayarFisBasar } from "../../components/adisyon/MutfakYaziciIstasyonu";
 import { AdisyonService, BolgeTanim, Garson, GarsonKullanicisi, GarsonListesi, GrupYer, HazirlikYeri, MasaTanim, SecenekGrubu } from "../../services/adisyonService";
 import { FiyatListesi, StokKart, TicariService, para } from "../../services/ticariService";
 import { SEVIYE_ADI, YETKILER, YETKI_ADI, Yetki, porsiyonFiyati, yetkiKumesi } from "../../../Backend/src/services/adisyon/adisyonHesap";
@@ -92,7 +94,7 @@ const BolgeMasa: React.FC = () => {
               <div key={x.bolgeId} className="border rounded p-2" style={{ opacity: x.aktif ? 1 : 0.55 }}>
                 <div className="d-flex align-items-center gap-2 mb-2">
                   <span className="fw-bold">{x.ad}</span>
-                  {x.fiyatListesiAd && <Badge bg="info">Fiyat: {x.fiyatListesiAd}</Badge>}
+
                   {!x.aktif && <Badge bg="secondary">Pasif</Badge>}
                   <span className="small text-muted">{x.masalar.length} masa</span>
                   <div className="ms-auto d-flex gap-1">
@@ -121,14 +123,8 @@ const BolgeMasa: React.FC = () => {
           <Card.Body>
             <Form.Group className="mb-2"><Form.Label className="small fw-bold mb-1">Bölge adı</Form.Label><Form.Control size="sm" aria-label="Bölge adı" maxLength={50} value={b.ad} onChange={(e) => setB({ ...b, ad: e.target.value })} placeholder="Salon, Bahçe, Teras…" /></Form.Group>
             <Form.Group className="mb-2"><Form.Label className="small fw-bold mb-1">Sıra</Form.Label><Form.Control size="sm" aria-label="Bölge sırası" inputMode="numeric" style={{ maxWidth: 100 }} value={b.sira} onChange={(e) => setB({ ...b, sira: e.target.value.replace(/\D/g, "") })} /></Form.Group>
-            <Form.Group className="mb-2">
-              <Form.Label className="small fw-bold mb-1">Fiyat listesi</Form.Label>
-              <Form.Select size="sm" aria-label="Bölge fiyat listesi" value={b.fiyatListesiId} onChange={(e) => setB({ ...b, fiyatListesiId: e.target.value })}>
-                <option value="">Kartın satış fiyatı</option>
-                {listeler.map((l) => <option key={l.fiyatListesiId} value={l.fiyatListesiId}>{l.ad}</option>)}
-              </Form.Select>
-              <Form.Text>Örn. bahçede farklı fiyat: listede fiyatı olmayan ürün kartın fiyatıyla satılır.</Form.Text>
-            </Form.Group>
+            {/* §15 RD24: bölgeye fiyat listesi bağlanmaz; masa fiyatı stok kartındaki "Restoran (masa)" bölümünden */}
+            <div className="small text-muted mb-2">Masa fiyatları stok kartındaki "Restoran (masa)" bölümünden gelir (bütün bölgelerde aynı).</div>
             <Form.Check type="switch" id="bolge-aktif" className="mb-2" label="Etkin" checked={b.aktif} onChange={(e) => setB({ ...b, aktif: e.target.checked })} />
             <div className="d-flex gap-2">
               <Button size="sm" variant="success" disabled={!b.ad.trim()} onClick={() => void bolgeKaydet()}><IconDeviceFloppy size={14} className="me-1" />Kaydet</Button>
@@ -184,8 +180,14 @@ const Hazirlik: React.FC = () => {
   const [gruplar, setGruplar] = useState<GrupYer[]>([]);
   const [degisen, setDegisen] = useState(false);
   const [y, setY] = useState({ yerId: null as number | null, ad: "", yazici: "", ekran: true, aktif: true });
+  // §15 RD12–RD13: yazıcılar Yazıcı Tanımları'ndan; grubun yazıcısı yoksa Ayarlar'daki varsayılan sipariş yazıcısı
+  const yazicilar = useYaziciTanimlari();
+  const [varsayilanYazici, setVarsayilanYazici] = useState<string | null>(null);
   const yukle = useCallback(async () => {
-    try { const [a, b] = await Promise.all([AdisyonService.yerler(), AdisyonService.grupYerleri()]); setYerler(a); setGruplar(b); setDegisen(false); } catch (e) { showError(hataMetni(e, "Hazırlık yerleri alınamadı.")); }
+    try {
+      const [a, b, s] = await Promise.all([AdisyonService.yerler(), AdisyonService.grupYerleri(), AdisyonService.ayarlar().catch(() => null)]);
+      setYerler(a); setGruplar(b); setDegisen(false); setVarsayilanYazici(s?.siparisYazici || null);
+    } catch (e) { showError(hataMetni(e, "Hazırlık yerleri alınamadı.")); }
   }, [showError]);
   useEffect(() => { void yukle(); }, [yukle]);
   const bos = { yerId: null, ad: "", yazici: "", ekran: true, aktif: true };
@@ -205,8 +207,17 @@ const Hazirlik: React.FC = () => {
   };
   const baglantiAdresi = baglanti ? `${window.location.origin}/mutfak?m=${encodeURIComponent(baglanti.musteriNo.trim())}#k=${baglanti.anahtar}` : "";
   const grupKaydet = async () => {
-    try { setGruplar(await AdisyonService.grupYerKaydet(gruplar.map((g) => ({ stokGrupId: g.stokGrupId, yerId: g.yerId })))); setDegisen(false); showSuccess("Ürün grubu → hazırlık yeri eşleşmesi kaydedildi."); await yukle(); } catch (e) { showError(hataMetni(e, "Kaydedilemedi.")); }
+    try {
+      const l = await AdisyonService.grupYerKaydet(gruplar.map((g) => ({ stokGrupId: g.stokGrupId, yerId: g.yerId, yazici: g.yazici ?? null })));
+      setGruplar(l); setDegisen(false);
+      // RD16: yazıcı seçimi yapılan (kasa) bilgisayar fiş basan bilgisayar olur
+      if (l.some((g) => g.yazici) || varsayilanYazici) buBilgisayarFisBasar();
+      showSuccess("Ürün grubu → hazırlık yeri / yazıcı eşleşmesi kaydedildi."); await yukle();
+    } catch (e) { showError(hataMetni(e, "Kaydedilemedi.")); }
   };
+  // Grubun yazıcı seçimi: null = varsayılan (seçicide ""), "" = yazdırma yok (seçicide "-"), dolu = yazıcı adı
+  const grupYaziciDegeri = (g: GrupYer) => (g.yazici === null || g.yazici === undefined ? "" : g.yazici === "" ? "-" : g.yazici);
+  const grupYaziciSec = (g: GrupYer, v: string) => { setGruplar(gruplar.map((x) => (x.stokGrupId === g.stokGrupId ? { ...x, yazici: v === "" ? null : v === "-" ? "" : v } : x))); setDegisen(true); };
   return (
     <Row className="g-3">
       <Col lg={7}>
@@ -234,26 +245,34 @@ const Hazirlik: React.FC = () => {
         </Card>
         <Card className="border shadow-xs">
           <Card.Header className="bg-light py-2 small d-flex justify-content-between align-items-center">
-            <span className="fw-bold">Ürün grubu → hazırlık yeri</span>
+            <span className="fw-bold">Ürün grubu → hazırlık yeri ve yazıcı</span>
             <Button size="sm" variant={degisen ? "success" : "outline-success"} disabled={!degisen} onClick={() => void grupKaydet()}><IconDeviceFloppy size={14} className="me-1" />Eşleşmeyi kaydet</Button>
           </Card.Header>
           <Table size="sm" className="mb-0 align-middle">
-            <thead><tr><th>Ürün grubu</th><th style={{ width: 260 }}>Sipariş nereye gider?</th></tr></thead>
+            <thead><tr><th>Ürün grubu</th><th style={{ width: 230 }}>Mutfak ekranı (hazırlık yeri)</th><th style={{ width: 260 }}>Sipariş fişi hangi yazıcıya?</th></tr></thead>
             <tbody>
-              {!gruplar.length && <tr><td colSpan={2} className="text-muted small">Ticari › Ürün Grupları'nda grup yok.</td></tr>}
+              {!gruplar.length && <tr><td colSpan={3} className="text-muted small">Ticari › Ürün Grupları'nda grup yok.</td></tr>}
               {gruplar.map((g) => (
                 <tr key={g.stokGrupId}>
                   <td>{g.ad}</td>
                   <td>
                     <Form.Select size="sm" aria-label={`${g.ad} hazırlık yeri`} value={g.yerId ?? ""} onChange={(e) => { setGruplar(gruplar.map((x) => (x.stokGrupId === g.stokGrupId ? { ...x, yerId: e.target.value ? Number(e.target.value) : null } : x))); setDegisen(true); }}>
-                      <option value="">Hazırlığa gitmez (yalnız adisyonda)</option>
+                      <option value="">Yok (yalnız adisyonda)</option>
                       {yerler.filter((x) => x.aktif || x.yerId === g.yerId).map((x) => <option key={x.yerId} value={x.yerId}>{x.ad}</option>)}
                     </Form.Select>
+                  </td>
+                  <td>
+                    <YaziciSecici etiket={`${g.ad} yazıcısı`} deger={grupYaziciDegeri(g)} secenekler={yazicilar} onChange={(v) => grupYaziciSec(g, v)}
+                      ozel={[{ deger: "", etiket: `Varsayılan${varsayilanYazici ? ` (${varsayilanYazici})` : g.yerId && yerler.find((x) => x.yerId === g.yerId)?.yazici ? ` (${yerler.find((x) => x.yerId === g.yerId)?.yazici})` : " — seçilmedi, basılmaz"}` }, { deger: "-", etiket: "Yazdırma yok" }]} />
                   </td>
                 </tr>
               ))}
             </tbody>
           </Table>
+          <div className="small text-muted px-2 py-1 border-top">
+            Gönderilen ürünün sipariş fişi (ürün, not, masa, tarih saat) seçilen yazıcıdan çıkar; yalnız o gönderimdeki yeni ürünler basılır.
+            "Varsayılan": Adisyon › Ayarlar'daki <b>varsayılan sipariş yazıcısı</b>. Yazıcılar Ayarlar › <a href="/ayarlar/yazici-tanimlari">Yazıcı Tanımları</a>'ndan gelir.
+          </div>
         </Card>
       </Col>
       <Col lg={5}>
@@ -262,9 +281,9 @@ const Hazirlik: React.FC = () => {
           <Card.Body>
             <Form.Group className="mb-2"><Form.Label className="small fw-bold mb-1">Ad</Form.Label><Form.Control size="sm" aria-label="Hazırlık yeri adı" maxLength={50} value={y.ad} onChange={(e) => setY({ ...y, ad: e.target.value })} placeholder="Mutfak, Bar, Izgara…" /></Form.Group>
             <Form.Group className="mb-2">
-              <Form.Label className="small fw-bold mb-1">Yazıcı adı (kasa bilgisayarında)</Form.Label>
-              <Form.Control size="sm" aria-label="Yazıcı adı" maxLength={200} value={y.yazici} onChange={(e) => setY({ ...y, yazici: e.target.value })} placeholder="Windows'taki yazıcı adı" />
-              <Form.Text>Sipariş fişi kasa bilgisayarındaki yazıcı aracı üzerinden bu yazıcıya basılır. Boşsa yalnız mutfak ekranına düşer.</Form.Text>
+              <Form.Label className="small fw-bold mb-1">Yazıcı</Form.Label>
+              <YaziciSecici etiket="Yazıcı adı" deger={y.yazici} secenekler={yazicilar} onChange={(v) => setY({ ...y, yazici: v })} ozel={[{ deger: "", etiket: "Yazıcı yok (yalnız mutfak ekranı)" }]} />
+              <Form.Text>Bu yere bağlı gruplarda grubun kendi yazıcısı seçilmemişse fiş buraya basılır (kasa bilgisayarındaki yazdırma aracıyla).</Form.Text>
             </Form.Group>
             <Form.Check type="switch" id="yer-ekran" className="mb-2" label="Mutfak ekranında (KDS) göster" checked={y.ekran} onChange={(e) => setY({ ...y, ekran: e.target.checked })} />
             <Form.Check type="switch" id="yer-aktif" className="mb-2" label="Etkin" checked={y.aktif} onChange={(e) => setY({ ...y, aktif: e.target.checked })} />

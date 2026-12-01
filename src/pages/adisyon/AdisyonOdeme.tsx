@@ -90,7 +90,10 @@ export const OdemeModal: React.FC<{
   araKartCek?: (tutar: number, posCihaziId: number | null) => Promise<{ tamam: boolean; posIslemId: number | null; posCihaziId: number | null }>;
   /** Başlık (paket / gel-al: "Paket · Ayşe"); verilmezse "Masa X" */
   baslik?: string;
-}> = ({ acik, adisyon, masaAd, api, yetkiler, secenekler, buyuk, garson, onTahsilat, kapat, onMusteriEkrani, onMusteriEkraniAc, araKartCek, baslik }) => {
+  /** §15 RD2: İndirim bu pencereden açılır (yetki "indirim"); indirim penceresi açıkken bu pencere geçici gizlenir (gizle) */
+  onIndirim?: () => void;
+  gizle?: boolean;
+}> = ({ acik, adisyon, masaAd, api, yetkiler, secenekler, buyuk, garson, onTahsilat, kapat, onMusteriEkrani, onMusteriEkraniAc, araKartCek, baslik, onIndirim, gizle }) => {
   const [hesap, setHesap] = useState<HesapDurumu | null>(null);
   const [mod, setMod] = useState<"tamami" | "esit" | "tutar" | "urun">("tamami");
   const [satirlar, setSatirlar] = useState<Satir[]>([]);
@@ -396,7 +399,7 @@ export const OdemeModal: React.FC<{
   };
 
   return (
-    <Modal show={!kartSorusu} onHide={() => { if (!mesgul) kapat(); }} centered size="lg" fullscreen={buyuk ? "sm-down" : undefined} backdrop="static">
+    <Modal show={!kartSorusu && !gizle} onHide={() => { if (!mesgul) kapat(); }} centered size="lg" fullscreen={buyuk ? "sm-down" : undefined} backdrop="static">
       <Modal.Header closeButton={!mesgul} className="py-2">
         <Modal.Title className="h6 mb-0">{baslik ?? `Masa ${masaAd}`} — Hesap ({adisyon.adisyonNo})</Modal.Title>
         {onMusteriEkraniAc && <Button size="sm" variant="outline-secondary" className="ms-auto me-2 py-0" onClick={() => { const h = onMusteriEkraniAc(); if (h) setHata(h); }}>Müşteri ekranı</Button>}
@@ -410,6 +413,11 @@ export const OdemeModal: React.FC<{
               {(hesap.indirim || 0) > 0 && <div className="d-flex justify-content-between fw-semibold" style={{ color: "#7c2d12" }} aria-label="İndirim"><span>İndirim{hesap.indirimTuru === 1 ? ` (%${String(hesap.indirimDegeri).replace(".", ",")})` : ""}{hesap.indirimNeden ? ` · ${hesap.indirimNeden}` : ""}</span><span>−{para(hesap.indirim || 0)}</span></div>}
               {Math.abs(hesap.yuvarlama) > 0.004 && <div className="d-flex justify-content-between text-muted"><span>KDV yuvarlaması</span><span>{para(hesap.yuvarlama)}</span></div>}
               <div className="d-flex justify-content-between fw-bold"><span>Ödenecek</span><span>{para(hesap.toplam)} TL</span></div>
+              {onIndirim && hesap.kalemSayisi > 0 && (
+                <div className="text-end mt-1">
+                  <Button size="sm" variant="outline-dark" className="py-0" disabled={mesgul} onClick={onIndirim}>{hesap.indirimTuru ? "İndirimi değiştir / kaldır" : "İndirim yap"}</Button>
+                </div>
+              )}
               {bekleyen.length > 0 && (
                 <div className="mt-1 pt-1 border-top">
                   {bekleyen.map((o) => (
@@ -426,7 +434,7 @@ export const OdemeModal: React.FC<{
               {(hesap.silinenOdemeler?.length || 0) > 0 && <div className="text-muted mt-1" aria-label="Silinen ara ödemeler">Silinen ara ödeme: {hesap.silinenOdemeler!.map((o) => `${para(o.tutar)} ${ARAC_ADI[o.arac] || ""}${o.silen ? ` (${o.silen})` : ""}`).join(", ")}</div>}
             </div>
 
-            {!tahsilat ? <Alert variant="secondary" className="py-2 small mb-0">Tahsilat yetkiniz yok; "Hesap iste" ile kasaya bildirin.</Alert> : (
+            {!tahsilat ? <Alert variant="secondary" className="py-2 small mb-0">Tahsilat yetkiniz yok; "Adisyon Al" ile kasaya bildirin.</Alert> : (
               <>
                 <div className="d-flex flex-wrap gap-2 mb-3">
                   <Secim secili={mod === "tamami"} buyuk={buyuk} onClick={() => { setMod("tamami"); setSatirlar([]); }}>Tamamı</Secim>

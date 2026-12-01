@@ -186,6 +186,17 @@ export function tartiliPorsiyonYazisi(sayi: number, porsiyonAd: string | null | 
   return carpanYazisi(m);
 }
 
+/**
+ * Tezgahtan masaya giden kalemin porsiyon yazısı (§15 RD28): "2 PORSİYON (500 gr)", "1,2 PORSİYON (300 gr)", "0,5 PORSİYON (4 adet)".
+ * Porsiyon sayısı = miktar / porsiyon miktarı (en çok 2 ondalık gösterilir; miktar kartın biriminde aynen yazılır). En çok 30 karakter.
+ */
+export function tezgahPorsiyonYazisi(miktar: number, porsiyonMiktari: number, birim: string): string {
+  const sayi = porsiyonMiktari > 0 ? miktar / porsiyonMiktari : 0;
+  const adet = !/^(kg|gr|g)$/i.test(String(birim ?? "").trim());
+  const ne = adet ? `${String(Math.round(miktar * 10000) / 10000).replace(".", ",")} adet` : porsiyonMiktariYazisi(miktar, birim);
+  return `${sayiYazisi(sayi)} PORSİYON (${ne})`.slice(0, 30);
+}
+
 /** Tartılı ürünün porsiyon miktarı yazısı: Kg kartında 0,25 → "250 gr", 1,5 → "1,5 kg"; Gr kartında 250 → "250 gr" */
 export function porsiyonMiktariYazisi(miktar: number, birim: string): string {
   const kg = /^kg$/i.test(String(birim ?? "").trim());
@@ -245,10 +256,17 @@ export const MASA_BOS_KAPANIS = "Sipariş verilmeden kalkıldı";
 export const IPTAL_NEDENLERI = ["Müşteri vazgeçti", "Yanlış sipariş", "Ürün kalmadı", "Bekleme uzun sürdü", "Ürün beğenilmedi", "Diğer"] as const;
 export const IKRAM_NEDENLERI = ["İşletme ikramı", "Müşteri memnuniyeti", "Bekleme özrü", "Personel", "Diğer"] as const;
 
-/** Neden metni: listedeki seçim (+ isteğe bağlı açıklama); "Diğer"de en az 3 karakter açıklama. Dönüş: metin ya da hata */
+/** Neden verilmeden yapılan iptal / ikramın kayıttaki nedeni (§15 RD4: yalnız "Emin misiniz?" onayı) */
+export const NEDENSIZ = "—";
+
+/**
+ * Neden metni: listedeki seçim (+ isteğe bağlı açıklama); "Diğer"de en az 3 karakter açıklama. Dönüş: metin ya da hata.
+ * §15 RD4 (01.12.2026): neden artık zorunlu değil — seçim boşsa açıklama (varsa) ya da "—" yazılır; listede olmayan dolu seçim yine hata.
+ */
 export function nedenMetni(liste: readonly string[], secim: unknown, aciklama?: unknown): { metin: string } | { hata: string } {
   const s = String(secim ?? "").trim();
   const a = String(aciklama ?? "").trim().replace(/\s+/g, " ");
+  if (!s) return { metin: (a || NEDENSIZ).slice(0, 200) };
   if (!liste.includes(s)) return { hata: "Neden listeden seçilmeli." };
   if (s === "Diğer" && a.length < 3) return { hata: "\"Diğer\" seçildiyse açıklama yazılmalı (en az 3 karakter)." };
   const metin = s === "Diğer" ? `Diğer: ${a}` : a ? `${s}: ${a}` : s;

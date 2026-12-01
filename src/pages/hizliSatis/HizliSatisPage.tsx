@@ -86,6 +86,9 @@ import { ANONIM_MUSTERI, HizliMusteri } from "./kaydet/tipler";
  */
 
 const para = (n: number) => n.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** Ticari "Tümü" sekmesi (§15 RD27): sanal sekme kimliği ve en çok gösterilen kart */
+const TUMU_SEKME = -1;
+const TUMU_AZAMI = 1000;
 const miktarYaz = (n: number) => n.toLocaleString("tr-TR", { maximumFractionDigits: 4 });
 
 const ODEME_IKON: Record<OdemeTuru, React.ReactNode> = {
@@ -119,6 +122,12 @@ export const HizliSatisPage: React.FC = () => {
   const [veri, setVeri] = useState<ModulVerisi | null>(null);
   const [duzen, setDuzen] = useState<HizliSatisSekme[]>([]);
   const [aktifSekme, setAktifSekme] = useState<number | null>(null);
+  // Ticari "Tümü" sekmesi (§15 RD27): etkin, fiyatlı bütün stok kartları kendiliğinden (sekme açılınca bir kez yüklenir, en çok TUMU_AZAMI);
+  // elle kurulan sekmeler (KASAP gibi) süzgeç olarak kalır; sekme içinde ad / kod araması
+  const [tumKartlar, setTumKartlar] = useState<StokKart[] | null>(null);
+  // Sunucudan TUMU_AZAMI kart geldiyse liste kesilmiş olabilir (fiyatsızlar süzülmeden önceki sayı)
+  const [tumuKesildi, setTumuKesildi] = useState(false);
+  const [tumArama, setTumArama] = useState("");
   const [yukleniyor, setYukleniyor] = useState(true);
   const [hata, setHata] = useState<string | null>(null);
 
@@ -223,7 +232,10 @@ export const HizliSatisPage: React.FC = () => {
       const v = await modulVerisiYukle(modul, { id: Number(user?.id) || undefined, cashierCode: (user as any)?.cashierCode }, kartIdler);
       setYetki(y);
       setDuzen(d);
-      setAktifSekme(d[0]?.sekmeId ?? null);
+      // Ticari: açılışta "Tümü" (süzgeç seçilmezse bütün ürünler görünür, RD27)
+      setAktifSekme(modul === "ticari" ? TUMU_SEKME : d[0]?.sekmeId ?? null);
+      setTumKartlar(null);
+      setTumArama("");
       setVeri(v);
       HizliSatisService.bekleyenler(modul, v.vezne?.id ?? null).then((l) => setBekleyenSayisi(l.length)).catch(() => setBekleyenSayisi(0));
     } catch (e: any) {
@@ -690,14 +702,14 @@ export const HizliSatisPage: React.FC = () => {
 
   // ── Tezgah → masa (TA33, D9): sepet seçilen masaya sipariş olur (fiyat / KDV masanın); bağlantı koparsa aynı istek kimliğiyle yeniden
   const masayaGonderAc = () => {
-    const g = masayaGonderilecekler(sepet, { odemeVar: odemeler.length > 0, indirimVar: !!indirim });
+    const g = masayaGonderilecekler(sepet, { odemeVar: odemeler.length > 0, indirimVar: !!indirim, masadaSatilirMi: (id) => veri?.kartlar.get(id)?.masa?.satilir });
     if ("hata" in g) return showError(g.hata);
     setMasaDurumu(null);
     setMasayaAcik(true);
     AdisyonService.masalar().then(setMasaDurumu).catch((e) => { setMasayaAcik(false); showError(e?.message || "Masalar alınamadı."); });
   };
   const masayaGonder = async (m: MasaOzeti) => {
-    const g = masayaGonderilecekler(sepet, { odemeVar: odemeler.length > 0, indirimVar: !!indirim });
+    const g = masayaGonderilecekler(sepet, { odemeVar: odemeler.length > 0, indirimVar: !!indirim, masadaSatilirMi: (id) => veri?.kartlar.get(id)?.masa?.satilir });
     if ("hata" in g) throw new Error(g.hata);
     const imza = JSON.stringify([m.masaId, g.kalemler]);
     if (masayaIstek.current?.imza !== imza) masayaIstek.current = { imza, istekId: yeniIstekId() };
@@ -843,7 +855,28 @@ export const HizliSatisPage: React.FC = () => {
 
   // ───── Çizim ─────
   if (!modul) return <Alert variant="warning" className="m-3">Geçersiz hızlı satış modülü.</Alert>;
-  const sekme = duzen.find((s) => s.sekmeId === aktifSekme) || null;
+  // "Tümü" sekmesi: kartlar sekme ilk açıldığında yüklenir ve modül verisine eklenir (butondanSatir kartı oradan okur)
+  const tumuAcik = modul === "ticari" && aktifSekme === TUMU_SEKME;
+  useEffect(() => {
+    if (!tumuAcik || tumKartlar !== null || !veri) return;
+    let canli = true;
+    TicariService.kartlar({ aktif: true, limit: TUMU_AZAMI }).then((l) => {
+      if (!canli) return;
+      const fiyatli = l.filter((k) => Number(k.satisFiyati) > 0);
+      setVeri((v) => { if (!v) return v; const kartlar = new Map(v.kartlar); for (const k of fiyatli) if (!kartlar.has(k.stokKartId)) kartlar.set(k.stokKartId, k); return { ...v, kartlar }; });
+      setTumKartlar(fiyatli);
+      setTumuKesildi(l.length >= TUMU_AZAMI);
+    }).catch(() => { if (canli) setTumKartlar([]); });
+    return () => { canli = false; };
+  }, [tumuAcik, tumKartlar, veri]);
+  const tumButonlari = useMemo((): HizliSatisSekme["butonlar"] => {
+    if (!tumKartlar) return [];
+    const t = tumArama.trim().toLocaleLowerCase("tr-TR");
+    return tumKartlar.filter((k) => !t || k.ad.toLocaleLowerCase("tr-TR").includes(t) || String(k.kod || "").toLocaleLowerCase("tr-TR").includes(t))
+      .map((k, i) => ({ butonId: -k.stokKartId, sira: i, urunTuru: URUN_TURU.STOK, urunId: k.stokKartId, ad: k.ad, ozelAd: null, urunKodu: k.kod, urunAdi: k.ad, urunTipi: null,
+        birim: k.birim, renk: null, fiyat: Number(k.satisFiyati) || null, ozelFiyat: null, kdvOrani: k.kdvOrani, gecersiz: false, resimVar: false, resim: null }));
+  }, [tumKartlar, tumArama]);
+  const sekme = tumuAcik ? { sekmeId: TUMU_SEKME, ad: "Tümü", sira: -1, butonlar: tumButonlari } : duzen.find((s) => s.sekmeId === aktifSekme) || null;
   // Alışta (Sarraf/Döviz) müşteriye ödeme yapılır: POS yok
   // Banka ödemesi yalnız "Fiş banka hesabı seçme" yetkisinde
   const odemeTurleri = MODUL_ODEMELERI[modul].filter((t) => !(tip === 0 && t === 2) && (t !== 3 || kullaniciYetkisi.bankaHesabiSecme));
@@ -853,6 +886,18 @@ export const HizliSatisPage: React.FC = () => {
   const indirimVar = ISKONTO_MODULLERI.includes(modul) && tip === 1;
   const serbestVar = MODUL_URUN_TURLERI[modul].includes(URUN_TURU.SERBEST) && tip === 1;
   const tutarBirimi = "TL";
+  // Ödeme düğmeleri: Ticari'de tuş takımının altında, üçü bir sırada (§15 RD29); öbür modüllerde Parçalı Tahsilat'ın altında iki sütun
+  const odemeSutun = modul === "ticari" ? Math.min(3, Math.max(1, odemeTurleri.length)) : 2;
+  const odemeDugmeleri = (
+    <div className="d-grid gap-1" style={{ gridTemplateColumns: `repeat(${odemeSutun}, 1fr)` }} aria-label="Ödeme türleri">
+      {(odemeTurleri as OdemeTuru[]).map((t) => (
+        <Button key={t} variant={ODEME_RENK[t]} className="d-flex flex-column align-items-center justify-content-center fw-bold" style={{ height: 64, touchAction: "manipulation" }}
+          disabled={kaydediliyor || !sepet.length} onClick={() => void odemeEkle(t)}>
+          {ODEME_IKON[t]}<span style={{ fontSize: 14 }}>{ODEME_ADI[t]}</span>
+        </Button>
+      ))}
+    </div>
+  );
 
   return (
     <div className="hizli-satis d-flex flex-column p-2 gap-2" style={{ height: "calc(100vh - 92px)", minHeight: 560 }}>
@@ -999,15 +1044,10 @@ export const HizliSatisPage: React.FC = () => {
               disabled={kaydediliyor || !sepet.length} title="Nakit / POS / Cari / Banka tutarlarını tek pencerede girin" onClick={() => void parcaliAc()}>
               <IconCoins size={20} className="me-1" />Parçalı Tahsilat
             </Button>
-            <div className="d-grid gap-1" style={{ gridTemplateColumns: "repeat(2, 1fr)" }}>
-              {(odemeTurleri as OdemeTuru[]).map((t) => (
-                <Button key={t} variant={ODEME_RENK[t]} className="d-flex flex-column align-items-center justify-content-center fw-bold" style={{ height: 64, touchAction: "manipulation" }}
-                  disabled={kaydediliyor || !sepet.length} onClick={() => void odemeEkle(t)}>
-                  {ODEME_IKON[t]}<span style={{ fontSize: 14 }}>{ODEME_ADI[t]}</span>
-                </Button>
-              ))}
-            </div>
+            {/* Ticari (§15 RD29): Parçalı Tahsilat → miktar / tutar + tuş takımı → Nakit | POS | Cari; öbür modüller eski sırada */}
+            {modul !== "ticari" && odemeDugmeleri}
             <TusTakimi giris={giris} setGiris={setGiris} onKomut={komut} fiyatYetkisi={fiyatDegistirilebilir} indirimVar={indirimVar} serbestVar={serbestVar} disabled={kaydediliyor} />
+            {modul === "ticari" && odemeDugmeleri}
             <div className="d-flex gap-1 mt-auto">
               <Button variant="danger" className="flex-grow-0 fw-bold d-flex align-items-center" style={{ height: 52, fontSize: 13, lineHeight: 1.1 }} disabled={kaydediliyor || !vazgecilebilir}
                 title="Satıştan vazgeç: sepet, ödemeler, müşteri ve iskonto silinir" onClick={vazgec}><IconTrash size={18} className="me-1" />Satıştan<br />Vazgeç</Button>
@@ -1021,12 +1061,21 @@ export const HizliSatisPage: React.FC = () => {
           {/* ───── Ürün kutuları ───── */}
           <div className="card border shadow-xs d-flex flex-column" style={{ flex: "1 1 40%", minWidth: 280, minHeight: 0 }}>
             <Nav variant="pills" className="p-1 border-bottom gap-1 flex-nowrap overflow-auto" activeKey={aktifSekme ?? undefined} onSelect={(k) => setAktifSekme(Number(k))}>
+              {modul === "ticari" && <Nav.Item key="tumu"><Nav.Link eventKey={TUMU_SEKME} className="text-nowrap fw-semibold py-2">Tümü</Nav.Link></Nav.Item>}
               {duzen.map((s) => (
                 <Nav.Item key={s.sekmeId}><Nav.Link eventKey={s.sekmeId} className="text-nowrap fw-semibold py-2">{s.ad}</Nav.Link></Nav.Item>
               ))}
             </Nav>
+            {tumuAcik && (
+              <div className="p-2 border-bottom">
+                <Form.Control size="sm" aria-label="Tümü sekmesinde ürün ara" placeholder="Ürün adı ya da kodu ile süz" value={tumArama} onChange={(e) => setTumArama(e.target.value)} />
+              </div>
+            )}
             <div className="flex-grow-1 overflow-auto p-2" style={{ minHeight: 0 }}>
-              {!duzen.length && (
+              {tumuAcik && tumKartlar === null && <div className="text-center text-muted py-4"><Spinner size="sm" className="me-1" />Ürünler yükleniyor…</div>}
+              {tumuAcik && tumKartlar !== null && !tumButonlari.length && <div className="text-center text-muted py-4">{tumArama ? "Aramaya uyan ürün yok." : "Fiyatlı etkin stok kartı yok."}</div>}
+              {tumuAcik && tumKartlar !== null && tumuKesildi && <div className="small text-muted mb-2">Ürün çok: ilk {TUMU_AZAMI.toLocaleString("tr-TR")} etkin karttan fiyatlı olanlar gösteriliyor. Burada olmayan ürünü barkodla okutun ya da bir sekmeye ekleyin.</div>}
+              {!duzen.length && !tumuAcik && (
                 <div className="text-center text-muted py-5">
                   Bu modülde henüz hızlı satış butonu yok.
                   {yetki.sistemYoneticisi && duzenAcik ? <div><Link to="/ayarlar/hizli-satis-duzeni">Hızlı Satış Düzeni</Link>'nden ekleyin.</div> : <div>Sistem yöneticisi Hızlı Satış Düzeni'nden ekleyebilir.</div>}

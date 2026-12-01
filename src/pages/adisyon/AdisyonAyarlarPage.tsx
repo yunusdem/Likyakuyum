@@ -9,6 +9,8 @@ import { adisyonNo } from "../../../Backend/src/services/adisyon/adisyonHesap";
 import { MutfakIstasyonKarti } from "./MutfakIstasyonKarti";
 import { QrMenuAyarKarti } from "./QrMenuAyarKarti";
 import { CashDeskService, VezneItem } from "../../services/cashDeskService";
+import { YaziciSecici, useYaziciTanimlari } from "./YaziciSecici";
+import { buBilgisayarFisBasar } from "../../components/adisyon/MutfakYaziciIstasyonu";
 
 /**
  * Adisyon › Ayarlar (docs/TICARI_ADISYON_YOL_HARITASI.md, TA29 / TA32 / TA38 / TA20): masada KDV varsayılanı, servis ücreti
@@ -27,12 +29,17 @@ export const AdisyonAyarlarPage: React.FC = () => {
   const [vezneler, setVezneler] = useState<VezneItem[]>([]);
   const [posId, setPosId] = useState("");
   const [poslar, setPoslar] = useState<{ id: number; ad: string }[]>([]);
+  // §15 RD14: varsayılan sipariş yazıcısı ve Adisyon Al fişinin yazıcısı (Yazıcı Tanımları'ndan)
+  const [siparisYazici, setSiparisYazici] = useState("");
+  const [adisyonYazici, setAdisyonYazici] = useState("");
+  const yazicilar = useYaziciTanimlari();
   const [kaydediliyor, setKaydediliyor] = useState(false);
   const [hata, setHata] = useState<string | null>(null);
 
   const doldur = (x: AdisyonAyarlari) => {
     setA(x); setKdv(x.kdvVarsayilan === null ? "" : String(x.kdvVarsayilan)); setServisAcik(x.servisAcik);
     setServisOrani(String(x.servisOrani).replace(".", ",")); setStokTakibi(x.stokTakibi); setMisafirSiparis(!!x.misafirSiparis); setBirimKodu(x.birimKodu); setVezneId(x.vezneId ? String(x.vezneId) : ""); setPosId(x.posCihaziId ? String(x.posCihaziId) : "");
+    setSiparisYazici(x.siparisYazici || ""); setAdisyonYazici(x.adisyonYazici || "");
   };
   useEffect(() => {
     AdisyonService.ayarlar().then(doldur).catch((e) => setHata(e?.message || "Ayarlar alınamadı."));
@@ -43,7 +50,9 @@ export const AdisyonAyarlarPage: React.FC = () => {
   const kaydet = async () => {
     setKaydediliyor(true);
     try {
-      doldur(await AdisyonService.ayarKaydet({ kdvVarsayilan: kdv === "" ? null : Number(kdv), servisAcik, servisOrani: Number(servisOrani.replace(",", ".")), stokTakibi, misafirSiparis, birimKodu, vezneId: vezneId ? Number(vezneId) : null, posCihaziId: posId ? Number(posId) : null }));
+      doldur(await AdisyonService.ayarKaydet({ kdvVarsayilan: kdv === "" ? null : Number(kdv), servisAcik, servisOrani: Number(servisOrani.replace(",", ".")), stokTakibi, misafirSiparis, birimKodu, vezneId: vezneId ? Number(vezneId) : null, posCihaziId: posId ? Number(posId) : null, siparisYazici, adisyonYazici }));
+      // RD16: yazıcı seçimi yapılan (kasa) bilgisayar fiş basan bilgisayar olur
+      if (siparisYazici || adisyonYazici) buBilgisayarFisBasar();
       showSuccess("Adisyon ayarları kaydedildi.");
     } catch (e: any) {
       showError(e?.message || "Ayarlar kaydedilemedi.");
@@ -110,6 +119,27 @@ export const AdisyonAyarlarPage: React.FC = () => {
                   </Form.Select>
                   <Form.Text>Garson telefonundan ya da POS hesabı seçilmeden alınan kart ödemesi bu hesaba yazılır. Birden çok POS hesabınız varsa seçin; seçilmezse hesapsız kart ödemesi alınamaz.</Form.Text>
                 </Form.Group>
+              </Card.Body>
+            </Card>
+          </Col>
+          <Col xs={12}>
+            <Card className="border shadow-xs">
+              <Card.Header className="bg-light py-2 fw-bold small">Yazıcılar</Card.Header>
+              <Card.Body>
+                <Row className="g-3">
+                  <Col md={6}>
+                    <Form.Label className="small fw-bold mb-1">Varsayılan sipariş yazıcısı</Form.Label>
+                    <YaziciSecici etiket="Varsayılan sipariş yazıcısı" deger={siparisYazici} secenekler={yazicilar} onChange={setSiparisYazici} ozel={[{ deger: "", etiket: "Seçilmedi (yalnız grubuna yazıcı seçilen ürünler basılır)" }]} />
+                    <Form.Text>Gönderilen ürünün sipariş fişi (ürün, porsiyon, not, masa, tarih saat). Ürün grubuna ayrı yazıcı seçildiyse o geçer: Tanımlar › Hazırlık yerleri.</Form.Text>
+                  </Col>
+                  <Col md={6}>
+                    <Form.Label className="small fw-bold mb-1">Adisyon fişi yazıcısı ("Adisyon Al")</Form.Label>
+                    <YaziciSecici etiket="Adisyon fişi yazıcısı" deger={adisyonYazici} secenekler={yazicilar} onChange={setAdisyonYazici} ozel={[{ deger: "", etiket: "Kasanın fiş yazıcısı" }]} />
+                    <Form.Text>Adisyonun tamamı (aynı ürünler tek satır) bu yazıcıdan çıkar; garson telefonundan istenince de.</Form.Text>
+                  </Col>
+                </Row>
+                {yazicilar && !yazicilar.length && <Alert variant="warning" className="py-1 small mt-2 mb-0">Yazıcı Tanımları boş. Önce Ayarlar › <a href="/ayarlar/yazici-tanimlari">Yazıcı Tanımları</a>'ndan yazıcı ekleyin.</Alert>}
+                <div className="small text-muted mt-2">Fişleri kasa bilgisayarı basar (yazdırma aracı açık olmalı); yazıcı seçip kaydettiğiniz bu bilgisayar kendiliğinden "fiş basan bilgisayar" olur (aşağıdaki kartta görünür).</div>
               </Card.Body>
             </Card>
           </Col>

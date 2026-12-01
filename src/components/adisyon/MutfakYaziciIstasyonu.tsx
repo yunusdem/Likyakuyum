@@ -10,12 +10,13 @@ import { resolveEffectivePrinter } from "../../utils/printerResolver";
  * Hesap fişi işi (TA34): garson "Hesap iste"ye bastığında sunucu kuyruğa yazar; istasyon adisyonu ve hesabı okuyup kasanın fiş
  * yazıcısından (Perakende fiş yazıcısı çözümlemesi; yoksa ajanın varsayılan yazıcısı) basar. Adisyon bu arada kapandıysa basılmaz.
  */
-async function hesapFisiniBas(adisyonId: number, fisId: number, deneme: number): Promise<AjanSonucu> {
+async function hesapFisiniBas(adisyonId: number, fisId: number, deneme: number, ayarYazici = ""): Promise<AjanSonucu> {
   const [a, h] = await Promise.all([AdisyonService.getir(adisyonId), AdisyonService.hesap(adisyonId)]);
   if (a.durum !== 0 && a.durum !== 1) return { success: true, message: "Adisyon kapanmış; hesap fişi basılmadı." };
   const { metin, html } = hesapFisi(a, h, a.masaAd || "");
-  let yazici = "";
-  try {
+  // §15 RD14: Ayarlar'daki adisyon fişi yazıcısı (fişin içinde gelir); seçilmemişse kasanın fiş yazıcısı
+  let yazici = ayarYazici;
+  if (!yazici) try {
     const yazicilar = await PrinterService.getYazicilar().catch(() => []);
     const rp: any = resolveEffectivePrinter({ pageType: "perakende", tip: 1, vezne: null, user: null, printers: yazicilar || [] } as any);
     yazici = rp?.printer?.cihazAdi || rp?.printer?.ad || "";
@@ -26,6 +27,9 @@ async function hesapFisiniBas(adisyonId: number, fisId: number, deneme: number):
 /** Bu bilgisayar mutfak fişlerini basar mı (Adisyon › Ayarlar › Bu bilgisayar) — bilgisayara özel */
 export const MUTFAK_ISTASYON_ANAHTARI = "likya_mutfak_yazici_istasyonu";
 export const mutfakIstasyonuMu = () => localStorage.getItem(MUTFAK_ISTASYON_ANAHTARI) === "1";
+/** §15 RD16: yazıcı seçimi yapılan bilgisayar fiş basan bilgisayar olur (Ayarlar / Tanımlar kaydında); kart dinler */
+export const MUTFAK_ISTASYON_SECILDI = "likya_mutfak_istasyon_secildi";
+export const buBilgisayarFisBasar = () => { localStorage.setItem(MUTFAK_ISTASYON_ANAHTARI, "1"); window.dispatchEvent(new Event(MUTFAK_ISTASYON_SECILDI)); };
 /** İstasyon durumu (ayarlar ekranı gösterir) */
 export const MUTFAK_ISTASYON_OLAYI = "likya_mutfak_istasyon_durumu";
 /** Açık adisyon ekranı "mutfak fişi yazıldı" olayını aldığında istasyonu beklemeden uyandırır */
@@ -66,7 +70,7 @@ export const MutfakYaziciIstasyonu: React.FC = () => {
           if (!f) break;
           sonraki = ISTASYON_ARALIK.is;
           const r = f.tur === 3
-            ? await hesapFisiniBas(Number(f.icerik.adisyonId), f.fisId, f.deneme).catch((e: any): AjanSonucu => ({ success: false, message: e?.message || "Hesap fişi hazırlanamadı." }))
+            ? await hesapFisiniBas(Number(f.icerik.adisyonId), f.fisId, f.deneme, String(f.icerik.yazici || "")).catch((e: any): AjanSonucu => ({ success: false, message: e?.message || "Hesap fişi hazırlanamadı." }))
             : await ajanaGonder({ html: mutfakFisHtml(f.icerik), text: mutfakFisMetni(f.icerik), printerName: f.icerik.yazici, title: `Mutfak_${f.icerik.yer}_${f.fisId}`, jobId: `mutfak_${f.fisId}_${f.deneme}` });
           await AdisyonService.mutfakFisSonucu(f.fisId, r.success, r.success ? undefined : r.message, { deneme: f.deneme, ajanYok: !!r.ajanYok }).catch(() => undefined);
           window.dispatchEvent(new CustomEvent(MUTFAK_ISTASYON_OLAYI, { detail: { fisId: f.fisId, basarili: r.success, mesaj: r.message, zaman: Date.now() } }));

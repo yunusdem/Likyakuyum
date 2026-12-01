@@ -15,6 +15,7 @@ import { ticariFisHtml } from "../../utils/belgeSablon/fisCikti";
 import { fisiYazdir } from "../../utils/belgeSablon/yazdir";
 import { kullaniciVeznesi } from "../../utils/kullaniciVeznesi";
 import { TicariService } from "../../services/ticariService";
+import { AdisyonService } from "../../services/adisyonService";
 import type { AdisyonAyrinti, HesapDurumu, OdemeGirdi, TahsilatSonucu } from "../../services/adisyonService";
 import type { OdemeSecenekleri, TahsilatTuru } from "./AdisyonOdeme";
 import { MusteriEkraniDurumu, musteriEkraniAc, musteriYayincisi } from "../../services/musteriEkrani";
@@ -178,8 +179,10 @@ export function useAdisyonKasa(): AdisyonKasa {
   const hesapFisiBas = async (a: AdisyonAyrinti, h: HesapDurumu, masaAd: string) => {
     try {
       const { metin, html } = hesapFisi(a, h, masaAd);
-      const rp = await yazici();
-      const s = await triggerSilentPrint({ html, text: metin, printerName: rp.printer?.cihazAdi || rp.printer?.ad || null, copies: 1, isPos: true, title: `Hesap_${masaAd}` });
+      // §15 RD14: Ayarlar'daki adisyon fişi yazıcısı; seçilmemişse kasanın fiş yazıcısı (Perakende fiş yazıcısı çözümlemesi)
+      const ayarYazici = (await AdisyonService.ayarlar().catch(() => null))?.adisyonYazici || "";
+      const rp = ayarYazici ? null : await yazici();
+      const s = await triggerSilentPrint({ html, text: metin, printerName: ayarYazici || rp?.printer?.cihazAdi || rp?.printer?.ad || null, copies: 1, isPos: true, title: `Hesap_${masaAd}` });
       return s.success ? null : `Hesap fişi yazdırılamadı: ${s.message}`;
     } catch (e: any) {
       return `Hesap fişi yazdırılamadı: ${e?.message || "bilinmeyen hata"}`;

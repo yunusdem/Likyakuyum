@@ -29,9 +29,19 @@ export interface AdisyonAyarlari {
   posCihaziId: number | null;
   /** Masadan misafir siparişi (§11 M5): QR / masa PIN'iyle misafir menüyü görür, sipariş verir; varsayılan kapalı */
   misafirSiparis: boolean;
+  /**
+   * Yazıcılar (§15 RD12–RD14; Ayarlar › Yazıcı Tanımları'ndaki yazıcının Windows adı): grubunda yazıcı seçilmemiş ürünün sipariş fişi
+   * siparisYazici'ya, Adisyon Al fişi adisyonYazici'ya basılır. Boş = yok (adisyon fişinde kasanın fiş yazıcısı).
+   */
+  siparisYazici: string | null;
+  adisyonYazici: string | null;
 }
 
-const VARSAYILAN: AdisyonAyarlari = { kdvVarsayilan: 10, servisAcik: false, servisOrani: 10, stokTakibi: true, birimKodu: "AD", vezneId: null, posCihaziId: null, misafirSiparis: false };
+/** Ürün grubunun sipariş yazıcısı ayar satırı (§15 RD13; şema eklenmedi): "GRUP_YAZICI:<grup>" = yazıcı adı, "-" = yazdırma yok, satır yoksa varsayılan */
+export const GRUP_YAZICI_ONEKI = "GRUP_YAZICI:";
+export const YAZDIRMA_YOK = "-";
+
+const VARSAYILAN: AdisyonAyarlari = { kdvVarsayilan: 10, servisAcik: false, servisOrani: 10, stokTakibi: true, birimKodu: "AD", vezneId: null, posCihaziId: null, misafirSiparis: false, siparisYazici: null, adisyonYazici: null };
 const GECERLI_KDV = [0, 1, 10, 20];
 
 export class AdisyonTanimSqlRepository {
@@ -57,6 +67,8 @@ export class AdisyonTanimSqlRepository {
       vezneId: sayi("VEZNE_ID", VARSAYILAN.vezneId),
       posCihaziId: sayi("POS_CIHAZI_ID", VARSAYILAN.posCihaziId),
       misafirSiparis: evet("MISAFIR_SIPARIS", VARSAYILAN.misafirSiparis),
+      siparisYazici: m.get("SIPARIS_YAZICI") || null,
+      adisyonYazici: m.get("ADISYON_YAZICI") || null,
     };
   }
 
@@ -74,6 +86,13 @@ export class AdisyonTanimSqlRepository {
     }
     if (g.stokTakibi !== undefined) yaz.push(["STOK_TAKIBI", g.stokTakibi ? "EVET" : "HAYIR"]);
     if (g.misafirSiparis !== undefined) yaz.push(["MISAFIR_SIPARIS", g.misafirSiparis ? "EVET" : "HAYIR"]);
+    // Yazıcı adı (Windows yazıcı adı; boş = yok). Denetim: en çok 200 karakter, denetim karakteri yok
+    for (const [alan, anahtar] of [["siparisYazici", "SIPARIS_YAZICI"], ["adisyonYazici", "ADISYON_YAZICI"]] as const) {
+      if (g[alan] === undefined) continue;
+      const y = temiz(g[alan]);
+      if (y.length > 200 || /[\u0000-\u001f]/.test(y)) throw ApiError.badRequest("Yazıcı adı geçersiz.");
+      yaz.push([anahtar, y]);
+    }
     if (g.birimKodu !== undefined) {
       const b = temiz(g.birimKodu).toUpperCase();
       if (!/^[A-Z0-9]{1,3}$/.test(b)) throw ApiError.badRequest("Birim kodu 1–3 büyük harf ya da rakam olmalı (adisyon numarasının ön eki).");

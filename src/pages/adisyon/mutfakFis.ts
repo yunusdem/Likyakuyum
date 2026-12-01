@@ -15,7 +15,15 @@ export const miktarMetni = (m: number, birim: string) => (tartili(birim) ? `${St
 /** Fişin başlığı: masa adı; paket / gel-alda tür + müşteri adı (kurye / tezgah kimin olduğunu görsün) */
 export const fisBasligi = (i: Pick<MutfakFisIcerigi, "masa" | "adisyonTuru" | "musteri">): string =>
   i.masa ? `MASA ${i.masa}` : `${i.adisyonTuru === 3 ? "GEL-AL" : "PAKET"}${i.musteri ? ` · ${i.musteri}` : ""}`;
-const saat = (iso: string) => { const d = new Date(iso); return isNaN(d.getTime()) ? "" : d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Istanbul" }); };
+/** Fişin tarih + saati (§15 RD15: gün de yazar), Türkiye saatiyle: "01.12.2026 17:51" */
+export const fisZamani = (iso: string) => {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  const g = d.toLocaleDateString("tr-TR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Europe/Istanbul" });
+  const s = d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Istanbul" });
+  return `${g} ${s}`;
+};
+const saat = fisZamani;
 
 export function mutfakFisHtml(i: MutfakFisIcerigi): string {
   const iptal = i.tur === 2;

@@ -8,6 +8,9 @@ import { CariKartItem, CariService } from "../../services/cariService";
 import { LookupModal } from "../../components/common/LookupModal";
 import { tartiBirimi } from "../../../Backend/src/services/ticari/ticariHesap";
 import { StokKartSecici } from "./StokKartSecici";
+import { useSayfaErisimi } from "../../hooks/useSayfaErisimi";
+import { miktarOku, paraOku } from "../../utils/sayiGirisi";
+import { MASA_FIYAT, kasaFiyatiKdvDahil, masaAlanlariDenetle, masaPorsiyonFiyati, porsiyonKasaDegeri } from "../../../Backend/src/services/adisyon/masaFiyat";
 
 interface Props {
   show: boolean;
@@ -50,6 +53,11 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
   const birimDegis = (i: number, d: Partial<(typeof birimler)[number]>) => setBirimler((p) => p.map((x, j) => (j === i ? { ...x, ...d } : x)));
   const [recete, setRecete] = useState<ReceteSatir[]>([]);
   const [malzemeSecici, setMalzemeSecici] = useState(false);
+  // Restoran (§15 RD20–RD22): masada satılır, masa fiyatı (doğrudan / satış fiyatı + % / + TL), porsiyon gramajı ya da adedi (metin)
+  const sayfaErisimi = useSayfaErisimi();
+  const restoranAcik = sayfaErisimi("/adisyon/masalar");
+  const [masa, setMasa] = useState<{ satilir: boolean; fiyatTuru: number; fiyatDegeri: string; porsiyon: string; porsiyonSayisi: number }>({ satilir: false, fiyatTuru: MASA_FIYAT.DOGRUDAN, fiyatDegeri: "", porsiyon: "", porsiyonSayisi: 0 });
+  const [masaOnay, setMasaOnay] = useState<string | null>(null);
   const birimBarkodEkle = (i: number) => {
     const b = (birimler[i]?.yeniBarkod || "").trim();
     if (!b) return;
@@ -67,6 +75,7 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
     setListeFiyatlari([]);
     setBirimler([]);
     setRecete([]);
+    setMasa({ satilir: false, fiyatTuru: MASA_FIYAT.DOGRUDAN, fiyatDegeri: "", porsiyon: "", porsiyonSayisi: 0 });
     if (stokKartId) {
       setYukleniyor(true);
       TicariService.kart(stokKartId)
@@ -85,6 +94,11 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
             adisyonKdvOrani: k.adisyonKdvOrani === null || k.adisyonKdvOrani === undefined ? "" : String(k.adisyonKdvOrani),
           });
           setRecete((k.recete || []).map((r) => ({ malzemeKartId: r.malzemeKartId, kod: r.kod, ad: r.ad, birim: r.birim, miktar: metin(r.miktar), alis: null })));
+          // Porsiyon: Kg kartında gram olarak gösterilir (0,25 kg → 250), Gr kartında aynen, Adet kartında N
+          const m = k.masa;
+          const pm = m?.porsiyonMiktari ?? null;
+          setMasa({ satilir: !!m?.satilir, fiyatTuru: m?.fiyatTuru || MASA_FIYAT.DOGRUDAN, fiyatDegeri: metin(m?.fiyatDegeri ?? null),
+            porsiyon: pm === null ? "" : /^kg$/i.test(String(k.birim || "").trim()) ? metin(Math.round(pm * 1000 * 100) / 100) : metin(pm), porsiyonSayisi: m?.porsiyonSayisi || 0 });
           setResim(k.resim ?? null);
         })
         .catch((e) => setHata(e?.message || "Kart okunamadı."))
@@ -129,8 +143,27 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
     setResim(await dosyaOku(f));
   };
 
-  const kaydet = async () => {
+  // Masa alanlarının sunucuya gidecek hâli (Kg kartında gram → kg) ve hesaplanan masa porsiyon fiyatı
+  const kgKart = /^kg$/i.test(String(g.birim || "").trim());
+  const tartiliKart = !!tartiBirimi(g.birim);
+  // Ortak sayı okuması (utils/sayiGirisi): fiyat "1.250,50" biçiminde, porsiyon gramajı / adedi miktar gibi; okunamazsa boş
+  const sayiOku = (s: string, oku: (v: unknown) => number = paraOku) => { const n = oku(s); return String(s ?? "").trim() === "" || !Number.isFinite(n) ? null : n; };
+  const porsiyonSayi = sayiOku(masa.porsiyon, miktarOku);
+  const masaGirdisi = { satilir: masa.satilir, fiyatTuru: masa.fiyatTuru, fiyatDegeri: sayiOku(masa.fiyatDegeri), porsiyonMiktari: porsiyonSayi === null ? null : kgKart ? Math.round((porsiyonSayi / 1000) * 10000) / 10000 : porsiyonSayi };
+  const kasaFiyati = kasaFiyatiKdvDahil(sayiOku(String(g.satisFiyati ?? "")), !!g.fiyatKdvDahil, g.kdvOrani);
+  const masaFiyati = masaPorsiyonFiyati(kasaFiyati, { fiyatTuru: masaGirdisi.fiyatTuru, fiyatDegeri: masaGirdisi.fiyatDegeri, porsiyonMiktari: masaGirdisi.porsiyonMiktari });
+  const porsiyonKasa = porsiyonKasaDegeri(kasaFiyati, masaGirdisi.porsiyonMiktari);
+  const paraYaz = (n: number) => n.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  const kaydet = async (masaOnaylandi = false) => {
     if (!String(g.ad || "").trim()) { setHata("Ürün adı zorunlu."); adRef.current?.focus(); return; }
+    // RD21: masada satılan üründe kaydetmeden önce hesaplanan masa fiyatı onaylatılır
+    if (restoranAcik && masa.satilir && masa.porsiyonSayisi < 2 && !masaOnaylandi) {
+      const d = masaAlanlariDenetle(masaGirdisi, { birim: g.birim, satisFiyati: sayiOku(String(g.satisFiyati ?? "")), fiyatKdvDahil: !!g.fiyatKdvDahil, kdvOrani: g.kdvOrani });
+      if ("hata" in d) { setHata(d.hata); return; }
+      setMasaOnay(`Masa fiyatı: ${paraYaz(masaFiyati || 0)} TL / porsiyon (${tartiliKart ? `${masa.porsiyon} gr` : `${masa.porsiyon || 1} adet`}). Bu fiyattan onaylıyor musunuz?`);
+      return;
+    }
     setKaydediliyor(true);
     setHata(null);
     try {
@@ -145,6 +178,8 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
         // Reçete (TA18): reçeteli değilse boş liste gider (sunucu reçeteyi siler)
         receteli: !!g.receteli,
         recete: g.receteli ? recete.map((r) => ({ malzemeKartId: r.malzemeKartId, miktar: r.miktar })) : [],
+        // Restoran alanları yalnız Restoran açık firmada gönderilir (öbürlerinde sunucu dokunmaz)
+        ...(restoranAcik ? { masa: masaGirdisi } : {}),
       };
       // Resim değişmediyse gönderilmez (sunucu dokunmaz)
       if (resim !== undefined && resim !== (kart?.resim ?? null)) girdi.resim = resim;
@@ -169,6 +204,53 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
         {hata && <Alert variant="danger" className="py-2" onClose={() => setHata(null)} dismissible>{hata}</Alert>}
         {yukleniyor ? <div className="text-center py-4"><Spinner size="sm" className="me-2" />Yükleniyor...</div> : (
           <Row className="g-2">
+            {/* Restoran (masa) — §15 RD20: kartın en başında; yalnız Restoran açık firmada */}
+            {restoranAcik && (
+              <Col xs={12}>
+                <div className="border rounded p-2" style={{ background: masa.satilir ? "#f0fdf4" : "#f8fafc", borderColor: masa.satilir ? "#86efac" : undefined }} aria-label="Restoran (masa)">
+                  <div className="d-flex align-items-center gap-3 flex-wrap">
+                    <span className="fw-bold small">Restoran (masa)</span>
+                    <Form.Check type="switch" id="masadaSatilir" className="mb-0" label={<span className="fw-semibold">Masada satılır</span>} checked={masa.satilir} onChange={(e) => setMasa({ ...masa, satilir: e.target.checked })} />
+                    {masa.porsiyonSayisi > 1 && <span className="small text-muted">Bu ürünün Tanımlar › Ürün porsiyon'da {masa.porsiyonSayisi} porsiyonu var; masa fiyatları oradan.</span>}
+                  </div>
+                  {masa.satilir && masa.porsiyonSayisi < 2 && (
+                    <Row className="g-2 mt-1 align-items-end">
+                      <Col md={4}>
+                        <Form.Label className="small fw-bold mb-1">{tartiliKart ? "Porsiyon gramajı" : "1 porsiyon"}</Form.Label>
+                        <InputGroup size="sm">
+                          <Form.Control className="text-end" inputMode="decimal" aria-label={tartiliKart ? "Porsiyon gramajı" : "1 porsiyondaki adet"} value={masa.porsiyon} placeholder={tartiliKart ? "250" : "1"}
+                            onChange={(e) => setMasa({ ...masa, porsiyon: e.target.value.replace(/[^0-9.,]/g, "") })} />
+                          <InputGroup.Text>{tartiliKart ? "gr" : "adet"}</InputGroup.Text>
+                        </InputGroup>
+                      </Col>
+                      <Col md={4}>
+                        <Form.Label className="small fw-bold mb-1">Masa fiyatı</Form.Label>
+                        <Form.Select size="sm" aria-label="Masa fiyatı türü" value={masa.fiyatTuru} onChange={(e) => setMasa({ ...masa, fiyatTuru: Number(e.target.value) })}>
+                          <option value={MASA_FIYAT.DOGRUDAN}>Doğrudan fiyat</option>
+                          <option value={MASA_FIYAT.YUZDE}>Satış fiyatı + %</option>
+                          <option value={MASA_FIYAT.TUTAR}>Satış fiyatı + TL</option>
+                        </Form.Select>
+                      </Col>
+                      <Col md={4}>
+                        <InputGroup size="sm">
+                          {masa.fiyatTuru === MASA_FIYAT.YUZDE && <InputGroup.Text>%</InputGroup.Text>}
+                          {masa.fiyatTuru === MASA_FIYAT.TUTAR && <InputGroup.Text>+</InputGroup.Text>}
+                          <Form.Control className="text-end fw-bold" inputMode="decimal" aria-label="Masa fiyatı değeri" value={masa.fiyatDegeri} placeholder={masa.fiyatTuru === MASA_FIYAT.YUZDE ? "40" : "0,00"}
+                            onChange={(e) => setMasa({ ...masa, fiyatDegeri: e.target.value.replace(/[^0-9.,-]/g, "") })} />
+                          {masa.fiyatTuru !== MASA_FIYAT.YUZDE && <InputGroup.Text>TL</InputGroup.Text>}
+                        </InputGroup>
+                      </Col>
+                      <Col xs={12}>
+                        <div className="small" aria-live="polite">
+                          {masaFiyati !== null ? <>Masa fiyatı: <b style={{ fontSize: 15 }}>{paraYaz(masaFiyati)} TL</b> / porsiyon</> : <span className="text-danger">Masa fiyatı hesaplanamadı — {masa.fiyatTuru === MASA_FIYAT.DOGRUDAN ? "fiyat yazın" : "satış fiyatı ve değer gerekli"}.</span>}
+                          {masa.fiyatTuru !== MASA_FIYAT.DOGRUDAN && porsiyonKasa !== null && <span className="text-muted"> · porsiyonun satış (kasa) değeri {paraYaz(porsiyonKasa)} TL; satış fiyatı değişince masa fiyatı da değişir</span>}
+                        </div>
+                      </Col>
+                    </Row>
+                  )}
+                </div>
+              </Col>
+            )}
             <Col md={8}>
               <Row className="g-2">
                 <Col md={4}>
@@ -414,10 +496,19 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
       <Modal.Footer className="bg-light py-2">
         <span className="me-auto small text-muted">F1: Kaydet · Yalnız ürün adı zorunlu</span>
         <Button variant="outline-secondary" size="sm" onClick={onHide}>Vazgeç</Button>
-        <Button variant="primary" size="sm" disabled={kaydediliyor || yukleniyor} onClick={kaydet}>
+        <Button variant="primary" size="sm" disabled={kaydediliyor || yukleniyor} onClick={() => void kaydet()}>
           {kaydediliyor ? <Spinner size="sm" className="me-1" /> : <IconDeviceFloppy size={15} className="me-1" />}Kaydet
         </Button>
       </Modal.Footer>
+      {/* RD21: masa fiyatı onayı */}
+      <Modal show={!!masaOnay} onHide={() => setMasaOnay(null)} centered size="sm" aria-labelledby="masa-onay-baslik">
+        <Modal.Header closeButton className="py-2"><Modal.Title id="masa-onay-baslik" className="h6 mb-0">Masa fiyatı onayı</Modal.Title></Modal.Header>
+        <Modal.Body className="py-3">{masaOnay}</Modal.Body>
+        <Modal.Footer className="py-2">
+          <Button variant="outline-secondary" size="sm" onClick={() => setMasaOnay(null)}>Vazgeç</Button>
+          <Button variant="success" size="sm" autoFocus onClick={() => { setMasaOnay(null); void kaydet(true); }}>Evet, bu fiyattan kaydet</Button>
+        </Modal.Footer>
+      </Modal>
     </Modal>
   );
 };

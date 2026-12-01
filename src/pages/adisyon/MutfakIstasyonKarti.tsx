@@ -4,7 +4,7 @@ import { IconPrinter, IconRefresh } from "@tabler/icons-react";
 import { useToast } from "../../context/ToastContext";
 import { AdisyonService, MutfakBekleyenFis } from "../../services/adisyonService";
 import { checkLocalPrintServiceOnline } from "../../services/silentPrintService";
-import { MUTFAK_ISTASYON_ANAHTARI, MUTFAK_ISTASYON_OLAYI, mutfakIstasyonuMu } from "../../components/adisyon/MutfakYaziciIstasyonu";
+import { MUTFAK_ISTASYON_ANAHTARI, MUTFAK_ISTASYON_OLAYI, MUTFAK_ISTASYON_SECILDI, mutfakIstasyonuMu } from "../../components/adisyon/MutfakYaziciIstasyonu";
 
 /**
  * Adisyon › Ayarlar › Bu bilgisayar (D5, TA30): mutfak fişlerini basan kasa PC'si seçimi (bilgisayara özel), yazdırma ajanı
@@ -21,7 +21,10 @@ export const MutfakIstasyonKarti: React.FC = () => {
   useEffect(() => {
     const f = (e: Event) => { setSon((e as CustomEvent).detail); void yukle(); };
     window.addEventListener(MUTFAK_ISTASYON_OLAYI, f);
-    return () => window.removeEventListener(MUTFAK_ISTASYON_OLAYI, f);
+    // §15 RD16: Ayarlar / Tanımlar'da yazıcı seçilip kaydedilince bu bilgisayar kendiliğinden fiş basan olur; kart hemen güncellensin
+    const g = () => setAcik(mutfakIstasyonuMu());
+    window.addEventListener(MUTFAK_ISTASYON_SECILDI, g);
+    return () => { window.removeEventListener(MUTFAK_ISTASYON_OLAYI, f); window.removeEventListener(MUTFAK_ISTASYON_SECILDI, g); };
   }, [yukle]);
   const ajanDenetle = async () => setAjan((await checkLocalPrintServiceOnline().catch(() => null)) ? "var" : "yok");
   useEffect(() => { if (acik) void ajanDenetle(); }, [acik]);

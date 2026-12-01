@@ -20,6 +20,8 @@ router.post("/tanim/masa/toplu", adisyonYonetici, C.masaTopluEkle);
 router.post("/tanim/masa", adisyonYonetici, C.masaKaydet);
 router.put("/tanim/masa/:id", adisyonYonetici, C.masaKaydet);
 router.delete("/tanim/masa/:id", adisyonYonetici, C.masaSil);
+// Masa planı (§15 RD17): Masalar ekranındaki Düzenle; yalnız yönetici
+router.put("/masa-plan", adisyonYonetici, C.masaPlanKaydet);
 router.get("/tanim/yerler", C.yerler);
 router.post("/tanim/yer", adisyonYonetici, C.yerKaydet);
 router.put("/tanim/yer/:id", adisyonYonetici, C.yerKaydet);

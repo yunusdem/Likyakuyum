@@ -93,6 +93,43 @@ export const NedenModal: React.FC<{
   );
 };
 
+/**
+ * Onay penceresi (§15 RD3–RD6): başlık + içerik + düğmeler. Düğmenin işi hata fırlatırsa pencere açık kalır ve hata içinde yazar;
+ * iş sürerken düğmeler kilitli (çift dokunuş ikinci tahsilat / iptal yapmasın). Kapatmayı çağıran yapar.
+ */
+export interface OnayDugmesi { etiket: React.ReactNode; variant: string; onClick: () => Promise<void> | void; ana?: boolean }
+export interface OnaySorusu { baslik: string; renk?: string; icerik: React.ReactNode; dugmeler: OnayDugmesi[]; dikey?: boolean }
+export const OnayPenceresi: React.FC<{ soru: OnaySorusu | null; buyuk?: boolean; kapat: () => void }> = ({ soru, buyuk, kapat }) => {
+  const [mesgul, setMesgul] = useState(false);
+  const [hata, setHata] = useState<string | null>(null);
+  useEffect(() => { setHata(null); setMesgul(false); }, [soru]);
+  if (!soru) return null;
+  const calis = async (d: OnayDugmesi) => {
+    if (mesgul) return;
+    setMesgul(true); setHata(null);
+    try { await d.onClick(); } catch (e: any) { setHata(e?.message || "Yapılamadı."); } finally { setMesgul(false); }
+  };
+  return (
+    <Modal show onHide={() => { if (!mesgul) kapat(); }} centered backdrop="static" fullscreen={buyuk ? "sm-down" : undefined} aria-labelledby="onay-baslik">
+      <Modal.Header closeButton={!mesgul} className="py-2" style={soru.renk ? { background: soru.renk } : undefined}>
+        <Modal.Title id="onay-baslik" className="h6 mb-0">{soru.baslik}</Modal.Title>
+      </Modal.Header>
+      <Modal.Body className="py-3">
+        <div style={{ fontSize: buyuk ? 17 : 15 }}>{soru.icerik}</div>
+        {hata && <Alert variant="danger" className="py-2 small mt-2 mb-0" role="alert">{hata}</Alert>}
+      </Modal.Body>
+      <Modal.Footer className={soru.dikey ? "d-flex flex-column align-items-stretch gap-2 py-2" : "py-2"}>
+        {soru.dugmeler.map((d, i) => (
+          <Button key={i} variant={d.variant} className={`${d.ana ? "fw-bold" : ""} ${soru.dikey ? "m-0" : ""}`} disabled={mesgul} autoFocus={d.ana}
+            style={{ minHeight: buyuk || soru.dikey ? 50 : 40, fontSize: d.ana ? 16 : undefined }} onClick={() => void calis(d)}>
+            {mesgul && d.ana ? <Spinner size="sm" /> : d.etiket}
+          </Button>
+        ))}
+      </Modal.Footer>
+    </Modal>
+  );
+};
+
 /** Kalem fiyatı değiştirme (K1, TA25): yeni birim fiyat (KDV dahil) + neden; yetki "fiyat" (sunucuda denetlenir) */
 export const FiyatModal: React.FC<{ kalem: AdisyonKalemi | null; buyuk?: boolean; onOnay: (fiyat: number, neden: string) => Promise<void>; kapat: () => void }> = ({ kalem, buyuk, onOnay, kapat }) => {
   const [fiyat, setFiyat] = useState("");

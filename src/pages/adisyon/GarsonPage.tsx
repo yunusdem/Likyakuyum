@@ -3,7 +3,9 @@ import { Alert, Button, Dropdown, Form, Spinner } from "react-bootstrap";
 import { IconDeviceMobileDown, IconLock, IconLogout, IconToolsKitchen2, IconWifi, IconWifiOff } from "@tabler/icons-react";
 import { AdisyonOlayi, MasaDurumu, MasaOzeti, OlayBaglantisi, adisyonOlaylarinaBaglan, mutfakFisUyarisi } from "../../services/adisyonService";
 import { GARSON_OTURUM_DUSTU, GarsonBilgisi, GarsonGirisYaniti, GarsonService, eskiCihazKaydiniSil, garsonJeton } from "../../services/garsonService";
-import { MasaIzgarasi } from "./AdisyonMasalarPage";
+import { MasaIzgarasi, alanSec, sonAlanOku, sonAlanYaz, useTelefonEkrani } from "./MasaIzgarasi";
+import { MasaPlani } from "./MasaPlani";
+
 import { AdisyonSiparis, SiparisApi } from "./AdisyonSiparis";
 import { bekleyenMasalar } from "./adisyonBekleyen";
 import { TelefonaYukleKarti, useTelefonaYukle } from "./TelefonaYukle";
@@ -13,6 +15,8 @@ import { adrestekiMusteriNo, kilitDoldu, uygulamaKimligiKur } from "./uygulamaKu
 const KILIT_DAKIKA = 10;
 const SON_KULLANICI = "likya_garson_kullanici";
 const MUSTERI_NO = "likya_garson_musteri_no";
+/** Garson ekranı en son açılan alanla açılır (§15 RD18); bu cihazda saklanır */
+const GARSON_SON_ALAN = "garson.masalar.sonAlan";
 /**
  * Son hareket zamanı (§14 TY3): uygulama kapatılıp simgeden yeniden açılınca da 10 dk kuralı işlesin (jeton 16 saat geçerli olduğu için
  * yalnız sayfa içi sayaç yetmez)
@@ -47,7 +51,10 @@ export const GarsonPage: React.FC = () => {
   const [hata, setHata] = useState<string | null>(null);
   const [garson, setGarson] = useState<GarsonBilgisi | null>(null);
   const [durum, setDurum] = useState<MasaDurumu | null>(null);
-  const [bolge, setBolge] = useState<number | "tumu">("tumu");
+  // Alan sekmeleri ("Tümü" yok, §15 RD18–RD19): en son açılan alan; telefonda kutu listesi, tablette plan (düzenlenmez)
+  const [bolgeSecimi, setBolgeSecimi] = useState<number | null>(() => sonAlanOku(GARSON_SON_ALAN));
+  const bolge = alanSec(durum, bolgeSecimi);
+  const telefon = useTelefonEkrani();
   const [acik, setAcik] = useState<MasaOzeti | null>(null);
   const [baglanti, setBaglanti] = useState<OlayBaglantisi>("baglaniyor");
   const okuZaman = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -309,12 +316,23 @@ export const GarsonPage: React.FC = () => {
       )}
       <div className="p-2">
         <div className="d-flex gap-2 overflow-auto pb-2" role="tablist" aria-label="Bölgeler">
-          {[{ id: "tumu" as const, ad: "Tümü" }, ...(durum?.bolgeler || []).map((x) => ({ id: x.bolgeId, ad: x.ad }))].map((x) => {
-            const s = bolge === x.id;
-            return <button key={String(x.id)} type="button" role="tab" aria-selected={s} onClick={() => setBolge(x.id)} style={{ whiteSpace: "nowrap", borderRadius: 20, padding: "8px 16px", border: `1px solid ${s ? "#1e293b" : "#cbd5e1"}`, background: s ? "#1e293b" : "#fff", color: s ? "#fff" : "#1e293b", fontWeight: 600 }}>{x.ad}</button>;
+          {(durum?.bolgeler || []).map((x) => {
+            const s = bolge === x.bolgeId;
+            // Bu alanda bu telefonda gönderilmemiş sipariş varsa sekmede sarı nokta (öbür alandaki masa da gözden kaçmasın)
+            const bekleyenVar = x.masalar.some((m) => bekleyenler.has(m.masaId));
+            return (
+              <button key={x.bolgeId} type="button" role="tab" aria-selected={s} aria-label={`${x.ad}${bekleyenVar ? " (gönderilmemiş sipariş var)" : ""}`}
+                onClick={() => { setBolgeSecimi(x.bolgeId); sonAlanYaz(GARSON_SON_ALAN, x.bolgeId); }}
+                style={{ whiteSpace: "nowrap", borderRadius: 20, padding: "8px 16px", border: `1px solid ${s ? "#1e293b" : "#cbd5e1"}`, background: s ? "#1e293b" : "#fff", color: s ? "#fff" : "#1e293b", fontWeight: 600 }}>
+                {x.ad}{bekleyenVar && <span aria-hidden style={{ display: "inline-block", width: 10, height: 10, borderRadius: 5, background: "#f59e0b", marginLeft: 6, verticalAlign: "middle" }} />}
+              </button>
+            );
           })}
         </div>
-        {!durum ? <Spinner size="sm" /> : <MasaIzgarasi durum={durum} bolge={bolge} onSec={setAcik} buyuk bekleyen={bekleyenler} />}
+        {!durum ? <Spinner size="sm" />
+          : !durum.bolgeler.length ? <div className="small text-muted">Henüz masa yok.</div>
+          : telefon ? <MasaIzgarasi durum={durum} bolge={bolge} onSec={setAcik} buyuk bekleyen={bekleyenler} />
+          : <MasaPlani key={bolge ?? 0} masalar={durum.bolgeler.find((x) => x.bolgeId === bolge)?.masalar || []} onSec={setAcik} bekleyen={bekleyenler} />}
       </div>
       {bildirimKutusu}
     </div>

@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Badge, Button, Card, Dropdown, Form, InputGroup, Modal, Spinner } from "react-bootstrap";
-import { IconArrowLeft, IconBellRinging, IconCash, IconChefHat, IconCloudUpload, IconMinus, IconPlus, IconPrinter, IconScale, IconSearch, IconTrash, IconUsers, IconX } from "@tabler/icons-react";
+import { Alert, Badge, Button, Card, Form, InputGroup, Modal, Spinner } from "react-bootstrap";
+import { IconArrowLeft, IconArrowMerge, IconArrowsExchange, IconCash, IconChefHat, IconCloudUpload, IconCoins, IconCreditCard, IconMinus, IconPlus, IconReceipt, IconScale, IconSearch, IconTrash, IconUsers, IconX } from "@tabler/icons-react";
 import { useToast } from "../../context/ToastContext";
 import { AdisyonAyrinti, AdisyonKalemi, AdisyonMenu, AdisyonService, HesapDurumu, KalemSecimi, MasaDurumu, MasaOzeti, MenuUrunu, MusteriGirdi, OdemeGirdi, PaketBilgisi, SiparisGirdi, TahsilatSonucu, UrunTasimaSonucu } from "../../services/adisyonService";
 import { PaketMusteriModal } from "./AdisyonPaket";
 import { OdemeModal, TahsilatTuru } from "./AdisyonOdeme";
 import type { AdisyonKasa } from "./adisyonKasa";
-import { FiyatModal, HedefMasaModal, IndirimModal, KalemIslemModal, KalemIslemi, NedenModal } from "./AdisyonIslemleri";
+import { FiyatModal, HedefMasaModal, IndirimModal, KalemIslemModal, KalemIslemi, OnayPenceresi, OnaySorusu } from "./AdisyonIslemleri";
 import { para } from "../../services/ticariService";
 import { KALEM_DURUM, PAKET_DURUM, PAKET_DURUM_ADI, kalemBirimFiyati, porsiyonMiktariYazisi, sureYaz, telefonYaz } from "../../../Backend/src/services/adisyon/adisyonHesap";
 import { tartiBirimi } from "../../../Backend/src/services/ticari/ticariHesap";
@@ -37,7 +37,8 @@ export interface SiparisApi {
   urunTasi?: (adisyonId: number, kalemler: KalemSecimi[], hedef: { masaId?: number; adisyonId?: number; istekId?: string }) => Promise<UrunTasimaSonucu>;
   /** Hesap / tahsilat (D7) */
   hesap?: (adisyonId: number) => Promise<HesapDurumu>;
-  hesapIste?: (adisyonId: number) => Promise<TahsilatSonucu>;
+  /** Adisyon Al (§15 RD8): kuyruk=false → kasa fişi kendisi basar; fisKuyrukta = fiş basan bilgisayarın kuyruğuna yazıldı */
+  hesapIste?: (adisyonId: number, kuyruk?: boolean) => Promise<TahsilatSonucu & { fisKuyrukta?: boolean }>;
   odemeEkle?: (adisyonId: number, g: OdemeGirdi & { istekId: string; musteri?: MusteriGirdi | null }) => Promise<TahsilatSonucu>;
   odemeSil?: (odemeId: number) => Promise<TahsilatSonucu>;
   kapat?: (adisyonId: number, g: { istekId: string; odemeler: OdemeGirdi[]; musteri?: MusteriGirdi | null }) => Promise<TahsilatSonucu>;
@@ -95,13 +96,13 @@ export const AdisyonSiparis: React.FC<{
   paket?: PaketBilgisi | null;
   /** Yeni paket ilk gönderimde açılınca (ekran adisyon kimliğine geçer) */
   onAdisyonAcildi?: (adisyonId: number) => void;
-  /** Garson telefonu (§12 PC1): ürüne basınca porsiyon çarpanı sorulur (Az / 1 / 1,5 / 2, elle); kasa ekranında yok */
+  /** Ürüne basınca porsiyon çarpanı + not sorulur (Az / 1 / 1,5 / 2, elle). §12 PC1'de yalnız garsondu; §15 RD11 ile kasada da (varsayılan açık) */
   carpanSor?: boolean;
   /** Garson telefonu (§12 PC10): gönderilmemiş siparişle masadan çıkarken "Gönder / Kaydet / Sil" sorulur, sayfa kapanırken uyarı */
   cikisUyarisi?: boolean;
   /** Artınca (telefonun geri tuşu) ekran "← Masalar"a basılmış gibi davranır (uyarı dahil) */
   geriSinyali?: number;
-}> = ({ masa, adisyonId, yenile, onGeri, onDegisti, api = PC_API, yerlesim = "pc", saklamaOnEki = "pc", yukseklik, onMasaGit, kasa, paket, onAdisyonAcildi, carpanSor, cikisUyarisi, geriSinyali }) => {
+}> = ({ masa, adisyonId, yenile, onGeri, onDegisti, api = PC_API, yerlesim = "pc", saklamaOnEki = "pc", yukseklik, onMasaGit, kasa, paket, onAdisyonAcildi, carpanSor = true, cikisUyarisi, geriSinyali }) => {
   const { showError, showSuccess, showWarning } = useToast();
   const [menu, setMenu] = useState<AdisyonMenu | null>(null);
   const [adisyon, setAdisyon] = useState<AdisyonAyrinti | null>(null);
@@ -119,8 +120,8 @@ export const AdisyonSiparis: React.FC<{
   // Masa işlemleri (D6)
   const [yetkiler, setYetkiler] = useState<string[]>([]);
   const [islemKalem, setIslemKalem] = useState<AdisyonKalemi | null>(null);
-  // istekId: işlem penceresi açılırken üretilir; cevap kaybolup yeniden denenirse aynı kimlik gider, sunucu kısmi işlemi ikinci kez uygulamaz
-  const [nedenIs, setNedenIs] = useState<{ tur: "ikram" | "iptal" | "adisyon-iptal"; kalem?: AdisyonKalemi; miktar?: number; istekId?: string } | null>(null);
+  // Onay penceresi (§15): nedensiz iptal / ikram, tüm ürünler iptal → masa kapat, Nakit al / POS ile al, gönderilmemiş ürün sorusu
+  const [onay, setOnay] = useState<OnaySorusu | null>(null);
   const [hedefIs, setHedefIs] = useState<{ tur: "masa-tasi" | "birlestir" | "urun-tasi"; kalem?: AdisyonKalemi; miktar?: number; istekId?: string } | null>(null);
   const [masaDurumu, setMasaDurumu] = useState<MasaDurumu | null>(null);
   // İndirim / kalem fiyatı (K1)
@@ -190,14 +191,16 @@ export const AdisyonSiparis: React.FC<{
   };
 
   /** Gönderim: başarılıysa true (çıkış penceresi "Gönder ve çık" buna bakar) */
-  const gonder = useCallback(async (s: BekleyenSepet): Promise<boolean> => {
+  const gonder = useCallback(async (s: BekleyenSepet, ek?: { mutfakYok?: boolean }): Promise<boolean> => {
     if (!s.kalemler.length || gonderiliyor) return false;
+    // §15 RD6 "Göndermeden al": sepetle saklanır, belirsiz kalıp yeniden gönderilirse de mutfağa gitmez
+    const mutfakYok = !!(ek?.mutfakYok ?? s.mutfakYok);
     const istekId = s.istekId || yeniIstekId();
     // İstek atılmadan ÖNCE sepet "belirsiz" (kilitli, kimlikli) olarak saklanır: gönderim sürerken sayfa yenilenir / masadan çıkılıp
     // geri girilirse sepet kilitsiz geri gelip yeni kimlikle ikinci kez gönderilemesin (26.11.2026 denetimi)
     // O12: yeni paketin müşterisi ilk denemede sepete yazılır; yeniden gönderimde o müşteri kullanılır
     const paketBilgisi = !aktifAdisyonId.current ? (s.paket ?? paket ?? null) : null;
-    const kayitli: BekleyenSepet = { ...s, istekId, belirsiz: true, zaman: s.zaman || Date.now(), adisyonId: s.zaman ? s.adisyonId ?? null : aktifAdisyonId.current, paket: paketBilgisi };
+    const kayitli: BekleyenSepet = { ...s, istekId, belirsiz: true, zaman: s.zaman || Date.now(), adisyonId: s.zaman ? s.adisyonId ?? null : aktifAdisyonId.current, paket: paketBilgisi, ...(mutfakYok ? { mutfakYok: true } : {}) };
     setSepet(kayitli);
     setGonderiliyor(true);
     setHata(null);
@@ -205,21 +208,21 @@ export const AdisyonSiparis: React.FC<{
       const yeniPaket = paketBilgisi;
       const r = await api.siparis({ istekId, masaId: yeniPaket || paket || (adisyon && adisyon.tur !== 1) ? null : masa.masaId, adisyonId: aktifAdisyonId.current, kisi: aktifAdisyonId.current || paket ? null : kisi, paket: yeniPaket,
         kalemler: s.kalemler.map((k) => ({ stokKartId: k.stokKartId, miktar: k.miktar, porsiyonId: k.porsiyonId, secenekIdler: k.secenekIdler, notu: k.notu || null,
-          ...(k.carpan && k.carpan !== 1 ? { carpan: k.carpan } : {}) })) });
+          ...(k.carpan && k.carpan !== 1 ? { carpan: k.carpan } : {}) })), ...(mutfakYok ? { mutfakYok: true } : {}) });
       const ilkAcilis = !aktifAdisyonId.current;
       aktifAdisyonId.current = r.adisyonId;
       setAdisyon(r);
       setKisi(r.kisiSayisi);
       setSepet({ istekId: null, belirsiz: false, kalemler: [] });
       denemeRef.current = 0;
-      showSuccess?.(r.tekrar ? "Sipariş daha önce ulaşmış; tekrar yazılmadı." : `${s.kalemler.length} kalem gönderildi.`);
+      showSuccess?.(r.tekrar ? "Sipariş daha önce ulaşmış; tekrar yazılmadı." : mutfakYok ? `${s.kalemler.length} kalem adisyona yazıldı (mutfağa gitmedi).` : `${s.kalemler.length} kalem gönderildi.`);
       if (telefon) setSekme("adisyon");
       onDegisti?.();
       if (ilkAcilis && yeniPaket) onAdisyonAcildi?.(r.adisyonId);
       return true;
     } catch (e: any) {
       if (kesinRetMi(e)) {
-        setSepet({ ...kayitli, istekId: null, belirsiz: false, zaman: null, adisyonId: null, paket: null });
+        setSepet({ ...kayitli, istekId: null, belirsiz: false, zaman: null, adisyonId: null, paket: null, mutfakYok: undefined });
         denemeRef.current = 0;
         setHata(e?.message || "Sipariş gönderilemedi.");
         // Ürün pasif / fiyatsız / porsiyon değişmiş olabilir: menü yeniden okunur
@@ -310,25 +313,65 @@ export const AdisyonSiparis: React.FC<{
   // ── Masa işlemleri (D6)
   const secimi = (k: AdisyonKalemi, miktar?: number): KalemSecimi[] => [{ kalemId: k.kalemId, ...(miktar !== undefined && miktar !== k.miktar ? { miktar } : {}) }];
   const yenidenOku = async (a?: AdisyonAyrinti) => { if (a) { setAdisyon(a); setKisi(a.kisiSayisi); } else await adisyonOku(); onDegisti?.(); };
+  // Bütün kalemler iptal edilmiş, ödenmiş ürün yok (§15 RD3): masa "Tüm ürünler iptal edildi" onayıyla kapatılır
+  const hepsiIptalMi = (a: AdisyonAyrinti | null) => !!a && (a.durum === 0 || a.durum === 1) && a.kalemler.length > 0 && a.kalemler.every((k) => k.iptal) && !a.kalemler.some((k) => k.faturaId);
+  const tumuIptalKapat = () => {
+    if (!api.adisyonIptal) return;
+    setOnay({
+      baslik: "Tüm ürünler iptal edildi", renk: "#fef2f2",
+      icerik: <>Masa <b>{masa.ad}</b> kapatılsın mı? Masa boşalır.</>,
+      dugmeler: [
+        { etiket: "Masada kal", variant: "outline-secondary", onClick: () => setOnay(null) },
+        { etiket: "Evet, masayı kapat", variant: "danger", ana: true, onClick: async () => {
+          const id = aktifAdisyonId.current;
+          if (!id || !api.adisyonIptal) return;
+          await api.adisyonIptal(id, { neden: "", aciklama: "Tüm ürünler iptal edildi" });
+          setOnay(null); showSuccess?.(`Masa ${masa.ad} kapatıldı (tüm ürünler iptal).`); onDegisti?.(); onGeri();
+        } },
+      ],
+    });
+  };
+  /** İptal / ikram (§15 RD4): neden sorulmaz, yalnız "Emin misiniz?" onayı */
+  const nedensizOnay = (tur: "ikram" | "iptal", k: AdisyonKalemi, miktar: number) => {
+    const istekId = yeniIstekId();
+    const tartili = !!tartiBirimi(k.birim);
+    const adYazi = `${tartili || miktar === k.miktar ? "" : `${miktar} × `}${k.ad}${k.porsiyonAd ? ` (${k.porsiyonAd})` : ""}`;
+    const mutfakta = tur === "iptal" && !!k.yerId && (k.durum === KALEM_DURUM.HAZIRLANIYOR || k.durum === KALEM_DURUM.HAZIR);
+    setOnay({
+      baslik: tur === "iptal" ? "Ürün iptali" : "İkram", renk: tur === "iptal" ? "#fef2f2" : "#ecfeff",
+      icerik: <><b>{adYazi}</b> {tur === "iptal" ? "iptal" : "ikram"} edilsin mi? Emin misiniz?{mutfakta && <div className="small text-muted mt-1">Mutfağa iptal fişi gider.</div>}</>,
+      dugmeler: [
+        { etiket: "Vazgeç", variant: "outline-secondary", onClick: () => setOnay(null) },
+        { etiket: tur === "iptal" ? "Evet, iptal et" : "Evet, ikram et", variant: tur === "iptal" ? "danger" : "info", ana: true, onClick: async () => {
+          const id = aktifAdisyonId.current;
+          if (!id) return;
+          if (tur === "ikram" && api.ikram) {
+            await yenidenOku(await api.ikram(id, secimi(k, miktar), { neden: "", istekId }));
+            setOnay(null); showSuccess?.("İkram edildi.");
+            return;
+          }
+          if (!api.iptal) return;
+          const r: AdisyonAyrinti & { kapandi?: boolean } = await api.iptal(id, secimi(k, miktar), { neden: "", istekId });
+          setOnay(null);
+          await yenidenOku(r);
+          if (r.kapandi) { showSuccess?.(`İptal edildi; kalan ürünler ödenmiş olduğu için Masa ${masa.ad} kapandı.`); onGeri(); return; }
+          showSuccess?.("İptal edildi.");
+          if (hepsiIptalMi(r)) tumuIptalKapat();
+        } },
+      ],
+    });
+  };
   const kalemIslemi = async (islem: KalemIslemi, miktar: number) => {
     const k = islemKalem;
     setIslemKalem(null);
     if (!k || !aktifAdisyonId.current) return;
     if (islem === "servis") return void servisEt([k.kalemId]);
-    if (islem === "ikram" || islem === "iptal") return setNedenIs({ tur: islem, kalem: k, miktar, istekId: yeniIstekId() });
+    if (islem === "ikram" || islem === "iptal") return nedensizOnay(islem, k, miktar);
     if (islem === "fiyat") return setFiyatKalem(k);
     if (islem === "tasi") { setHedefIs({ tur: "urun-tasi", kalem: k, miktar, istekId: yeniIstekId() }); api.masalar?.().then(setMasaDurumu).catch(() => undefined); return; }
     if (islem === "ikram-geri" && api.ikram) {
       try { await yenidenOku(await api.ikram(aktifAdisyonId.current, secimi(k), { ikram: false })); showSuccess?.("İkram geri alındı."); } catch (e: any) { showError?.(e?.message || "Yapılamadı."); }
     }
-  };
-  const nedenOnay = async (neden: string, aciklama: string) => {
-    const n = nedenIs, id = aktifAdisyonId.current;
-    if (!n || !id) return;
-    if (n.tur === "ikram" && n.kalem && api.ikram) { await yenidenOku(await api.ikram(id, secimi(n.kalem, n.miktar), { neden, aciklama, istekId: n.istekId })); showSuccess?.("İkram edildi."); }
-    else if (n.tur === "iptal" && n.kalem && api.iptal) { await yenidenOku(await api.iptal(id, secimi(n.kalem, n.miktar), { neden, aciklama, istekId: n.istekId })); showSuccess?.("İptal edildi."); }
-    else if (n.tur === "adisyon-iptal" && api.adisyonIptal) { await api.adisyonIptal(id, { neden, aciklama }); showSuccess?.("Adisyon iptal edildi; masa boşaldı."); onDegisti?.(); setNedenIs(null); onGeri(); return; }
-    setNedenIs(null);
   };
   // ── Oturuldu durumu (MS3–MS4): müşteri oturunca sipariş girmeden masayı aç; sipariş verilmeden kalkılırsa kapat
   const masaAc = async () => {
@@ -368,24 +411,32 @@ export const AdisyonSiparis: React.FC<{
   // ── Hesap / tahsilat (D7)
   // Art arda dokunuş koruması (yavaş ağda her dokunuş ayrı istek / kasada ayrı bildirim olmasın)
   const islemde = useRef<Set<string>>(new Set());
-  const hesapIste = async (sessiz = false) => {
+  /**
+   * Adisyon Al (§15 RD8): "Hesap iste" + "Hesap fişi" birleşti. Kasada masa "Hesap istendi" olur ve adisyonun tamamı bu bilgisayarın
+   * yazıcısından hemen basılır (kuyruğa ayrıca yazılmaz, çift fiş çıkmasın); garson telefonunda istek kasadaki fiş basan bilgisayarın
+   * kuyruğuna düşer. Paket / gel-alda kurye fişi basılır, durum değişmez.
+   */
+  const adisyonAl = async () => {
     const id = aktifAdisyonId.current;
-    if (!id || !api.hesapIste || islemde.current.has("hesap")) return;
-    islemde.current.add("hesap");
-    setTimeout(() => islemde.current.delete("hesap"), 3000);
-    try { const r = await api.hesapIste(id); setAdisyon(r); onDegisti?.(); if (!sessiz) showSuccess?.("Hesap istendi; kasaya bildirildi."); } catch (e: any) { showError?.(e?.message || "Hesap istenemedi."); }
-  };
-  const hesapFisi = async () => {
-    const id = aktifAdisyonId.current;
-    if (!id || !api.hesap || !kasa || !adisyon) return;
+    if (!id || !adisyon || islemde.current.has("adisyon-al")) return;
+    islemde.current.add("adisyon-al");
     setHesapMesgul(true);
     try {
-      const h = await api.hesap(id);
-      const u = await kasa.hesapFisiBas(adisyon, h, masa.ad);
-      if (u) showWarning?.(u); else showSuccess?.("Hesap fişi yazdırıldı.");
-      // Hesap fişi verilen masa "hesap istendi" görünür (pakette fiş kurye fişidir; durum değişmez)
-      if (adisyon.durum === 0 && adisyon.tur === 1 && yetkiler.includes("hesap-iste")) await hesapIste(true);
-    } catch (e: any) { showError?.(e?.message || "Hesap fişi hazırlanamadı."); } finally { setHesapMesgul(false); }
+      const isteVar = !!api.hesapIste && yetkiler.includes("hesap-iste") && adisyon.tur === 1;
+      if (kasa && api.hesap) {
+        let a: AdisyonAyrinti = adisyon;
+        if (isteVar && adisyon.durum === 0) { a = await api.hesapIste!(id, false); setAdisyon(a); }
+        const h = await api.hesap(id);
+        const u = await kasa.hesapFisiBas(a, h, masa.ad);
+        if (u) showWarning?.(u); else showSuccess?.(paketMi ? "Kurye fişi yazdırıldı." : `Masa ${masa.ad}: adisyon yazdırıldı.`);
+      } else if (isteVar) {
+        const r = await api.hesapIste!(id);
+        setAdisyon(r);
+        if (r.fisKuyrukta === false) showWarning?.("Kasaya bildirildi; fiş basan bilgisayar açık görünmüyor — kasada \"Adisyon Al\"a basılmalı.", 8000);
+        else showSuccess?.("Adisyon istendi; kasadaki yazıcıdan çıkacak.");
+      }
+      onDegisti?.();
+    } catch (e: any) { showError?.(e?.message || "Adisyon alınamadı."); } finally { setHesapMesgul(false); setTimeout(() => islemde.current.delete("adisyon-al"), 1500); }
   };
   const tahsilatSonrasi = async (r: TahsilatSonucu, yeni: OdemeGirdi[], tur: TahsilatTuru, yeniFisler: { faturaId: number; faturaNo: string }[]) => {
     setAdisyon(r);
@@ -420,6 +471,78 @@ export const AdisyonSiparis: React.FC<{
   const kapali = adisyon && adisyon.durum !== 0 && adisyon.durum !== 1;
   const boyut = telefon ? { min: 52, yazi: 16 } : { min: 40, yazi: 14 };
 
+  // ── Nakit al / POS ile al (§15 RD5–RD6): kalanın tamamı tek fişle alınır, masa kapanır; önce onay. Gönderilmemiş ürün varsa
+  // "Gönder ve al / Göndermeden al / Vazgeç" sorulur. Aynı tahsilat yeniden denenirse aynı istek kimliği (çift ödeme olmaz).
+  const hizliOdeme = !!odemeApi && yetkiler.includes("tahsilat") && !kapali && (acikAdisyon || sepet.kalemler.length > 0);
+  const hizliIstek = useRef<{ imza: string; istekId: string } | null>(null);
+  const aracAdi = (arac: 0 | 2) => (arac === 0 ? "nakit" : "POS ile");
+  const tahsilEt = async (arac: 0 | 2, onaylanan: number) => {
+    const id = aktifAdisyonId.current;
+    if (!id || !api.hesap || !api.kapat) throw new Error("Adisyon bulunamadı.");
+    const h = await api.hesap(id);
+    // Onaylanan tutar değiştiyse (KDV yuvarlaması, başka cihazdan eklenen ürün) yeni tutarla yeniden sorulur
+    if (Math.abs(h.kalan - onaylanan) > 0.009) { hizliOnayla(arac, h.kalan); return; }
+    const yeni: OdemeGirdi[] = h.kalan > 0.004 ? [{ tutar: h.kalan, arac, posCihaziId: null, cariKartId: null }] : [];
+    const imza = `${id}:${arac}:${h.kalan}`;
+    if (hizliIstek.current?.imza !== imza) hizliIstek.current = { imza, istekId: yeniIstekId() };
+    const onceki = new Set(h.fisler.map((f) => f.faturaId));
+    let r: TahsilatSonucu;
+    try { r = await api.kapat(id, { istekId: hizliIstek.current.istekId, odemeler: yeni }); }
+    catch (e: any) {
+      if (kesinRetMi(e)) { hizliIstek.current = null; throw e; }
+      throw new Error("Bağlantı sorunu: tahsilat sonucu bilinmiyor. Aynı düğmeye yeniden basın (çift ödeme olmaz).");
+    }
+    hizliIstek.current = null;
+    setOnay(null);
+    await tahsilatSonrasi(r, yeni, "kapat", r.hesap.fisler.filter((f) => !onceki.has(f.faturaId)).map((f) => ({ faturaId: f.faturaId, faturaNo: f.faturaNo })));
+  };
+  const hizliOnayla = (arac: 0 | 2, kalan: number) => setOnay({
+    baslik: arac === 0 ? "Nakit al" : "POS ile al", renk: arac === 0 ? "#f0fdf4" : "#eff6ff",
+    icerik: kalan > 0.004
+      ? <><span className="fw-bold" style={{ fontSize: 22 }}>{para(kalan)} TL</span> {aracAdi(arac)} alınıp <b>Masa {masa.ad}</b> kapatılsın mı?{kasa && <div className="small text-muted mt-1">{kasa.fisYazdir ? "Satış fişi yazdırılır." : "Satış fişi yazdırılmaz (işaret kapalı)."}</div>}</>
+      : <>Ödenecek tutar yok (ödemeler / ikramla kapandı). <b>Masa {masa.ad}</b> kapatılsın mı?</>,
+    dugmeler: [
+      { etiket: "Vazgeç", variant: "outline-secondary", onClick: () => setOnay(null) },
+      { etiket: kalan > 0.004 ? `Evet, ${aracAdi(arac)} al ve kapat` : "Evet, kapat", variant: arac === 0 ? "success" : "primary", ana: true, onClick: () => tahsilEt(arac, kalan) },
+    ],
+  });
+  const hizliTahsil = async (arac: 0 | 2) => {
+    if (!hizliOdeme || !api.hesap || islemde.current.has("hizli")) return;
+    if (sepet.belirsiz) { showWarning?.("Önceki gönderim sonuçlanmadı; önce onu tamamlayın."); return; }
+    islemde.current.add("hizli");
+    try {
+      const id = aktifAdisyonId.current;
+      const simdiki = id ? (await api.hesap(id)).kalan : 0;
+      if (!sepet.kalemler.length) { if (id) hizliOnayla(arac, simdiki); return; }
+      const tahmin = Math.round((simdiki + bekleyenToplam) * 100) / 100;
+      const sonra = async (mutfakYok: boolean) => {
+        const ok = await gonder(sepetRef.current, { mutfakYok });
+        if (!ok) throw new Error("Sipariş gönderilemedi; ekrandaki uyarıya bakın.");
+        await tahsilEt(arac, tahmin);
+      };
+      setOnay({
+        baslik: "Gönderilmemiş ürün var", renk: "#fffbeb", dikey: true,
+        icerik: <>
+          <div className="border rounded mb-2" style={{ maxHeight: 200, overflowY: "auto" }}>
+            {sepet.kalemler.map((k) => (
+              <div key={k.anahtar} className="d-flex gap-2 px-2 py-1 border-bottom small">
+                <span className="fw-semibold text-nowrap">{k.tartili ? tartiPorsiyonMiktari(k) ?? miktarYazi(k.miktar, k.birim, true) : `${k.miktar} ×`}</span>
+                <span className="flex-grow-1">{k.ad}{k.porsiyonAd ? ` (${k.porsiyonAd})` : ""}</span>
+                <span className="text-nowrap">{para(Math.round(k.miktar * k.birimFiyat * 100) / 100)}</span>
+              </div>
+            ))}
+          </div>
+          Toplam yaklaşık <b>{para(tahmin)} TL</b> {aracAdi(arac)} alınıp <b>Masa {masa.ad}</b> kapatılacak.
+        </>,
+        dugmeler: [
+          { etiket: <><IconCloudUpload size={18} className="me-1" />Gönder ve al</>, variant: "success", ana: true, onClick: () => sonra(false) },
+          { etiket: "Göndermeden al (mutfağa gitmez)", variant: "warning", onClick: () => sonra(true) },
+          { etiket: "Vazgeç", variant: "outline-secondary", onClick: () => setOnay(null) },
+        ],
+      });
+    } catch (e: any) { showError?.(e?.message || "Tahsilat başlatılamadı."); } finally { setTimeout(() => islemde.current.delete("hizli"), 800); }
+  };
+
   // ── Adisyon (gönderilmiş) + bekleyen liste
   const adisyonKarti = (
     <Card className="border shadow-xs h-100 d-flex flex-column" style={{ minHeight: 0 }}>
@@ -431,16 +554,13 @@ export const AdisyonSiparis: React.FC<{
         {acikAdisyon && !paketMi && adisyon?.tur === 1 && api.misafirPin && yetkiler.includes("siparis") && (
           <Button size="sm" variant="outline-primary" className="py-0" onClick={() => setMisafirPinAdisyon(adisyon.adisyonId)}>Misafir PIN</Button>
         )}
-        {acikAdisyon && (islemYetkileri.includes("masa-tasi") || islemYetkileri.includes("birlestir") || islemYetkileri.includes("iptal") || (yetkiler.includes("indirim") && !!api.indirim)) && (
-          <Dropdown>
-            <Dropdown.Toggle size="sm" variant="outline-secondary" className="py-0" aria-label="Adisyon işlemleri">İşlemler</Dropdown.Toggle>
-            <Dropdown.Menu>
-              {islemYetkileri.includes("masa-tasi") && api.masaTasi && <Dropdown.Item onClick={() => hedefAc("masa-tasi")}>Masa taşı</Dropdown.Item>}
-              {islemYetkileri.includes("birlestir") && api.birlestir && <Dropdown.Item onClick={() => hedefAc("birlestir")}>Başka masayla birleştir</Dropdown.Item>}
-              {yetkiler.includes("indirim") && api.indirim && <Dropdown.Item onClick={() => setIndirimAcik(true)}>{adisyon?.indirimTuru ? "İndirimi değiştir / kaldır" : "İndirim yap"}</Dropdown.Item>}
-              {yetkiler.includes("iptal") && api.adisyonIptal && <><Dropdown.Divider /><Dropdown.Item className="text-danger" onClick={() => setNedenIs({ tur: "adisyon-iptal" })}>Adisyonu iptal et</Dropdown.Item></>}
-            </Dropdown.Menu>
-          </Dropdown>
+        {/* §15 RD1: "İşlemler" menüsü kalktı; başlıkta yalnız Masa taşı + Birleştir (İndirim Parçalı Ödeme Al penceresinde, adisyon iptali
+            kalktı: bütün ürünler iptal edilince masa onayla kapanır) */}
+        {acikAdisyon && islemYetkileri.includes("masa-tasi") && api.masaTasi && (
+          <Button size="sm" variant="outline-primary" className="py-0 fw-semibold" style={{ minHeight: telefon ? 36 : undefined }} onClick={() => hedefAc("masa-tasi")}><IconArrowsExchange size={14} className="me-1" />Masa taşı</Button>
+        )}
+        {acikAdisyon && islemYetkileri.includes("birlestir") && api.birlestir && (
+          <Button size="sm" variant="outline-secondary" className="py-0 fw-semibold" style={{ minHeight: telefon ? 36 : undefined }} onClick={() => hedefAc("birlestir")}><IconArrowMerge size={14} className="me-1" />Birleştir</Button>
         )}
         {!paketMi && <span className="ms-auto d-flex align-items-center gap-1">
           <IconUsers size={15} />
@@ -487,8 +607,8 @@ export const AdisyonSiparis: React.FC<{
               <span className="flex-grow-1">{k.ad}{k.porsiyonAd ? ` (${k.porsiyonAd})` : ""}
                 {k.secimMetni && <div className="small text-muted">{k.secimMetni}</div>}
                 {k.notu && <div className="small fst-italic" style={{ color: "#b45309" }}>Not: {k.notu}</div>}
-                {k.iptal && <div className="small fw-semibold" style={{ color: "#b91c1c", textDecoration: "none" }}>İptal: {k.neden}{k.islemYapan ? ` — ${k.islemYapan}` : ""}</div>}
-                {k.ikram && !k.iptal && <div className="small fw-semibold" style={{ color: "#0e7490" }}>İkram: {k.neden}{k.islemYapan ? ` — ${k.islemYapan}` : ""}</div>}
+                {k.iptal && <div className="small fw-semibold" style={{ color: "#b91c1c", textDecoration: "none" }}>{k.neden && k.neden !== "—" ? `İptal: ${k.neden}` : "İptal edildi"}{k.islemYapan ? ` — ${k.islemYapan}` : ""}</div>}
+                {k.ikram && !k.iptal && <div className="small fw-semibold" style={{ color: "#0e7490" }}>{k.neden && k.neden !== "—" ? `İkram: ${k.neden}` : "İkram edildi"}{k.islemYapan ? ` — ${k.islemYapan}` : ""}</div>}
                 {k.ilkFiyat !== null && k.ilkFiyat !== undefined && !k.iptal && <div className="small fw-semibold" style={{ color: "#7c2d12" }}>Fiyat değişti: {para(k.ilkFiyat)} → {para(k.birimFiyat)}{k.fiyatNeden ? ` · ${k.fiyatNeden}` : ""}{k.fiyatDegistiren ? ` — ${k.fiyatDegistiren}` : ""}</div>}
               </span>
               <span className="text-end text-nowrap">
@@ -543,14 +663,25 @@ export const AdisyonSiparis: React.FC<{
             Bu sipariş {sepet.zaman ? `${Math.max(1, Math.round((Date.now() - sepet.zaman) / 60000))} dk önce` : "daha önce"} gönderilmeye çalışıldı; ulaşıp ulaşmadığı bilinmiyor. Adisyonu kontrol edin: eksikse "Yeniden gönder", ulaşmışsa "Vazgeç".
           </Alert>
         )}
+        {/* §15 RD5: Gönder yarım genişlik; yanında kalanın tamamını tek dokunuşla alan Nakit al / POS ile al (onaylı) */}
         <div className="d-flex gap-2 mt-2">
-          <Button variant="success" className="flex-grow-1 fw-bold" style={{ minHeight: boyut.min + 6, fontSize: boyut.yazi + 1 }} disabled={!sepet.kalemler.length || gonderiliyor || !!kapali} onClick={() => void gonder(sepet)}>
+          <Button variant="success" className="fw-bold" style={{ minHeight: boyut.min + 6, fontSize: boyut.yazi + 1, flex: hizliOdeme ? 2 : 1 }} disabled={!sepet.kalemler.length || gonderiliyor || !!kapali} onClick={() => void gonder(sepet)}>
             {gonderiliyor ? <Spinner size="sm" /> : <IconCloudUpload size={18} className="me-1" />}{sepet.belirsiz ? "Yeniden gönder" : `Gönder${sepet.kalemler.length ? ` (${sepet.kalemler.length})` : ""}`}
           </Button>
           {sepet.kalemler.length > 0 && !sepet.belirsiz && <Button variant="outline-danger" style={{ minHeight: boyut.min + 6 }} aria-label="Gönderilmemişleri temizle" onClick={() => setSepet({ istekId: null, belirsiz: false, kalemler: [] })}><IconTrash size={18} /></Button>}
           {sepet.kalemler.length > 0 && sepet.belirsiz && !gonderiliyor && (
             <Button variant="outline-danger" style={{ minHeight: boyut.min + 6 }} aria-label="Gönderimi belirsiz siparişten vazgeç"
               onClick={() => { if (window.confirm("Bu siparişin sunucuya ulaşıp ulaşmadığı bilinmiyor. Ulaştıysa adisyonda görünür; önce adisyonu kontrol edin.\n\nGönderilmemiş liste silinsin mi?")) { denemeRef.current = 0; setSepet({ istekId: null, belirsiz: false, kalemler: [] }); setHata(null); void adisyonOku(); } }}>Vazgeç</Button>
+          )}
+          {hizliOdeme && (
+            <Button className="fw-bold" style={{ minHeight: boyut.min + 6, flex: 1, background: "#15803d", borderColor: "#15803d", lineHeight: 1.1 }} disabled={gonderiliyor || sepet.belirsiz} onClick={() => void hizliTahsil(0)}>
+              <IconCash size={18} className="me-1" />Nakit al
+            </Button>
+          )}
+          {hizliOdeme && (
+            <Button className="fw-bold" style={{ minHeight: boyut.min + 6, flex: 1, background: "#1d4ed8", borderColor: "#1d4ed8", lineHeight: 1.1 }} disabled={gonderiliyor || sepet.belirsiz} onClick={() => void hizliTahsil(2)}>
+              <IconCreditCard size={18} className="me-1" />POS ile al
+            </Button>
           )}
         </div>
         {/* Oturuldu durumu (MS3–MS4): sipariş girmeden masayı aç / siparişsiz masayı kapat */}
@@ -564,15 +695,23 @@ export const AdisyonSiparis: React.FC<{
             <IconX size={17} className="me-1" />Masayı kapat (sipariş verilmeden kalkıldı)
           </Button>
         )}
+        {/* §15 RD3: bütün ürünleri iptal edilmiş masa (onay penceresinde "Masada kal" denmişse) buradan kapatılır */}
+        {hepsiIptalMi(adisyon) && !sepet.kalemler.length && api.adisyonIptal && yetkiler.includes("iptal") && (
+          <Button variant="outline-danger" className="w-100 mt-2" style={{ minHeight: boyut.min }} onClick={tumuIptalKapat}>
+            <IconX size={17} className="me-1" />Masayı kapat (tüm ürünler iptal edildi)
+          </Button>
+        )}
         {acikAdisyon && (
           <div className="d-flex gap-2 mt-2">
-            {api.hesapIste && yetkiler.includes("hesap-iste") && adisyon?.durum === 0 && !paketMi && (
-              <Button variant="outline-warning" className="fw-semibold" style={{ minHeight: boyut.min, flex: 1, color: "#92400e", borderColor: "#d97706" }} onClick={() => void hesapIste()}><IconBellRinging size={17} className="me-1" />Hesap iste</Button>
+            {/* §15 RD8: "Hesap iste" + "Hesap fişi" → Adisyon Al (masa hesap istendi + adisyonun tamamı yazıcıya) */}
+            {((api.hesapIste && yetkiler.includes("hesap-iste") && !paketMi) || (kasa && api.hesap)) && (
+              <Button variant="outline-warning" className="fw-semibold" style={{ minHeight: boyut.min, flex: 1, color: "#92400e", borderColor: "#d97706" }} disabled={hesapMesgul} onClick={() => void adisyonAl()}>
+                {hesapMesgul ? <Spinner size="sm" /> : <IconReceipt size={17} className="me-1" />}Adisyon Al
+              </Button>
             )}
-            {kasa && api.hesap && <Button variant="outline-secondary" style={{ minHeight: boyut.min, flex: 1 }} disabled={hesapMesgul} onClick={() => void hesapFisi()}>{hesapMesgul ? <Spinner size="sm" /> : <IconPrinter size={17} className="me-1" />}Hesap fişi</Button>}
             {odemeApi && yetkiler.includes("tahsilat") && (
               <Button variant="primary" className="fw-bold" style={{ minHeight: boyut.min, flex: 1.4 }} disabled={sepet.kalemler.length > 0} title={sepet.kalemler.length ? "Önce gönderilmemiş siparişi gönderin ya da temizleyin" : undefined} onClick={() => setOdemeAcik(true)}>
-                <IconCash size={18} className="me-1" />Öde
+                <IconCoins size={18} className="me-1" />Parçalı Ödeme Al
               </Button>
             )}
           </div>
@@ -613,7 +752,7 @@ export const AdisyonSiparis: React.FC<{
               style={{ minHeight: telefon ? 76 : 68, borderRadius: 10, border: "1px solid #cbd5e1", background: u.fiyat === null ? "#f1f5f9" : "#ffffff", color: "#0f172a", textAlign: "left", padding: "6px 8px", boxShadow: "0 1px 2px rgba(0,0,0,.05)" }}>
               <div className="fw-semibold" style={{ fontSize: boyut.yazi - 1, lineHeight: 1.15 }}>{u.ad}</div>
               <div className="d-flex align-items-center gap-1 mt-1" style={{ fontSize: 12 }}>
-                <span className="fw-bold" style={{ color: u.fiyat === null ? "#94a3b8" : "#15803d" }}>{u.fiyat === null ? "fiyat yok" : `${para(u.fiyat)}${u.tartili ? (u.porsiyonlar.length ? "/porsiyon" : `/${u.birim}`) : ""}`}</span>
+                <span className="fw-bold" style={{ color: u.fiyat === null ? "#94a3b8" : "#15803d" }}>{u.fiyat === null ? "fiyat yok" : `${para(u.fiyat)}${u.tartili ? (u.porsiyonlar.length ? "/porsiyon" : `/${u.birim}`) : u.porsiyonlar.length === 1 && u.porsiyonlar[0].porsiyonId < 0 ? "/porsiyon" : ""}`}</span>
                 {u.tartili && <IconScale size={13} color="#64748b" />}
                 {(u.porsiyonlar.length > 0 || u.secenekGrupIdler.length > 0) && <IconChefHat size={13} color="#64748b" />}
               </div>
@@ -664,12 +803,12 @@ export const AdisyonSiparis: React.FC<{
       <IndirimModal acik={indirimAcik} buyuk={telefon} kapat={() => setIndirimAcik(false)}
         mevcut={adisyon?.indirimTuru ? { tur: adisyon.indirimTuru, deger: adisyon.indirimDegeri || 0, neden: adisyon.indirimNeden ?? null } : null}
         onOnay={async (g) => { const id = aktifAdisyonId.current; if (!id || !api.indirim) return; await yenidenOku(await api.indirim(id, g)); setIndirimAcik(false); showSuccess?.(g.tur ? "İndirim uygulandı." : "İndirim kaldırıldı."); }} />
-      <NedenModal tur={nedenIs?.tur ?? null} buyuk={telefon} onOnay={nedenOnay} kapat={() => setNedenIs(null)}
-        baslik={nedenIs?.tur === "ikram" ? `İkram: ${nedenIs.kalem?.ad}${nedenIs.miktar && nedenIs.kalem && nedenIs.miktar !== nedenIs.kalem.miktar ? ` (${nedenIs.miktar})` : ""}` : nedenIs?.tur === "iptal" ? `İptal: ${nedenIs.kalem?.ad}${nedenIs.miktar && nedenIs.kalem && nedenIs.miktar !== nedenIs.kalem.miktar ? ` (${nedenIs.miktar})` : ""}` : `Adisyonu iptal et — Masa ${masa.ad}`} />
+      <OnayPenceresi soru={onay} buyuk={telefon} kapat={() => setOnay(null)} />
       {odemeApi && (
         <OdemeModal acik={odemeAcik} adisyon={adisyon} masaAd={masa.ad} baslik={paketMi ? `${paketTuru === 3 ? "Gel-al" : "Paket"} · ${paketMusteri?.ad || ""}` : undefined} api={odemeApi} yetkiler={yetkiler} buyuk={telefon} garson={!kasa}
           secenekler={kasa?.secenekler ?? { pos: [], banka: [] }} onTahsilat={tahsilatSonrasi} kapat={() => { setOdemeAcik(false); void adisyonOku(); }}
-          onMusteriEkrani={kasa?.musteriEkrani} onMusteriEkraniAc={kasa?.musteriEkraniniAc} araKartCek={kasa?.araKartCek} />
+          onMusteriEkrani={kasa?.musteriEkrani} onMusteriEkraniAc={kasa?.musteriEkraniniAc} araKartCek={kasa?.araKartCek}
+          onIndirim={yetkiler.includes("indirim") && api.indirim ? () => setIndirimAcik(true) : undefined} gizle={indirimAcik} />
       )}
       {paketMi && adisyon && api.paketGuncelle && (
         <PaketMusteriModal acik={musteriDuzenle} tur={(paketTuru as 2 | 3) || 2} baslik="Müşteri bilgisini düzelt" ilk={paketMusteri} musteriBul={api.paketMusteri}

@@ -201,7 +201,9 @@ export class AdisyonIslemSqlRepository {
     await new sql.Request(tx).input("N", sql.NVarChar(200), neden).input("Y", sql.NVarChar(60), temiz(kim.ad).slice(0, 60))
       .query(`UPDATE dbo.TODVZ_ADISYON_KALEM SET IPTAL = 1, NEDEN = @N, ISLEM_YAPAN = @Y WHERE KALEM_ID IN (${kalemler.map((k) => k.id).join(",")})`);
     // Mutfakta hazırlanan / hazır kalem: iptal fişi (yazıcılı yer) + KDS olayı (ekranlı yer; iptal kalem ekrandan düşer)
-    const mutfakta = kalemler.filter((k) => k.yerId && (k.durum === 1 || k.durum === 2)).map((k) => k.id);
+    // §15 RD15: hazırlık yeri olmayan (yalnız yazıcıya giden) kalemin iptal fişi de basılır; fisleriYaz yalnız taze (gönderimden sonraki
+    // FIS_ESKIME_DK) ve yazıcısı olanı yazar
+    const mutfakta = kalemler.filter((k) => (k.yerId && (k.durum === 1 || k.durum === 2)) || !k.yerId).map((k) => k.id);
     if (mutfakta.length) await AdisyonMutfakSqlRepository.fisleriYaz(tx, adisyonId, mutfakta, MUTFAK_FIS_TUR.IPTAL);
     await surum(tx, adisyonId);
   }

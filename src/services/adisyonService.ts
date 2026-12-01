@@ -14,6 +14,9 @@ export interface AdisyonAyarlari {
   posCihaziId?: number | null;
   /** Masadan misafir siparişi (QR / masa PIN, §11 M5); varsayılan kapalı */
   misafirSiparis?: boolean;
+  /** §15 RD14: varsayılan sipariş yazıcısı ve Adisyon Al fişinin yazıcısı (Yazıcı Tanımları'ndaki Windows yazıcı adı; boş = yok) */
+  siparisYazici?: string | null;
+  adisyonYazici?: string | null;
 }
 /** Masa QR kodları (§11 M4) */
 export interface MasaQrListesi { musteriNo: string | null; acik: boolean; masalar: { masaId: number; ad: string; bolgeId: number; bolge: string; aktif: boolean; anahtar: string }[] }
@@ -21,7 +24,8 @@ export interface MasaQrListesi { musteriNo: string | null; acik: boolean; masala
 export interface MasaTanim { masaId: number; bolgeId: number; ad: string; sira: number; kisi: number | null; aktif: boolean }
 export interface BolgeTanim { bolgeId: number; ad: string; sira: number; fiyatListesiId: number | null; fiyatListesiAd: string | null; aktif: boolean; masalar: MasaTanim[] }
 export interface HazirlikYeri { yerId: number; ad: string; yazici: string | null; ekran: boolean; aktif: boolean; grupSayisi: number }
-export interface GrupYer { stokGrupId: number; ad: string; yerId: number | null }
+/** §15 RD13: yazici null = varsayılan sipariş yazıcısı, "" = yazdırma yok, dolu = o yazıcı */
+export interface GrupYer { stokGrupId: number; ad: string; yerId: number | null; yazici?: string | null }
 export interface Secenek { secenekId: number; ad: string; ekFiyat: number; sira: number; aktif: boolean }
 export interface SecenekGrubu { sgId: number; ad: string; zorunlu: boolean; coklu: boolean; aktif: boolean; kartSayisi: number; secenekler: Secenek[] }
 export interface Porsiyon { porsiyonId?: number; ad: string; carpan: number; fiyat: number | null; sira?: number }
@@ -70,7 +74,7 @@ export const AdisyonService = {
   async grupYerleri(): Promise<GrupYer[]> {
     return (await apiClient.get("/adisyon/tanim/grup-yer")).data;
   },
-  async grupYerKaydet(liste: { stokGrupId: number; yerId: number | null }[]): Promise<GrupYer[]> {
+  async grupYerKaydet(liste: { stokGrupId: number; yerId: number | null; yazici?: string | null }[]): Promise<GrupYer[]> {
     return (await apiClient.put("/adisyon/tanim/grup-yer", { liste })).data;
   },
   async secenekGruplari(): Promise<SecenekGrubu[]> {
@@ -123,6 +127,14 @@ export const AdisyonService = {
   async yetkilerim(): Promise<string[]> {
     return (await apiClient.get("/adisyon/yetkilerim")).data.yetkiler;
   },
+  /** Sistem yöneticisi mi (masa planını yalnız yönetici düzenler, §15 RD17) */
+  async yoneticiMi(): Promise<boolean> {
+    return !!(await apiClient.get("/adisyon/yetkilerim")).data.yonetici;
+  },
+  /** Masa planı (§15 RD17): alanın masa yerleri */
+  async masaPlanKaydet(bolgeId: number, yerler: { masaId: number; x: number; y: number }[]): Promise<{ kaydedilen: number }> {
+    return (await apiClient.put("/adisyon/masa-plan", { bolgeId, yerler })).data;
+  },
   async ikram(adisyonId: number, kalemler: KalemSecimi[], g: { ikram?: boolean; neden?: string; aciklama?: string; istekId?: string }): Promise<AdisyonAyrinti> {
     return (await apiClient.post(`/adisyon/kayit/${adisyonId}/ikram`, { kalemler, ...g })).data;
   },
@@ -172,8 +184,9 @@ export const AdisyonService = {
   async hesap(adisyonId: number): Promise<HesapDurumu> {
     return (await apiClient.get(`/adisyon/kayit/${adisyonId}/hesap`)).data;
   },
-  async hesapIste(adisyonId: number): Promise<TahsilatSonucu> {
-    return (await apiClient.post(`/adisyon/kayit/${adisyonId}/hesap-iste`, {})).data;
+  /** Adisyon Al (§15 RD8): kuyruk=false → kasa fişi kendisi basar, fiş basan bilgisayarın kuyruğuna ayrıca yazılmaz (çift baskı olmasın) */
+  async hesapIste(adisyonId: number, kuyruk = true): Promise<TahsilatSonucu & { fisKuyrukta?: boolean }> {
+    return (await apiClient.post(`/adisyon/kayit/${adisyonId}/hesap-iste`, { kuyruk })).data;
   },
   /** Misafir PIN'i (§11 M2–M3): yoksa üretilir; yenile = yeni PIN */
   async misafirPin(adisyonId: number, yenile = false): Promise<{ pin: string; masa: string; musteriNo: string | null }> {
@@ -285,6 +298,8 @@ export interface MutfakSiparisleri { bekleyen: MutfakGrubu[]; hazir: MutfakGrubu
 // ───────────── Masa / sipariş tipleri (D3) ─────────────
 export interface MasaOzeti {
   masaId: number; bolgeId: number; ad: string; kisi: number | null;
+  /** Masa planındaki yer (§15 RD17); kaydedilmemişse null (ekran ilk boş yere koyar) */
+  planX?: number | null; planY?: number | null;
   adisyon: { adisyonId: number; adisyonNo: string; durum: number; kisiSayisi: number | null; surum: number; toplam: number; kalemSayisi: number; hazirSayisi?: number; acikDakika: number; garson: string | null } | null;
 }
 /** Mutfak fişi kuyruğu özeti: durdu (10 denemede basılamadı), eskidi (30 dk'yı geçti, kendiliğinden basılmaz), sırada, fiş basan bilgisayar yok */
@@ -325,8 +340,12 @@ export interface AdisyonAyrinti {
 }
 export interface KapananAdisyon { adisyonId: number; adisyonNo: string; tur: number; masa: string | null; musteri: string | null; kapanis: string; garson: string | null; toplam: number; yenidenAcildi: number; acilabilir: boolean }
 /** carpan: garson porsiyon çarpanı (docs/TICARI_ADISYON_YOL_HARITASI.md §12); tartılı porsiyonlu üründe miktar porsiyon adedidir */
-export interface SiparisKalemi { stokKartId: number; miktar: number; porsiyonId?: number | null; secenekIdler?: number[]; notu?: string | null; carpan?: number | null }
-export interface SiparisGirdi { istekId: string; masaId?: number | null; adisyonId?: number | null; kisi?: number | null; kalemler: SiparisKalemi[]; paket?: PaketBilgisi | null }
+export interface SiparisKalemi { stokKartId: number; miktar: number; porsiyonId?: number | null; secenekIdler?: number[]; notu?: string | null; carpan?: number | null;
+  /** §15 RD28: Hızlı Satış → masa; miktar kartın biriminde, sunucu porsiyona çevirir */
+  tezgah?: boolean }
+export interface SiparisGirdi { istekId: string; masaId?: number | null; adisyonId?: number | null; kisi?: number | null; kalemler: SiparisKalemi[]; paket?: PaketBilgisi | null;
+  /** §15 RD6 "Göndermeden al": mutfağa / yazıcıya gitmez, doğrudan serviste (tahsilat yetkisi) */
+  mutfakYok?: boolean }
 export interface AdisyonOlayi { olayId: number; tur: string; adisyonId: number | null; masaId: number | null; yerId: number | null; veri: unknown }
 export type OlayBaglantisi = "baglaniyor" | "canli" | "yoklama" | "kopuk";
 

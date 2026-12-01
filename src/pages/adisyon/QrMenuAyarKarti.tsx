@@ -159,11 +159,8 @@ export const QrMenuAyarKarti: React.FC = () => {
               </Col>
               <Col md={5}>
                 <Form.Label className="small fw-bold mb-1">Fiyatlar</Form.Label>
-                <Form.Select size="sm" aria-label="Menü fiyat bölgesi" value={form.bolgeId} onChange={(e) => set({ bolgeId: e.target.value })}>
-                  <option value="">Stok kartı fiyatı</option>
-                  {bolgeler.map((b) => <option key={b.bolgeId} value={b.bolgeId}>{b.ad}{b.fiyatListesiAd ? ` · ${b.fiyatListesiAd}` : " · kart fiyatı"}</option>)}
-                </Form.Select>
-                <Form.Text>Bölgeye fiyat listesi bağlıysa o fiyatlar görünür (KDV dahil).</Form.Text>
+                {/* §15 RD24: bölge fiyat listesi kalktı; menüde stok kartındaki masa fiyatı (KDV dahil) görünür */}
+                <div className="small text-muted">Stok kartındaki masa fiyatı (KDV dahil). Menüde yalnız "Masada satılır" işaretli ürünler görünür.</div>
               </Col>
               <Col xs={12}>
                 <Form.Label className="small fw-bold mb-1">Alt not</Form.Label>

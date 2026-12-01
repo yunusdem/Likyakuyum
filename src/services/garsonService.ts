@@ -71,7 +71,7 @@ export const GarsonService = {
   urunTasi: (adisyonId: number, kalemler: KalemSecimi[], hedef: { masaId?: number; adisyonId?: number; istekId?: string }) => istek<UrunTasimaSonucu>(`/kayit/${adisyonId}/urun-tasi`, "POST", { kalemler, ...hedef }),
   // Hesap / tahsilat (D7): garson yalnız nakit / kart
   hesap: (adisyonId: number) => istek<HesapDurumu>(`/kayit/${adisyonId}/hesap`),
-  hesapIste: (adisyonId: number) => istek<TahsilatSonucu>(`/kayit/${adisyonId}/hesap-iste`, "POST", {}),
+  hesapIste: (adisyonId: number) => istek<TahsilatSonucu & { fisKuyrukta?: boolean }>(`/kayit/${adisyonId}/hesap-iste`, "POST", {}),
   misafirPin: (adisyonId: number, yenile = false) => istek<{ pin: string; masa: string; musteriNo: string | null }>(`/kayit/${adisyonId}/misafir-pin`, "POST", { yenile }),
   odemeEkle: (adisyonId: number, g: OdemeGirdi & { istekId: string; musteri?: MusteriGirdi | null }) => istek<TahsilatSonucu>(`/kayit/${adisyonId}/odeme`, "POST", g),
   odemeSil: (odemeId: number) => istek<TahsilatSonucu>(`/odeme/${odemeId}`, "DELETE"),

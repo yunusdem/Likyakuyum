@@ -405,17 +405,23 @@ export class AdisyonHesapSqlRepository {
     return { ...(await AdisyonSqlRepository.getir(ctx, adisyonId)), hesap: await this.hesap(ctx, adisyonId) };
   }
 
-  /** Hesap iste (TA34): masa "hesap istendi"; yetki "hesap-iste" */
-  static async hesapIste(ctx: DbBaglam | undefined, adisyonId: number, kim: AdisyonKimlik) {
+  /**
+   * Hesap iste / Adisyon Al (TA34, §15 RD8): masa "hesap istendi"; yetki "hesap-iste". kuyruk=false: fişi isteyen kasa kendisi basar
+   * (fiş basan bilgisayarın kuyruğuna ayrıca yazılmaz, aynı fiş iki kez çıkmasın). Garson / misafir için kuyruk her zaman açık.
+   */
+  static async hesapIste(ctx: DbBaglam | undefined, adisyonId: number, kim: AdisyonKimlik, s: { kuyruk?: boolean } = {}) {
     yetki(kim, "hesap-iste");
+    let kuyrukta = false;
     await islem(ctx, async (tx) => {
       const a = await kilitle(tx, adisyonId);
       await new sql.Request(tx).input("A", sql.Int, adisyonId).query(`UPDATE dbo.TODVZ_ADISYON SET DURUM = 1, HESAP_ISTEME_ZAMANI = ISNULL(HESAP_ISTEME_ZAMANI, GETDATE()), SURUM = SURUM + 1 WHERE ADISYON_ID = @A`);
       // Hesap fişi kasadaki yazıcıdan kendiliğinden çıkar (TA34): fiş basan bilgisayar etkinse kuyruğa yazılır
-      const fisKuyrukta = await AdisyonMutfakSqlRepository.hesapFisiKuyrugu(tx, { adisyonId, no: a.no, masa: a.masa }, temiz(kim.ad));
+      const fisKuyrukta = s.kuyruk === false ? false : await AdisyonMutfakSqlRepository.hesapFisiKuyrugu(tx, { adisyonId, no: a.no, masa: a.masa }, temiz(kim.ad));
+      kuyrukta = fisKuyrukta;
       await olayYaz(tx, "hesap", { adisyonId, masaId: a.masaId, veri: { masa: a.masa, isteyen: temiz(kim.ad), fisKuyrukta } });
     });
-    return { ...(await AdisyonSqlRepository.getir(ctx, adisyonId)), hesap: await this.hesap(ctx, adisyonId) };
+    // fisKuyrukta: fiş basan bilgisayarın kuyruğuna yazıldı mı (garson ekranı "kasadan çıkacak" / "kasada Adisyon Al'a basın" der)
+    return { ...(await AdisyonSqlRepository.getir(ctx, adisyonId)), hesap: await this.hesap(ctx, adisyonId), fisKuyrukta: kuyrukta };
   }
 
   /** Ara ödeme (eşit / tutar bölme): yetki "tahsilat"; kalan aşılamaz; kalan sıfırlanırsa tek fiş yazılıp adisyon kapanır */
