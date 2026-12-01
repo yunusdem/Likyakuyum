@@ -3,6 +3,7 @@ import { EVRAK_TURU_DOVIZ, gibeGonderildiMi } from "./ebelgeGonderimKilidi.js";
 import crypto from "crypto";
 import { getDbPool } from "../config/mssql.config.js";
 import { adminYapilandirildiMi, getAdminPool } from "../config/adminDb.config.js";
+import { sifreCoz } from "../utils/kripto.utils.js";
 import { logger } from "../utils/logger.js";
 import { ApiError } from "../utils/ApiError.js";
 import { durbunFiltresiVar, durbunParametreleriniBagla, fisDurbunKosullari } from "../utils/fisDurbunFiltre.js";
@@ -3305,6 +3306,36 @@ export class DovizFisSqlRepository {
         throw ApiError.badRequest(`Seçilen hedef veritabanı ('${istek}') bu müşteriye ait geçerli bir hedef alan değil. Yalnızca firmanıza ait diğer veritabanları seçilebilir.`);
     }
     /**
+     * Hedef veritabanı için kendi SQL giriş bilgileriyle (ADM_FIRMA.DB_USER / DB_SIFRE_ENC) ayrı havuz açar.
+     * Bulut ortamında her firma veritabanının kendi kısıtlı SQL kullanıcısı olduğu için çapraz DB yetki hatasını
+     * ("The server principal ... is not able to access the database ... under the current security context") önler.
+     */
+    static async getTargetDbPool(targetDb, sourceDbContext) {
+        if (adminYapilandirildiMi()) {
+            try {
+                const adminPool = await getAdminPool();
+                const res = await adminPool
+                    .request()
+                    .input("dbName", sql.NVarChar(128), targetDb)
+                    .query("SELECT TOP 1 DB_SERVER, DB_PORT, DB_NAME, DB_USER, DB_SIFRE_ENC FROM dbo.ADM_FIRMA WHERE LOWER(DB_NAME) = LOWER(@dbName) AND DURUM IN ('AKTIF', 'DONDURULMUS')");
+                if (res.recordset && res.recordset.length > 0) {
+                    const f = res.recordset[0];
+                    const rawServer = String(f.DB_SERVER || sourceDbContext?.dbServer || "localhost").trim();
+                    const dbServer = f.DB_PORT && !rawServer.includes(",") && !rawServer.includes(":")
+                        ? `${rawServer},${f.DB_PORT}`
+                        : rawServer;
+                    const dbUser = f.DB_USER ? String(f.DB_USER).trim() : undefined;
+                    const dbPass = f.DB_SIFRE_ENC ? (sifreCoz(f.DB_SIFRE_ENC) ?? undefined) : undefined;
+                    return await getDbPool(dbServer, String(f.DB_NAME).trim(), dbUser, dbPass);
+                }
+            }
+            catch (e) {
+                logger.warn(`[Fiş Aktarma] Hedef DB (${targetDb}) ADM_FIRMA havuzu açılamadı: ${e?.message}`);
+            }
+        }
+        return await getDbPool(sourceDbContext?.dbServer, targetDb);
+    }
+    /**
      * Preview receipts to be transferred based on date range and design/statistic code
      */
     static async getAktarmaOnizleme(params, dbContext) {
@@ -3320,33 +3351,36 @@ export class DovizFisSqlRepository {
         if (targetDb && targetDb.toLowerCase() === currentDb) {
             targetDb = "";
         }
+        let targetPool = null;
         if (targetDb) {
-            const dbCheck = await pool.request().input("dbName", sql.VarChar(100), targetDb).query("SELECT 1 FROM sys.databases WHERE name = @dbName");
-            if (!dbCheck.recordset || dbCheck.recordset.length === 0) {
-                targetDb = "";
+            try {
+                targetPool = await DovizFisSqlRepository.getTargetDbPool(targetDb, dbContext);
+                await DovizFisSqlRepository.ensureAktarmaSchema(targetPool);
             }
-            else {
-                await DovizFisSqlRepository.ensureAktarmaSchema(pool, targetDb);
+            catch (e) {
+                logger.warn(`[Fiş Aktarma Önizleme] Hedef veritabanına (${targetDb}) bağlanılamadı: ${e?.message}`);
+                targetDb = "";
+                targetPool = null;
             }
         }
-        const targetDbPrefix = targetDb ? `[${targetDb}].` : "";
         // 2. Resolve target account details
         let hedefHesapId = tanim.FIS_AKTARILACAK_HESAP_ID ? Number(tanim.FIS_AKTARILACAK_HESAP_ID) : null;
         let hedefHesapAdi = (tanim.FIS_AKTARMA_HESABI || "").trim();
         let hedefHesapKodu = "";
         if (hedefHesapId) {
+            const lookupPool = targetPool || pool;
             try {
                 // Önce TODVZ_CARI_KART tablosunda ara (Kolon: AD)
-                const cRes = await pool.request().query(`
-          SELECT TOP 1 CARI_KART_ID, KOD, AD FROM ${targetDbPrefix}[dbo].[TODVZ_CARI_KART] WHERE CARI_KART_ID = ${hedefHesapId}
+                const cRes = await lookupPool.request().query(`
+          SELECT TOP 1 CARI_KART_ID, KOD, AD FROM [dbo].[TODVZ_CARI_KART] WHERE CARI_KART_ID = ${hedefHesapId}
         `);
                 if (cRes.recordset && cRes.recordset.length > 0) {
                     hedefHesapKodu = (cRes.recordset[0].KOD || "").trim();
                     hedefHesapAdi = (cRes.recordset[0].AD || "").trim();
                 }
                 else {
-                    const hRes = await pool.request().query(`
-            SELECT TOP 1 HESAP_ID, KOD, AD FROM ${targetDbPrefix}[dbo].[TODVZ_HESAP] WHERE HESAP_ID = ${hedefHesapId}
+                    const hRes = await lookupPool.request().query(`
+            SELECT TOP 1 HESAP_ID, KOD, AD FROM [dbo].[TODVZ_HESAP] WHERE HESAP_ID = ${hedefHesapId}
           `);
                     if (hRes.recordset && hRes.recordset.length > 0) {
                         hedefHesapKodu = (hRes.recordset[0].KOD || "").trim();
@@ -3440,16 +3474,14 @@ export class DovizFisSqlRepository {
             let hedefteVar = false;
             let targetFisId = null;
             try {
-                const checkReq = pool.request();
+                const checkPool = targetPool || pool;
+                const checkReq = checkPool.request();
                 checkReq.input("SOURCE_FIS_ID", sql.Int, f.fisId);
                 checkReq.input("SERI_NO", sql.VarChar(20), f.seriNo || "");
                 checkReq.input("BELGE_NO", sql.VarChar(50), f.belgeNo || "");
                 checkReq.input("TARIH", sql.VarChar(10), f.tarih);
-                // Hedef fiş kontrolü:
-                // Eğer hedef veritabanı farklıysa, orada KAYNAK_FIS_ID veya SERI_NO+BELGE_NO ile ara.
-                // Eğer hedef veritabanı aynıysa, kendi kendini bulmaması için FIS_ID <> SOURCE_FIS_ID şartı zorunludur!
-                const targetCheckSql = targetDbPrefix
-                    ? `SELECT TOP 1 FIS_ID FROM ${targetDbPrefix}[dbo].[TODVZ_FIS]
+                const targetCheckSql = targetPool
+                    ? `SELECT TOP 1 FIS_ID FROM [dbo].[TODVZ_FIS]
              WHERE (KAYNAK_FIS_ID = @SOURCE_FIS_ID)
                 OR (SERI_NO = @SERI_NO AND BELGE_NO = @BELGE_NO AND CAST(TARIH AS DATE) = CAST(@TARIH AS DATE))`
                     : `SELECT TOP 1 FIS_ID FROM [dbo].[TODVZ_FIS]
@@ -3521,16 +3553,8 @@ export class DovizFisSqlRepository {
         if (!targetDb || (currentDb && targetDb.toLowerCase() === currentDb)) {
             throw new Error("Aktif çalışılan veritabanına fiş aktarımı yapılamaz. Lütfen firmanıza ait farklı bir hedef veritabanı alanı seçiniz.");
         }
-        if (targetDb) {
-            const dbCheck = await pool.request().input("dbName", sql.VarChar(100), targetDb).query("SELECT 1 FROM sys.databases WHERE name = @dbName");
-            if (!dbCheck.recordset || dbCheck.recordset.length === 0) {
-                throw new Error(`Hedef veritabanı '${targetDb}' sunucuda bulunamadı.`);
-            }
-            else {
-                await DovizFisSqlRepository.ensureAktarmaSchema(pool, targetDb);
-            }
-        }
-        const targetDbPrefix = targetDb ? `[${targetDb}].` : "";
+        const targetPool = await DovizFisSqlRepository.getTargetDbPool(targetDb, dbContext);
+        await DovizFisSqlRepository.ensureAktarmaSchema(targetPool);
         // 2. Resolve target account
         const hedefHesapId = payload.hedefHesapId || tanim.FIS_AKTARILACAK_HESAP_ID;
         let targetUnvan = (payload.hedefHesapUnvan || tanim.FIS_AKTARMA_HESABI || "").trim();
@@ -3540,9 +3564,9 @@ export class DovizFisSqlRepository {
         if (hedefHesapId) {
             try {
                 // Önce CARI_KART tablosunda ara (Kolon: AD)
-                const cRes = await pool.request().query(`
+                const cRes = await targetPool.request().query(`
           SELECT TOP 1 CARI_KART_ID, KOD, AD, VERGI_KIMLIK_NO 
-          FROM ${targetDbPrefix}[dbo].[TODVZ_CARI_KART] 
+          FROM [dbo].[TODVZ_CARI_KART] 
           WHERE CARI_KART_ID = ${hedefHesapId}
         `);
                 if (cRes.recordset && cRes.recordset.length > 0) {
@@ -3552,9 +3576,9 @@ export class DovizFisSqlRepository {
                 }
                 else {
                     // Kasa/Banka HESAP tablosunda ara
-                    const hRes = await pool.request().query(`
+                    const hRes = await targetPool.request().query(`
             SELECT TOP 1 HESAP_ID, KOD, AD 
-            FROM ${targetDbPrefix}[dbo].[TODVZ_HESAP] 
+            FROM [dbo].[TODVZ_HESAP] 
             WHERE HESAP_ID = ${hedefHesapId}
           `);
                     if (hRes.recordset && hRes.recordset.length > 0) {
@@ -3592,11 +3616,11 @@ export class DovizFisSqlRepository {
         // Ünvan varsa ve targetCariKartId henüz boşsa, cari kartı ünvan veya kod ile de bulmayı dene:
         if (!targetCariKartId && targetUnvan) {
             try {
-                const uReq = pool.request();
+                const uReq = targetPool.request();
                 uReq.input("UNVAN_SEARCH", sql.VarChar(200), targetUnvan);
                 const cByUnvan = await uReq.query(`
           SELECT TOP 1 CARI_KART_ID, KOD, AD, VERGI_KIMLIK_NO 
-          FROM ${targetDbPrefix}[dbo].[TODVZ_CARI_KART] 
+          FROM [dbo].[TODVZ_CARI_KART] 
           WHERE AD = @UNVAN_SEARCH OR AD LIKE '%' + @UNVAN_SEARCH + '%' OR KOD = @UNVAN_SEARCH
         `);
                 if (cByUnvan.recordset && cByUnvan.recordset.length > 0) {
@@ -3690,9 +3714,9 @@ export class DovizFisSqlRepository {
             };
         }
         // 3.5 Hedef veritabanındaki referans tablolarını (FK) önceden yükle — FK uyumsuzluklarından kaynaklı hataları önle
-        const loadIdSet = async (q) => {
+        const loadTargetIdSet = async (q) => {
             try {
-                const r = await pool.request().query(q);
+                const r = await targetPool.request().query(q);
                 return new Set((r.recordset || []).map((row) => Number(Object.values(row)[0])).filter((n) => Number.isFinite(n)));
             }
             catch {
@@ -3700,13 +3724,13 @@ export class DovizFisSqlRepository {
             }
         };
         const [validVezneIds, validKullaniciIds, validCariIds, validTabloMaddesiIds, validUlkeIds, targetIstatistikRes, targetParaRes, sourceParaRes,] = await Promise.all([
-            loadIdSet(`SELECT VEZNE_ID FROM ${targetDbPrefix}[dbo].[TODVZ_VEZNE]`),
-            loadIdSet(`SELECT KULLANICI_ID FROM ${targetDbPrefix}[dbo].[TODVZ_KULLANICI]`),
-            loadIdSet(`SELECT CARI_KART_ID FROM ${targetDbPrefix}[dbo].[TODVZ_CARI_KART]`),
-            loadIdSet(`SELECT TABLO_MADDESI_ID FROM ${targetDbPrefix}[dbo].[TODVZ_TABLO_MADDESI]`),
-            loadIdSet(`SELECT ULKE_ID FROM ${targetDbPrefix}[dbo].[TODVZ_ULKE]`),
-            pool.request().query(`SELECT ISTATISTIK_ID, KOD FROM ${targetDbPrefix}[dbo].[TODVZ_ISTATISTIK]`).catch(() => ({ recordset: [] })),
-            pool.request().query(`SELECT PARA_ID, KOD FROM ${targetDbPrefix}[dbo].[TODVZ_PARA]`).catch(() => ({ recordset: [] })),
+            loadTargetIdSet(`SELECT VEZNE_ID FROM [dbo].[TODVZ_VEZNE]`),
+            loadTargetIdSet(`SELECT KULLANICI_ID FROM [dbo].[TODVZ_KULLANICI]`),
+            loadTargetIdSet(`SELECT CARI_KART_ID FROM [dbo].[TODVZ_CARI_KART]`),
+            loadTargetIdSet(`SELECT TABLO_MADDESI_ID FROM [dbo].[TODVZ_TABLO_MADDESI]`),
+            loadTargetIdSet(`SELECT ULKE_ID FROM [dbo].[TODVZ_ULKE]`),
+            targetPool.request().query(`SELECT ISTATISTIK_ID, KOD FROM [dbo].[TODVZ_ISTATISTIK]`).catch(() => ({ recordset: [] })),
+            targetPool.request().query(`SELECT PARA_ID, KOD FROM [dbo].[TODVZ_PARA]`).catch(() => ({ recordset: [] })),
             pool.request().query(`SELECT PARA_ID, KOD FROM [dbo].[TODVZ_PARA]`).catch(() => ({ recordset: [] })),
         ]);
         const defaultVezneId = validVezneIds.size > 0 ? Array.from(validVezneIds).sort((a, b) => a - b)[0] : 1;
@@ -3789,7 +3813,7 @@ export class DovizFisSqlRepository {
         const aktarilanDetaylar = [];
         const hatalar = [];
         for (const slip of sourceSlips) {
-            const slipTransaction = new sql.Transaction(pool);
+            const slipTransaction = new sql.Transaction(targetPool);
             let txStarted = false;
             try {
                 // Fetch source lines
@@ -3836,12 +3860,9 @@ export class DovizFisSqlRepository {
                 checkReq.input("SERI_NO", sql.VarChar(20), truncStr(slip.SERI_NO, 20));
                 checkReq.input("BELGE_NO", sql.VarChar(50), truncStr(slip.BELGE_NO, 50));
                 checkReq.input("TARIH", sql.DateTime, safeTarih);
-                const targetCheckSql = targetDbPrefix
-                    ? `SELECT TOP 1 FIS_ID FROM ${targetDbPrefix}[dbo].[TODVZ_FIS]
+                const targetCheckSql = `SELECT TOP 1 FIS_ID FROM [dbo].[TODVZ_FIS]
              WHERE (KAYNAK_FIS_ID = @SOURCE_FIS_ID)
-                OR (SERI_NO = @SERI_NO AND BELGE_NO = @BELGE_NO AND CAST(TARIH AS DATE) = CAST(@TARIH AS DATE))`
-                    : `SELECT TOP 1 FIS_ID FROM [dbo].[TODVZ_FIS]
-             WHERE (KAYNAK_FIS_ID = @SOURCE_FIS_ID AND FIS_ID <> @SOURCE_FIS_ID)`;
+                OR (SERI_NO = @SERI_NO AND BELGE_NO = @BELGE_NO AND CAST(TARIH AS DATE) = CAST(@TARIH AS DATE))`;
                 const existingRes = await checkReq.query(targetCheckSql);
                 let targetFisId = null;
                 if (existingRes.recordset && existingRes.recordset.length > 0) {
@@ -3870,7 +3891,7 @@ export class DovizFisSqlRepository {
                     updateReq.input("KAYNAK_FIS_ID", sql.Int, slip.FIS_ID);
                     updateReq.input("KULLANICI_ID", sql.Int, safeKullaniciId);
                     await updateReq.query(`
-            UPDATE ${targetDbPrefix}[dbo].[TODVZ_FIS] SET
+            UPDATE [dbo].[TODVZ_FIS] SET
               TIP = @TIP,
               TARIH = @TARIH,
               ZAMAN = @ZAMAN,
@@ -3895,7 +3916,7 @@ export class DovizFisSqlRepository {
                     // Delete old lines in target and re-insert
                     const delLinesReq = new sql.Request(slipTransaction);
                     delLinesReq.input("TARGET_FIS_ID", sql.Int, targetFisId);
-                    await delLinesReq.query(`DELETE FROM ${targetDbPrefix}[dbo].[TODVZ_FIS_SATIRI] WHERE FIS_ID = @TARGET_FIS_ID`);
+                    await delLinesReq.query(`DELETE FROM [dbo].[TODVZ_FIS_SATIRI] WHERE FIS_ID = @TARGET_FIS_ID`);
                     for (const { line, targetParaId } of resolvedLines) {
                         const insLineReq = new sql.Request(slipTransaction);
                         insLineReq.input("FIS_ID", sql.Int, targetFisId);
@@ -3918,7 +3939,7 @@ export class DovizFisSqlRepository {
                         insLineReq.input("SERI_NO", sql.VarChar(20), truncStr(line.SERI_NO, 20));
                         insLineReq.input("BELGE_NO", sql.VarChar(50), truncStr(line.BELGE_NO, 50));
                         await insLineReq.query(`
-              INSERT INTO ${targetDbPrefix}[dbo].[TODVZ_FIS_SATIRI] (
+              INSERT INTO [dbo].[TODVZ_FIS_SATIRI] (
                 FIS_ID, SATIR_NO, PARA_ID, MIKTAR, KUR, ISCILIK, GISE_KURU, TUTAR,
                 KOMISYON_ORANI, KOMISYON, BMV_ORANI, BMV, KMV_ORANI, KMV, KDV_ORANI, KDV,
                 BANKA_HESABI_ID, SERI_NO, BELGE_NO, ETTN
@@ -3929,16 +3950,17 @@ export class DovizFisSqlRepository {
               )
             `);
                     }
-                    // Mark source slip as transferred
-                    const markReq = new sql.Request(slipTransaction);
-                    markReq.input("SOURCE_FIS_ID", sql.Int, slip.FIS_ID);
-                    await markReq.query(`
-            UPDATE [dbo].[TODVZ_FIS]
-            SET AKTARILDI = 1, AKTARIM_TARIHI = GETDATE()
-            WHERE FIS_ID = @SOURCE_FIS_ID
-          `);
                     await slipTransaction.commit();
                     txStarted = false;
+                    // Mark source slip as transferred (kaynak DB havuzunda)
+                    await pool
+                        .request()
+                        .input("SOURCE_FIS_ID", sql.Int, slip.FIS_ID)
+                        .query(`
+              UPDATE [dbo].[TODVZ_FIS]
+              SET AKTARILDI = 1, AKTARIM_TARIHI = GETDATE()
+              WHERE FIS_ID = @SOURCE_FIS_ID
+            `);
                     guncellenen++;
                     aktarilanDetaylar.push({
                         fisId: Number(slip.FIS_ID),
@@ -4007,7 +4029,7 @@ export class DovizFisSqlRepository {
                     insReq.input("KAYNAK_FIS_ID", sql.Int, slip.FIS_ID);
                     insReq.input("KULLANICI_ID", sql.Int, safeKullaniciId);
                     const insRes = await insReq.query(`
-            INSERT INTO ${targetDbPrefix}[dbo].[TODVZ_FIS] (
+            INSERT INTO [dbo].[TODVZ_FIS] (
               VEZNE_ID, TIP, TARIH, ZAMAN, SERI_NO, BELGE_NO, GELIS_NEDENI, KUR_TURU,
               ISTATISTIK_ID, CARI_KART_ID, BANKA_HESABI_ID, UNVAN, KISILIK_TIPI, UYRUK_ID,
               ULKE_ID, HUKUKI_YAPI_ID, VERGI_DAIRESI_ID, VERGI_KIMLIK_NO, BABA_ADI, ADRES,
@@ -4058,7 +4080,7 @@ export class DovizFisSqlRepository {
                         insLineReq.input("SERI_NO", sql.VarChar(20), truncStr(line.SERI_NO, 20));
                         insLineReq.input("BELGE_NO", sql.VarChar(50), truncStr(line.BELGE_NO, 50));
                         await insLineReq.query(`
-              INSERT INTO ${targetDbPrefix}[dbo].[TODVZ_FIS_SATIRI] (
+              INSERT INTO [dbo].[TODVZ_FIS_SATIRI] (
                 FIS_ID, SATIR_NO, PARA_ID, MIKTAR, KUR, ISCILIK, GISE_KURU, TUTAR,
                 KOMISYON_ORANI, KOMISYON, BMV_ORANI, BMV, KMV_ORANI, KMV, KDV_ORANI, KDV,
                 BANKA_HESABI_ID, SERI_NO, BELGE_NO, ETTN
@@ -4069,16 +4091,17 @@ export class DovizFisSqlRepository {
               )
             `);
                     }
-                    // Mark source slip as transferred
-                    const markReq = new sql.Request(slipTransaction);
-                    markReq.input("SOURCE_FIS_ID", sql.Int, slip.FIS_ID);
-                    await markReq.query(`
-            UPDATE [dbo].[TODVZ_FIS]
-            SET AKTARILDI = 1, AKTARIM_TARIHI = GETDATE()
-            WHERE FIS_ID = @SOURCE_FIS_ID
-          `);
                     await slipTransaction.commit();
                     txStarted = false;
+                    // Mark source slip as transferred (kaynak DB havuzunda)
+                    await pool
+                        .request()
+                        .input("SOURCE_FIS_ID", sql.Int, slip.FIS_ID)
+                        .query(`
+              UPDATE [dbo].[TODVZ_FIS]
+              SET AKTARILDI = 1, AKTARIM_TARIHI = GETDATE()
+              WHERE FIS_ID = @SOURCE_FIS_ID
+            `);
                     yeniKayit++;
                     aktarilanDetaylar.push({
                         fisId: Number(slip.FIS_ID),
@@ -4137,16 +4160,10 @@ export class DovizFisSqlRepository {
         if (!targetDb || (currentDb && targetDb.toLowerCase() === currentDb)) {
             throw ApiError.badRequest("Aktif çalışılan veritabanı hedef olarak seçilemez.");
         }
-        const dbCheck = await pool
-            .request()
-            .input("dbName", sql.VarChar(100), targetDb)
-            .query("SELECT 1 FROM sys.databases WHERE name = @dbName");
-        if (!dbCheck.recordset || dbCheck.recordset.length === 0) {
-            throw ApiError.badRequest(`Hedef veritabanı '${targetDb}' sunucuda bulunamadı.`);
-        }
+        const targetPool = await DovizFisSqlRepository.getTargetDbPool(targetDb, dbContext);
         const [sourceParaRes, targetParaRes] = await Promise.all([
             pool.request().query("SELECT PARA_ID, KOD, AD FROM [dbo].[TODVZ_PARA] ORDER BY PARA_ID"),
-            pool.request().query(`SELECT PARA_ID, KOD FROM [${targetDb}].[dbo].[TODVZ_PARA]`),
+            targetPool.request().query("SELECT PARA_ID, KOD FROM [dbo].[TODVZ_PARA]"),
         ]);
         const sourceParaById = new Map();
         for (const r of sourceParaRes.recordset || []) {
@@ -4239,77 +4256,110 @@ export class DovizFisSqlRepository {
         if (!targetDb || (currentDb && targetDb.toLowerCase() === currentDb)) {
             throw ApiError.badRequest("Aktif çalışılan veritabanına para aktarımı yapılamaz.");
         }
-        const dbCheck = await pool
-            .request()
-            .input("dbName", sql.VarChar(100), targetDb)
-            .query("SELECT 1 FROM sys.databases WHERE name = @dbName");
-        if (!dbCheck.recordset || dbCheck.recordset.length === 0) {
-            throw ApiError.badRequest(`Hedef veritabanı '${targetDb}' sunucuda bulunamadı.`);
-        }
+        const targetPool = await DovizFisSqlRepository.getTargetDbPool(targetDb, dbContext);
         // Kaynak ve hedef TODVZ_PARA tablolarının ortak (computed olmayan) kolonlarını dinamik bul
-        const [srcColsRes, tgtColsRes, srcCountRes] = await Promise.all([
+        const [srcColsRes, tgtColsRes, srcRowsRes, tgtExistingRes] = await Promise.all([
             pool.request().query(`
         SELECT c.name, c.is_identity
         FROM sys.columns c
         WHERE c.object_id = OBJECT_ID('dbo.TODVZ_PARA') AND c.is_computed = 0
         ORDER BY c.column_id
       `),
-            pool.request().query(`
-        SELECT c.name, c.is_identity
-        FROM [${targetDb}].sys.columns c
-        WHERE c.object_id = OBJECT_ID('[${targetDb}].dbo.TODVZ_PARA') AND c.is_computed = 0
+            targetPool.request().query(`
+        SELECT c.name, c.is_identity, TYPE_NAME(c.system_type_id) AS sys_type
+        FROM sys.columns c
+        WHERE c.object_id = OBJECT_ID('dbo.TODVZ_PARA') AND c.is_computed = 0
         ORDER BY c.column_id
       `),
-            pool.request().query("SELECT COUNT(*) AS N FROM [dbo].[TODVZ_PARA]"),
+            pool.request().query("SELECT * FROM [dbo].[TODVZ_PARA] ORDER BY PARA_ID"),
+            targetPool.request().query("SELECT PARA_ID, KOD FROM [dbo].[TODVZ_PARA]"),
         ]);
-        const toplamKaynakPara = Number(srcCountRes.recordset?.[0]?.N || 0);
-        const tgtColSet = new Set((tgtColsRes.recordset || []).map((c) => String(c.name).toUpperCase()));
-        const tgtHasIdentity = (tgtColsRes.recordset || []).some((c) => Boolean(c.is_identity));
+        const srcRows = srcRowsRes.recordset || [];
+        const toplamKaynakPara = srcRows.length;
+        const tgtColMap = new Map();
+        for (const c of tgtColsRes.recordset || []) {
+            tgtColMap.set(String(c.name).toUpperCase(), {
+                name: String(c.name),
+                sysType: String(c.sys_type || "").toLowerCase(),
+                isIdentity: Boolean(c.is_identity),
+            });
+        }
+        const tgtHasIdentity = Array.from(tgtColMap.values()).some((c) => c.isIdentity);
         const commonCols = (srcColsRes.recordset || [])
             .map((c) => String(c.name))
-            .filter((name) => tgtColSet.has(name.toUpperCase()));
+            .filter((name) => tgtColMap.has(name.toUpperCase()));
         if (commonCols.length === 0) {
             throw ApiError.internal("Kaynak ve hedef TODVZ_PARA tablolarında ortak kolon bulunamadı.");
         }
-        const colList = commonCols.map((c) => `[${c}]`).join(", ");
-        const srcColList = commonCols.map((c) => `S.[${c}]`).join(", ");
+        const existingIds = new Set((tgtExistingRes.recordset || []).map((r) => Number(r.PARA_ID)).filter((n) => Number.isFinite(n)));
+        const existingKods = new Set((tgtExistingRes.recordset || []).map((r) => String(r.KOD || "").trim().toUpperCase()).filter(Boolean));
         const nonIdCols = commonCols.filter((c) => c.toUpperCase() !== "PARA_ID");
-        const nonIdColList = nonIdCols.map((c) => `[${c}]`).join(", ");
-        const nonIdSrcColList = nonIdCols.map((c) => `S.[${c}]`).join(", ");
-        const tx = new sql.Transaction(pool);
+        const bindRowParams = (req, row, cols) => {
+            cols.forEach((col, i) => {
+                const val = row[col];
+                const meta = tgtColMap.get(col.toUpperCase());
+                const sysType = meta?.sysType || "";
+                if (val === null || val === undefined) {
+                    if (sysType === "image" || sysType === "varbinary" || sysType === "binary") {
+                        req.input(`p${i}`, sql.VarBinary(sql.MAX), null);
+                    }
+                    else {
+                        req.input(`p${i}`, null);
+                    }
+                }
+                else if (Buffer.isBuffer(val)) {
+                    req.input(`p${i}`, sql.VarBinary(sql.MAX), val);
+                }
+                else {
+                    req.input(`p${i}`, val);
+                }
+            });
+        };
+        const tx = new sql.Transaction(targetPool);
         await tx.begin();
+        let aktarilanSayisi = 0;
         try {
+            const colList = commonCols.map((c) => `[${c}]`).join(", ");
+            const paramList = commonCols.map((_, i) => `@p${i}`).join(", ");
+            const nonIdColList = nonIdCols.map((c) => `[${c}]`).join(", ");
+            const nonIdParamList = nonIdCols.map((_, i) => `@p${i}`).join(", ");
             // 1. Tur: Aynı PARA_ID ve KOD ile eksik tüm paraları kopyala
-            const pass1Sql = `
-        ${tgtHasIdentity ? `SET IDENTITY_INSERT [${targetDb}].[dbo].[TODVZ_PARA] ON;` : ""}
-        INSERT INTO [${targetDb}].[dbo].[TODVZ_PARA] (${colList})
-        SELECT ${srcColList}
-        FROM [dbo].[TODVZ_PARA] S
-        WHERE NOT EXISTS (
-          SELECT 1 FROM [${targetDb}].[dbo].[TODVZ_PARA] T
-          WHERE T.PARA_ID = S.PARA_ID
-             OR UPPER(LTRIM(RTRIM(T.KOD))) = UPPER(LTRIM(RTRIM(S.KOD)))
-        );
-        DECLARE @p1 INT = @@ROWCOUNT;
-        ${tgtHasIdentity ? `SET IDENTITY_INSERT [${targetDb}].[dbo].[TODVZ_PARA] OFF;` : ""}
-        SELECT @p1 AS insertedCount;
-      `;
-            const p1Res = await new sql.Request(tx).query(pass1Sql);
-            let aktarilanSayisi = Number(p1Res.recordset?.[0]?.insertedCount || 0);
+            const pass1Rows = srcRows.filter((r) => {
+                const pid = Number(r.PARA_ID);
+                const kod = String(r.KOD || "").trim().toUpperCase();
+                return !existingIds.has(pid) && (!kod || !existingKods.has(kod));
+            });
+            for (const row of pass1Rows) {
+                const req = new sql.Request(tx);
+                bindRowParams(req, row, commonCols);
+                await req.query(`
+          ${tgtHasIdentity ? "SET IDENTITY_INSERT [dbo].[TODVZ_PARA] ON;" : ""}
+          INSERT INTO [dbo].[TODVZ_PARA] (${colList}) VALUES (${paramList});
+          ${tgtHasIdentity ? "SET IDENTITY_INSERT [dbo].[TODVZ_PARA] OFF;" : ""}
+        `);
+                aktarilanSayisi++;
+                const pid = Number(row.PARA_ID);
+                const kod = String(row.KOD || "").trim().toUpperCase();
+                if (Number.isFinite(pid))
+                    existingIds.add(pid);
+                if (kod)
+                    existingKods.add(kod);
+            }
             // 2. Tur: Hedefte farklı para birimi aynı PARA_ID'yi kullanıyorsa bile KOD bazında eksik kalanları ekle
             if (nonIdCols.length > 0) {
-                const pass2Sql = `
-          INSERT INTO [${targetDb}].[dbo].[TODVZ_PARA] (${nonIdColList})
-          SELECT ${nonIdSrcColList}
-          FROM [dbo].[TODVZ_PARA] S
-          WHERE NOT EXISTS (
-            SELECT 1 FROM [${targetDb}].[dbo].[TODVZ_PARA] T
-            WHERE UPPER(LTRIM(RTRIM(T.KOD))) = UPPER(LTRIM(RTRIM(S.KOD)))
-          );
-          SELECT @@ROWCOUNT AS insertedCount;
-        `;
-                const p2Res = await new sql.Request(tx).query(pass2Sql);
-                aktarilanSayisi += Number(p2Res.recordset?.[0]?.insertedCount || 0);
+                const pass2Rows = srcRows.filter((r) => {
+                    const kod = String(r.KOD || "").trim().toUpperCase();
+                    return Boolean(kod) && !existingKods.has(kod);
+                });
+                for (const row of pass2Rows) {
+                    const req = new sql.Request(tx);
+                    bindRowParams(req, row, nonIdCols);
+                    await req.query(`INSERT INTO [dbo].[TODVZ_PARA] (${nonIdColList}) VALUES (${nonIdParamList});`);
+                    aktarilanSayisi++;
+                    const kod = String(row.KOD || "").trim().toUpperCase();
+                    if (kod)
+                        existingKods.add(kod);
+                }
             }
             await tx.commit();
             return {
