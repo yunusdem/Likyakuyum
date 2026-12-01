@@ -44,6 +44,7 @@ import mobilYonetimRoutes from "./mobilYonetim.routes.js";
 import mobilRoutes from "./mobil.routes.js";
 import garsonRoutes from "./garson.routes.js";
 import misafirRoutes from "./misafir.routes.js";
+import qrMenuRoutes from "./qrMenu.routes.js";
 import mutfakRoutes from "./mutfak.routes.js";
 import hizliSatisRoutes from "./hizliSatis.routes.js";
 import posRoutes from "./pos.routes.js";
@@ -91,6 +92,8 @@ apiRouter.use("/mobil", mobilRoutes);
 apiRouter.use("/garson", garsonRoutes);
 // Masadaki misafir (QR / masa PIN, §11 M1–M8): kendi kimlik doğrulaması (misafir jetonu)
 apiRouter.use("/misafir", misafirRoutes);
+// Genel QR menü (§13 QM1): girişsiz, yalnız okuma (müşteri no + menü anahtarı)
+apiRouter.use("/qr-menu", qrMenuRoutes);
 // Adisyon mutfak ekranı (KDS) bağlantısı (TA30): kendi kimlik doğrulaması (hazırlık yeri anahtarı)
 apiRouter.use("/mutfak", mutfakRoutes);
 apiRouter.use("/auth", authRoutes);

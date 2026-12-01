@@ -83,9 +83,19 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
     show: boolean;
     targetDb: string;
     eksikParalar: Array<{ paraId: number; kod: string; ad: string }>;
+    tumEksikParalar: Array<{ paraId: number; kod: string; ad: string }>;
     toplamKaynakPara: number;
-  }>({ show: false, targetDb: "", eksikParalar: [], toplamKaynakPara: 0 });
+    continueReceiptTransfer: boolean;
+  }>({
+    show: false,
+    targetDb: "",
+    eksikParalar: [],
+    tumEksikParalar: [],
+    toplamKaynakPara: 0,
+    continueReceiptTransfer: true,
+  });
   const [loadingParaAktar, setLoadingParaAktar] = useState<boolean>(false);
+  const [checkingParalar, setCheckingParalar] = useState<boolean>(false);
 
   // Fiş listesi helper
   const fislerList: DovizFisAktarmaItem[] = useMemo(() => {
@@ -300,7 +310,9 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
             show: true,
             targetDb: paraCheck.hedefVeritabani || targetDb,
             eksikParalar: paraCheck.eksikParalar,
+            tumEksikParalar: paraCheck.tumEksikParalar || paraCheck.eksikParalar,
             toplamKaynakPara: paraCheck.toplamKaynakPara || 0,
+            continueReceiptTransfer: true,
           });
           return;
         }
@@ -407,7 +419,44 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
     }
   };
 
+  const handleOpenManualParaAktar = async () => {
+    const targetDb = (hedefVeritabani || previewResult?.hedefVeritabani || "").trim();
+    if (!targetDb) {
+      showError("Lütfen önce geçerli bir hedef veritabanı seçiniz.");
+      return;
+    }
+    if (activeDb && targetDb.toLowerCase() === activeDb.toLowerCase()) {
+      showError("Aktif çalışılan veritabanına para aktarımı yapılamaz.");
+      return;
+    }
+    setCheckingParalar(true);
+    try {
+      const checkRes = await DovizFisService.getAktarmaEksikParalar({
+        hedefVeritabani: targetDb,
+      });
+      const tumEksik = checkRes.tumEksikParalar || checkRes.eksikParalar || [];
+      if (tumEksik.length === 0) {
+        showSuccess(`✅ Mevcut veritabanındaki tüm para birimleri '${checkRes.hedefVeritabani || targetDb}' veritabanında zaten tanımlı.`, 3500);
+        return;
+      }
+      setMissingParaModal({
+        show: true,
+        targetDb: checkRes.hedefVeritabani || targetDb,
+        eksikParalar: tumEksik,
+        tumEksikParalar: tumEksik,
+        toplamKaynakPara: checkRes.toplamKaynakPara || 0,
+        continueReceiptTransfer: false,
+      });
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || err?.message || "Para birimleri kontrol edilemedi.";
+      showError(`⚠️ ${msg}`, 5000);
+    } finally {
+      setCheckingParalar(false);
+    }
+  };
+
   const handleParalariAktarVeDevamEt = async () => {
+    const shouldContinueReceipts = missingParaModal.continueReceiptTransfer;
     setLoadingParaAktar(true);
     try {
       const res = await DovizFisService.paralariAktar({
@@ -415,8 +464,10 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
       });
       showSuccess(`✅ ${res.message}`, 3500);
       setMissingParaModal((prev) => ({ ...prev, show: false }));
-      // Paralar aktarıldıktan hemen sonra fiş aktarımını başlat
-      await executeAktarma(true);
+      // Fiş aktarma akışından açıldıysa paralar aktarıldıktan hemen sonra fiş aktarımını başlat
+      if (shouldContinueReceipts) {
+        await executeAktarma(true);
+      }
     } catch (err: any) {
       const errMsg =
         err?.response?.data?.message ||
@@ -809,8 +860,28 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
                 </span>
               </div>
               <div className="d-flex align-items-center gap-2">
-                <Button variant="secondary" size="sm" onClick={onClose} disabled={loadingAktar}>
+                <Button variant="secondary" size="sm" onClick={onClose} disabled={loadingAktar || checkingParalar}>
                   Kapat
+                </Button>
+                <Button
+                  variant="outline-primary"
+                  size="sm"
+                  className="d-inline-flex align-items-center gap-1.5 fw-semibold px-2.5"
+                  onClick={handleOpenManualParaAktar}
+                  disabled={loadingAktar || checkingParalar || !target || isSelf}
+                  title="Hedef veritabanında eksik olan tüm para birimlerini aynı ID ve kodlarla kopyala"
+                >
+                  {checkingParalar ? (
+                    <>
+                      <Spinner animation="border" size="sm" />
+                      <span>Kontrol Ediliyor...</span>
+                    </>
+                  ) : (
+                    <>
+                      <IconDatabase size={16} />
+                      <span>Paraları Aktar</span>
+                    </>
+                  )}
                 </Button>
                 <Button
                   variant="success"
@@ -910,10 +981,10 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
         <div className="small text-dark mb-2" style={{ lineHeight: 1.5 }}>
           Hedef veritabanında (
           <strong className="font-monospace text-primary">{missingParaModal.targetDb}</strong>)
-          seçili fişlerde kullanılan aşağıdaki para birimleri tanımlı değil:
+          tanımlı olmayan tüm para birimleri (<strong>{missingParaModal.tumEksikParalar.length} adet</strong>):
         </div>
-        <div className="d-flex flex-wrap gap-1.5 p-2 mb-3 rounded bg-light border" style={{ maxHeight: "140px", overflowY: "auto" }}>
-          {missingParaModal.eksikParalar.map((p) => (
+        <div className="d-flex flex-wrap gap-1.5 p-2 mb-3 rounded bg-light border" style={{ maxHeight: "170px", overflowY: "auto" }}>
+          {missingParaModal.tumEksikParalar.map((p) => (
             <Badge key={`${p.paraId}-${p.kod}`} bg="danger" className="font-monospace px-2 py-1 fw-semibold">
               {p.kod}
               {p.ad ? ` - ${p.ad}` : ""} (ID: {p.paraId})
@@ -921,11 +992,16 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
           ))}
         </div>
         <div className="small text-secondary" style={{ lineHeight: 1.5 }}>
-          <strong>Paraları Aktar</strong> butonuna basarsanız mevcut veritabanındaki tüm para birimleri
-          {missingParaModal.toplamKaynakPara > 0 ? ` (${missingParaModal.toplamKaynakPara} adet)` : ""} aynı{" "}
+          <strong>Paraları Aktar</strong> butonuna basarsanız mevcut veritabanındaki olmayan tüm para birimleri
+          ({missingParaModal.tumEksikParalar.length} adet) aynı{" "}
           <strong>ID ve kodlar</strong> ile{" "}
           <strong className="font-monospace text-dark">{missingParaModal.targetDb}</strong> veritabanına
-          kopyalanacak ve ardından <strong>fiş aktarımı otomatik olarak başlayacaktır</strong>.
+          kopyalanacaktır
+          {missingParaModal.continueReceiptTransfer ? (
+            <> ve ardından <strong>fiş aktarımı otomatik olarak başlayacaktır</strong>.</>
+          ) : (
+            "."
+          )}
         </div>
       </Modal.Body>
       <Modal.Footer className="bg-light py-2 px-3 border-top">
@@ -953,7 +1029,11 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
           ) : (
             <>
               <IconDatabase size={16} />
-              <span>Paraları Aktar</span>
+              <span>
+                {missingParaModal.continueReceiptTransfer
+                  ? "Tüm Paraları Aktar ve Fişleri Aktar"
+                  : "Tüm Paraları Aktar"}
+              </span>
             </>
           )}
         </Button>

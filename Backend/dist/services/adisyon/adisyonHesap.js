@@ -130,8 +130,89 @@ export function secimMetni(secimler) {
     }
     return [...gruplar].map(([g, l]) => `${g}: ${l.join(", ")}`).join(" · ");
 }
-/** Kalemin birim fiyatı (KDV dahil): porsiyon fiyatı + seçeneklerin ek fiyatı (ek fiyat porsiyondan bağımsız, adet başına) */
-export const kalemBirimFiyati = (taban, carpan, porsiyonFiyat, ekFiyat) => y4(porsiyonFiyati(taban, carpan, porsiyonFiyat) + (Number(ekFiyat) || 0));
+/**
+ * Kalemin birim fiyatı (KDV dahil): porsiyon fiyatı × garson çarpanı + seçeneklerin ek fiyatı (ek fiyat porsiyondan ve çarpandan
+ * bağımsız, adet başına). Çarpan verilmezse 1 (docs/TICARI_ADISYON_YOL_HARITASI.md §12 PC2).
+ */
+export const kalemBirimFiyati = (taban, carpan, porsiyonFiyat, ekFiyat, garsonCarpani = 1) => y4(porsiyonFiyati(taban, carpan, porsiyonFiyat) * (Number(garsonCarpani) || 1) + (Number(ekFiyat) || 0));
+// ───────────── Garson porsiyon çarpanı (§12, 30.11.2026) ─────────────
+/** Garson penceresindeki hızlı çarpanlar (PC1): Az, 1, 1,5, 2 */
+export const HIZLI_CARPANLAR = [0.5, 1, 1.5, 2];
+export const CARPAN_ALT = 0.25;
+export const CARPAN_UST = 20;
+const sayiYazisi = (n) => String(Math.round(n * 100) / 100).replace(".", ",");
+/** Çarpan denetimi (PC1): 0,25 ile 20 arası, en çok 2 ondalık. Dönüş: hata metni ya da null */
+export function carpanDenetle(c) {
+    const m = Number(String(c ?? "").replace(",", "."));
+    if (!Number.isFinite(m) || m < CARPAN_ALT - 1e-9 || m > CARPAN_UST + 1e-9)
+        return `Porsiyon çarpanı ${sayiYazisi(CARPAN_ALT)} ile ${CARPAN_UST} arasında olmalı.`;
+    if (Math.abs(m * 100 - Math.round(m * 100)) > 1e-6)
+        return "Porsiyon çarpanı en çok 2 ondalık olabilir.";
+    return null;
+}
+/** Çarpanın yazısı (PC3): 1 → null, 0,5 → "AZ", öbürleri "1,5 PORSİYON" */
+export function carpanYazisi(c) {
+    const m = Math.round(Number(c) * 100) / 100;
+    if (!(m > 0) || m === 1)
+        return null;
+    if (m === 0.5)
+        return "AZ";
+    return `${sayiYazisi(m)} PORSİYON`;
+}
+/** Adetli kalemin porsiyon yazısı: çarpan 1 ise tanımlı porsiyonun adı (yoksa yazı yok), değilse çarpan yazısı */
+export const kalemPorsiyonAdi = (porsiyonAd, c) => (Math.round(Number(c) * 100) / 100 === 1 ? (porsiyonAd ? String(porsiyonAd).slice(0, 30) : null) : carpanYazisi(c));
+/**
+ * Tartılı ürünün porsiyon yazısı (PC7): porsiyon sayısı 1 → porsiyonun adı; tek porsiyon tanımında çarpan yazısı ("AZ", "1,5 PORSİYON");
+ * birden çok porsiyon tanımında "2 × Büyük".
+ */
+export function tartiliPorsiyonYazisi(sayi, porsiyonAd, cokPorsiyon) {
+    const m = Math.round(Number(sayi) * 100) / 100;
+    const ad = porsiyonAd ? String(porsiyonAd) : "";
+    if (m === 1)
+        return ad ? ad.slice(0, 30) : null;
+    if (cokPorsiyon && ad)
+        return `${sayiYazisi(m)} × ${ad}`.slice(0, 30);
+    return carpanYazisi(m);
+}
+/** Tartılı ürünün porsiyon miktarı yazısı: Kg kartında 0,25 → "250 gr", 1,5 → "1,5 kg"; Gr kartında 250 → "250 gr" */
+export function porsiyonMiktariYazisi(miktar, birim) {
+    const kg = /^kg$/i.test(String(birim ?? "").trim());
+    const yaz = (n) => String(Math.round(n * 10000) / 10000).replace(".", ",");
+    if (kg && miktar < 1)
+        return `${yaz(Math.round(miktar * 10000) / 10)} gr`;
+    return `${yaz(miktar)} ${kg ? "kg" : "gr"}`;
+}
+/**
+ * Tartılı ürünün porsiyonlu kalemi (PC5–PC7): kalem kartın biriminde yazılır. miktar = porsiyon sayısı × porsiyon miktarı;
+ * tutar = porsiyon fiyatı × porsiyon sayısı + ek fiyat × adet (kuruşa yuvarlı); birim fiyat 4 hane, miktar × birim fiyat kuruşu tam
+ * tutarı verecek biçimde seçilir. Dönüş: miktar, birim fiyat, tutar ya da hata.
+ */
+export function tartiliPorsiyonKalemi(g) {
+    const pm = Number(g.porsiyonMiktari), pf = Number(g.porsiyonFiyati), s = Number(g.sayi);
+    if (!(pm > 0))
+        return { hata: "Porsiyon miktarı tanımlı değil." };
+    if (!(pf > 0))
+        return { hata: "Restoran porsiyon fiyatı girilmemiş (Tanımlar › Ürün porsiyon)." };
+    if (!(s > 0))
+        return { hata: "Porsiyon sayısı 0'dan büyük olmalı." };
+    const miktar = y4(s * pm);
+    if (!(miktar > 0))
+        return { hata: "Porsiyon miktarı çok küçük." };
+    const tutar = y2(pf * s + (Number(g.ekFiyat) || 0) * (Number(g.adet) || 1));
+    // Birim fiyat 4 hane (kalem kolonu): son hane tutarı kuruş oynatabilir; yakın değerlerden tutarı tam veren, yoksa en yakını seçilir.
+    // Miktar 100'e kadar (Kg kartında 100 kg) her zaman tam tutar; Gr kartında büyük gramajda en çok miktar × 0,00005 TL sapabilir
+    const ilk = y4(tutar / miktar);
+    let bf = ilk, fark = Infinity;
+    for (let d = -5; d <= 5; d++) {
+        const aday = y4(ilk + d / 10000);
+        const f = Math.abs(y2(miktar * aday) - tutar);
+        if (aday > 0 && (f < fark - 1e-9 || (Math.abs(f - fark) < 1e-9 && Math.abs(d) < Math.abs(Math.round((bf - ilk) * 10000))))) {
+            bf = aday;
+            fark = f;
+        }
+    }
+    return { miktar, birimFiyat: bf, tutar: y2(miktar * bf) };
+}
 /** Sipariş miktarı: tartılı (Kg / Gr) üründe 0'dan büyük, en çok 3 ondalık; öbür ürünlerde 1–999 tam sayı */
 export function siparisMiktariDenetle(miktar, tartili) {
     const m = Number(String(miktar ?? "").replace(",", "."));

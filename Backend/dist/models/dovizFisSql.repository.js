@@ -4191,6 +4191,20 @@ export class DovizFisSqlRepository {
                 usedParaIds.add(id);
             }
         }
+        const tumEksikParalar = [];
+        for (const [pid, src] of sourceParaById.entries()) {
+            const kodUpper = (src.kod || "").toUpperCase();
+            const hasByKod = Boolean(kodUpper) && targetParaKods.has(kodUpper);
+            const hasById = targetParaIds.has(pid);
+            if (!hasByKod && !hasById) {
+                tumEksikParalar.push({
+                    paraId: pid,
+                    kod: src.kod || `#${pid}`,
+                    ad: src.ad || "",
+                });
+            }
+        }
+        tumEksikParalar.sort((a, b) => a.paraId - b.paraId);
         const eksikParalar = [];
         for (const pid of usedParaIds) {
             const src = sourceParaById.get(pid);
@@ -4209,6 +4223,7 @@ export class DovizFisSqlRepository {
         return {
             hedefVeritabani: targetDb,
             eksikParalar,
+            tumEksikParalar,
             toplamKaynakPara: sourceParaById.size,
         };
     }

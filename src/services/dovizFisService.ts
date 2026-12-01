@@ -343,11 +343,13 @@ export class DovizFisService {
   }): Promise<{
     hedefVeritabani: string;
     eksikParalar: Array<{ paraId: number; kod: string; ad: string }>;
+    tumEksikParalar?: Array<{ paraId: number; kod: string; ad: string }>;
     toplamKaynakPara: number;
   }> {
     const res = await apiClient.post<{
       hedefVeritabani: string;
       eksikParalar: Array<{ paraId: number; kod: string; ad: string }>;
+      tumEksikParalar?: Array<{ paraId: number; kod: string; ad: string }>;
       toplamKaynakPara: number;
     }>("/doviz-fis/aktarma/eksik-paralar", payload, {
       timeoutMs: 120000,
