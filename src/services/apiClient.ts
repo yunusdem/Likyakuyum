@@ -149,6 +149,11 @@ class ApiClient {
         throw apiError;
       }
 
+      if (response.status === 202 && json?.data?.pendingApproval && json?.data?.onayId) {
+        const { waitForIslemApproval } = await import("./islemOnayService");
+        return await waitForIslemApproval<T>(json.data);
+      }
+
       return json as ApiResponse<T>;
     } catch (error: any) {
 

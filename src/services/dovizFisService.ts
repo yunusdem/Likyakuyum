@@ -277,11 +277,20 @@ export class DovizFisService {
   }
 
   /**
-   * Delete Doviz Fis
+   * Cancel Doviz Fis (Döviz fişleri silinmez, iptal edilir ve vezne bakiyesinden düşer)
+   */
+  public static async iptalFis(id: number): Promise<DovizFisModel> {
+    const res = await apiClient.post<DovizFisModel>(`/doviz-fis/${id}/iptal`);
+    notifyVezneBakiyeChanged({ type: "doviz_iptal", id });
+    return res.data;
+  }
+
+  /**
+   * Delete Doviz Fis (redirects to cancel on backend)
    */
   public static async deleteFis(id: number): Promise<boolean> {
     await apiClient.delete(`/doviz-fis/${id}`);
-    notifyVezneBakiyeChanged({ type: "doviz_delete", id });
+    notifyVezneBakiyeChanged({ type: "doviz_iptal", id });
     return true;
   }
 

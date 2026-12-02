@@ -208,6 +208,10 @@ export class UserSqlRepository {
         BEGIN
           ALTER TABLE dbo.TODVZ_KULLANICI ADD [ONAY_ALINACAK_VEZNE_ID] INT NULL;
         END;
+        IF COL_LENGTH('dbo.TODVZ_KULLANICI', 'ONAY_ALINACAK_ISLEMLER') IS NULL
+        BEGIN
+          ALTER TABLE dbo.TODVZ_KULLANICI ADD [ONAY_ALINACAK_ISLEMLER] NVARCHAR(MAX) NULL;
+        END;
 
         IF COL_LENGTH('dbo.TODVZ_KULLANICI', 'VEZNE_SON_ISLEMLER_YETKISI') IS NULL
         BEGIN
@@ -286,6 +290,16 @@ export class UserSqlRepository {
       sarrafFisDizayn: kartAyariOku(entity.SARRAF_FIS_DIZAYN),
       sadeceDovizFisiGorebilir: toBool(entity.SADECE_DOVIZ_FISI_GOREBILIR),
       onayAlinacakVezneId: entity.ONAY_ALINACAK_VEZNE_ID != null && Number(entity.ONAY_ALINACAK_VEZNE_ID) > 0 ? Number(entity.ONAY_ALINACAK_VEZNE_ID) : null,
+      onayAlinacakIslemler: (() => {
+        const raw = entity.ONAY_ALINACAK_ISLEMLER;
+        if (!raw) return [];
+        try {
+          const parsed = JSON.parse(String(raw));
+          return Array.isArray(parsed) ? parsed.map((x) => String(x).trim()).filter(Boolean) : [];
+        } catch {
+          return String(raw).split(",").map((x) => x.trim()).filter(Boolean);
+        }
+      })(),
       cariSinirlamaTipi: Number(entity.CARI_SINIRLAMA_TIPI ?? 0),
       atananCariIdler: (entity as any).atananCariIdler || [],
 
@@ -693,6 +707,7 @@ export class UserSqlRepository {
       request.input("DOVIZ_FISI_SATIR_MODU", sql.Bit, toBit(user.dovizFisiSatirModu));
       request.input("SADECE_DOVIZ_FISI_GOREBILIR", sql.Bit, toBit(user.sadeceDovizFisiGorebilir));
       request.input("ONAY_ALINACAK_VEZNE_ID", sql.Int, user.onayAlinacakVezneId && Number(user.onayAlinacakVezneId) > 0 ? Number(user.onayAlinacakVezneId) : null);
+      request.input("ONAY_ALINACAK_ISLEMLER", sql.NVarChar(sql.MAX), Array.isArray(user.onayAlinacakIslemler) && user.onayAlinacakIslemler.length > 0 ? JSON.stringify(user.onayAlinacakIslemler) : null);
       request.input("VEZNE_SON_ISLEMLER_YETKISI", sql.Bit, toBit(user.hasVezneLastTransactionsPerm));
       request.input("KENDI_KAYITLARI_YETKISI", sql.Bit, toBit(user.hasOnlyOwnRecordsPerm));
       request.input("CARI_SINIRLAMA_TIPI", sql.TinyInt, toInt(user.cariSinirlamaTipi, 0));
@@ -718,7 +733,7 @@ export class UserSqlRepository {
           [ENTEGRATOR_KULLANICI_ADI], [ENTEGRATOR_KULLANICI_SIFRESI], [E_BELGE_KULLANILIYOR],
           [MASAK_KULLANICI_ADI], [MASAK_KULLANICI_SIFRESI], [MASAK_UYARISI_VERSIN], [SUPHELI_ISLEMLER_YETKILISI],
           [SAPMA_UYARISI_VERILMESIN], [GISE_KURU_DISINDA_OLABILIR], [CAPRAZ_KUR_KONTROLU_YOK], [SIDEBAR_GORUNUM],
-          [ISCILIK_GIRIS_SEKLI], [MILYEM_YETKISI], [MILYEM_TOLERANS_ORANI], [DOVIZ_ZIYNET_GIRIS_SEKLI], [ALTIN_HESAPLAMA_SEKLI], [PARA_USTU_VAR], [DOVIZ_FISI_SATIR_MODU], [SADECE_DOVIZ_FISI_GOREBILIR], [ONAY_ALINACAK_VEZNE_ID],
+          [ISCILIK_GIRIS_SEKLI], [MILYEM_YETKISI], [MILYEM_TOLERANS_ORANI], [DOVIZ_ZIYNET_GIRIS_SEKLI], [ALTIN_HESAPLAMA_SEKLI], [PARA_USTU_VAR], [DOVIZ_FISI_SATIR_MODU], [SADECE_DOVIZ_FISI_GOREBILIR], [ONAY_ALINACAK_VEZNE_ID], [ONAY_ALINACAK_ISLEMLER],
           [VEZNE_SON_ISLEMLER_YETKISI], [KENDI_KAYITLARI_YETKISI], [CARI_SINIRLAMA_TIPI]
         )
         VALUES (
@@ -738,7 +753,7 @@ export class UserSqlRepository {
           @ENTEGRATOR_KULLANICI_ADI, @ENTEGRATOR_KULLANICI_SIFRESI, @E_BELGE_KULLANILIYOR,
           @MASAK_KULLANICI_ADI, @MASAK_KULLANICI_SIFRESI, @MASAK_UYARISI_VERSIN, @SUPHELI_ISLEMLER_YETKILISI,
           @SAPMA_UYARISI_VERILMESIN, @GISE_KURU_DISINDA_OLABILIR, @CAPRAZ_KUR_KONTROLU_YOK, @SIDEBAR_GORUNUM,
-          @ISCILIK_GIRIS_SEKLI, @MILYEM_YETKISI, @MILYEM_TOLERANS_ORANI, @DOVIZ_ZIYNET_GIRIS_SEKLI, @ALTIN_HESAPLAMA_SEKLI, @PARA_USTU_VAR, @DOVIZ_FISI_SATIR_MODU, @SADECE_DOVIZ_FISI_GOREBILIR, @ONAY_ALINACAK_VEZNE_ID,
+          @ISCILIK_GIRIS_SEKLI, @MILYEM_YETKISI, @MILYEM_TOLERANS_ORANI, @DOVIZ_ZIYNET_GIRIS_SEKLI, @ALTIN_HESAPLAMA_SEKLI, @PARA_USTU_VAR, @DOVIZ_FISI_SATIR_MODU, @SADECE_DOVIZ_FISI_GOREBILIR, @ONAY_ALINACAK_VEZNE_ID, @ONAY_ALINACAK_ISLEMLER,
           @VEZNE_SON_ISLEMLER_YETKISI, @KENDI_KAYITLARI_YETKISI, @CARI_SINIRLAMA_TIPI
         );
 
@@ -858,6 +873,7 @@ export class UserSqlRepository {
       request.input("DOVIZ_FISI_SATIR_MODU", sql.Bit, toBit(user.dovizFisiSatirModu));
       request.input("SADECE_DOVIZ_FISI_GOREBILIR", sql.Bit, toBit(user.sadeceDovizFisiGorebilir));
       request.input("ONAY_ALINACAK_VEZNE_ID", sql.Int, user.onayAlinacakVezneId && Number(user.onayAlinacakVezneId) > 0 ? Number(user.onayAlinacakVezneId) : null);
+      request.input("ONAY_ALINACAK_ISLEMLER", sql.NVarChar(sql.MAX), Array.isArray(user.onayAlinacakIslemler) && user.onayAlinacakIslemler.length > 0 ? JSON.stringify(user.onayAlinacakIslemler) : null);
       request.input("VEZNE_SON_ISLEMLER_YETKISI", sql.Bit, toBit(user.hasVezneLastTransactionsPerm));
       request.input("KENDI_KAYITLARI_YETKISI", sql.Bit, toBit(user.hasOnlyOwnRecordsPerm));
       request.input("CARI_SINIRLAMA_TIPI", sql.TinyInt, toInt(user.cariSinirlamaTipi, 0));
@@ -940,6 +956,7 @@ export class UserSqlRepository {
           [DOVIZ_FISI_SATIR_MODU] = @DOVIZ_FISI_SATIR_MODU,
           [SADECE_DOVIZ_FISI_GOREBILIR] = @SADECE_DOVIZ_FISI_GOREBILIR,
           [ONAY_ALINACAK_VEZNE_ID] = @ONAY_ALINACAK_VEZNE_ID,
+          [ONAY_ALINACAK_ISLEMLER] = @ONAY_ALINACAK_ISLEMLER,
           [VEZNE_SON_ISLEMLER_YETKISI] = @VEZNE_SON_ISLEMLER_YETKISI,
           [KENDI_KAYITLARI_YETKISI] = @KENDI_KAYITLARI_YETKISI,
           [CARI_SINIRLAMA_TIPI] = @CARI_SINIRLAMA_TIPI

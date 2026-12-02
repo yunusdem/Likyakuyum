@@ -106,6 +106,7 @@ export const createUserSchema = z.object({
             const n = Number(v);
             return Number.isFinite(n) && n > 0 ? n : null;
         }),
+        onayAlinacakIslemler: z.array(z.string()).optional().default([]),
         menuPerms: menuPermissionsSchema.passthrough().optional(),
         buyStatCode: z.union([z.string(), z.number()]).optional().default("").transform((v) => String(v || "")),
         sellStatCode: z.union([z.string(), z.number()]).optional().default("").transform((v) => String(v || "")),
@@ -177,6 +178,7 @@ export const updateUserSchema = z.object({
             const n = Number(v);
             return Number.isFinite(n) && n > 0 ? n : null;
         }),
+        onayAlinacakIslemler: z.array(z.string()).optional(),
         menuPerms: menuPermissionsSchema.partial().passthrough().optional(),
         buyStatCode: z.union([z.string(), z.number()]).optional().transform((v) => (v !== undefined ? String(v || "") : undefined)),
         sellStatCode: z.union([z.string(), z.number()]).optional().transform((v) => (v !== undefined ? String(v || "") : undefined)),

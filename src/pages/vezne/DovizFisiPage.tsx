@@ -38,6 +38,7 @@ import {
   IconBuildingBank,
   IconArrowsLeftRight,
   IconCash,
+  IconBan,
 } from "@tabler/icons-react";
 import ERPToolbar from "../../components/common/ERPToolbar";
 import { yerelGun } from "../../utils/fisTarihi";
@@ -636,7 +637,9 @@ export const DovizFisiPage: React.FC = () => {
   // Active Doviz Fis Form State
   const [fisId, setFisId] = useState<number | null>(null);
   const [isLocked, setIsLocked] = useState<boolean>(false); // Read-only if sent to GIB
-  const [gibeGonderildi, setGibeGonderildi] = useState<boolean>(false); // GİB'e gönderilmiş fiş: düzeltme modunda da silinemez
+  const [gibeGonderildi, setGibeGonderildi] = useState<boolean>(false); // GİB'e gönderilmiş fiş
+  const [iptal, setIptal] = useState<boolean>(false); // İptal edilmiş fiş
+  const [iptalTarihi, setIptalTarihi] = useState<string | null>(null);
   const [isGonderildi, setIsGonderildi] = useState<boolean>(false);
   const [vezneId, setVezneId] = useState<number>(1);
   // undefined: vezneler henüz yüklenmedi; null: kullanıcının kartında vezne yok (sunucu da kaydı reddeder)
@@ -1256,6 +1259,8 @@ export const DovizFisiPage: React.FC = () => {
     setFisId(null);
     setIsLocked(false);
     setGibeGonderildi(false);
+    setIptal(false);
+    setIptalTarihi(null);
     setIsGonderildi(false);
     const now = new Date();
     setTarih(yerelGun(now));
@@ -1640,6 +1645,8 @@ export const DovizFisiPage: React.FC = () => {
 
       const gonderildi = Boolean(fis.gibeGonderildi); // sunucu Kaynak ekranıyla aynı kuralla belirler
       setGibeGonderildi(gonderildi);
+      setIptal(Boolean(fis.iptal));
+      setIptalTarihi(fis.iptalTarihi || null);
 
       // Kendi kayıtları yetkisi denetimi: Sınırsız yetkili olmayan kullanıcılar fiş düzeltme ekranında vezne kayıtlarını pasif olarak görür, düzenleyemez
       const hasOnlyOwn = !user?.isSysAdmin && (user?.hasOnlyOwnRecordsPerm || kYetki.kendiKayitlari);
@@ -4687,6 +4694,14 @@ export const DovizFisiPage: React.FC = () => {
       return;
     }
 
+    if (iptal) {
+      setNotification({
+        type: "warning",
+        message: "İptal edilmiş döviz fişi değiştirilemez.",
+      });
+      return;
+    }
+
     // MASAK Malvarlığı Dondurulanlar Bloke Kontrolü (Kesinlikle Kayıt Yapılamaz!)
     if (isMasakKontroluVar && isMasakBlocked) {
       setNotification({
@@ -5578,54 +5593,51 @@ export const DovizFisiPage: React.FC = () => {
     }
   };
 
-  const handleToolbarDelete = async () => {
+  const handleToolbarIptal = async () => {
     if (isRecordLockedByUser) {
       setNotification({
         type: "warning",
-        message: "Bu fiş başka bir kullanıcıya aittir; silinemez.",
-      });
-      return;
-    }
-    if (isLocked || gibeGonderildi) {
-      setNotification({
-        type: "warning",
-        message: "GİB'e gönderilmiş olan bu fiş silinemez.",
+        message: "Bu fiş başka bir kullanıcıya aittir; iptal edilemez.",
       });
       return;
     }
     if (!fisId) {
       setNotification({
         type: "warning",
-        message: "Silinecek kayıt seçili değil.",
+        message: "İptal edilecek kayıt seçili değil.",
+      });
+      return;
+    }
+    if (iptal) {
+      setNotification({
+        type: "warning",
+        message: "Bu döviz fişi zaten iptal edilmiş.",
       });
       return;
     }
     setShowDeleteConfirmModal(true);
   };
 
-  const confirmExecuteDelete = async () => {
+  const confirmExecuteIptal = async () => {
     setShowDeleteConfirmModal(false);
     if (!fisId) return;
 
     try {
-      await DovizFisService.deleteFis(fisId);
+      const updated = await DovizFisService.iptalFis(fisId);
+      setIptal(true);
+      setIptalTarihi(updated?.iptalTarihi || new Date().toISOString());
       setNotification({
         type: "success",
-        message: "Döviz fişi başarıyla silindi.",
+        message: "Döviz fişi iptal edildi ve tutarları vezneden düşüldü.",
       });
+      vezneSync.notifyVezneChanged({ source: "doviz_iptal", fisId });
       await fetchVezneBalances(vezneId);
       const rawFresh = await DovizFisService.getFisList({ limit: 100 });
       setSavedFisList(rawFresh);
-      resetForm();
-      if (location.search) {
-        navigate(location.pathname, { replace: true });
-      }
-      setArbitrajActiveInfo(null);
-      focusTipSelect();
     } catch (err: any) {
       setNotification({
         type: "danger",
-        message: "Fiş silinirken hata oluştu: " + (err?.message || err),
+        message: "Fiş iptal edilirken hata oluştu: " + (err?.message || err),
       });
     }
   };
@@ -6911,12 +6923,9 @@ export const DovizFisiPage: React.FC = () => {
         closeAllModals();
         handleToolbarSave();
       } else if (isF2) {
-        if (isDuzeltmeMode) {
-          e.preventDefault();
-          e.stopPropagation();
-          closeAllModals();
-          handleToolbarDelete();
-        }
+        // Döviz fişlerinde F2 ile silme yoktur; döviz fişleri silinmez, iptal edilir.
+        e.preventDefault();
+        e.stopPropagation();
       } else if (isF3) {
         e.preventDefault();
         e.stopPropagation();
@@ -6979,7 +6988,6 @@ export const DovizFisiPage: React.FC = () => {
     handleToolbarSave,
     handleOpenPrintPreview,
     handleOpenTeklifTaniModal,
-    handleToolbarDelete,
     handleTriggerF10,
     isDuzeltmeMode,
     vezneId,
@@ -7416,9 +7424,11 @@ export const DovizFisiPage: React.FC = () => {
         onDirectPrint={handleOpenPrintPreview}
         onPreview={handleOpenPrintPreview}
         onSearch={isDuzeltmeMode ? openFisSecimModal : undefined}
-        onDelete={isDuzeltmeMode && !isRecordLockedByUser ? handleToolbarDelete : undefined}
+        onDelete={isDuzeltmeMode && !isRecordLockedByUser ? handleToolbarIptal : undefined}
         hideSearch={!isDuzeltmeMode}
         hideDelete={!isDuzeltmeMode || isRecordLockedByUser}
+        deleteTitle="Fişi İptal Et"
+        deleteIcon={<IconBan size={20} color="#dc2626" stroke={2} />}
         onFirst={handleFirst}
         onPrev={handlePrev}
         onNext={handleNext}
@@ -7427,6 +7437,7 @@ export const DovizFisiPage: React.FC = () => {
           <div className="d-flex align-items-center gap-2">
             <div
               style={{
+                position: "relative",
                 border: tip === 0 ? "2px solid #16a34a" : "2px solid #dc2626",
                 backgroundColor: activeFisThemeBg,
                 color: activeFisThemeText,
@@ -7434,7 +7445,7 @@ export const DovizFisiPage: React.FC = () => {
                 fontSize: "14px",
                 letterSpacing: "3px",
                 minWidth: "320px",
-                padding: "4px 48px",
+                padding: "4px 96px",
                 borderRadius: "6px",
                 height: "30px",
                 display: "inline-flex",
@@ -7445,7 +7456,51 @@ export const DovizFisiPage: React.FC = () => {
                 textTransform: "uppercase",
               }}
             >
-              {isArbitrajActive ? `ARBİTRAJ ${tip === 0 ? "ALIŞ" : "SATIŞ"}` : (tip === 0 ? "ALIŞ" : "SATIŞ")}
+              <span>
+                {isArbitrajActive ? `ARBİTRAJ ${tip === 0 ? "ALIŞ" : "SATIŞ"}` : (tip === 0 ? "ALIŞ" : "SATIŞ")}
+              </span>
+              {(iptal || gibeGonderildi) && (
+                <div
+                  className="d-flex flex-column justify-content-center align-items-end"
+                  style={{
+                    position: "absolute",
+                    right: "8px",
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    lineHeight: 1.05,
+                    gap: "1px",
+                    letterSpacing: "0.2px",
+                    textTransform: "none",
+                  }}
+                >
+                  {iptal && (
+                    <span
+                      style={{
+                        fontSize: "9.5px",
+                        fontWeight: 800,
+                        color: "#dc2626",
+                        whiteSpace: "nowrap",
+                      }}
+                      title={iptalTarihi ? `İptal Tarihi: ${new Date(iptalTarihi).toLocaleString("tr-TR")}` : "İptal Edilmiş Fiş"}
+                    >
+                      İPTAL
+                    </span>
+                  )}
+                  {gibeGonderildi && (
+                    <span
+                      style={{
+                        fontSize: "9.5px",
+                        fontWeight: 700,
+                        color: "#15803d",
+                        whiteSpace: "nowrap",
+                      }}
+                      title="Bu fiş GİB'e gönderilmiştir"
+                    >
+                      GİB'e Gönderildi
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
             {(arbitrajActiveInfo || isArbitrajActive) && (
               <Badge
@@ -11138,27 +11193,27 @@ export const DovizFisiPage: React.FC = () => {
       </Modal>
       )}
 
-      {/* Silme Onay Modalı */}
+      {/* İptal Onay Modalı */}
       {showDeleteConfirmModal && (
       <Modal show={showDeleteConfirmModal} onHide={() => setShowDeleteConfirmModal(false)} centered size="sm">
         <Modal.Header closeButton className="py-2.5 bg-light">
           <Modal.Title className="fs-6 fw-bold text-danger d-flex align-items-center gap-2">
             <IconAlertTriangle size={18} />
-            Fiş Silme Onayı
+            Fiş İptal Onayı
           </Modal.Title>
         </Modal.Header>
         <Modal.Body className="py-3 text-center">
           <p className="mb-2">
-            <strong>#{belgeNo || fisId}</strong> numaralı döviz fişi silinecektir.
+            <strong>#{belgeNo || fisId}</strong> numaralı döviz fişi <strong>iptal edilecek</strong> ve tutarları vezne bakiyesinden düşülecektir.
           </p>
-          <p className="mb-0 fw-semibold text-danger">Yine de silinsin mi?</p>
+          <p className="mb-0 fw-semibold text-danger">Fiş iptal edilsin mi?</p>
         </Modal.Body>
         <Modal.Footer className="py-2 bg-light d-flex justify-content-between">
           <Button variant="secondary" size="sm" onClick={() => setShowDeleteConfirmModal(false)}>
             Vazgeç
           </Button>
-          <Button variant="danger" size="sm" onClick={confirmExecuteDelete}>
-            Evet, Sil
+          <Button variant="danger" size="sm" onClick={confirmExecuteIptal}>
+            Evet, İptal Et
           </Button>
         </Modal.Footer>
       </Modal>

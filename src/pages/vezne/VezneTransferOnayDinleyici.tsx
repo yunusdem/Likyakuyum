@@ -6,7 +6,13 @@ import {
   VezneTransferiService,
   VezneTransferOnayItem,
 } from "../../services/vezneTransferiService";
-import { notifyVezneBakiyeChanged } from "../../services/vezneSyncService";
+import {
+  IslemOnayService,
+  IslemOnayItem,
+  PendingApprovalMeta,
+  ISLEM_ONAY_BEKLE_EVENT,
+} from "../../services/islemOnayService";
+import { vezneSync, notifyVezneBakiyeChanged } from "../../services/vezneSyncService";
 
 /**
  * 1) Onay verecek veznenin kullanıcılarında bekleyen Vezne Transferi taleplerini popup olarak açar.
@@ -18,15 +24,28 @@ export const VezneTransferOnayDinleyici: React.FC = () => {
   const { user, isAuthenticated } = useAuth();
   const [pendingQueue, setPendingQueue] = useState<VezneTransferOnayItem[]>([]);
   const [resultQueue, setResultQueue] = useState<VezneTransferOnayItem[]>([]);
+  const [genericPendingQueue, setGenericPendingQueue] = useState<IslemOnayItem[]>([]);
+  const [waitingMeta, setWaitingMeta] = useState<PendingApprovalMeta | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const activePendingIdRef = useRef<number | null>(null);
   const activeResultIdRef = useRef<number | null>(null);
+  const activeGenericIdRef = useRef<number | null>(null);
 
   const activePending = pendingQueue.length > 0 ? pendingQueue[0] : null;
-  const activeResult = !activePending && resultQueue.length > 0 ? resultQueue[0] : null;
+  const activeGenericPending = !activePending && genericPendingQueue.length > 0 ? genericPendingQueue[0] : null;
+  const activeResult = !activePending && !activeGenericPending && resultQueue.length > 0 ? resultQueue[0] : null;
   activePendingIdRef.current = activePending?.onayId ?? null;
+  activeGenericIdRef.current = activeGenericPending?.onayId ?? null;
   activeResultIdRef.current = activeResult?.onayId ?? null;
+
+  useEffect(() => {
+    const onWait = (ev: any) => {
+      setWaitingMeta(ev?.detail || null);
+    };
+    window.addEventListener(ISLEM_ONAY_BEKLE_EVENT, onWait);
+    return () => window.removeEventListener(ISLEM_ONAY_BEKLE_EVENT, onWait);
+  }, []);
 
   useEffect(() => {
     if (!isAuthenticated || !user?.id) return;
@@ -34,9 +53,10 @@ export const VezneTransferOnayDinleyici: React.FC = () => {
 
     const poll = async () => {
       try {
-        const [pendingList, resultList] = await Promise.all([
+        const [pendingList, resultList, genericList] = await Promise.all([
           VezneTransferiService.getPendingApprovals().catch(() => []),
           VezneTransferiService.getUnseenApprovalResults().catch(() => []),
+          IslemOnayService.getPendingApprovals().catch(() => []),
         ]);
         if (cancelled) return;
 
@@ -49,6 +69,17 @@ export const VezneTransferOnayDinleyici: React.FC = () => {
             }
           }
           return pendingList;
+        });
+
+        setGenericPendingQueue((prev) => {
+          if (genericList.length === 0) return prev.length === 0 ? prev : [];
+          if (activeGenericIdRef.current) {
+            const cur = genericList.find((x) => x.onayId === activeGenericIdRef.current);
+            if (cur) {
+              return [cur, ...genericList.filter((x) => x.onayId !== cur.onayId)];
+            }
+          }
+          return genericList;
         });
 
         setResultQueue((prev) => {
@@ -67,12 +98,38 @@ export const VezneTransferOnayDinleyici: React.FC = () => {
     };
 
     void poll();
+    const unsubscribe = vezneSync.subscribe((ev: any) => {
+      if (ev?.source === "islem_onay" || ev?.event === "ISLEM_ONAY_YENI" || ev?.event === "ISLEM_ONAY_KARAR") {
+        void poll();
+      }
+    });
     const timer = window.setInterval(() => void poll(), 2000);
     return () => {
       cancelled = true;
+      unsubscribe();
       window.clearInterval(timer);
     };
   }, [isAuthenticated, user?.id]);
+
+  const handleGenericDecision = useCallback(
+    async (karar: "ONAYLANDI" | "REDDEDILDI") => {
+      if (!activeGenericPending || submitting) return;
+      setSubmitting(true);
+      setError(null);
+      try {
+        await IslemOnayService.decide(activeGenericPending.onayId, karar);
+        setGenericPendingQueue((prev) => prev.filter((x) => x.onayId !== activeGenericPending.onayId));
+        if (karar === "ONAYLANDI") {
+          notifyVezneBakiyeChanged({ source: "islem_onay", onayId: activeGenericPending.onayId });
+        }
+      } catch (err: any) {
+        setError(err?.message || "İşlem onaylanırken hata oluştu.");
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [activeGenericPending, submitting]
+  );
 
   const handleDecision = useCallback(
     async (karar: "ONAYLANDI" | "REDDEDILDI") => {
@@ -200,6 +257,123 @@ export const VezneTransferOnayDinleyici: React.FC = () => {
     );
   }
 
+  // 1b) Genel İşlem İzni Onay Popup'ı (Döviz, Sarraf, Perakende, Cari vb.)
+  if (activeGenericPending) {
+    const ozet = activeGenericPending.ozet || {};
+    return (
+      <Modal show={true} backdrop="static" keyboard={false} centered style={{ zIndex: 1095 }}>
+        <Modal.Header className="bg-primary-subtle border-primary py-2">
+          <Modal.Title className="fs-6 fw-bold text-primary d-flex align-items-center gap-2">
+            <IconArrowsExchange size={20} />
+            <span>{activeGenericPending.islemAdi} — İşlem İzni</span>
+            <Badge bg={activeGenericPending.islemTipi === "DUZELTME" ? "warning" : "primary"} className="ms-1">
+              {activeGenericPending.islemTipi === "DUZELTME" ? "Düzeltme" : "Yeni Kayıt"}
+            </Badge>
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body className="py-3">
+          {error && (
+            <Alert variant="danger" className="py-2 px-3 small mb-2">
+              {error}
+            </Alert>
+          )}
+
+          <div className="p-2 bg-light rounded border mb-2 small">
+            <div className="d-flex justify-content-between mb-1">
+              <span className="text-secondary">Talep Eden:</span>
+              <strong className="text-dark">{activeGenericPending.talepEdenAd}</strong>
+            </div>
+            {ozet.tarih && (
+              <div className="d-flex justify-content-between mb-1">
+                <span className="text-secondary">Tarih:</span>
+                <strong className="font-monospace">{ozet.tarih}</strong>
+              </div>
+            )}
+            {ozet.unvan && (
+              <div className="d-flex justify-content-between mb-1">
+                <span className="text-secondary">Müşteri / Cari:</span>
+                <strong className="text-dark text-end">{ozet.unvan}</strong>
+              </div>
+            )}
+            {ozet.toplamTutar !== undefined && ozet.toplamTutar > 0 && (
+              <div className="d-flex justify-content-between mb-1">
+                <span className="text-secondary">Toplam Tutar:</span>
+                <strong className="font-monospace text-primary">
+                  {Number(ozet.toplamTutar).toLocaleString("tr-TR", {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}{" "}
+                  TL
+                </strong>
+              </div>
+            )}
+            {ozet.aciklama && (
+              <div className="d-flex justify-content-between">
+                <span className="text-secondary">Açıklama:</span>
+                <span className="text-dark text-end">{ozet.aciklama}</span>
+              </div>
+            )}
+          </div>
+
+          {Array.isArray(ozet.satirlar) && ozet.satirlar.length > 0 && (
+            <Table size="sm" bordered className="mb-0 align-middle small">
+              <thead className="table-light">
+                <tr>
+                  <th>Kalem / Para</th>
+                  <th className="text-end">Miktar</th>
+                  <th className="text-end">Kur / Fiyat</th>
+                  <th className="text-end">Tutar</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ozet.satirlar.map((s, idx) => (
+                  <tr key={idx}>
+                    <td className="fw-semibold">{s.ad}</td>
+                    <td className="text-end font-monospace">
+                      {s.miktar !== "" && s.miktar !== undefined
+                        ? `${Number(s.miktar).toLocaleString("tr-TR", { maximumFractionDigits: 4 })} ${s.birim || ""}`.trim()
+                        : "-"}
+                    </td>
+                    <td className="text-end font-monospace">
+                      {s.kur !== "" && s.kur !== undefined
+                        ? Number(s.kur).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+                        : "-"}
+                    </td>
+                    <td className="text-end font-monospace fw-bold">
+                      {s.tutar !== "" && s.tutar !== undefined
+                        ? Number(s.tutar).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                        : "-"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
+        </Modal.Body>
+        <Modal.Footer className="py-2 d-flex justify-content-between">
+          <Button
+            variant="danger"
+            size="sm"
+            disabled={submitting}
+            onClick={() => void handleGenericDecision("REDDEDILDI")}
+            className="d-inline-flex align-items-center gap-1 px-3 fw-semibold"
+          >
+            {submitting ? <Spinner animation="border" size="sm" /> : <IconX size={16} />} Reddet
+          </Button>
+          <Button
+            variant="success"
+            size="sm"
+            disabled={submitting}
+            onClick={() => void handleGenericDecision("ONAYLANDI")}
+            className="d-inline-flex align-items-center gap-1 px-3 fw-semibold"
+          >
+            {submitting ? <Spinner animation="border" size="sm" /> : <IconCheck size={16} />} Kabul Et &amp; Kaydet
+          </Button>
+        </Modal.Footer>
+      </Modal>
+    );
+  }
+
   // 2) Talep Eden Kullanıcı İçin Sonuç Popup'ı (Kabul / Red + Kayıt Detayı)
   if (activeResult) {
     const isApproved = activeResult.durum === "ONAYLANDI";
@@ -288,6 +462,29 @@ export const VezneTransferOnayDinleyici: React.FC = () => {
             Tamam
           </Button>
         </Modal.Footer>
+      </Modal>
+    );
+  }
+
+  // 3) Talep Eden Kullanıcı İçin Canlı Onay Bekleme Modalı
+  if (waitingMeta) {
+    return (
+      <Modal show={true} backdrop="static" keyboard={false} centered size="sm" style={{ zIndex: 1095 }}>
+        <Modal.Header className="bg-warning-subtle border-warning py-2">
+          <Modal.Title className="fs-6 fw-bold text-dark d-flex align-items-center gap-2">
+            <Spinner animation="border" size="sm" variant="warning" />
+            <span>Vezne Onayı Bekleniyor</span>
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body className="py-3 text-center small">
+          <div className="fw-bold text-dark mb-1">{waitingMeta.islemAdi}</div>
+          <div className="text-secondary">
+            İşlem <strong>{waitingMeta.onayVezneAd}</strong> veznesine onay için iletildi.
+          </div>
+          <div className="text-muted mt-2" style={{ fontSize: "11.5px" }}>
+            Vezne onayladığında kayıt otomatik tamamlanacak; reddederse kaydedilmeyecektir.
+          </div>
+        </Modal.Body>
       </Modal>
     );
   }

@@ -96,6 +96,7 @@ export class UserService {
             dovizFisiSatirModu: input.dovizFisiSatirModu ?? false,
             sadeceDovizFisiGorebilir: input.sadeceDovizFisiGorebilir ?? false,
             onayAlinacakVezneId: input.onayAlinacakVezneId ?? null,
+            onayAlinacakIslemler: Array.isArray(input.onayAlinacakIslemler) ? input.onayAlinacakIslemler : [],
             hasVezneLastTransactionsPerm: input.hasVezneLastTransactionsPerm ?? false,
             hasOnlyOwnRecordsPerm: input.hasOnlyOwnRecordsPerm ?? false,
             cariSinirlamaTipi: input.cariSinirlamaTipi ?? 0,

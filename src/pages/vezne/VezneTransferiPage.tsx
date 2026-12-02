@@ -1188,10 +1188,19 @@ export const VezneTransferiPage: React.FC<VezneTransferiPageProps> = ({
       const configuredOnayVezneId = Number(
         user?.onayAlinacakVezneId ?? AuthService.getUser()?.onayAlinacakVezneId ?? 0
       );
+      const configuredOnayIslemler: string[] = Array.isArray(
+        (user as any)?.onayAlinacakIslemler ?? (AuthService.getUser() as any)?.onayAlinacakIslemler
+      )
+        ? ((user as any)?.onayAlinacakIslemler ?? (AuthService.getUser() as any)?.onayAlinacakIslemler)
+        : [];
+      const transferOnayGerekli =
+        configuredOnayVezneId > 0 &&
+        configuredOnayVezneId !== userOwnVezneId &&
+        (configuredOnayIslemler.length === 0 || configuredOnayIslemler.includes("VEZNE_TRANSFER"));
       const targetOnayVezneId =
         verenVezneId > 0 && verenVezneId !== userOwnVezneId
           ? verenVezneId
-          : configuredOnayVezneId > 0 && configuredOnayVezneId !== userOwnVezneId
+          : transferOnayGerekli
           ? configuredOnayVezneId
           : 0;
 

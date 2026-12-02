@@ -58,6 +58,8 @@ export interface ERPToolbarProps {
   hideSave?: boolean;
   hideSearch?: boolean;
   hideDelete?: boolean;
+  deleteTitle?: string;
+  deleteIcon?: React.ReactNode;
   hideNavigation?: boolean;
   hidePrint?: boolean;
   hideBottomBar?: boolean;
@@ -213,6 +215,8 @@ export const ERPToolbar: React.FC<ERPToolbarProps> = ({
   hideSave,
   hideSearch,
   hideDelete,
+  deleteTitle,
+  deleteIcon,
   hideNavigation,
   hidePrint,
   hideBottomBar = false,
@@ -474,26 +478,28 @@ export const ERPToolbar: React.FC<ERPToolbarProps> = ({
           </button>
         )}
 
-        {/* 3. Sil (F2) - Kaydetin hemen sağında */}
+        {/* 3. Sil (F2) / İptal Et - Kaydetin hemen sağında */}
         {shouldShowDelete && (
           <button
             type="button"
             disabled={disabled}
             onClick={onDelete || (() => defaultHandler("Sil"))}
             className="erp-tb-btn"
-            title="Sil (F2)"
-            aria-label="Sil"
+            title={deleteTitle || "Sil (F2)"}
+            aria-label={deleteTitle || "Sil"}
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-              {/* Trash Lid */}
-              <path d="M3 6H21" stroke="#dc2626" strokeWidth="2" strokeLinecap="round" />
-              <path d="M8 6V4C8 3.44772 8.44772 3 9 3H15C15.5523 3 16 3.44772 16 4V6" stroke="#dc2626" strokeWidth="1.8" strokeLinecap="round" />
-              {/* Trash Can Body (Red Fill) */}
-              <path d="M19 6L18 20C18 20.5523 17.5523 21 17 21H7C6.44772 21 6 20.5523 6 20L5 6" fill="#fee2e2" stroke="#dc2626" strokeWidth="1.8" />
-              {/* Vertical Inner Lines */}
-              <line x1="10" y1="10" x2="10" y2="17" stroke="#dc2626" strokeWidth="1.5" strokeLinecap="round" />
-              <line x1="14" y1="10" x2="14" y2="17" stroke="#dc2626" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
+            {deleteIcon || (
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                {/* Trash Lid */}
+                <path d="M3 6H21" stroke="#dc2626" strokeWidth="2" strokeLinecap="round" />
+                <path d="M8 6V4C8 3.44772 8.44772 3 9 3H15C15.5523 3 16 3.44772 16 4V6" stroke="#dc2626" strokeWidth="1.8" strokeLinecap="round" />
+                {/* Trash Can Body (Red Fill) */}
+                <path d="M19 6L18 20C18 20.5523 17.5523 21 17 21H7C6.44772 21 6 20.5523 6 20L5 6" fill="#fee2e2" stroke="#dc2626" strokeWidth="1.8" />
+                {/* Vertical Inner Lines */}
+                <line x1="10" y1="10" x2="10" y2="17" stroke="#dc2626" strokeWidth="1.5" strokeLinecap="round" />
+                <line x1="14" y1="10" x2="14" y2="17" stroke="#dc2626" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            )}
           </button>
         )}
 

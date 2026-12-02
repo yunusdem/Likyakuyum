@@ -3412,97 +3412,132 @@ export class DovizFisSqlRepository {
   }
 
   /**
-   * Delete or Cancel Döviz Fişi via Stored Procedure SODVZ_FIS_SIL
+  /**
+   * Cancel Döviz Fişi (sets IPTAL = 1, IPTAL_TARIHI = GETDATE(), reverses TODVZ_VEZNE_BAKIYE)
+   * Döviz fişleri silinmez, iptal edilir.
+   */
+  public static async iptalEt(
+    id: number,
+    dbContext?: { dbServer?: string; dbName?: string },
+    kullaniciId: number = 1
+  ): Promise<DovizFisModel | null> {
+    const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+
+    const existingRes = await pool
+      .request()
+      .input("ID", sql.Int, id)
+      .query(`
+        SELECT TOP 1
+          FIS_ID,
+          ISNULL(IPTAL, 0) AS IPTAL,
+          RTRIM(ISNULL(SERI_NO, '')) AS SERI_NO
+        FROM [dbo].[TODVZ_FIS]
+        WHERE FIS_ID = @ID
+      `);
+
+    if (!existingRes.recordset.length) {
+      throw ApiError.notFound("Döviz fişi bulunamadı.");
+    }
+
+    const row = existingRes.recordset[0];
+    if (Boolean(row.IPTAL)) {
+      throw ApiError.badRequest("Bu döviz fişi zaten iptal edilmiş.");
+    }
+
+    const seriNo = String(row.SERI_NO || "");
+
+    const req = pool.request();
+    req.input("ID", sql.Int, id);
+    req.input("KULLANICI_ID", sql.Int, kullaniciId || 1);
+    await req.query(`
+      SET XACT_ABORT ON;
+      BEGIN TRAN;
+
+      DECLARE @V INT, @T TINYINT, @I BIT, @BH INT, @O FLOAT;
+      SELECT
+        @V = VEZNE_ID,
+        @T = TIP,
+        @I = ISNULL(IPTAL, 0),
+        @BH = BANKA_HESABI_ID,
+        @O = ISNULL(ODEME_TUTARI, 0)
+      FROM [dbo].[TODVZ_FIS] WITH (UPDLOCK, ROWLOCK)
+      WHERE FIS_ID = @ID;
+
+      IF @I = 0
+      BEGIN
+        IF @V IS NOT NULL
+        BEGIN
+          DECLARE @TL_PARA_ID INT = 1;
+          SELECT TOP 1 @TL_PARA_ID = PARA_ID
+          FROM [dbo].[TODVZ_PARA] WITH (NOLOCK)
+          WHERE UPPER(LTRIM(RTRIM(ISNULL(KOD, '')))) IN ('TL', 'TRY', 'TRL')
+          ORDER BY CASE WHEN PARA_ID = 1 THEN 0 ELSE 1 END, PARA_ID;
+
+          DECLARE @ETKI TABLE (PARA_ID INT, M FLOAT);
+
+          INSERT INTO @ETKI (PARA_ID, M)
+          SELECT PARA_ID, SUM(CASE @T WHEN 0 THEN MIKTAR ELSE -MIKTAR END)
+          FROM [dbo].[TODVZ_FIS_SATIRI]
+          WHERE FIS_ID = @ID AND BANKA_HESABI_ID IS NULL
+          GROUP BY PARA_ID;
+
+          IF @BH IS NULL AND @O <> 0
+            INSERT INTO @ETKI (PARA_ID, M)
+            VALUES (@TL_PARA_ID, CASE @T WHEN 1 THEN @O ELSE -@O END);
+
+          DECLARE @TOPLAM_ETKI TABLE (PARA_ID INT, M FLOAT);
+          INSERT INTO @TOPLAM_ETKI (PARA_ID, M)
+          SELECT PARA_ID, SUM(M)
+          FROM @ETKI
+          GROUP BY PARA_ID
+          HAVING ABS(SUM(M)) > 0.000001;
+
+          UPDATE B
+          SET B.MIKTAR = B.MIKTAR - E.M
+          FROM [dbo].[TODVZ_VEZNE_BAKIYE] B
+          INNER JOIN @TOPLAM_ETKI E ON E.PARA_ID = B.PARA_ID
+          WHERE B.VEZNE_ID = @V;
+
+          INSERT INTO [dbo].[TODVZ_VEZNE_BAKIYE] (VEZNE_ID, PARA_ID, MIKTAR)
+          SELECT @V, E.PARA_ID, -E.M
+          FROM @TOPLAM_ETKI E
+          WHERE NOT EXISTS (
+            SELECT 1 FROM [dbo].[TODVZ_VEZNE_BAKIYE] B
+            WHERE B.VEZNE_ID = @V AND B.PARA_ID = E.PARA_ID
+          );
+        END;
+
+        UPDATE [dbo].[TODVZ_FIS]
+        SET IPTAL = 1,
+            IPTAL_TARIHI = GETDATE(),
+            GUNCELLEYEN_ID = @KULLANICI_ID,
+            GUNCELLEME_ZAMANI = GETDATE()
+        WHERE FIS_ID = @ID;
+      END;
+
+      COMMIT TRAN;
+    `);
+
+    if (seriNo) {
+      await pool
+        .request()
+        .input("A", sql.VarChar(200), `Döviz Fişi İşçilik - Fiş No: ${seriNo}`)
+        .query(`IF OBJECT_ID('dbo.TODVZ_HESAP_HAREKETI','U') IS NOT NULL DELETE FROM [dbo].[TODVZ_HESAP_HAREKETI] WHERE ACIKLAMA = @A`)
+        .catch((e: any) => logger.warn("İptal edilen döviz fişi işçilik kaydı silinemedi:", e?.message));
+    }
+
+    return DovizFisSqlRepository.findById(id, dbContext);
+  }
+
+  /**
+   * Döviz fişleri silinmez, iptal edilir.
    */
   public static async deleteFis(
     id: number,
     dbContext?: { dbServer?: string; dbName?: string },
     kullaniciId: number = 1
   ): Promise<boolean> {
-    const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
-    // Eski silme yordamı olmayan fişte hata vermez; kayıt yoksa burada söylenir
-    if (!(await pool.request().input("ID", sql.Int, id).query(`SELECT 1 AS V FROM [dbo].[TODVZ_FIS] WHERE FIS_ID = @ID`)).recordset.length) throw ApiError.notFound("Döviz fişi bulunamadı; daha önce silinmiş olabilir.");
-    if (await DovizFisSqlRepository.gibeGonderildiMi(pool, id)) throw ApiError.badRequest("GİB'e gönderilmiş döviz fişi silinemez.");
-    // Fişin işçilik hesabına yazılmış kasa kaydı (kayıtta "Döviz Fişi İşçilik - Fiş No: <seri no>") fiş silinince kalmasın (rapor denetimi 01.10.2026)
-    const seriNo = String((await pool.request().input("ID", sql.Int, id).query(`SELECT RTRIM(ISNULL(SERI_NO,'')) s FROM [dbo].[TODVZ_FIS] WHERE FIS_ID = @ID`)).recordset[0]?.s || "");
-    const iscilikKaydiniSil = async () => {
-      if (!seriNo) return;
-      await pool.request().input("A", sql.VarChar(200), `Döviz Fişi İşçilik - Fiş No: ${seriNo}`)
-        .query(`IF OBJECT_ID('dbo.TODVZ_HESAP_HAREKETI','U') IS NOT NULL DELETE FROM [dbo].[TODVZ_HESAP_HAREKETI] WHERE ACIKLAMA = @A`)
-        .catch((e: any) => logger.warn("Döviz fişi işçilik kaydı silinemedi:", e?.message));
-    };
-
-    // Fişe ait arbitraj satırları silmeyle aynı işlemde, fiş gerçekten silindikten sonra temizlenir. Önceden işlem dışında ve
-    // yordamdan önce siliniyordu: yordam hata verince fiş kalıyor, arbitraj satırları gidiyordu (ortak alan denetimi 19.11.2026, #48).
-    // TODVZ_FIS_ARBITRAJ'ın TODVZ_FIS'e yabancı anahtarı yok; önce fişin silinmesi engellenmez.
-    const arbitrajSil = `
-      IF @@TRANCOUNT > 0 AND OBJECT_ID('dbo.TODVZ_FIS_ARBITRAJ','U') IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM [dbo].[TODVZ_FIS] WHERE FIS_ID = @FIS_ID)
-        DELETE FROM [dbo].[TODVZ_FIS_ARBITRAJ] WHERE FIS_ID = @FIS_ID;`;
-
-    // Eski silme yordamı (SODVZ_FIS_SIL), fiş tarihi firma tanımındaki e-Döviz başlangıç tarihinden (E_DOVIZ_FIS_BASLANGIC_TARIHI_1..4)
-    // sonraysa "GİB için hazırlanmış fişi silemezsiniz" der; eski programda e-Döviz döneminde fiş silinmez, yalnız GİB'de iptal edilir.
-    // Burada gerçek gönderim yukarıdaki kilitle denetlendi: GİB'e gitmemiş fiş silinebilir. Başlangıç tarihleri TEK işlem içinde
-    // kaldırılıp yordam çağrılır ve geri yazılır; başka oturumlar ara değeri görmez (işlem bitmeden okuyamaz / eski değeri görür),
-    // yordam hata verirse işlem geri alınır ve tarihler olduğu gibi kalır. Yordamın kendi işi (vezne bakiyesi, TODVZ_LOG_FIS) değişmez.
-    const procCheck = await pool.request().query(`
-      SELECT 1 FROM sys.procedures WHERE name = 'SODVZ_FIS_SIL'
-    `);
-    if (procCheck.recordset?.length > 0) {
-      const tarihSutunlari = ["E_DOVIZ_FIS_BASLANGIC_TARIHI_1", "E_DOVIZ_FIS_BASLANGIC_TARIHI_2", "E_DOVIZ_FIS_BASLANGIC_TARIHI_3", "E_DOVIZ_FIS_BASLANGIC_TARIHI_4"];
-      const varOlan = (await pool.request().query(`SELECT name FROM sys.columns WHERE object_id = OBJECT_ID('dbo.TODVZ_TANIM') AND name IN (${tarihSutunlari.map((t) => `'${t}'`).join(", ")})`))
-        .recordset.map((r: any) => String(r.name));
-      const cagri = `EXEC [dbo].[SODVZ_FIS_SIL] @FIS_ID = @FIS_ID, @KULLANICI_ID = @KULLANICI_ID, @DEGISIKLIK_TAKIP_VAR = @DEGISIKLIK_TAKIP_VAR, @IPTAL_ET = @IPTAL_ET;`;
-      // Tarih sütunu yoksa da tek işlem: arbitraj satırları yordamla birlikte silinir / geri alınır (#48). Yordam kendi işlemini
-      // geri alıp hata verirse açık işlem kalmaz; COMMIT yalnız işlem açıksa yapılır (asıl hata mesajı ezilmesin).
-      const sarmal = `SET XACT_ABORT ON; BEGIN TRAN;
-          ${varOlan.length ? `DECLARE @ESKI TABLE (${varOlan.map((t, i) => `t${i} datetime NULL`).join(", ")});
-          UPDATE [dbo].[TODVZ_TANIM] SET ${varOlan.map((t) => `${t} = NULL`).join(", ")}
-            OUTPUT ${varOlan.map((t) => `deleted.${t}`).join(", ")} INTO @ESKI;` : ""}
-          ${cagri}
-          ${arbitrajSil}
-          ${varOlan.length ? `UPDATE T SET ${varOlan.map((t, i) => `${t} = E.t${i}`).join(", ")} FROM [dbo].[TODVZ_TANIM] T, @ESKI E;` : ""}
-          IF @@TRANCOUNT > 0 COMMIT;`;
-      try {
-        const req = pool.request();
-        req.input("FIS_ID", sql.Int, id);
-        req.input("KULLANICI_ID", sql.Int, kullaniciId || 1);
-        req.input("DEGISIKLIK_TAKIP_VAR", sql.Bit, 1);
-        req.input("IPTAL_ET", sql.Bit, 0);
-        await req.query(sarmal);
-      } catch (procErr: any) {
-        // Yordamın kendi mesajı gösterilir; işlem sayısı uyuşmazlığı (266) / boş COMMIT (3902) ikincil hatalardır
-        const hatalar = [...(Array.isArray(procErr?.precedingErrors) ? procErr.precedingErrors : []), procErr];
-        const asil = hatalar.find((h: any) => ![266, 3902].includes(Number(h?.number ?? h?.originalError?.info?.number))) || procErr;
-        const msg = asil?.originalError?.message || asil?.message || String(procErr);
-        logger.error("SODVZ_FIS_SIL error:", procErr);
-        throw ApiError.badRequest(msg);
-      }
-      await iscilikKaydiniSil();
-      return true;
-    }
-
-    // Yedek yol (eski silme yordamı yoksa): fişin vezne etkisi kaydetme kuralıyla geri alınır, sonra satırlar ve başlık silinir
-    await pool.request().input("ID", sql.Int, id).query(`
-      SET XACT_ABORT ON;
-      BEGIN TRAN;
-      DECLARE @V INT, @T TINYINT, @I BIT, @BH INT, @O FLOAT;
-      SELECT @V = VEZNE_ID, @T = TIP, @I = ISNULL(IPTAL, 0), @BH = BANKA_HESABI_ID, @O = ISNULL(ODEME_TUTARI, 0) FROM [dbo].[TODVZ_FIS] WHERE FIS_ID = @ID;
-      IF @I = 0 AND @V IS NOT NULL
-      BEGIN
-        DECLARE @ETKI TABLE (PARA_ID INT, M FLOAT);
-        INSERT INTO @ETKI (PARA_ID, M) SELECT PARA_ID, SUM(CASE @T WHEN 0 THEN MIKTAR ELSE -MIKTAR END) FROM [dbo].[TODVZ_FIS_SATIRI] WHERE FIS_ID = @ID AND BANKA_HESABI_ID IS NULL GROUP BY PARA_ID;
-        IF @BH IS NULL AND @O <> 0 INSERT INTO @ETKI (PARA_ID, M) VALUES (1, CASE @T WHEN 1 THEN @O ELSE -@O END);
-        UPDATE B SET MIKTAR = B.MIKTAR - E.M FROM [dbo].[TODVZ_VEZNE_BAKIYE] B JOIN (SELECT PARA_ID, SUM(M) M FROM @ETKI GROUP BY PARA_ID) E ON E.PARA_ID = B.PARA_ID WHERE B.VEZNE_ID = @V;
-      END;
-      -- Arbitraj satırları aynı işlemde (#48)
-      IF OBJECT_ID('dbo.TODVZ_FIS_ARBITRAJ','U') IS NOT NULL DELETE FROM [dbo].[TODVZ_FIS_ARBITRAJ] WHERE FIS_ID = @ID;
-      DELETE FROM [dbo].[TODVZ_FIS_SATIRI] WHERE FIS_ID = @ID;
-      DELETE FROM [dbo].[TODVZ_FIS] WHERE FIS_ID = @ID;
-      COMMIT TRAN;
-    `);
-    await iscilikKaydiniSil();
-
+    await DovizFisSqlRepository.iptalEt(id, dbContext, kullaniciId);
     return true;
   }
 

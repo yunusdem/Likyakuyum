@@ -19,6 +19,7 @@ router.post("/aktarma/paralari-aktar", kayitYetkisi("doviz", kimlikVar()), Doviz
 router.post("/aktarma/calistir", kayitYetkisi("doviz", kimlikVar()), DovizFisController.calistirAktarma);
 router.get("/:id", DovizFisController.getFisById);
 router.post("/kaydet", kayitYetkisi("doviz", kimlikVar("fisId")), DovizFisController.saveFis);
+router.post("/:id/iptal", kayitYetkisi("doviz", kimlikVar()), DovizFisController.iptalFis);
 router.delete("/:id", kayitYetkisi("doviz", kimlikVar()), DovizFisController.deleteFis);
 
 export default router;

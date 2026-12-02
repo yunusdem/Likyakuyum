@@ -38,13 +38,24 @@ export class DovizFisService {
     return DovizFisSqlRepository.saveViaProcedure(dto, dbContext);
   }
 
+  public static async iptalEt(
+    id: number,
+    dbContext?: { dbServer?: string; dbName?: string },
+    kullaniciId?: number
+  ): Promise<DovizFisModel | null> {
+    if (!id || isNaN(id)) {
+      throw ApiError.badRequest("İptal edilecek Fiş ID belirtilmelidir.");
+    }
+    return DovizFisSqlRepository.iptalEt(id, dbContext, kullaniciId);
+  }
+
   public static async deleteFis(
     id: number,
     dbContext?: { dbServer?: string; dbName?: string },
     kullaniciId?: number
   ): Promise<boolean> {
     if (!id || isNaN(id)) {
-      throw ApiError.badRequest("Silinecek Fiş ID belirtilmelidir.");
+      throw ApiError.badRequest("İptal edilecek Fiş ID belirtilmelidir.");
     }
     return DovizFisSqlRepository.deleteFis(id, dbContext, kullaniciId);
   }

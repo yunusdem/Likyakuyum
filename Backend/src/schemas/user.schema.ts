@@ -116,6 +116,7 @@ export const createUserSchema = z.object({
       const n = Number(v);
       return Number.isFinite(n) && n > 0 ? n : null;
     }),
+    onayAlinacakIslemler: z.array(z.string()).optional().default([]),
 
     menuPerms: menuPermissionsSchema.passthrough().optional(),
 
@@ -193,6 +194,7 @@ export const updateUserSchema = z.object({
       const n = Number(v);
       return Number.isFinite(n) && n > 0 ? n : null;
     }),
+    onayAlinacakIslemler: z.array(z.string()).optional(),
 
     menuPerms: menuPermissionsSchema.partial().passthrough().optional(),
 

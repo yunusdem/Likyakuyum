@@ -95,6 +95,7 @@ export interface UserModel {
   sarrafFisDizayn?: number | null;
   sadeceDovizFisiGorebilir?: boolean;
   onayAlinacakVezneId?: number | null;
+  onayAlinacakIslemler?: string[];
   cariSinirlamaTipi?: number;
   atananCariIdler?: number[];
 
@@ -208,6 +209,7 @@ export interface TodvzKullaniciEntity {
   SARRAF_FIS_DIZAYN?: number | null;
   SADECE_DOVIZ_FISI_GOREBILIR?: number | boolean | null;
   ONAY_ALINACAK_VEZNE_ID?: number | null;
+  ONAY_ALINACAK_ISLEMLER?: string | null;
   VEZNE_SON_ISLEMLER_YETKISI?: number | boolean | null;
   KENDI_KAYITLARI_YETKISI?: number | boolean | null;
   CARI_SINIRLAMA_TIPI?: number | null;

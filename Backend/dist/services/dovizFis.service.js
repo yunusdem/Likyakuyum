@@ -20,9 +20,15 @@ export class DovizFisService {
         }
         return DovizFisSqlRepository.saveViaProcedure(dto, dbContext);
     }
+    static async iptalEt(id, dbContext, kullaniciId) {
+        if (!id || isNaN(id)) {
+            throw ApiError.badRequest("İptal edilecek Fiş ID belirtilmelidir.");
+        }
+        return DovizFisSqlRepository.iptalEt(id, dbContext, kullaniciId);
+    }
     static async deleteFis(id, dbContext, kullaniciId) {
         if (!id || isNaN(id)) {
-            throw ApiError.badRequest("Silinecek Fiş ID belirtilmelidir.");
+            throw ApiError.badRequest("İptal edilecek Fiş ID belirtilmelidir.");
         }
         return DovizFisSqlRepository.deleteFis(id, dbContext, kullaniciId);
     }

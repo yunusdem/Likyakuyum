@@ -339,6 +339,7 @@ const defaultNewUserTemplate: UserProfile = {
   sarrafFisDizayn: null,
   sadeceDovizFisiGorebilir: false,
   onayAlinacakVezneId: null,
+  onayAlinacakIslemler: [],
 
   menuPerms: {
     mainMenu: "Tam Yetki",
@@ -428,6 +429,7 @@ const ensureUserSidebarStyle = (u: any): UserProfile => {
     sarrafFisDizayn: u.sarrafFisDizayn ?? null,
     sadeceDovizFisiGorebilir: Boolean(u.sadeceDovizFisiGorebilir),
     onayAlinacakVezneId: u.onayAlinacakVezneId != null && Number(u.onayAlinacakVezneId) > 0 ? Number(u.onayAlinacakVezneId) : null,
+    onayAlinacakIslemler: Array.isArray(u.onayAlinacakIslemler) ? u.onayAlinacakIslemler : [],
     cariSinirlamaTipi: u.cariSinirlamaTipi !== undefined ? Number(u.cariSinirlamaTipi) : 0,
     atananCariIdler: Array.isArray(u.atananCariIdler) ? u.atananCariIdler : [],
     appearance: {
@@ -643,7 +645,7 @@ const UserDefinitionsPage: React.FC = () => {
   const merkez = authUser?.merkez;
   // Kullanıcı kartlarını yöneten (sunucudaki kuralla aynı, Y3): merkezde firma yöneticisi ya da kartta sistem yöneticisi
   // (profil kartı her açılışta karttan okur; kesin karar sunucuda) (ortak alan denetimi 19.11.2026, #23)
-  const kartYoneticisi = Boolean(merkez?.firmaYoneticisi || authUser?.isSysAdmin || authUser?.role === "admin");
+  const kartYoneticisi = Boolean(merkez?.firmaYoneticisi || authUser?.isSysAdmin);
 
   const seciliKullaniciId = currentUser?.id ? String(currentUser.id) : "";
   React.useEffect(() => {
@@ -803,7 +805,13 @@ const UserDefinitionsPage: React.FC = () => {
       }));
       setCashierList(mappedCashiers);
 
-      const dbUsers = (res.data || []).map(ensureUserSidebarStyle);
+      const rawDbUsers = (res.data || []).map(ensureUserSidebarStyle);
+      const dbUsers = kartYoneticisi
+        ? rawDbUsers
+        : rawDbUsers.filter((u) =>
+            (authUser?.id && String(u.id) === String(authUser.id)) ||
+            (authUser?.username && u.username?.toLowerCase().trim() === authUser.username.toLowerCase().trim())
+          );
       setUsers(dbUsers);
 
       if (dbUsers.length > 0) {
@@ -1011,6 +1019,27 @@ const UserDefinitionsPage: React.FC = () => {
   const [showOnayVezneModal, setShowOnayVezneModal] = useState(false);
   const [onayVezneInput, setOnayVezneInput] = useState("");
   const [onayVezneSearch, setOnayVezneSearch] = useState("");
+  const [showOnayIslemlerModal, setShowOnayIslemlerModal] = useState(false);
+  const [onayIslemSearch, setOnayIslemSearch] = useState("");
+
+  const ONAY_ISLEM_LISTESI = [
+    { kod: "DOVIZ_FIS", ad: "Döviz Fişi (Kayıt / Düzeltme)", grup: "Fiş İşlemleri" },
+    { kod: "SARRAF_FIS", ad: "Sarraf Fişi (Kayıt / Düzeltme)", grup: "Fiş İşlemleri" },
+    { kod: "PERAKENDE_FIS", ad: "Perakende Fişi (Kayıt / Düzeltme)", grup: "Fiş İşlemleri" },
+    { kod: "TICARI_SATIS", ad: "Ticari Satış / İade Fişi", grup: "Fiş İşlemleri" },
+    { kod: "VEZNE_TRANSFER", ad: "Vezne Transferi", grup: "Vezne" },
+    { kod: "CARI_KART", ad: "Cari Kart (Kayıt / Düzeltme)", grup: "Cari" },
+    { kod: "CARI_HAREKET", ad: "Cari Hareket (Kayıt / Düzeltme)", grup: "Cari" },
+    { kod: "CARI_DEKONT", ad: "Cari Emanet / Dekont", grup: "Cari" },
+    { kod: "KASA_HAREKET", ad: "Kasa / Hesap Hareketi", grup: "Kasa & Banka" },
+    { kod: "BANKA_HAREKET", ad: "Banka Hareketi", grup: "Kasa & Banka" },
+  ];
+
+  const toggleOnayIslem = (kod: string) => {
+    const mevcut = Array.isArray(currentUser.onayAlinacakIslemler) ? currentUser.onayAlinacakIslemler : [];
+    const next = mevcut.includes(kod) ? mevcut.filter((x) => x !== kod) : [...mevcut, kod];
+    updateField("onayAlinacakIslemler", next);
+  };
 
   React.useEffect(() => {
     const id = currentUser.onayAlinacakVezneId;
@@ -1085,6 +1114,11 @@ const UserDefinitionsPage: React.FC = () => {
       // Giriş yapan kullanıcının kaydı güncellenmeyecek, sıfırdan yeni kayıt oluşacak
       // =========================================================================
       if (!existingUser) {
+        if (!kartYoneticisi) {
+          setAlertError("Yeni kullanıcı oluşturma yetkiniz bulunmamaktadır. Yalnızca kendi bilgilerinizi düzenleyebilirsiniz.");
+          setTimeout(() => setAlertError(null), 3000);
+          return;
+        }
         if (!passwordVal) {
           setAlertError("Yeni kullanıcı oluşturmak için lütfen bir şifre giriniz.");
           setTimeout(() => setAlertError(null), 2500);
@@ -1117,6 +1151,10 @@ const UserDefinitionsPage: React.FC = () => {
           sarrafFisDizayn: currentUser.sarrafFisDizayn ?? null,
           sadeceDovizFisiGorebilir: Boolean(currentUser.sadeceDovizFisiGorebilir),
           onayAlinacakVezneId: currentUser.onayAlinacakVezneId != null && Number(currentUser.onayAlinacakVezneId) > 0 ? Number(currentUser.onayAlinacakVezneId) : null,
+          onayAlinacakIslemler:
+            currentUser.onayAlinacakVezneId && Array.isArray(currentUser.onayAlinacakIslemler)
+              ? currentUser.onayAlinacakIslemler
+              : [],
         };
 
         const created = await UserService.createUser(toCreateUser);
@@ -1148,6 +1186,11 @@ const UserDefinitionsPage: React.FC = () => {
         // kartın şifresi korunur — yönetici o kişinin şifresini bilmeden kaydedebilir.
         // =========================================================================
         const kendiKarti = !!authUser?.id && String(existingUser.id) === String(authUser.id);
+        if (!kartYoneticisi && !kendiKarti) {
+          setAlertError("Yalnızca kendi kullanıcı bilgilerinizi düzenleyebilirsiniz.");
+          setTimeout(() => setAlertError(null), 3000);
+          return;
+        }
         if (kendiKarti && !kartYoneticisi && !passwordVal) {
           setAlertError("Kartınızı kaydetmek için lütfen şifrenizi giriniz.");
           setTimeout(() => setAlertError(null), 3000);
@@ -1203,6 +1246,10 @@ const UserDefinitionsPage: React.FC = () => {
           sarrafFisDizayn: currentUser.sarrafFisDizayn ?? null,
           sadeceDovizFisiGorebilir: Boolean(currentUser.sadeceDovizFisiGorebilir),
           onayAlinacakVezneId: currentUser.onayAlinacakVezneId != null && Number(currentUser.onayAlinacakVezneId) > 0 ? Number(currentUser.onayAlinacakVezneId) : null,
+          onayAlinacakIslemler:
+            currentUser.onayAlinacakVezneId && Array.isArray(currentUser.onayAlinacakIslemler)
+              ? currentUser.onayAlinacakIslemler
+              : [],
         };
 
         const updated = await UserService.updateUser(existingUser.id, toSaveUser);
@@ -1309,7 +1356,7 @@ const UserDefinitionsPage: React.FC = () => {
   };
 
   const handleNavigate = (direction: "first" | "prev" | "next" | "last") => {
-    if (users.length === 0) return;
+    if (!kartYoneticisi || users.length === 0) return;
     adEslesmesiRef.current = null;
     setIsNewRecord(false);
     let nextIdx = userIndex;
@@ -1346,18 +1393,18 @@ const UserDefinitionsPage: React.FC = () => {
         onSave={handleSave}
         onPrint={handlePrint}
         onRefresh={handleRefresh}
-        onFirst={() => handleNavigate("first")}
-        onPrev={() => handleNavigate("prev")}
-        onNext={() => handleNavigate("next")}
-        onLast={() => handleNavigate("last")}
-        onSearch={() => setShowUserLookupModal(true)}
+        onFirst={kartYoneticisi ? () => handleNavigate("first") : undefined}
+        onPrev={kartYoneticisi ? () => handleNavigate("prev") : undefined}
+        onNext={kartYoneticisi ? () => handleNavigate("next") : undefined}
+        onLast={kartYoneticisi ? () => handleNavigate("last") : undefined}
+        onSearch={kartYoneticisi ? () => setShowUserLookupModal(true) : undefined}
         onDelete={kartYoneticisi ? handleDelete : undefined}
         onEDocument={() => setShowEDocumentModal(true)}
         onConsolidatedDB={() => setShowConsolidatedModal(true)}
-        hideSearch={false}
+        hideSearch={!kartYoneticisi}
         hideDelete={!kartYoneticisi}
         hideNew={!kullaniciAcabilir}
-        hideNavigation={false}
+        hideNavigation={!kartYoneticisi}
       />
 
       {/* Kurulum (exe): lisanstaki kullanıcı limiti (docs/BULUT_VE_EXE_LISANS_YOL_HARITASI.md 6.5; sunucu da denetler) */}
@@ -1410,21 +1457,23 @@ const UserDefinitionsPage: React.FC = () => {
                   <Form.Control
                     type="text"
                     value={currentUser.username || ""}
-                    disabled={isLoading}
+                    disabled={isLoading || !kartYoneticisi}
                     onFocus={(e) => e.target.select()}
                     onChange={(e) => handleUsernameChange(e.target.value)}
                     onBlur={(e) => handleUsernameBlur(e.target.value)}
                     className="border fw-semibold"
                   />
-                  <Button
-                    variant="outline-secondary"
-                    disabled={isLoading}
-                    onClick={() => setShowUserLookupModal(true)}
-                    title="Kullanıcı Listesinde Ara & Seç (F3)"
-                    className="d-flex align-items-center justify-content-center px-2.5 bg-light"
-                  >
-                    <IconSearch size={16} />
-                  </Button>
+                  {kartYoneticisi && (
+                    <Button
+                      variant="outline-secondary"
+                      disabled={isLoading}
+                      onClick={() => setShowUserLookupModal(true)}
+                      title="Kullanıcı Listesinde Ara & Seç (F3)"
+                      className="d-flex align-items-center justify-content-center px-2.5 bg-light"
+                    >
+                      <IconSearch size={16} />
+                    </Button>
+                  )}
                 </InputGroup>
               </Form.Group>
             </Col>
@@ -2361,6 +2410,59 @@ const UserDefinitionsPage: React.FC = () => {
                               </Button>
                             </InputGroup>
                           </div>
+
+                          {/* Onay alınacak vezne seçiliyse hemen altında onay alınacak işlemler */}
+                          {currentUser.onayAlinacakVezneId && (
+                            <div className="d-flex align-items-center justify-content-between gap-2 mt-1.5 pt-1.5 border-top">
+                              <span className="small text-secondary fw-semibold d-flex align-items-center gap-1 flex-shrink-0">
+                                Onay alınacak işlemler:
+                              </span>
+                              <InputGroup size="sm" style={{ maxWidth: "185px" }}>
+                                <Form.Control
+                                  type="text"
+                                  size="sm"
+                                  readOnly
+                                  disabled={isLoading || !kartYoneticisi}
+                                  value={
+                                    (currentUser.onayAlinacakIslemler || []).length > 0
+                                      ? `${(currentUser.onayAlinacakIslemler || []).length} işlem seçili`
+                                      : "İşlem seçiniz..."
+                                  }
+                                  onClick={() => {
+                                    if (!isLoading && kartYoneticisi) {
+                                      setOnayIslemSearch("");
+                                      setShowOnayIslemlerModal(true);
+                                    }
+                                  }}
+                                  className="bg-light border fw-semibold"
+                                  style={{ fontSize: "12px", cursor: kartYoneticisi ? "pointer" : "default" }}
+                                />
+                                {(currentUser.onayAlinacakIslemler || []).length > 0 && kartYoneticisi && (
+                                  <Button
+                                    variant="outline-secondary"
+                                    disabled={isLoading}
+                                    onClick={() => updateField("onayAlinacakIslemler", [])}
+                                    title="Seçili işlemleri temizle"
+                                    className="px-1.5 bg-light"
+                                  >
+                                    <IconX size={13} />
+                                  </Button>
+                                )}
+                                <Button
+                                  variant="outline-secondary"
+                                  disabled={isLoading || !kartYoneticisi}
+                                  onClick={() => {
+                                    setOnayIslemSearch("");
+                                    setShowOnayIslemlerModal(true);
+                                  }}
+                                  title="Onay Alınacak İşlemleri Seç (Dürbün)"
+                                  className="d-flex align-items-center justify-content-center px-2 bg-light"
+                                >
+                                  <IconBinoculars size={14} />
+                                </Button>
+                              </InputGroup>
+                            </div>
+                          )}
                         </div>
                       </fieldset>
                     </div>
@@ -3653,6 +3755,107 @@ const UserDefinitionsPage: React.FC = () => {
           </Button>
           <Button variant="secondary" size="sm" onClick={() => setShowOnayVezneModal(false)}>
             Kapat
+          </Button>
+        </Modal.Footer>
+      </Modal>
+
+      {/* Onay Alınacak İşlemler Seçim Modalı */}
+      <Modal
+        show={showOnayIslemlerModal}
+        onHide={() => setShowOnayIslemlerModal(false)}
+        centered
+      >
+        <Modal.Header closeButton className="py-2 bg-light border-bottom">
+          <Modal.Title className="fs-6 fw-bold d-flex align-items-center gap-2 text-primary">
+            <IconBinoculars size={18} />
+            <span>Onay Alınacak İşlemler</span>
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body className="py-2.5 px-3">
+          <div className="d-flex align-items-center gap-2 mb-2">
+            <Form.Control
+              type="text"
+              size="sm"
+              placeholder="İşlem ara (döviz, sarraf, perakende, cari...)"
+              value={onayIslemSearch}
+              onChange={(e) => setOnayIslemSearch(e.target.value)}
+              autoFocus
+            />
+            <Button
+              variant="outline-primary"
+              size="sm"
+              className="text-nowrap"
+              onClick={() => updateField("onayAlinacakIslemler", ONAY_ISLEM_LISTESI.map((x) => x.kod))}
+            >
+              Tümü
+            </Button>
+            <Button
+              variant="outline-secondary"
+              size="sm"
+              className="text-nowrap"
+              onClick={() => updateField("onayAlinacakIslemler", [])}
+            >
+              Temizle
+            </Button>
+          </div>
+          <div style={{ maxHeight: "340px", overflowY: "auto" }} className="border rounded">
+            <Table hover size="sm" className="mb-0 align-middle" style={{ fontSize: "12.5px" }}>
+              <thead className="table-light sticky-top">
+                <tr>
+                  <th style={{ width: "36px" }} className="text-center">#</th>
+                  <th>İşlem Adı</th>
+                  <th style={{ width: "110px" }}>Bölüm</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ONAY_ISLEM_LISTESI.filter((item) => {
+                  const q = onayIslemSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    item.ad.toLowerCase().includes(q) ||
+                    item.grup.toLowerCase().includes(q) ||
+                    item.kod.toLowerCase().includes(q)
+                  );
+                }).map((item) => {
+                  const secili = (currentUser.onayAlinacakIslemler || []).includes(item.kod);
+                  return (
+                    <tr
+                      key={item.kod}
+                      onClick={() => toggleOnayIslem(item.kod)}
+                      style={{ cursor: "pointer", backgroundColor: secili ? "#eff6ff" : undefined }}
+                    >
+                      <td className="text-center">
+                        <Form.Check
+                          type="checkbox"
+                          checked={secili}
+                          onChange={() => {}}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleOnayIslem(item.kod);
+                          }}
+                        />
+                      </td>
+                      <td className={secili ? "fw-bold text-primary" : "fw-medium text-dark"}>
+                        {item.ad}
+                      </td>
+                      <td>
+                        <Badge bg="light" text="dark" className="border fw-normal">
+                          {item.grup}
+                        </Badge>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </Table>
+          </div>
+        </Modal.Body>
+        <Modal.Footer className="py-2 d-flex justify-content-between">
+          <span className="small text-secondary">
+            Seçili: <strong>{(currentUser.onayAlinacakIslemler || []).length}</strong> işlem
+          </span>
+          <Button variant="primary" size="sm" className="px-3 fw-semibold" onClick={() => setShowOnayIslemlerModal(false)}>
+            Tamam
           </Button>
         </Modal.Footer>
       </Modal>

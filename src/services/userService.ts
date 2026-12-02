@@ -81,6 +81,7 @@ export interface UserProfileDto {
   sarrafFisDizayn?: number | null;
   sadeceDovizFisiGorebilir?: boolean;
   onayAlinacakVezneId?: number | null;
+  onayAlinacakIslemler?: string[];
 
   // General Tab - Right Menu Perms
   menuPerms: {

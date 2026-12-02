@@ -61,10 +61,12 @@ import destekPanelRoutes from "./destekPanel.routes.js";
 import iletisimRoutes from "./iletisim.routes.js";
 import menuRoutes from "./menu.routes.js";
 import xmlDosyaRoutes from "./xmlDosya.routes.js";
+import islemOnayRoutes from "./islemOnay.routes.js";
+import { islemOnayKapisi } from "../middlewares/islemOnay.middleware.js";
 const apiRouter = Router();
 // Firma bazlı modül kısıtı: önek → kullanan modüller eşlemesi services/admin/modul.service.ts API_MODULLERI'nde.
 // MERKEZ_GIRIS kapalıyken ve modül ayarı yapılmamış firmada hiçbir şeyi kısıtlamaz.
-const kapi = (onek) => [authenticate, modulKapisi(onek)];
+const kapi = (onek) => [authenticate, modulKapisi(onek), islemOnayKapisi];
 // Kurulum (exe) modunda lisans kilidi; bulut modunda etkisiz
 apiRouter.use(lisansKapisi);
 apiRouter.get("/sistem/bilgi", KurulumController.bilgi);
@@ -135,8 +137,9 @@ apiRouter.use("/istatistik", istatistikRoutes);
 apiRouter.use("/statistics", istatistikRoutes);
 apiRouter.use("/numerator", numeratorRoutes);
 apiRouter.use("/numerators", numeratorRoutes);
-apiRouter.use("/cari", cariRoutes);
-apiRouter.use("/accounts", cariRoutes);
+apiRouter.use("/islem-onay", islemOnayRoutes);
+apiRouter.use("/cari", authenticate, islemOnayKapisi, cariRoutes);
+apiRouter.use("/accounts", authenticate, islemOnayKapisi, cariRoutes);
 apiRouter.use("/cari-hareket", kapi("/cari-hareket"), cariHareketRoutes);
 apiRouter.use("/cari-hareketler", kapi("/cari-hareket"), cariHareketRoutes);
 apiRouter.use("/cari-dekont", kapi("/cari-dekont"), cariDekontRoutes);
