@@ -64,7 +64,7 @@ class VezneSyncService {
       this.eventSource.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
-          if (data && data.type === "BAKIYE_CHANGED") {
+          if (data && (data.type === "BAKIYE_CHANGED" || data.source)) {
             this.triggerListeners(data);
           }
         } catch {
@@ -104,9 +104,10 @@ class VezneSyncService {
 
   public notifyVezneChanged(details?: any): void {
     const payload = {
+      ...details,
+      source: details?.source || details?.type || "local",
       type: "BAKIYE_CHANGED",
       timestamp: Date.now(),
-      ...details,
     };
 
     // 1. Post to BroadcastChannel

@@ -53,6 +53,7 @@ import { DovizTeklifTaniModal } from "./DovizTeklifTaniModal";
 import { MusteriTaniYaziciModal, MusteriTaniYaziciSecimSonucu } from "../../components/vezne/MusteriTaniYaziciModal";
 import { CerceveSozlesmeModal } from "../../components/vezne/CerceveSozlesmeModal";
 import { printMusteriTaniFormu } from "../../utils/musteriTaniFormu";
+import { vezneSync } from "../../services/vezneSyncService";
 import { PrinterService, YaziciItem } from "../../services/printerService";
 import { resolveEffectivePrinter } from "../../utils/printerResolver";
 import { IstatistikSecimModal } from "./IstatistikSecimModal";
@@ -1989,10 +1990,11 @@ export const DovizFisiPage: React.FC = () => {
             aciklama: String((fis as any).bankaAciklama || "").trim(),
           },
         ]);
+        setVezneNakitTutari((fis as any).odemeTutari !== undefined && (fis as any).odemeTutari !== null ? Number((fis as any).odemeTutari) : null);
       } else {
         setBankaDagitimSatirlari([]);
+        setVezneNakitTutari(null);
       }
-      setVezneNakitTutari((fis as any).odemeTutari !== undefined && (fis as any).odemeTutari !== null ? Number((fis as any).odemeTutari) : null);
       setAlinanPara(Number((fis as any).alinanPara) || 0);
       setParaUstu(Number((fis as any).paraUstu) || 0);
       if ((fis as any).bankaAciklama) {
@@ -5232,7 +5234,7 @@ export const DovizFisiPage: React.FC = () => {
           gmTeyitTarih: (gmTeyitTarih.trim() && !gmTeyitTarih.startsWith("1899") && !gmTeyitTarih.startsWith("1900") && !gmTeyitTarih.startsWith("0001")) ? formatIsoDate(gmTeyitTarih) : undefined,
           gmFaturaNo: gmFaturaNo.trim() || undefined,
           toplamTutar: Number(totalTutar) || 0,
-          odemeTutari: vezneNakitTutari !== null ? vezneNakitTutari : (Number(sonToplam) || 0),
+          odemeTutari: (bankaDagitimSatirlari.length > 0 && vezneNakitTutari !== null) ? vezneNakitTutari : (Number(sonToplam) || 0),
           alinanPara: effectiveAlinanPara,
           paraUstu: effectiveParaUstu,
           bankaAciklama: bankaAciklama.trim() || undefined,
@@ -5273,6 +5275,7 @@ export const DovizFisiPage: React.FC = () => {
         };
 
         const saved = await DovizFisService.saveFis(payload);
+        vezneSync.notifyVezneChanged({ source: "doviz", fisId: saved.fisId });
 
       await fetchVezneBalances(vezneId);
       const rawFresh = await DovizFisService.getFisList({ limit: 500 });
@@ -5888,6 +5891,7 @@ export const DovizFisiPage: React.FC = () => {
 
       // 1) Backend'e kaydet (Normal ürünler ve arbitraj satırları ayrı ayrı saklanır)
       const saved = await DovizFisService.saveFis(payload);
+      vezneSync.notifyVezneChanged({ source: "doviz_arbitraj", fisId: saved.fisId });
       setFisId(saved.fisId);
       if (saved.seriNo) setSeriNo(saved.seriNo);
       if (saved.belgeNo) setBelgeNo(saved.belgeNo);

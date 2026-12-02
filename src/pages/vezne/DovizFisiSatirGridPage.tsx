@@ -15,6 +15,7 @@ import FisDurbunModal from "../../components/common/FisDurbunModal";
 import { ParaUstuModal } from "./ParaUstuModal";
 import { DovizFisiPrintModal } from "./DovizFisiPrintModal";
 import { CerceveSozlesmeModal } from "../../components/vezne/CerceveSozlesmeModal";
+import { vezneSync } from "../../services/vezneSyncService";
 import { ParaItem, isDovizOrZiynetItem } from "./DovizFisiPage";
 import { useAuth } from "../../context/AuthContext";
 import { AuthService } from "../../services/authService";
@@ -1374,6 +1375,9 @@ export const DovizFisiSatirGridPage: React.FC = () => {
           const saved = await DovizFisService.saveFis(payload);
           savedList.push(saved);
           savedByRowId.set(r.id, saved);
+        }
+        if (savedList.length > 0) {
+          vezneSync.notifyVezneChanged({ source: "doviz_grid", count: savedList.length });
         }
 
         const focusedSavedFis = focusedRow ? savedByRowId.get(focusedRow.id) : undefined;

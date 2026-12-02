@@ -6,9 +6,10 @@ vezneEvents.setMaxListeners(200);
 export function notifyVezneBakiyeDegisti(details) {
     try {
         vezneEvents.emit("bakiyeChanged", {
+            ...details,
+            source: details?.source || details?.type || "unknown",
             type: "BAKIYE_CHANGED",
             timestamp: Date.now(),
-            ...details,
         });
     }
     catch (err) {

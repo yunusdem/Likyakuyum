@@ -271,21 +271,28 @@ export const VezneIzlemePage: React.FC = () => {
 
   // 1. Instant Real-time Sync (SSE + BroadcastChannel + Window Custom Events + Focus/Visibility)
   useEffect(() => {
+    const isEditingModalOpen = showSettingsModal || showVezneBakiyeModal;
     // Real-time notification from any transaction (Sarraf, Döviz, Perakende, Transfer vb.)
     const unsubscribe = vezneSync.subscribe(() => {
-      if (!isAnyModalOpen) {
+      if (!isEditingModalOpen) {
         fetchData(true);
+      }
+      if (showSonIslemlerModal && canViewSonIslemler) {
+        const vId = sonIslemlerVezneFilter !== "ALL" ? Number(sonIslemlerVezneFilter) : undefined;
+        VezneIzlemeService.getSonIslemler(100, vId)
+          .then((list) => setSonIslemler(list))
+          .catch(() => {});
       }
     });
 
     // Instant refresh when user switches back to this tab / window
     const handleFocus = () => {
-      if (!isAnyModalOpen) {
+      if (!isEditingModalOpen) {
         fetchData(true);
       }
     };
     const handleVisibilityChange = () => {
-      if (document.visibilityState === "visible" && !isAnyModalOpen) {
+      if (document.visibilityState === "visible" && !isEditingModalOpen) {
         fetchData(true);
       }
     };
@@ -298,7 +305,7 @@ export const VezneIzlemePage: React.FC = () => {
       window.removeEventListener("focus", handleFocus);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [isAnyModalOpen, fetchData]);
+  }, [showSettingsModal, showVezneBakiyeModal, showSonIslemlerModal, canViewSonIslemler, sonIslemlerVezneFilter, fetchData]);
 
   // 2. Active Fallback Polling (Max 2s interval for external changes from other clients/terminals)
   useEffect(() => {

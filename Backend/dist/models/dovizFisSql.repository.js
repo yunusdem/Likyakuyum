@@ -971,6 +971,7 @@ export class DovizFisSqlRepository {
 
               -- Düzeltme: fişin eski vezne etkisi geri alınır, yenisi aşağıda uygulanır (rapor denetimi 01.10.2026 — önceden geri alınmadığı için
               -- her düzeltme bakiyeyi ikinci kez işliyordu). Kural uygulama kuralıyla aynı: satırda banka hesabı yoksa döviz, başlıkta banka hesabı yoksa TL ödemesi.
+              DECLARE @TL_PARA_ID_E INT = ISNULL((SELECT TOP 1 PARA_ID FROM TODVZ_PARA WHERE UPPER(LTRIM(RTRIM(KOD))) IN ('TL', 'TRY', 'TRL') ORDER BY PARA_ID ASC), 1);
               DECLARE @E_VEZNE_ID INT, @E_TIP TINYINT, @E_IPTAL BIT, @E_BANKA INT, @E_ODEME FLOAT;
               SELECT @E_VEZNE_ID = VEZNE_ID, @E_TIP = TIP, @E_IPTAL = ISNULL(IPTAL, 0), @E_BANKA = BANKA_HESABI_ID, @E_ODEME = ISNULL(ODEME_TUTARI, 0)
                 FROM TODVZ_FIS WHERE FIS_ID = @FIS_ID;
@@ -980,8 +981,8 @@ export class DovizFisSqlRepository {
                 INSERT INTO @E_ETKI (PARA_ID, M)
                   SELECT PARA_ID, SUM(CASE @E_TIP WHEN 0 THEN MIKTAR ELSE -MIKTAR END) FROM TODVZ_FIS_SATIRI
                   WHERE FIS_ID = @FIS_ID AND BANKA_HESABI_ID IS NULL GROUP BY PARA_ID;
-                IF @E_BANKA IS NULL AND @E_ODEME <> 0
-                  INSERT INTO @E_ETKI (PARA_ID, M) VALUES (1, CASE @E_TIP WHEN 1 THEN @E_ODEME ELSE -@E_ODEME END);
+                IF @E_ODEME <> 0 AND (@E_BANKA IS NULL OR @E_ODEME > 0)
+                  INSERT INTO @E_ETKI (PARA_ID, M) VALUES (@TL_PARA_ID_E, CASE @E_TIP WHEN 1 THEN @E_ODEME ELSE -@E_ODEME END);
                 UPDATE B SET MIKTAR = B.MIKTAR - E.M
                   FROM TODVZ_VEZNE_BAKIYE B JOIN (SELECT PARA_ID, SUM(M) M FROM @E_ETKI GROUP BY PARA_ID) E ON E.PARA_ID = B.PARA_ID
                   WHERE B.VEZNE_ID = @E_VEZNE_ID;
@@ -1066,14 +1067,15 @@ export class DovizFisSqlRepository {
               CLOSE C_EKLENEN;
               DEALLOCATE C_EKLENEN;
 
-              IF @BANKA_HESABI_ID IS NULL
+              DECLARE @TL_PARA_ID_Y INT = ISNULL((SELECT TOP 1 PARA_ID FROM TODVZ_PARA WHERE UPPER(LTRIM(RTRIM(KOD))) IN ('TL', 'TRY', 'TRL') ORDER BY PARA_ID ASC), 1);
+              IF @ODEME_TUTARI <> 0 AND (@BANKA_HESABI_ID IS NULL OR @ODEME_TUTARI > 0)
               BEGIN
                 UPDATE TODVZ_VEZNE_BAKIYE
                   SET MIKTAR = MIKTAR + CASE @TIP WHEN 1 THEN @ODEME_TUTARI ELSE -@ODEME_TUTARI END
-                  WHERE VEZNE_ID = @VEZNE_ID AND PARA_ID = 1;
+                  WHERE VEZNE_ID = @VEZNE_ID AND PARA_ID = @TL_PARA_ID_Y;
                 IF @@ROWCOUNT = 0
                   INSERT INTO TODVZ_VEZNE_BAKIYE(VEZNE_ID, PARA_ID, MIKTAR)
-                    VALUES(@VEZNE_ID, 1, CASE @TIP WHEN 1 THEN @ODEME_TUTARI ELSE -@ODEME_TUTARI END);
+                    VALUES(@VEZNE_ID, @TL_PARA_ID_Y, CASE @TIP WHEN 1 THEN @ODEME_TUTARI ELSE -@ODEME_TUTARI END);
               END;
             END;
 
@@ -1378,7 +1380,11 @@ export class DovizFisSqlRepository {
         const totalMasraf = tip === 0 ? komTotal : (bsmvTotal + effectiveKmvTotal + komTotal);
         const calculatedOdeme = tip === 1 ? (toplamTutar + totalMasraf) : (toplamTutar - totalMasraf);
         const finalToplamTutar = parseSafeDecimal(dto.toplamTutar, toplamTutar);
-        const finalOdemeTutari = parseSafeDecimal(dto.odemeTutari, calculatedOdeme);
+        const hasBankaSplit = Boolean(toValidId(dto.bankaHesabiId));
+        const rawOdeme = parseSafeDecimal(dto.odemeTutari, -1);
+        const finalOdemeTutari = hasBankaSplit
+            ? (rawOdeme >= 0 ? rawOdeme : calculatedOdeme)
+            : (rawOdeme > 0 ? rawOdeme : calculatedOdeme);
         const yuvarlama = parseSafeDecimal(dto.yuvarlama, 0);
         const rawUnvan = (dto.unvan || "").trim();
         const isIsimBeyanEdilmemis = !rawUnvan ||
@@ -2286,6 +2292,42 @@ export class DovizFisSqlRepository {
           ELSE @ADRES 
         END;
 
+        DECLARE @SYNC_TL_PARA_ID INT = ISNULL((SELECT TOP 1 PARA_ID FROM TODVZ_PARA WHERE UPPER(LTRIM(RTRIM(KOD))) IN ('TL', 'TRY', 'TRL') ORDER BY PARA_ID ASC), 1);
+        DECLARE @PRE_VEZNE_BAKIYE TABLE (VEZNE_ID INT, PARA_ID INT, MIKTAR FLOAT);
+        DECLARE @EXP_VEZNE_DELTA TABLE (VEZNE_ID INT, PARA_ID INT, DELTA FLOAT);
+        DECLARE @OLD_SYNC_VEZNE_ID INT = NULL;
+
+        IF OBJECT_ID('TODVZ_VEZNE_BAKIYE') IS NOT NULL
+        BEGIN
+          IF @P_FIS_ID IS NOT NULL AND @P_FIS_ID > 0
+          BEGIN
+            DECLARE @OLD_S_TIP TINYINT, @OLD_S_IPTAL BIT, @OLD_S_BANKA INT, @OLD_S_ODEME FLOAT;
+            SELECT @OLD_SYNC_VEZNE_ID = VEZNE_ID, @OLD_S_TIP = TIP, @OLD_S_IPTAL = ISNULL(IPTAL, 0),
+                   @OLD_S_BANKA = BANKA_HESABI_ID, @OLD_S_ODEME = ISNULL(ODEME_TUTARI, 0)
+            FROM TODVZ_FIS WHERE FIS_ID = @P_FIS_ID;
+
+            IF @OLD_S_IPTAL = 0 AND @OLD_SYNC_VEZNE_ID IS NOT NULL
+            BEGIN
+              INSERT INTO @EXP_VEZNE_DELTA (VEZNE_ID, PARA_ID, DELTA)
+              SELECT @OLD_SYNC_VEZNE_ID, PARA_ID, -SUM(CASE @OLD_S_TIP WHEN 0 THEN ISNULL(MIKTAR, 0) ELSE -ISNULL(MIKTAR, 0) END)
+              FROM TODVZ_FIS_SATIRI
+              WHERE FIS_ID = @P_FIS_ID AND BANKA_HESABI_ID IS NULL
+              GROUP BY PARA_ID;
+
+              IF @OLD_S_ODEME <> 0 AND (@OLD_S_BANKA IS NULL OR @OLD_S_ODEME > 0)
+              BEGIN
+                INSERT INTO @EXP_VEZNE_DELTA (VEZNE_ID, PARA_ID, DELTA)
+                VALUES (@OLD_SYNC_VEZNE_ID, @SYNC_TL_PARA_ID, -(CASE @OLD_S_TIP WHEN 1 THEN @OLD_S_ODEME ELSE -@OLD_S_ODEME END));
+              END;
+            END;
+          END;
+
+          INSERT INTO @PRE_VEZNE_BAKIYE (VEZNE_ID, PARA_ID, MIKTAR)
+          SELECT VEZNE_ID, PARA_ID, ISNULL(MIKTAR, 0)
+          FROM TODVZ_VEZNE_BAKIYE
+          WHERE VEZNE_ID = @EFF_VEZNE_ID OR (@OLD_SYNC_VEZNE_ID IS NOT NULL AND VEZNE_ID = @OLD_SYNC_VEZNE_ID);
+        END;
+
         EXEC [dbo].[SODVZ_FIS_KAYDET]
           @FIS_ID = @P_FIS_ID OUTPUT,
           @VEZNE_ID = @EFF_VEZNE_ID,
@@ -2384,6 +2426,8 @@ export class DovizFisSqlRepository {
             GM_TEYIT_TARIH = @GM_TEYIT_TARIH,
             GM_FATURA_NO = @GM_FATURA_NO,
             TIP = @TIP,
+            TOPLAM_TUTAR = @TOPLAM_TUTAR,
+            ODEME_TUTARI = @ODEME_TUTARI,
             ARBITRAJ_ID = COALESCE(@EFF_ARBITRAJ_ID, ARBITRAJ_ID),
             IS_ARBITRAJ = CASE WHEN @IS_ARBITRAJ = 1 OR @USER_RAW_GELIS_NEDENI LIKE '%Arbitraj%' THEN 1 ELSE IS_ARBITRAJ END,
             KIMLIK_DEGISTIRME_NEDENI = @KIMLIK_DEGISTIRME_NEDENI,
@@ -2400,6 +2444,50 @@ export class DovizFisSqlRepository {
                 IS_ARBITRAJ = 1
             WHERE FIS_ID = @EFF_ARBITRAJ_ID;
           END
+
+          -- Vezne Bakiye Kesin Mutabakatı (Fiş türü, istatistik, kur türü veya eski SP farkı ne olursa olsun vezneye birebir aktar)
+          IF OBJECT_ID('TODVZ_VEZNE_BAKIYE') IS NOT NULL
+          BEGIN
+            IF @IPTAL = 0 AND @EFF_VEZNE_ID IS NOT NULL
+            BEGIN
+              INSERT INTO @EXP_VEZNE_DELTA (VEZNE_ID, PARA_ID, DELTA)
+              SELECT @EFF_VEZNE_ID, PARA_ID, SUM(CASE @TIP WHEN 0 THEN ISNULL(MIKTAR, 0) ELSE -ISNULL(MIKTAR, 0) END)
+              FROM TODVZ_FIS_SATIRI
+              WHERE FIS_ID = @P_FIS_ID AND BANKA_HESABI_ID IS NULL
+              GROUP BY PARA_ID;
+
+              IF @ODEME_TUTARI <> 0 AND (@EFF_BANKA_HESABI_ID IS NULL OR @ODEME_TUTARI > 0)
+              BEGIN
+                INSERT INTO @EXP_VEZNE_DELTA (VEZNE_ID, PARA_ID, DELTA)
+                VALUES (@EFF_VEZNE_ID, @SYNC_TL_PARA_ID, CASE @TIP WHEN 1 THEN @ODEME_TUTARI ELSE -@ODEME_TUTARI END);
+              END;
+            END;
+
+            DECLARE @VEZNE_DIFF TABLE (VEZNE_ID INT, PARA_ID INT, CORR FLOAT);
+            INSERT INTO @VEZNE_DIFF (VEZNE_ID, PARA_ID, CORR)
+            SELECT
+              COALESCE(E.VEZNE_ID, P.VEZNE_ID, C.VEZNE_ID) AS VEZNE_ID,
+              COALESCE(E.PARA_ID, P.PARA_ID, C.PARA_ID) AS PARA_ID,
+              ISNULL(E.EXP_M, 0) - (ISNULL(C.MIKTAR, 0) - ISNULL(P.MIKTAR, 0)) AS CORR
+            FROM (SELECT VEZNE_ID, PARA_ID, SUM(DELTA) AS EXP_M FROM @EXP_VEZNE_DELTA GROUP BY VEZNE_ID, PARA_ID) E
+            FULL OUTER JOIN @PRE_VEZNE_BAKIYE P ON P.VEZNE_ID = E.VEZNE_ID AND P.PARA_ID = E.PARA_ID
+            LEFT JOIN TODVZ_VEZNE_BAKIYE C
+              ON C.VEZNE_ID = COALESCE(E.VEZNE_ID, P.VEZNE_ID)
+             AND C.PARA_ID = COALESCE(E.PARA_ID, P.PARA_ID)
+            WHERE ABS(ISNULL(E.EXP_M, 0) - (ISNULL(C.MIKTAR, 0) - ISNULL(P.MIKTAR, 0))) > 0.0001;
+
+            UPDATE B
+            SET B.MIKTAR = B.MIKTAR + D.CORR
+            FROM TODVZ_VEZNE_BAKIYE B
+            INNER JOIN @VEZNE_DIFF D ON D.VEZNE_ID = B.VEZNE_ID AND D.PARA_ID = B.PARA_ID;
+
+            INSERT INTO TODVZ_VEZNE_BAKIYE (VEZNE_ID, PARA_ID, MIKTAR)
+            SELECT D.VEZNE_ID, D.PARA_ID, D.CORR
+            FROM @VEZNE_DIFF D
+            WHERE NOT EXISTS (
+              SELECT 1 FROM TODVZ_VEZNE_BAKIYE B WHERE B.VEZNE_ID = D.VEZNE_ID AND B.PARA_ID = D.PARA_ID
+            );
+          END;
 
           -- İşçilik Hareketini TODVZ_HESAP_HAREKETI tablosuna işleme (Firma Tanımlarındaki ISCILIK_HESABI)
           DECLARE @ISCILIK_HESAP_KODU VARCHAR(50) = NULL;
