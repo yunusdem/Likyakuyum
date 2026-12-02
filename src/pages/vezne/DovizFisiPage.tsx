@@ -9074,16 +9074,18 @@ export const DovizFisiPage: React.FC = () => {
                 >
                   <IconFileText size={14} /> Shift+F10) Müşteri Tanı Formu
                 </Button>
-                <Button
-                  size="sm"
-                  variant="dark"
-                  className="px-2.5 py-0.5 border text-white fw-bold shadow-xs d-inline-flex align-items-center gap-1 text-nowrap flex-shrink-0"
-                  style={{ fontSize: "11.5px", backgroundColor: "#334155", borderColor: "#1e293b" }}
-                  onClick={() => setShowCerceveSozlesmeModal(true)}
-                  title="Yabancı Para Alım – Satım Çerçeve Sözleşmesi (A4 / PDF)"
-                >
-                  <IconFileText size={14} /> Çerçeve Sözleşme
-                </Button>
+                {Boolean(cariKartId && Number(cariKartId) > 0) && (
+                  <Button
+                    size="sm"
+                    variant="dark"
+                    className="px-2.5 py-0.5 border text-white fw-bold shadow-xs d-inline-flex align-items-center gap-1 text-nowrap flex-shrink-0"
+                    style={{ fontSize: "11.5px", backgroundColor: "#334155", borderColor: "#1e293b" }}
+                    onClick={() => setShowCerceveSozlesmeModal(true)}
+                    title="Yabancı Para Alım – Satım Çerçeve Sözleşmesi (A4 / PDF)"
+                  >
+                    <IconFileText size={14} /> Çerçeve Sözleşme
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="light"
@@ -10641,6 +10643,7 @@ export const DovizFisiPage: React.FC = () => {
           show={showCerceveSozlesmeModal}
           onHide={() => setShowCerceveSozlesmeModal(false)}
           musteri={{
+            cariKartId,
             unvan,
             adres: detayAdres,
             ilce: detayIlce,

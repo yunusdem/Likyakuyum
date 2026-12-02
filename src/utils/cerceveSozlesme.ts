@@ -2,6 +2,7 @@ import { CompanyService, TodvzTanimDto } from "../services/companyService";
 import { CariService, CariLookups } from "../services/cariService";
 
 export interface CerceveSozlesmeMusteriInput {
+  cariKartId?: number | null;
   unvan?: string | null;
   adres?: string | null;
   ilce?: string | null;
@@ -93,11 +94,14 @@ const findLookupName = (list: Array<{ id: number; ad: string }> | undefined, id?
 export async function resolveCerceveSozlesmeVerisi(
   input: CerceveSozlesmeMusteriInput = {}
 ): Promise<CerceveSozlesmeVerisi> {
-  const [compDef, lookups] = await Promise.all([
+  const [compDef, lookups, cariDetail] = await Promise.all([
     input.companyDefinitions
       ? Promise.resolve(input.companyDefinitions)
       : CompanyService.getDefinitions().catch(() => null),
     getLookupsCached(),
+    input.cariKartId && Number(input.cariKartId) > 0
+      ? CariService.getCariKartById(Number(input.cariKartId)).catch(() => null)
+      : Promise.resolve(null),
   ]);
 
   const firmaAdi = clean(compDef?.FIRMA_ADI) || "YETKİLİ MÜESSESE A.Ş.";
@@ -115,7 +119,23 @@ export async function resolveCerceveSozlesmeVerisi(
       : adresRaw
     : ilceIl;
 
-  const musteriAdres = [clean(input.adres), clean(input.ilce), clean(input.il)].filter(Boolean).join(" / ");
+  const cariIlce = clean(cariDetail?.ilce) || findLookupName(lookups?.ilceList, cariDetail?.ilceId) || clean(input.ilce);
+  const cariIl = clean(cariDetail?.il) || findLookupName(lookups?.ilList, cariDetail?.ilId) || clean(input.il);
+  const cariAdresRaw = clean(cariDetail?.adres) || clean(input.adres);
+  const cariIlceIl = [cariIlce, cariIl].filter(Boolean).join(" / ");
+  const musteriAdres = cariAdresRaw
+    ? cariIlceIl && !cariAdresRaw.toLowerCase().includes(cariIl.toLowerCase())
+      ? `${cariAdresRaw} ${cariIlceIl}`
+      : cariAdresRaw
+    : cariIlceIl;
+
+  const musteriUnvan = clean(cariDetail?.ad) || clean(input.unvan);
+  const musteriTelefon = clean(cariDetail?.telefonNo) || clean(cariDetail?.telefon) || clean(input.telefon);
+  const musteriVergiDairesi =
+    findLookupName(lookups?.vergiDairesiList, cariDetail?.vergiDairesiId) ||
+    clean((cariDetail as any)?.vergiDairesiAdi) ||
+    clean(input.vergiDairesi);
+  const musteriVkn = clean(cariDetail?.vergiKimlikNo) || clean(input.vergiKimlikNo);
 
   return {
     firmaAdi,
@@ -130,11 +150,11 @@ export async function resolveCerceveSozlesmeVerisi(
     firmaMersis: clean(compDef?.MERSIS_NO),
     firmaTicaretSicilNo: clean(compDef?.TICARET_SICIL_NO),
     mahkemeIli: firmaIl ? `${firmaIl} Mahkemeleri ve İcra Dairelerinin` : "İstanbul Çağlayan Mahkemeleri ve İcra Dairelerinin",
-    musteriUnvan: clean(input.unvan),
+    musteriUnvan,
     musteriAdres,
-    musteriTelefon: clean(input.telefon),
-    musteriVergiDairesi: clean(input.vergiDairesi),
-    musteriVkn: clean(input.vergiKimlikNo),
+    musteriTelefon,
+    musteriVergiDairesi,
+    musteriVkn,
     tarihStr: fmtDateTr(input.tarih),
   };
 }
@@ -275,7 +295,7 @@ export function buildCerceveSozlesmeHtml(v: CerceveSozlesmeVerisi): string {
     <h3>Taraflar</h3>
     <p>
       Bir taraftan ${F} (kısaca “<strong>………………YETKİLİ MÜESSESE</strong>” olarak anılacaktır) ile diğer taraftan;<br/>
-      <span class="dots-line">.........................................................................................................……………………………………</span>
+      ${v.musteriUnvan ? `<strong>${escapeHtml(v.musteriUnvan)}</strong><br/>` : `<span class="dots-line">.........................................................................................................……………………………………</span>`}
       (kısaca “Müşteri” olarak anılacaktır) arasında, Döviz Alım Satımı için genel esasları belirlemek üzere işbu Alım – Satım Çerçeve Sözleşmesi imzalanmıştır.
     </p>
 
@@ -393,7 +413,7 @@ export function buildCerceveSozlesmeHtml(v: CerceveSozlesmeVerisi): string {
 
     <h3>Madde 9. İhtilafların Halli</h3>
     <p>
-      Bu sözleşmeden doğacak her türlü anlaşmazlıkların çözümünde, ${escapeHtml(v.mahkemeIli)} yetkisini taraflar kabul eder. .../.../20..
+      Bu sözleşmeden doğacak her türlü anlaşmazlıkların çözümünde, ${escapeHtml(v.mahkemeIli)} yetkisini taraflar kabul eder. ${escapeHtml(v.tarihStr || ".../.../20..")}
     </p>
 
     <div class="sig-section">
@@ -401,10 +421,10 @@ export function buildCerceveSozlesmeHtml(v: CerceveSozlesmeVerisi): string {
         <tr>
           <td>
             <div class="sig-hdr">MÜŞTERİ</div>
-            <div class="sig-line"><strong>Ad/Soyad (Unvan):</strong></div>
-            <div class="sig-line">Adres :</div>
-            <div class="sig-line" style="margin-top:10px;">Vergi Dairesi :</div>
-            <div class="sig-line">VergiNo :</div>
+            <div class="sig-line"><strong>Ad/Soyad (Unvan):</strong> ${escapeHtml(v.musteriUnvan)}</div>
+            <div class="sig-line">Adres : ${escapeHtml(v.musteriAdres)}</div>
+            <div class="sig-line" style="margin-top:10px;">Vergi Dairesi : ${escapeHtml(v.musteriVergiDairesi)}</div>
+            <div class="sig-line">VergiNo : ${escapeHtml(v.musteriVkn)}</div>
             <div class="sig-line">Kaşe/İmza</div>
           </td>
           <td style="text-align:center;">

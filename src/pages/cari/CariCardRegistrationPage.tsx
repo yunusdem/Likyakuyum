@@ -240,12 +240,16 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
   const [pendingPhotos, setPendingPhotos] = useState<string[]>([]);
   const [selectedBelgeTuru, setSelectedBelgeTuru] = useState<number>(0);
 
+  const maxPhotoLimit = selectedBelgeTuru === 3 ? 5 : 2;
+
   const handlePhotoSelected = (base64: string) => {
-    setPendingPhotos((prev) => (prev.length >= 2 ? [prev[0], base64] : [...prev, base64]).slice(0, 2));
+    setPendingPhotos((prev) =>
+      (prev.length >= maxPhotoLimit ? [...prev.slice(0, maxPhotoLimit - 1), base64] : [...prev, base64]).slice(0, maxPhotoLimit)
+    );
   };
 
   const handlePhotosSelected = (base64List: string[]) => {
-    setPendingPhotos(base64List.slice(0, 2));
+    setPendingPhotos(base64List.slice(0, maxPhotoLimit));
   };
 
   const handlePhotoDeleted = async (index?: number, photoId?: number) => {
@@ -1251,8 +1255,9 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
         setAlertSuccess(`✅ "${updated.ad}" [${updated.kod}] cari kart bilgileri başarıyla güncellendi.`);
       }
 
-      // Fotoğrafları doğrudan SQL Server TODVZ_FOTOGRAF tablosuna kaydet (En fazla 2 resim: Ön ve Arka Yüz)
-      const photosToSave = [...pendingPhotos].slice(0, 2);
+      // Fotoğrafları / Evrakları doğrudan SQL Server TODVZ_FOTOGRAF tablosuna kaydet (Vergi Levhası için en fazla 5 evrak, diğerleri için 2)
+      const saveLimit = selectedBelgeTuru === 3 ? 5 : 2;
+      const photosToSave = [...pendingPhotos].slice(0, saveLimit);
       if (savedCariId && photosToSave.length > 0) {
         // Eğer kart güncelleniyorsa ve yeni fotoğraflar yüklenmişse eski fotoğrafları temizle
         if (!isNewRecord && selectedCari) {
@@ -1262,21 +1267,32 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
         }
         for (let i = 0; i < photosToSave.length; i++) {
           try {
+            const rawDataUrl = photosToSave[i];
+            const mimeMatch = rawDataUrl.match(/^data:([^;]+);base64,/);
+            const detectedMime = mimeMatch ? mimeMatch[1] : "image/jpeg";
+            const ext =
+              detectedMime === "application/pdf"
+                ? "pdf"
+                : detectedMime === "image/png"
+                ? "png"
+                : detectedMime === "image/webp"
+                ? "webp"
+                : "jpg";
             await CariService.saveCariFotograf(savedCariId, {
-              base64: photosToSave[i],
+              base64: rawDataUrl,
               belgeTuru: selectedBelgeTuru,
               dosyaAdi:
                 selectedBelgeTuru === 1
-                  ? `pasaport_${i + 1}.jpg`
+                  ? `pasaport_${i + 1}.${ext}`
                   : selectedBelgeTuru === 2
-                  ? `ehliyet_${i === 0 ? "on" : "arka"}.jpg`
+                  ? `ehliyet_${i === 0 ? "on" : "arka"}.${ext}`
                   : selectedBelgeTuru === 3
-                  ? `vergi_levhasi_${i + 1}.jpg`
-                  : `kimlik_${i === 0 ? "on" : "arka"}.jpg`,
-              mimeTipi: "image/jpeg",
+                  ? `vergi_levhasi_${i + 1}.${ext}`
+                  : `kimlik_${i === 0 ? "on" : "arka"}.${ext}`,
+              mimeTipi: detectedMime,
             });
           } catch (fErr) {
-            console.warn("Fotoğraf SQL Server'a kaydedilemedi:", fErr);
+            console.warn("Evrak/Fotoğraf SQL Server'a kaydedilemedi:", fErr);
           }
         }
       }

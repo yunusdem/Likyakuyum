@@ -49,6 +49,7 @@ export const CerceveSozlesmeModal: React.FC<CerceveSozlesmeModalProps> = ({
     };
   }, [
     show,
+    musteri?.cariKartId,
     musteri?.unvan,
     musteri?.adres,
     musteri?.ilce,

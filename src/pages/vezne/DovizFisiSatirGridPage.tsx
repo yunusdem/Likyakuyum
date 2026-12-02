@@ -2381,16 +2381,18 @@ export const DovizFisiSatirGridPage: React.FC = () => {
           )}
         </div>
         <div className="d-flex flex-wrap align-items-center gap-2">
-          <Button
-            size="sm"
-            variant="dark"
-            className="px-2.5 py-0.5 border text-white fw-bold shadow-xs d-inline-flex align-items-center gap-1"
-            style={{ fontSize: "11.5px", backgroundColor: "#334155", borderColor: "#1e293b" }}
-            onClick={() => setShowCerceveSozlesmeModal(true)}
-            title="Yabancı Para Alım – Satım Çerçeve Sözleşmesi (A4 / PDF)"
-          >
-            Çerçeve Sözleşme
-          </Button>
+          {Boolean(loadedFis?.cariKartId && Number(loadedFis.cariKartId) > 0) && (
+            <Button
+              size="sm"
+              variant="dark"
+              className="px-2.5 py-0.5 border text-white fw-bold shadow-xs d-inline-flex align-items-center gap-1"
+              style={{ fontSize: "11.5px", backgroundColor: "#334155", borderColor: "#1e293b" }}
+              onClick={() => setShowCerceveSozlesmeModal(true)}
+              title="Yabancı Para Alım – Satım Çerçeve Sözleşmesi (A4 / PDF)"
+            >
+              Çerçeve Sözleşme
+            </Button>
+          )}
           <div className="text-muted" style={{ fontSize: "11px" }}>
             <strong>F1</strong>: Tümünü Kaydet · <strong>F9</strong>: Yazdır (Önizleme) · <strong>F10</strong>: Tümünü Kaydet &amp; Aktif Satırı Yazdır ·{" "}
             <strong>F4</strong>: Arama / Yeni · <strong>Sağ Tık</strong>: Satır Sil ·{" "}
@@ -2532,6 +2534,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
           show={showCerceveSozlesmeModal}
           onHide={() => setShowCerceveSozlesmeModal(false)}
           musteri={{
+            cariKartId: loadedFis?.cariKartId ?? null,
             unvan: loadedFis?.unvan || "",
             vergiKimlikNo: loadedFis?.vergiKimlikNo || "",
             companyDefinitions: tanim,

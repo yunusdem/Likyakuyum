@@ -165,9 +165,15 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
     }
   }, [pendingPhotos, pendingBase64, currentPhotos]);
 
+  const isVergiLevhasi = selectedBelgeTuru === 3;
+  const maxPhotos = isVergiLevhasi ? 5 : 2;
+  const unitLabel = isVergiLevhasi ? "evrak" : "resim";
+
   // Görüntülenecek Fotoğraf Listesini Birleştir
   const photoList = useMemo(() => {
     const list: Array<{ id?: number; base64: string; label: string; isSaved: boolean }> = [];
+    const getItemLabel = (idx: number) =>
+      isVergiLevhasi ? `${idx + 1}. Evrak` : idx === 0 ? "1. Ön Yüz" : idx === 1 ? "2. Arka Yüz" : `${idx + 1}. Belge`;
 
     // 1. Bekleyen fotoğraflar
     const pendingSources = localPhotos.length > 0 ? localPhotos : pendingPhotos || [];
@@ -176,7 +182,7 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
         if (b64) {
           list.push({
             base64: b64,
-            label: idx === 0 ? "1. Ön Yüz" : idx === 1 ? "2. Arka Yüz" : `${idx + 1}. Belge`,
+            label: getItemLabel(idx),
             isSaved: false,
           });
         }
@@ -184,7 +190,7 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
     } else if (pendingBase64) {
       list.push({
         base64: pendingBase64,
-        label: "1. Ön Yüz",
+        label: getItemLabel(0),
         isSaved: false,
       });
     }
@@ -198,7 +204,7 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
             list.push({
               id: cp.fotografId,
               base64: b64,
-              label: idx === 0 ? "1. Ön Yüz" : idx === 1 ? "2. Arka Yüz" : `${idx + 1}. Belge`,
+              label: getItemLabel(idx),
               isSaved: true,
             });
           }
@@ -209,15 +215,15 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
           list.push({
             id: currentPhoto.fotografId,
             base64: b64,
-            label: "1. Ön Yüz",
+            label: getItemLabel(0),
             isSaved: true,
           });
         }
       }
     }
 
-    return list.slice(0, 2);
-  }, [localPhotos, pendingPhotos, pendingBase64, currentPhotos, currentPhoto]);
+    return list.slice(0, maxPhotos);
+  }, [localPhotos, pendingPhotos, pendingBase64, currentPhotos, currentPhoto, isVergiLevhasi, maxPhotos]);
 
   const safeActiveIndex = activeIndex < photoList.length ? activeIndex : 0;
   const activePhoto = photoList[safeActiveIndex] || null;
@@ -437,14 +443,14 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
     let updated: string[];
     let newActiveIdx = 0;
 
-    if (currentB64s.length >= 2) {
+    if (currentB64s.length >= maxPhotos) {
       updated = [...currentB64s];
       const targetIdx = safeActiveIndex < updated.length ? safeActiveIndex : 0;
       updated[targetIdx] = base64;
       newActiveIdx = targetIdx;
-      setLimitWarning(`En fazla 2 resim yüklenebilir. ${targetIdx + 1}. fotoğraf yeni çekilen görselle değiştirildi.`);
+      setLimitWarning(`En fazla ${maxPhotos} ${unitLabel} yüklenebilir. ${targetIdx + 1}. ${unitLabel} yeni çekilen görselle değiştirildi.`);
     } else {
-      updated = [...currentB64s, base64].slice(0, 2);
+      updated = [...currentB64s, base64].slice(0, maxPhotos);
       newActiveIdx = updated.length - 1;
     }
 
@@ -470,17 +476,17 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
 
     const currentB64s = photoList.map((p) => p.base64);
 
-    if (currentB64s.length >= 2) {
+    if (currentB64s.length >= maxPhotos) {
       if (fileArray.length > 1) {
-        setLimitWarning("En fazla 2 resim yüklenebilir. Yalnızca ilk seçilen dosya aktif fotoğrafın yerine alındı.");
+        setLimitWarning(`En fazla ${maxPhotos} ${unitLabel} yüklenebilir. Yalnızca ilk seçilen dosya aktif belgenin yerine alındı.`);
       } else {
-        setLimitWarning(`En fazla 2 resim yüklenebilir. ${safeActiveIndex + 1}. fotoğraf seçilen yeni görselle değiştirildi.`);
+        setLimitWarning(`En fazla ${maxPhotos} ${unitLabel} yüklenebilir. ${safeActiveIndex + 1}. ${unitLabel} seçilen yeni dosyayla değiştirildi.`);
       }
       fileArray = fileArray.slice(0, 1);
     } else {
-      const remainingSlots = 2 - currentB64s.length;
+      const remainingSlots = maxPhotos - currentB64s.length;
       if (fileArray.length > remainingSlots) {
-        setLimitWarning(`En fazla 2 resim yüklenebilir. Seçilen ${fileArray.length} dosyadan ilk ${remainingSlots} tanesi yüklendi.`);
+        setLimitWarning(`En fazla ${maxPhotos} ${unitLabel} yüklenebilir. Seçilen ${fileArray.length} dosyadan ilk ${remainingSlots} tanesi yüklendi.`);
         fileArray = fileArray.slice(0, remainingSlots);
       }
     }
@@ -504,21 +510,21 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
 
       if (rawBase64List.length === 0) return;
 
-      // Üstte/altta boşluklar varsa otomatik kırp
+      // PDF dosyalarına otomatik kırpma uygulama, görselleri kırp
       const croppedList = await Promise.all(
-        rawBase64List.map((b64) => autoCropIdCard(b64))
+        rawBase64List.map((b64) => (b64.startsWith("data:application/pdf") ? Promise.resolve(b64) : autoCropIdCard(b64)))
       );
 
       let updated: string[];
       let newActiveIdx = 0;
 
-      if (currentB64s.length >= 2) {
+      if (currentB64s.length >= maxPhotos) {
         updated = [...currentB64s];
         const targetIdx = safeActiveIndex < updated.length ? safeActiveIndex : 0;
         updated[targetIdx] = croppedList[0];
         newActiveIdx = targetIdx;
       } else {
-        updated = [...currentB64s, ...croppedList].slice(0, 2);
+        updated = [...currentB64s, ...croppedList].slice(0, maxPhotos);
         newActiveIdx = updated.length - 1;
       }
 
@@ -531,16 +537,23 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
         onPhotoSelected(croppedList[0]);
       }
 
-      triggerAutoOcr(updated);
+      const imageOnlyForOcr = updated.filter((b) => !b.startsWith("data:application/pdf"));
+      if (imageOnlyForOcr.length > 0) {
+        triggerAutoOcr(imageOnlyForOcr);
+      }
     } catch (err) {
       console.error("Kimlik görseli işlenirken hata:", err);
     }
   };
 
-  // 2. Fotoğraf (Arka Yüz) Yükleme Tetikleyici
+  // Ek Fotoğraf / Evrak Yükleme Tetikleyici
   const handleAddSecondPhotoClick = () => {
-    if (photoList.length >= 2) {
-      setLimitWarning("En fazla 2 resim yüklenebilir (Ön ve Arka Yüz).");
+    if (photoList.length >= maxPhotos) {
+      setLimitWarning(
+        isVergiLevhasi
+          ? "Vergi Levhası bölümünde en fazla 5 evrak yüklenebilir."
+          : "En fazla 2 resim yüklenebilir (Ön ve Arka Yüz)."
+      );
       return;
     }
     fileInputRef.current?.click();
@@ -604,7 +617,7 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
       >
         <button
           type="button"
-          className={`btn btn-sm p-0 flex-fill text-center border-0 ${selectedBelgeTuru === 0 ? "fw-bold text-primary bg-white shadow-2xs rounded-1" : "text-muted"
+          className={`btn btn-sm p-0 flex-fill text-center border-0 ${selectedBelgeTuru === 0 ? "fw-bold text-white bg-primary shadow-2xs rounded-1" : "text-muted"
             }`}
           onClick={() => onBelgeTuruChange(0)}
           disabled={disabled}
@@ -614,7 +627,7 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
         </button>
         <button
           type="button"
-          className={`btn btn-sm p-0 flex-fill text-center border-0 ${selectedBelgeTuru === 1 ? "fw-bold text-primary bg-white shadow-2xs rounded-1" : "text-muted"
+          className={`btn btn-sm p-0 flex-fill text-center border-0 ${selectedBelgeTuru === 1 ? "fw-bold text-white bg-primary shadow-2xs rounded-1" : "text-muted"
             }`}
           onClick={() => onBelgeTuruChange(1)}
           disabled={disabled}
@@ -624,7 +637,7 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
         </button>
         <button
           type="button"
-          className={`btn btn-sm p-0 flex-fill text-center border-0 ${selectedBelgeTuru === 2 ? "fw-bold text-primary bg-white shadow-2xs rounded-1" : "text-muted"
+          className={`btn btn-sm p-0 flex-fill text-center border-0 ${selectedBelgeTuru === 2 ? "fw-bold text-white bg-primary shadow-2xs rounded-1" : "text-muted"
             }`}
           onClick={() => onBelgeTuruChange(2)}
           disabled={disabled}
@@ -634,7 +647,7 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
         </button>
         <button
           type="button"
-          className={`btn btn-sm p-0 flex-fill text-center border-0 ${selectedBelgeTuru === 3 ? "fw-bold text-primary bg-white shadow-2xs rounded-1" : "text-muted"
+          className={`btn btn-sm p-0 flex-fill text-center border-0 ${selectedBelgeTuru === 3 ? "fw-bold text-white bg-primary shadow-2xs rounded-1" : "text-muted"
             }`}
           onClick={() => onBelgeTuruChange(3)}
           disabled={disabled}
@@ -660,24 +673,24 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
                 onClick={() => setActiveIndex(idx)}
                 title={`${p.label} - Görüntüle`}
               >
-                {idx === 0 ? "1. Ön" : idx === 1 ? "2. Arka" : `${idx + 1}`}
+                {isVergiLevhasi ? `${idx + 1}. Evrak` : idx === 0 ? "1. Ön" : idx === 1 ? "2. Arka" : `${idx + 1}`}
               </button>
             ))}
 
-            {photoList.length === 1 && (
+            {photoList.length < maxPhotos && (
               <button
                 type="button"
                 className="btn btn-sm btn-outline-success px-1.5 py-0 border-dashed"
                 style={{ fontSize: "9px", borderRadius: "6px", lineHeight: "1.6" }}
                 onClick={handleAddSecondPhotoClick}
-                title="2. Arka Yüz Fotoğrafını Ekle"
+                title={isVergiLevhasi ? `${photoList.length + 1}. Evrakı Ekle (En fazla 5)` : "2. Arka Yüz Fotoğrafını Ekle"}
               >
-                + Arka
+                {isVergiLevhasi ? "+ Evrak" : "+ Arka"}
               </button>
             )}
 
             {/* Ön / Arka Yer Değiştir Butonu */}
-            {photoList.length >= 2 && (
+            {!isVergiLevhasi && photoList.length >= 2 && (
               <button
                 type="button"
                 className="btn btn-sm btn-outline-primary px-1 py-0 d-flex align-items-center gap-0.5 fw-semibold shadow-2xs"
@@ -731,16 +744,24 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
       >
         {displayImage ? (
           <>
-            <img
-              src={displayImage}
-              alt="Kimlik Fotoğrafı"
-              style={{
-                width: "100%",
-                height: "100%",
-                objectFit: "contain",
-                padding: "3px",
-              }}
-            />
+            {displayImage.startsWith("data:application/pdf") ? (
+              <div className="d-flex flex-column align-items-center justify-content-center text-danger gap-1">
+                <IconFileText size={36} stroke={1.6} />
+                <span className="fw-bold" style={{ fontSize: "11px" }}>PDF Evrak ({activePhoto?.label})</span>
+                <span className="text-muted" style={{ fontSize: "9.5px" }}>Görüntülemek için tıklayın</span>
+              </div>
+            ) : (
+              <img
+                src={displayImage}
+                alt="Kimlik Fotoğrafı"
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "contain",
+                  padding: "3px",
+                }}
+              />
+            )}
             <div
               className="position-absolute top-0 start-0 m-1 bg-dark bg-opacity-70 text-white rounded-1 px-1 py-0.5"
               style={{ fontSize: "9px", fontWeight: 600, letterSpacing: "0.2px" }}
@@ -779,18 +800,18 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
               className="fw-semibold text-secondary"
               style={{ fontSize: "11px", letterSpacing: "-0.2px" }}
             >
-              Fotoğraf Yok
+              {isVergiLevhasi ? "Evrak Yok" : "Fotoğraf Yok"}
             </span>
             <span className="text-muted" style={{ fontSize: "9px" }}>
-              Ön / Arka Yüz Seç (Maks 2)
+              {isVergiLevhasi ? "Evrak Seç (Maks 5)" : "Ön / Arka Yüz Seç (Maks 2)"}
             </span>
           </div>
         )}
       </div>
 
-      {/* 4. Butonlar: 2. Fotoğraf Ekleme, Yükle/Değiştir ve Sil */}
+      {/* 4. Butonlar: Ek Fotoğraf / Evrak Ekleme, Yükle/Değiştir ve Sil */}
       <div className="d-flex flex-column gap-1 w-100">
-        {photoList.length === 1 && (
+        {photoList.length > 0 && photoList.length < maxPhotos && (
           <button
             type="button"
             className="btn btn-sm btn-outline-success w-100 d-flex align-items-center justify-content-center gap-1 py-1 px-1 fw-bold shadow-2xs"
@@ -800,10 +821,14 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
               fontSize: "11px",
               lineHeight: "1.4",
             }}
-            title="Arka Yüz veya 2. Belge Fotoğrafını Ekle"
+            title={isVergiLevhasi ? `${photoList.length + 1}. Evrakı Ekle (En fazla 5)` : "Arka Yüz veya 2. Belge Fotoğrafını Ekle"}
           >
             <IconPlus size={13} stroke={2.5} />
-            <span>2. Arka Yüz Ekle</span>
+            <span>
+              {isVergiLevhasi
+                ? `${photoList.length + 1}. Evrak Ekle (${photoList.length}/${maxPhotos})`
+                : "2. Arka Yüz Ekle"}
+            </span>
           </button>
         )}
 
@@ -844,10 +869,8 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
             <IconCamera size={13} stroke={1.8} />
             <span>
               {photoList.length === 0
-                ? "FOTOĞRAF YÜKLE (Maks 2)"
-                : photoList.length === 1
-                ? "FOTOĞRAF (1/2)"
-                : "FOTOĞRAF (2/2)"}
+                ? `${isVergiLevhasi ? "EVRAK" : "FOTOĞRAF"} YÜKLE (Maks ${maxPhotos})`
+                : `${isVergiLevhasi ? "EVRAK" : "FOTOĞRAF"} (${photoList.length}/${maxPhotos})`}
             </span>
             <IconChevronDown size={12} stroke={2} />
           </Dropdown.Toggle>
@@ -860,10 +883,12 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
               <IconUpload size={14} className="text-success" />
               <span>
                 {photoList.length === 0
-                  ? "Dosyadan Seç (En fazla 2)"
-                  : photoList.length === 1
-                  ? "Dosyadan Seç (2. Arka Yüz)"
-                  : `Aktif Fotoğrafı Değiştir (${safeActiveIndex + 1}. Belge)`}
+                  ? `Dosyadan Seç (En fazla ${maxPhotos})`
+                  : photoList.length < maxPhotos
+                  ? isVergiLevhasi
+                    ? `Dosyadan Seç (${photoList.length + 1}. Evrak)`
+                    : "Dosyadan Seç (2. Arka Yüz)"
+                  : `Aktif ${isVergiLevhasi ? "Evrakı" : "Fotoğrafı"} Değiştir (${safeActiveIndex + 1}. Belge)`}
               </span>
             </Dropdown.Item>
             <Dropdown.Item
@@ -873,10 +898,12 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
               <IconCamera size={14} className="text-primary" />
               <span>
                 {photoList.length === 0
-                  ? "Kameradan Çek (En fazla 2)"
-                  : photoList.length === 1
-                  ? "Kameradan Çek (2. Arka Yüz)"
-                  : `Aktif Fotoğrafı Değiştir (${safeActiveIndex + 1}. Belge)`}
+                  ? `Kameradan Çek (En fazla ${maxPhotos})`
+                  : photoList.length < maxPhotos
+                  ? isVergiLevhasi
+                    ? `Kameradan Çek (${photoList.length + 1}. Evrak)`
+                    : "Kameradan Çek (2. Arka Yüz)"
+                  : `Aktif ${isVergiLevhasi ? "Evrakı" : "Fotoğrafı"} Değiştir (${safeActiveIndex + 1}. Belge)`}
               </span>
             </Dropdown.Item>
             {photoList.length > 0 && (
@@ -1557,17 +1584,31 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
         <Modal.Body className="p-3 text-center bg-light">
           {displayImage ? (
             <div className="d-flex flex-column align-items-center justify-content-center">
-              <img
-                src={displayImage}
-                alt="Belge Tam Boyut"
-                style={{
-                  maxWidth: "100%",
-                  maxHeight: "70vh",
-                  objectFit: "contain",
-                  borderRadius: "8px",
-                  boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
-                }}
-              />
+              {displayImage.startsWith("data:application/pdf") ? (
+                <iframe
+                  src={displayImage}
+                  title="PDF Evrak Önizleme"
+                  style={{
+                    width: "100%",
+                    height: "70vh",
+                    border: "1px solid #cbd5e1",
+                    borderRadius: "8px",
+                    backgroundColor: "#fff",
+                  }}
+                />
+              ) : (
+                <img
+                  src={displayImage}
+                  alt="Belge Tam Boyut"
+                  style={{
+                    maxWidth: "100%",
+                    maxHeight: "70vh",
+                    objectFit: "contain",
+                    borderRadius: "8px",
+                    boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
+                  }}
+                />
+              )}
 
               {photoList.length > 1 && (
                 <div className="d-flex align-items-center justify-content-center gap-2 mt-3 bg-white p-2 rounded-3 shadow-sm border">
