@@ -559,7 +559,6 @@ export const LoginPage: React.FC = () => {
                             if (!dbAraniyor) sorgula();
                           }
                         }}
-                        placeholder="Örn: D20AC0001"
                         style={{ letterSpacing: "0.5px" }}
                         autoComplete="off"
                         maxLength={20}
