@@ -35,6 +35,7 @@ import {
   IconPrinter,
   IconSearch,
   IconDownload,
+  IconFileText,
 } from "@tabler/icons-react";
 import ERPToolbar from "../../components/common/ERPToolbar";
 import CodeLookupInput from "../../components/common/CodeLookupInput";
@@ -54,6 +55,8 @@ import {
   CariFotografItem,
 } from "../../services/cariService";
 import { CariKimlikFotografSection } from "../../components/cari/CariKimlikFotografSection";
+import { KimlikDegistirmeNedeniBelgeSection } from "../../components/cari/KimlikDegistirmeNedeniBelgeSection";
+import { CerceveSozlesmeModal } from "../../components/vezne/CerceveSozlesmeModal";
 import { OcrExtractedData } from "../../utils/kimlikOcrParser";
 import { ebelgeService } from "../../services/ebelgeService";
 import { KnskCariAlani } from "../ebelge/EBelgeKnsk";
@@ -221,6 +224,7 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
   const [alertSuccess, setAlertSuccess] = useState<string | null>(null);
   const [alertError, setAlertError] = useState<string | null>(null);
   const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
+  const [showCerceveSozlesmeModal, setShowCerceveSozlesmeModal] = useState<boolean>(false);
   const [showLookupModal, setShowLookupModal] = useState<boolean>(false);
   const [isGibSorgulaniyor, setIsGibSorgulaniyor] = useState<boolean>(false);
   // GİB'de kayıtlı olmadığı görülen numara: bu numarayla kayıt engellenir
@@ -1484,6 +1488,19 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
             })}
           </div>
         }
+        rightContent={
+          <Button
+            variant="outline-primary"
+            size="sm"
+            className="d-inline-flex align-items-center gap-1 fw-semibold py-0.5 px-2 text-nowrap"
+            style={{ fontSize: "11.5px", height: "28px" }}
+            onClick={() => setShowCerceveSozlesmeModal(true)}
+            title="Yabancı Para Alım – Satım Çerçeve Sözleşmesi (A4 / PDF / WhatsApp)"
+          >
+            <IconFileText size={14} />
+            <span>Çerçeve Sözleşme</span>
+          </Button>
+        }
       />
 
       {/* Bildirimler: sayfa dışı, sağ altta sabit konumlu, yer kaplamaz; çarpıya basınca veya bir süre sonra kapanır */}
@@ -1758,6 +1775,7 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
                         onPhotoDeleted={handlePhotoDeleted}
                         onOcrApply={handleOcrApply}
                         disabled={isSaving}
+                        hideKimlikDegistirmeNedeni={true}
                         kimlikDegistirmeNedeni={formData.kimlikDegistirmeNedeni || ""}
                         onKimlikDegistirmeNedeniChange={(neden) => handleInputChange("kimlikDegistirmeNedeni", neden)}
                         kimlikBelgeData={formData.kimlikBelgeData}
@@ -2111,6 +2129,28 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
                         />
                       </Col>
                     </Form.Group>
+
+                    <div className="mt-3 pt-2.5 border-top">
+                      <div style={{ maxWidth: "205px" }}>
+                        <KimlikDegistirmeNedeniBelgeSection
+                          neden={formData.kimlikDegistirmeNedeni || ""}
+                          onNedenChange={(neden) => handleInputChange("kimlikDegistirmeNedeni", neden)}
+                          belgeData={formData.kimlikBelgeData}
+                          belgeMime={formData.kimlikBelgeMime}
+                          belgeDosyaAdi={formData.kimlikBelgeDosyaAdi}
+                          onBelgeChange={(payload) => {
+                            setFormData((prev) => ({
+                              ...prev,
+                              kimlikBelgeData: payload.belgeData,
+                              kimlikBelgeMime: payload.belgeMime,
+                              kimlikBelgeDosyaAdi: payload.belgeDosyaAdi,
+                            }));
+                          }}
+                          disabled={isSaving}
+                          layout="vertical"
+                        />
+                      </div>
+                    </div>
                     </div>
                   </Tab.Pane>
 
@@ -2562,6 +2602,21 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
           </Button>
         </Modal.Footer>
       </Modal>
+
+      <CerceveSozlesmeModal
+        show={showCerceveSozlesmeModal}
+        onHide={() => setShowCerceveSozlesmeModal(false)}
+        musteri={{
+          cariKartId: !isNewRecord && selectedCari?.id ? Number(selectedCari.id) : null,
+          unvan: formData.ad || "",
+          adres: formData.adres || "",
+          ilce: lookups.ilceList.find((x) => Number(x.id) === Number(formData.ilceId))?.ad || "",
+          il: lookups.ilList.find((x) => Number(x.id) === Number(formData.ilId))?.ad || "",
+          telefon: formData.telefon || "",
+          vergiDairesi: lookups.vergiDairesiList.find((x) => Number(x.id) === Number(formData.vergiDairesiId))?.ad || "",
+          vergiKimlikNo: formData.vergiKimlikNo || "",
+        }}
+      />
     </div>
   );
 };

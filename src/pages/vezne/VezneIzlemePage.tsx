@@ -28,6 +28,8 @@ import {
   IconPlus,
   IconMinus,
   IconArrowsVertical,
+  IconChevronDown,
+  IconChevronUp,
 } from "@tabler/icons-react";
 import ERPToolbar from "../../components/common/ERPToolbar";
 import {
@@ -87,6 +89,7 @@ export const VezneIzlemePage: React.FC = () => {
   // UI / Selection state (Read-only monitoring, clicking selects the kasa/vezne)
   const [selectedVezneId, setSelectedVezneId] = useState<number | null>(null);
   const [selectedParaId, setSelectedParaId] = useState<number | null>(null);
+  const [expandedChunks, setExpandedChunks] = useState<Record<number, boolean>>({});
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [lastRefreshed, setLastRefreshed] = useState<Date>(new Date());
   const [notification, setNotification] = useState<{
@@ -221,11 +224,19 @@ export const VezneIzlemePage: React.FC = () => {
     [getDecimalsForPara]
   );
 
-  // Fetch izleme data from backend
+  const isFetchingRef = useRef<boolean>(false);
+  const pendingRefetchRef = useRef<boolean>(false);
+
+  // Fetch izleme data from backend (in-flight korumalı; üst üste istek birikmesini engeller)
   const fetchData = useCallback(async (silent: boolean = false) => {
+    if (isFetchingRef.current) {
+      pendingRefetchRef.current = true;
+      return;
+    }
+    isFetchingRef.current = true;
     if (!silent) setIsLoading(true);
     try {
-      const data = await VezneIzlemeService.getIzlemeData();
+      const data = await VezneIzlemeService.getIzlemeData(silent);
       if (data) {
         const sortedRows = sortVezneRows(data.rows);
         const defsSec =
@@ -252,15 +263,20 @@ export const VezneIzlemePage: React.FC = () => {
         }
       }
     } catch (err: any) {
-      console.error("Vezne izleme verisi yükleme hatası:", err);
       if (!silent) {
+        console.error("Vezne izleme verisi yükleme hatası:", err);
         setNotification({
           type: "danger",
           message: err?.message || "Vezne izleme verileri yüklenemedi.",
         });
       }
     } finally {
+      isFetchingRef.current = false;
       if (!silent) setIsLoading(false);
+      if (pendingRefetchRef.current) {
+        pendingRefetchRef.current = false;
+        void fetchData(true);
+      }
     }
   }, [companyDefinitions]);
 
@@ -316,11 +332,11 @@ export const VezneIzlemePage: React.FC = () => {
         ? Number(companyDefinitions.TAZELEME_SURESI)
         : (settings.tazelemeSuresi > 0 ? settings.tazelemeSuresi : 5);
 
-    // Fast 2s fallback interval while tab is visible so external changes show up in max 2s without refresh
-    const pollSec = Math.min(configuredSec, 2);
+    // Anlık güncellemeler SSE + BroadcastChannel ile geldiği için yedek yoklama en az 5 sn olmalı
+    const pollSec = Math.max(configuredSec, 5);
 
     const interval = setInterval(() => {
-      if (!isAnyModalOpen && document.visibilityState === "visible") {
+      if (!isAnyModalOpen && document.visibilityState === "visible" && !isFetchingRef.current) {
         fetchData(true);
       }
     }, pollSec * 1000);
@@ -513,6 +529,7 @@ export const VezneIzlemePage: React.FC = () => {
         handleOpenVezneBakiye();
       } else if (e.key === "F9") {
         e.preventDefault();
+        e.stopPropagation();
         handleOpenFirmaDurumu();
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
@@ -553,7 +570,12 @@ export const VezneIzlemePage: React.FC = () => {
           const activeChunkIdx = currColIdx >= 0 ? Math.floor(currColIdx / CHUNK_SIZE) : 0;
 
           if (currRowIdx >= 0 && currRowIdx < rows.length - 1) {
-            const nextId = rows[currRowIdx + 1].paraId;
+            const nextRowIdx = currRowIdx + 1;
+            const nextId = rows[nextRowIdx].paraId;
+            const defaultLimit = vezneChunks.length === 1 ? 16 : vezneChunks.length === 2 ? 9 : 5;
+            if (nextRowIdx >= defaultLimit) {
+              setExpandedChunks((prev) => (prev[activeChunkIdx] ? prev : { ...prev, [activeChunkIdx]: true }));
+            }
             setSelectedParaId(nextId);
             scrollActiveIntoView(activeChunkIdx, nextId);
           } else if (currRowIdx === rows.length - 1) {
@@ -623,9 +645,11 @@ export const VezneIzlemePage: React.FC = () => {
     handleOpenFirmaDurumu,
   ]);
 
-  // Format Toplam column: always shows currency unit at the end
-  const renderToplam = (row: VezneIzlemeRow): string => {
-    const total = row.toplam;
+  // Format Toplam column: shows sum of only the vezneler in that table chunk (not grand total)
+  const renderToplam = (row: VezneIzlemeRow, chunkCols?: VezneIzlemeColumn[]): string => {
+    const total = chunkCols
+      ? chunkCols.reduce((sum, col) => sum + (Number(row.bakiyeler[col.vezneId]) || 0), 0)
+      : row.toplam;
     if (total === 0 || isNaN(total)) {
       return row.paraKodu;
     }
@@ -637,12 +661,23 @@ export const VezneIzlemePage: React.FC = () => {
     <div className="w-100 pb-3 d-flex flex-column h-100" style={{ minHeight: "calc(100vh - 56px)" }}>
       {/* Top ERP Toolbar */}
       <ERPToolbar
+        disableShortcuts={true}
         onRefresh={() => fetchData(false)}
         onPrint={() => window.print()}
         pageTitle="Ö- Vezne İzleme"
         hideDelete
         hideSearch
         hideNavigation
+        centerContent={
+          activeCol ? (
+            <div className="d-flex align-items-center gap-1.5 font-monospace text-nowrap">
+              <span className="small text-muted">Aktif Kasa:</span>
+              <span className="badge bg-primary px-2.5 py-1 fw-bold fs-7 shadow-2xs">
+                [{activeCol.kod}] {activeCol.ad}
+              </span>
+            </div>
+          ) : undefined
+        }
         rightContent={
           <div className="d-flex align-items-center gap-2">
             <span
@@ -704,6 +739,10 @@ export const VezneIzlemePage: React.FC = () => {
               const fillerCount = Math.max(0, 6 - chunk.length);
               const fillerArray = Array.from({ length: fillerCount }, (_, i) => i);
               const isMultiChunk = vezneChunks.length > 1;
+              const defaultRowLimit = vezneChunks.length === 1 ? 16 : vezneChunks.length === 2 ? 9 : 5;
+              const isChunkExpanded = Boolean(expandedChunks[chunkIdx]);
+              const hasMoreRows = rows.length > defaultRowLimit;
+              const visibleRows = isChunkExpanded || !hasMoreRows ? rows : rows.slice(0, defaultRowLimit);
 
               return (
                 <div key={`vezne-chunk-${chunkIdx}`} id={`vezne-chunk-container-${chunkIdx}`} className="mb-3">
@@ -897,7 +936,7 @@ export const VezneIzlemePage: React.FC = () => {
 
                       {/* Body (Read-only values, Click selects Kasa) */}
                       <tbody>
-                        {rows.map((row, rIdx) => {
+                        {visibleRows.map((row, rIdx) => {
                           const isRowActive = row.paraId === selectedParaId;
                           const baseRowBg = rIdx % 2 === 0 ? "#ffffff" : "#f8fafc";
                           const isLastRow = rIdx === rows.length - 1;
@@ -1023,13 +1062,43 @@ export const VezneIzlemePage: React.FC = () => {
                                   color: isRowActive ? "#0c4a6e" : "#0f172a",
                                 }}
                               >
-                                {renderToplam(row)}
+                                {renderToplam(row, chunk)}
                               </td>
                             </tr>
                           );
                         })}
                       </tbody>
                     </Table>
+                    {hasMoreRows && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedChunks((prev) => ({
+                            ...prev,
+                            [chunkIdx]: !prev[chunkIdx],
+                          }))
+                        }
+                        className="w-100 btn btn-light border-0 border-top rounded-0 py-1 d-flex align-items-center justify-content-center gap-1 text-primary fw-semibold"
+                        style={{ fontSize: "11.5px", backgroundColor: "#f8fafc" }}
+                        title={
+                          isChunkExpanded
+                            ? `İlk ${defaultRowLimit} satıra daralt`
+                            : `Tüm satırları göster (${rows.length} satır)`
+                        }
+                      >
+                        {isChunkExpanded ? (
+                          <>
+                            <IconChevronUp size={16} />
+                            <span>Daralt</span>
+                          </>
+                        ) : (
+                          <>
+                            <IconChevronDown size={16} />
+                            <span>+{rows.length - defaultRowLimit} satır daha</span>
+                          </>
+                        )}
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -1181,16 +1250,6 @@ export const VezneIzlemePage: React.FC = () => {
               <span>F9) Firma durumu</span>
             </button>
           </div>
-
-          {/* Aktif Seçili Kasa Göstergesi */}
-          {activeCol && (
-            <div className="d-flex align-items-center gap-1.5 font-monospace text-nowrap">
-              <span className="small text-muted">Aktif Kasa:</span>
-              <span className="badge bg-primary px-2.5 py-1 fw-bold fs-7 shadow-2xs">
-                [{activeCol.kod}] {activeCol.ad}
-              </span>
-            </div>
-          )}
         </div>
       </div>
 

@@ -288,7 +288,13 @@ export const LoginPage: React.FC = () => {
       }
 
       await login({ musteriNo: no, firmaId: secilenFirma, username: cleanUsername, password });
-      navigate("/dashboard", { replace: true });
+      const loggedUser = AuthService.getUser();
+      const targetPath = loggedUser?.merkez?.sifreDegismeli
+        ? "/sifre-degistir"
+        : loggedUser?.sadeceDovizFisiGorebilir
+          ? "/vezne/doviz-fisi-kayit"
+          : "/dashboard";
+      navigate(targetPath, { replace: true });
     } catch (err: any) {
       if (engelGoster(err)) return;
       // Kullanıcı seçilen veritabanında tanımlı değilse de aynı yanıt döner (kullanıcı adı sızdırılmaz)

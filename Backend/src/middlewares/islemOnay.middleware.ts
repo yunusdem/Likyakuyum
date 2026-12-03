@@ -152,6 +152,8 @@ export const islemOnayKapisi = async (req: Request, res: Response, next: NextFun
     };
 
     const dbUser = await UserSqlRepository.findById(String(userId), dbContext).catch(() => null);
+    // Sistem yöneticisi hiçbir işlemde onay almaz
+    if (dbUser?.isSysAdmin) return next();
     const onayVezneId = Number(dbUser?.onayAlinacakVezneId || 0);
     const onayIslemler = Array.isArray(dbUser?.onayAlinacakIslemler) ? dbUser!.onayAlinacakIslemler : [];
 

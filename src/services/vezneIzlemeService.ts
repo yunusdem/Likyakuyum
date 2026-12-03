@@ -58,9 +58,11 @@ export interface VezneSonIslemItem {
 }
 
 export class VezneIzlemeService {
-  public static async getIzlemeData(): Promise<VezneIzlemeDataResponse> {
+  public static async getIzlemeData(silent: boolean = false): Promise<VezneIzlemeDataResponse> {
     const res = await apiClient.request<VezneIzlemeDataResponse>("/vezne/izleme", {
       method: "GET",
+      timeoutMs: 30000,
+      silent,
     });
     return res.data;
   }

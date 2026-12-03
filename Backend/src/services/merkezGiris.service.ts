@@ -462,16 +462,23 @@ export class MerkezGirisService {
     }
 
     let sifreDogru: boolean;
+    let merkezSifresiGuncellenecek = false;
     const tasinacak = kullanici.sifreHash === ESKI_SIFRE_ISARETI;
     if (tasinacak) {
       sifreDogru = !!eskiSifre && (await comparePassword(sifre, eskiSifre));
+      merkezSifresiGuncellenecek = sifreDogru;
     } else {
       sifreDogru = await sifreDogrula(sifre, kullanici.sifreHash);
+      // Merkezdeki hash ile firma veritabanındaki (TODVZ_KULLANICI.SIFRE) şifre senkron dışı kaldıysa firma kartındaki şifreyi de doğrula ve merkeze eşitle
+      if (!sifreDogru && eskiSifre && (await comparePassword(sifre, eskiSifre))) {
+        sifreDogru = true;
+        merkezSifresiGuncellenecek = true;
+      }
     }
     if (!sifreDogru) return reddet("Şifre hatalı", gecersiz());
     if (kullanici.durum !== "AKTIF") return reddet("Kullanıcı pasif", redHatasi("KULLANICI_PASIF"));
 
-    if (tasinacak) {
+    if (merkezSifresiGuncellenecek) {
       await KullaniciSqlRepository.sifreGuncelle(kullanici.kullaniciId, await sifreHashle(sifre), false);
     }
     await KullaniciSqlRepository.girisSonucuYaz(kullanici.kullaniciId, true);

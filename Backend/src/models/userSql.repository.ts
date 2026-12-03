@@ -515,7 +515,7 @@ export class UserSqlRepository {
 
       const result = await request.query<TodvzKullaniciEntity>(`
         ${UserSqlRepository.BASE_SELECT}
-        WHERE U.[AD] = @username
+        WHERE LTRIM(RTRIM(U.[AD])) = @username
       `);
 
       if (!result.recordset || result.recordset.length === 0) {

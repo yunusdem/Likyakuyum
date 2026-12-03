@@ -351,19 +351,31 @@ const DashboardLayout: React.FC = () => {
 
   const isSadeceDovizFisi = Boolean(user?.sadeceDovizFisiGorebilir);
   if (isSadeceDovizFisi) {
+    const cleanPath = location.pathname.replace(/\/+$/, "").toLowerCase();
     const allowedDovizPaths = [
       "/vezne/doviz-fisi-kayit",
       "/vezne/doviz-fisi-duzeltme",
       "/vezne/doviz-fisi",
       "/vezne/doviz-fis",
       "/vezne/doviz-fis-duzeltme",
+      ...(user?.merkez?.sifreDegismeli ? ["/sifre-degistir"] : []),
     ];
-    if (!allowedDovizPaths.includes(location.pathname)) {
-      return <Navigate to="/vezne/doviz-fisi-kayit" replace />;
+    if (!allowedDovizPaths.includes(cleanPath)) {
+      return <Navigate to={user?.merkez?.sifreDegismeli ? "/sifre-degistir" : "/vezne/doviz-fisi-kayit"} replace />;
     }
     return (
       <div className="min-vh-100 w-100 bg-light p-2" data-sayfa-icerik="true">
-        <Outlet />
+        <LisansUyariBandi />
+        <React.Suspense
+          fallback={
+            <div className="d-flex align-items-center justify-content-center min-vh-100 text-muted">
+              Yükleniyor...
+            </div>
+          }
+        >
+          <Outlet />
+        </React.Suspense>
+        <VezneTransferOnayDinleyici />
       </div>
     );
   }

@@ -59,6 +59,7 @@ export interface CariKimlikFotografSectionProps {
     belgeMime: string | null;
     belgeDosyaAdi: string | null;
   }) => void;
+  hideKimlikDegistirmeNedeni?: boolean;
 }
 
 export const getBelgeTuruTitle = (turu?: number): string => {
@@ -93,6 +94,7 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
   kimlikBelgeMime,
   kimlikBelgeDosyaAdi,
   onKimlikBelgeChange,
+  hideKimlikDegistirmeNedeni = false,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -1499,18 +1501,20 @@ export const CariKimlikFotografSection: React.FC<CariKimlikFotografSectionProps>
         )}
 
         {/* Kimlik Değiştirme Nedeni ve Doğrudan SQL'de Saklanan Belge / Fotoğraf Alanı */}
-        <div className="w-100 mt-2 border-top pt-2">
-          <KimlikDegistirmeNedeniBelgeSection
-            neden={kimlikDegistirmeNedeni || ""}
-            onNedenChange={(val) => onKimlikDegistirmeNedeniChange?.(val)}
-            belgeData={kimlikBelgeData}
-            belgeMime={kimlikBelgeMime}
-            belgeDosyaAdi={kimlikBelgeDosyaAdi}
-            onBelgeChange={(payload) => onKimlikBelgeChange?.(payload)}
-            disabled={disabled}
-            layout="vertical"
-          />
-        </div>
+        {!hideKimlikDegistirmeNedeni && (
+          <div className="w-100 mt-2 border-top pt-2">
+            <KimlikDegistirmeNedeniBelgeSection
+              neden={kimlikDegistirmeNedeni || ""}
+              onNedenChange={(val) => onKimlikDegistirmeNedeniChange?.(val)}
+              belgeData={kimlikBelgeData}
+              belgeMime={kimlikBelgeMime}
+              belgeDosyaAdi={kimlikBelgeDosyaAdi}
+              onBelgeChange={(payload) => onKimlikBelgeChange?.(payload)}
+              disabled={disabled}
+              layout="vertical"
+            />
+          </div>
+        )}
       </div>
 
       {/* Kamera Modalı */}

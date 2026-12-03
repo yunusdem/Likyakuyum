@@ -57,7 +57,7 @@ export class KullaniciSqlRepository {
       .request()
       .input("firmaId", sql.Int, firmaId)
       .input("ad", sql.NVarChar(50), kullaniciAdi.trim())
-      .query(`${SECIM} WHERE k.FIRMA_ID = @firmaId AND k.KULLANICI_ADI = @ad`);
+      .query(`${SECIM} WHERE k.FIRMA_ID = @firmaId AND LTRIM(RTRIM(k.KULLANICI_ADI)) = @ad`);
     return res.recordset[0] ? satirdan(res.recordset[0]) : null;
   }
 

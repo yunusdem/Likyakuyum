@@ -1150,9 +1150,12 @@ const UserDefinitionsPage: React.FC = () => {
           dovizFisDizayn: currentUser.dovizFisDizayn ?? null,
           sarrafFisDizayn: currentUser.sarrafFisDizayn ?? null,
           sadeceDovizFisiGorebilir: Boolean(currentUser.sadeceDovizFisiGorebilir),
-          onayAlinacakVezneId: currentUser.onayAlinacakVezneId != null && Number(currentUser.onayAlinacakVezneId) > 0 ? Number(currentUser.onayAlinacakVezneId) : null,
+          onayAlinacakVezneId:
+            !currentUser.isSysAdmin && currentUser.onayAlinacakVezneId != null && Number(currentUser.onayAlinacakVezneId) > 0
+              ? Number(currentUser.onayAlinacakVezneId)
+              : null,
           onayAlinacakIslemler:
-            currentUser.onayAlinacakVezneId && Array.isArray(currentUser.onayAlinacakIslemler)
+            !currentUser.isSysAdmin && currentUser.onayAlinacakVezneId && Array.isArray(currentUser.onayAlinacakIslemler)
               ? currentUser.onayAlinacakIslemler
               : [],
         };
@@ -1245,9 +1248,12 @@ const UserDefinitionsPage: React.FC = () => {
           dovizFisDizayn: currentUser.dovizFisDizayn ?? null,
           sarrafFisDizayn: currentUser.sarrafFisDizayn ?? null,
           sadeceDovizFisiGorebilir: Boolean(currentUser.sadeceDovizFisiGorebilir),
-          onayAlinacakVezneId: currentUser.onayAlinacakVezneId != null && Number(currentUser.onayAlinacakVezneId) > 0 ? Number(currentUser.onayAlinacakVezneId) : null,
+          onayAlinacakVezneId:
+            !currentUser.isSysAdmin && currentUser.onayAlinacakVezneId != null && Number(currentUser.onayAlinacakVezneId) > 0
+              ? Number(currentUser.onayAlinacakVezneId)
+              : null,
           onayAlinacakIslemler:
-            currentUser.onayAlinacakVezneId && Array.isArray(currentUser.onayAlinacakIslemler)
+            !currentUser.isSysAdmin && currentUser.onayAlinacakVezneId && Array.isArray(currentUser.onayAlinacakIslemler)
               ? currentUser.onayAlinacakIslemler
               : [],
         };
@@ -1632,6 +1638,11 @@ const UserDefinitionsPage: React.FC = () => {
                             if (val && currentUser.cariSinirlamaTipi > 0) {
                               updateField("cariSinirlamaTipi", 0);
                             }
+                            if (val) {
+                              updateField("onayAlinacakVezneId", null);
+                              updateField("onayAlinacakIslemler", []);
+                              setOnayVezneInput("");
+                            }
                           }}
                         />
 
@@ -1694,75 +1705,11 @@ const UserDefinitionsPage: React.FC = () => {
                         />
                         <Form.Check
                           type="checkbox"
-                          id="hasCashDeskBalanceCheck"
-                          label="Vezne bakiye kontrolü"
-                          checked={currentUser.hasCashDeskBalanceCheck}
-                          onChange={(e) =>
-                            updateField("hasCashDeskBalanceCheck", e.target.checked)
-                          }
-                        />
-                        <Form.Check
-                          type="checkbox"
-                          id="canViewAccountBalance"
-                          label="Cari bakiye görebilir"
-                          checked={currentUser.canViewAccountBalance}
-                          onChange={(e) =>
-                            updateField("canViewAccountBalance", e.target.checked)
-                          }
-                        />
-                        <Form.Check
-                          type="checkbox"
-                          id="canViewOpenTermTrans"
-                          label="Açık vadeli işlemleri görebilir"
-                          checked={currentUser.canViewOpenTermTrans}
-                          onChange={(e) =>
-                            updateField("canViewOpenTermTrans", e.target.checked)
-                          }
-                        />
-                        <Form.Check
-                          type="checkbox"
-                          id="hasSlipBankAccountPerm"
-                          label="Fiş banka hesabı seçme yetkisi"
-                          checked={currentUser.hasSlipBankAccountPerm}
-                          onChange={(e) =>
-                            updateField("hasSlipBankAccountPerm", e.target.checked)
-                          }
-                        />
-                        <Form.Check
-                          type="checkbox"
                           id="hasSlipAmountChangePerm"
                           label="Fişte tutar değiştirme yetkisi"
                           checked={currentUser.hasSlipAmountChangePerm}
                           onChange={(e) =>
                             updateField("hasSlipAmountChangePerm", e.target.checked)
-                          }
-                        />
-                        <Form.Check
-                          type="checkbox"
-                          id="isSuspiciousTransAuth"
-                          label="Şüpheli işlemler yetkilisi"
-                          checked={currentUser.isSuspiciousTransAuth}
-                          onChange={(e) =>
-                            updateField("isSuspiciousTransAuth", e.target.checked)
-                          }
-                        />
-                        <Form.Check
-                          type="checkbox"
-                          id="noCrossRateCheck"
-                          label="Cari dekontda çapraz kur kontrolü yok"
-                          checked={currentUser.noCrossRateCheck}
-                          onChange={(e) =>
-                            updateField("noCrossRateCheck", e.target.checked)
-                          }
-                        />
-                        <Form.Check
-                          type="checkbox"
-                          id="hasVezneLastTransactionsPerm"
-                          label="Vezne son işlemleri görebilir"
-                          checked={currentUser.hasVezneLastTransactionsPerm || currentUser.isSysAdmin}
-                          disabled={currentUser.isSysAdmin}
-                          onChange={(e) =>
-                            updateField("hasVezneLastTransactionsPerm", e.target.checked)
                           }
                         />
                         <Form.Check
@@ -1847,7 +1794,7 @@ const UserDefinitionsPage: React.FC = () => {
                   <Col xs={12} lg={4}>
                     <div className="p-2 rounded-3 border bg-light h-100 d-flex flex-column gap-1">
                       <h6 className="fw-bold text-dark pb-1 border-bottom mb-1">
-                        Donanım, Yakınlaştırma & Kur
+                        Donanım & Kur
                       </h6>
 
                       {/* Yazıcı */}
@@ -1908,51 +1855,6 @@ const UserDefinitionsPage: React.FC = () => {
                                 <IconBinoculars size={15} />
                               </Button>
                             </InputGroup>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Zoom Ayarları */}
-                      <div className="py-1 px-2 bg-white rounded border">
-                        <div className="d-flex align-items-center justify-content-between gap-2 flex-wrap">
-                          <span className="small text-secondary fw-semibold d-flex align-items-center gap-1 flex-shrink-0">
-                            <IconZoomIn size={16} /> Ekran Yakınlaştırma
-                          </span>
-                          <div className="d-flex align-items-center gap-2">
-                            <div className="d-flex align-items-center gap-1">
-                              <span className="small text-muted text-nowrap">Yatay:</span>
-                              <Form.Control
-                                type="text"
-                                inputMode="numeric"
-                                data-numeric="true"
-                                size="sm"
-                                value={currentUser.horizontalZoom || ""}
-                                onFocus={(e) => handleInputFocusOrClick(e, "horizontalZoom")}
-                                onClick={(e) => handleInputFocusOrClick(e, "horizontalZoom")}
-                                onChange={(e) =>
-                                  updateField("horizontalZoom", onlyDigits(e.target.value))
-                                }
-                                className="bg-light border text-center px-1"
-                                style={{ width: "54px" }}
-                              />
-                            </div>
-                            <div className="d-flex align-items-center gap-1">
-                              <span className="small text-muted text-nowrap">Dikey:</span>
-                              <Form.Control
-                                type="text"
-                                inputMode="numeric"
-                                data-numeric="true"
-                                size="sm"
-                                value={currentUser.verticalZoom || ""}
-                                onFocus={(e) => handleInputFocusOrClick(e, "verticalZoom")}
-                                onClick={(e) => handleInputFocusOrClick(e, "verticalZoom")}
-                                onChange={(e) =>
-                                  updateField("verticalZoom", onlyDigits(e.target.value))
-                                }
-                                className="bg-light border text-center px-1"
-                                style={{ width: "54px" }}
-                              />
-                            </div>
                           </div>
                         </div>
                       </div>
@@ -2296,31 +2198,8 @@ const UserDefinitionsPage: React.FC = () => {
                           />
                         </div>
 
-                        {/* Fiş dizaynı (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md FD3, FD6): döviz / sarraf fişi hangi dizaynla basılır */}
-                        {([["dovizFisDizayn", "Döviz fiş dizaynı"], ["sarrafFisDizayn", "Sarraf fiş dizaynı"]] as const).map(([alan, etiket]) => (
-                          <div key={alan} className="py-1 px-2 bg-white rounded border">
-                            <div className="d-flex align-items-center justify-content-between gap-2">
-                              <span className="small text-secondary fw-semibold d-flex align-items-center gap-1 flex-shrink-0">
-                                <IconPrinter size={15} /> {etiket}:
-                              </span>
-                              <Form.Select
-                                size="sm"
-                                aria-label={etiket}
-                                disabled={!kartYoneticisi}
-                                style={{ maxWidth: "185px", fontSize: "12px" }}
-                                value={currentUser[alan] === null || currentUser[alan] === undefined ? "" : String(currentUser[alan])}
-                                onChange={(e) => updateField(alan, kartAyariOku(e.target.value))}
-                              >
-                                {DIZAYN_AYAR_SECENEKLERI.map((o) => (
-                                  <option key={String(o.deger)} value={o.deger === null ? "" : String(o.deger)}>{o.ad}</option>
-                                ))}
-                              </Form.Select>
-                            </div>
-                          </div>
-                        ))}
-
                         {/* Onay Alınacak Vezne */}
-                        <div className="py-1 px-2 bg-white rounded border">
+                        <div className={`py-1 px-2 bg-white rounded border ${currentUser.isSysAdmin ? "opacity-50" : ""}`}>
                           <div className="d-flex align-items-center justify-content-between gap-2">
                             <span className="small text-secondary fw-semibold d-flex align-items-center gap-1 flex-shrink-0">
                               <IconUserCheck size={15} /> Onay alınacak vezne:
@@ -2329,8 +2208,9 @@ const UserDefinitionsPage: React.FC = () => {
                               <Form.Control
                                 type="text"
                                 size="sm"
-                                disabled={isLoading || !kartYoneticisi}
-                                value={onayVezneInput}
+                                disabled={isLoading || !kartYoneticisi || currentUser.isSysAdmin}
+                                value={currentUser.isSysAdmin ? "" : onayVezneInput}
+                                title={currentUser.isSysAdmin ? "Sistem yöneticisi onay almaz" : undefined}
                                 onChange={(e) => {
                                   const v = e.target.value;
                                   setOnayVezneInput(v);
@@ -2382,7 +2262,7 @@ const UserDefinitionsPage: React.FC = () => {
                                 className="bg-light border fw-semibold font-monospace"
                                 style={{ fontSize: "12px" }}
                               />
-                              {currentUser.onayAlinacakVezneId && kartYoneticisi && (
+                              {currentUser.onayAlinacakVezneId && kartYoneticisi && !currentUser.isSysAdmin && (
                                 <Button
                                   variant="outline-secondary"
                                   disabled={isLoading}
@@ -2398,12 +2278,13 @@ const UserDefinitionsPage: React.FC = () => {
                               )}
                               <Button
                                 variant="outline-secondary"
-                                disabled={isLoading || !kartYoneticisi}
+                                disabled={isLoading || !kartYoneticisi || currentUser.isSysAdmin}
                                 onClick={() => {
+                                  if (currentUser.isSysAdmin) return;
                                   setOnayVezneSearch("");
                                   setShowOnayVezneModal(true);
                                 }}
-                                title="Onay Alınacak Vezne Seç (Dürbün / F4)"
+                                title={currentUser.isSysAdmin ? "Sistem yöneticisi onay almaz" : "Onay Alınacak Vezne Seç (Dürbün / F4)"}
                                 className="d-flex align-items-center justify-content-center px-2 bg-light"
                               >
                                 <IconBinoculars size={14} />
@@ -2412,7 +2293,7 @@ const UserDefinitionsPage: React.FC = () => {
                           </div>
 
                           {/* Onay alınacak vezne seçiliyse hemen altında onay alınacak işlemler */}
-                          {currentUser.onayAlinacakVezneId && (
+                          {currentUser.onayAlinacakVezneId && !currentUser.isSysAdmin && (
                             <div className="d-flex align-items-center justify-content-between gap-2 mt-1.5 pt-1.5 border-top">
                               <span className="small text-secondary fw-semibold d-flex align-items-center gap-1 flex-shrink-0">
                                 Onay alınacak işlemler:

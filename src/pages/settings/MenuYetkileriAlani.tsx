@@ -54,12 +54,6 @@ const bolumler = (): Bolum[] => {
   return [{ alan: "mainMenu", baslik: "Ana menü", maddeler: anaMaddeler }, ...liste];
 };
 
-/** Yeni programda menüsü olmayan kolonlar: değeri saklanır, ekranda değiştirilmez */
-const KARSILIKSIZ: { alan: MenuYetkiAlani; baslik: string }[] = [
-  { alan: "accounting", baslik: "Muhasebe" },
-  { alan: "consolidatedReports", baslik: "Konsolide raporlar" },
-];
-
 export const MenuYetkileriAlani: React.FC<{
   deger: Partial<Record<MenuYetkiAlani, string>>;
   degistir: (alan: MenuYetkiAlani, yeni: string) => void;
@@ -109,13 +103,6 @@ export const MenuYetkileriAlani: React.FC<{
           </div>
         );
       })}
-      {KARSILIKSIZ.map((k) => (
-        <div key={k.alan} className="d-flex align-items-center gap-2 px-2 py-1 border rounded bg-light small text-muted"
-          title="Yeni programda bu menü yok; eski programdaki değer korunur">
-          <span className="flex-grow-1">{k.baslik}</span>
-          <span className="font-monospace">{deger[k.alan] || "—"}</span>
-        </div>
-      ))}
     </div>
   );
 };

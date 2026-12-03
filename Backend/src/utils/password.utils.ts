@@ -17,15 +17,17 @@ export const hashPassword = async (password: string): Promise<string> => {
  */
 export const comparePassword = async (password: string, storedHashOrPlain: string): Promise<boolean> => {
   if (!password || !storedHashOrPlain) return false;
-  if (password === storedHashOrPlain) return true;
+  const trimmedStored = storedHashOrPlain.trim();
+  if (!trimmedStored) return false;
+  if (password === storedHashOrPlain || password === trimmedStored || password.trim() === trimmedStored) return true;
 
   // Compare HMAC-SHA256 hash
   const computed = crypto.createHmac("sha256", HASH_SECRET).update(password).digest("base64").substring(0, 30);
-  if (computed === storedHashOrPlain) return true;
+  if (computed === storedHashOrPlain || computed === trimmedStored) return true;
 
   // Fallback to bcrypt comparison if legacy hash
   try {
-    return await bcrypt.compare(password, storedHashOrPlain);
+    return await bcrypt.compare(password, trimmedStored);
   } catch {
     return false;
   }

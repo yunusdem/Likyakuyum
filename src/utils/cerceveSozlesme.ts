@@ -95,9 +95,9 @@ export async function resolveCerceveSozlesmeVerisi(
   input: CerceveSozlesmeMusteriInput = {}
 ): Promise<CerceveSozlesmeVerisi> {
   const [compDef, lookups, cariDetail] = await Promise.all([
-    input.companyDefinitions
+    input.companyDefinitions?.FIRMA_ADI
       ? Promise.resolve(input.companyDefinitions)
-      : CompanyService.getDefinitions().catch(() => null),
+      : CompanyService.getDefinitions().catch(() => input.companyDefinitions || null),
     getLookupsCached(),
     input.cariKartId && Number(input.cariKartId) > 0
       ? CariService.getCariKartById(Number(input.cariKartId)).catch(() => null)
@@ -294,7 +294,7 @@ export function buildCerceveSozlesmeHtml(v: CerceveSozlesmeVerisi): string {
 
     <h3>Taraflar</h3>
     <p>
-      Bir taraftan ${F} (kısaca “<strong>………………YETKİLİ MÜESSESE</strong>” olarak anılacaktır) ile diğer taraftan;<br/>
+      Bir taraftan ${F} (kısaca “<strong>${F}</strong>” olarak anılacaktır) ile diğer taraftan;<br/>
       ${v.musteriUnvan ? `<strong>${escapeHtml(v.musteriUnvan)}</strong><br/>` : `<span class="dots-line">.........................................................................................................……………………………………</span>`}
       (kısaca “Müşteri” olarak anılacaktır) arasında, Döviz Alım Satımı için genel esasları belirlemek üzere işbu Alım – Satım Çerçeve Sözleşmesi imzalanmıştır.
     </p>
