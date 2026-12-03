@@ -675,10 +675,13 @@ export const RaporPage: React.FC<RaporPageProps> = ({ yol: propYol, isModal, onC
                             </tbody>
                           </Table></td></tr>; }
                       const kalin = g.tur !== "satir";
+                      // Toplam etiketi PDF'teki gibi tek yerde: toplanmayan ilk metin kolonu (yoksa ilk kolon). İlk kolon sayısalken (sıra no, fiş no)
+                      // etiket iki kolona birden yazılıyordu.
+                      const etiketYeri = Math.max(0, kolonlar.findIndex(x => !x.toplam && !raporSayisalMi(x.bicim)));
                       return <tr key={i} className={g.tur === "toplam" ? "table-primary fw-bold" : g.tur === "bolumToplam" ? "table-info fw-bold" : g.tur === "araToplam" ? "table-light fw-semibold" : undefined}>
                         {kolonlar.map((k, ki) => {
                           const v = g.satir[k.anahtar];
-                          const metin = kalin && !k.toplam ? (ki === 0 || (!raporSayisalMi(k.bicim) && !kolonlar.slice(0, ki).some(x => !raporSayisalMi(x.bicim))) ? g.etiket : "") : raporBicimle(v, k.bicim);
+                          const metin = kalin && !k.toplam ? (ki === etiketYeri ? g.etiket : "") : raporBicimle(v, k.bicim);
                           // Kısa metin kolonları ve toplam etiketleri tek satırda (dar kolonda 2–5 satıra kırılmasın); yalnız geniş metin kolonları (açıklama, ünvan …) kırılır
                           const tekSatir = (k.g || 1) < 2.5 || kalin;
                           return <td key={k.anahtar} className={`${k.hiza === "center" ? "text-center" : raporSayisalMi(k.bicim) || k.hiza === "right" ? "text-end" : ""}${tekSatir || raporSayisalMi(k.bicim) ? " text-nowrap" : ""}`}>{metin}</td>;
@@ -719,7 +722,25 @@ export const RaporPage: React.FC<RaporPageProps> = ({ yol: propYol, isModal, onC
                     </tbody>
                   </Table></div>
                 </div>; })()}
-              {tanim?.dipnot && <div className="px-3 py-2 small text-muted border-top" style={{ whiteSpace: "pre-wrap" }}>{tanim.dipnot}</div>}
+              {/* Ek tablolar (iptal edilen fişler — Döviz / Kuyum / Ticari başlıklı; PDF ve Excel'de de basılır) */}
+              {(veri?.ekTablolar || []).filter(et => et.satirlar.some(s => s._stil !== "baslik")).map((et, ti) => {
+                const hizala = (k: typeof et.kolonlar[number]) => k.hiza === "center" ? "text-center" : raporSayisalMi(k.bicim) || k.hiza === "right" ? "text-end text-nowrap" : "";
+                const veriS = et.satirlar.filter(s => s._stil !== "baslik");
+                const etiketYeri = et.kolonlar.findIndex(k => !k.toplam && !raporSayisalMi(k.bicim));
+                return <div key={ti} className="border-top" data-ek-tablo={ti}>
+                  <div className="px-3 py-2 fw-bold small bg-light">{et.baslik}</div>
+                  <div className="table-responsive"><Table size="sm" className="mb-0 align-middle" style={{ fontSize: "0.82rem" }}>
+                    <thead className="table-light"><tr>{et.kolonlar.map(k => <th key={k.anahtar} className={hizala(k)}>{k.baslik}</th>)}</tr></thead>
+                    <tbody>
+                      {et.satirlar.map((s, i) => s._stil === "baslik"
+                        ? <tr key={i} className="table-secondary fw-bold"><td colSpan={et.kolonlar.length}>{s._baslik ?? ""}</td></tr>
+                        : <tr key={i}>{et.kolonlar.map(k => <td key={k.anahtar} className={hizala(k)}>{raporBicimle(s[k.anahtar], k.bicim)}</td>)}</tr>)}
+                      {et.kolonlar.some(k => k.toplam) && <tr className="table-primary fw-bold">{et.kolonlar.map((k, ki) => <td key={k.anahtar} className={hizala(k)}>
+                        {k.toplam ? raporBicimle(veriS.reduce((a, r) => a + (Number(r[k.anahtar]) || 0), 0), k.bicim) : ki === (etiketYeri < 0 ? 0 : etiketYeri) ? `${et.toplamEtiketi || "Toplam"} (${veriS.length})` : ""}</td>)}</tr>}
+                    </tbody>
+                  </Table></div>
+                </div>; })}
+              {tanim?.dipnot &&<div className="px-3 py-2 small text-muted border-top" style={{ whiteSpace: "pre-wrap" }}>{tanim.dipnot}</div>}
             </Card.Body>
           </Card>
         </Col>

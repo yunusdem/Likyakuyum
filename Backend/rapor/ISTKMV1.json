@@ -58,6 +58,11 @@
       "tip": "onay"
     }
   ],
+  "iptalBolumu": {
+    "yalniz": [
+      1
+    ]
+  },
   "kolonlar": [
     {
       "anahtar": "zaman",

@@ -69,6 +69,7 @@
       "varsayilan": "para"
     }
   ],
+  "iptalBolumu": true,
   "kolonlar": [
     {
       "anahtar": "paraKod",

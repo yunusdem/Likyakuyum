@@ -81,6 +81,11 @@
       "not": "İşaretlenirse yalnızca iptal edilen fişler listelenir"
     }
   ],
+  "iptalBolumu": {
+    "yalniz": [
+      1
+    ]
+  },
   "kolonlar": [
     {
       "anahtar": "gun",

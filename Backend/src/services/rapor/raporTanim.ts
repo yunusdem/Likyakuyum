@@ -50,7 +50,7 @@ export interface RaporParametre {
   not?: string;
 }
 
-export type RaporBicim = "metin" | "sayi" | "sayi4" | "kur" | "tarih" | "tarihSaat" | "tam" | "saat";
+export type RaporBicim = "metin" | "sayi" | "sayi4" | "kur" | "tarih" | "tarihSaat" | "tam" | "saat" | "no";
 
 /** Koşul: "kurIkisi" · "kip:<değer>" (= `birlestir` parametresi) · "p:<ad>=<d1>|<d2>" · "p:<ad>!=<d>" (herhangi bir parametre; değer p.ek → p → tanım varsayılanı) */
 export type RaporKosul = "kurIkisi" | `kip:${string}` | `p:${string}`;
@@ -128,7 +128,16 @@ export interface RaporTanim {
   dipnot?: string;
   /** Satır üst sınırı (varsayılan 5000) */
   ustSinir?: number;
+  /**
+   * true → raporun altına "İptal edilen fişler" tablosu eklenir (docs/EBELGE_IPTAL_YOL_HARITASI.md K16–K18, K20, K21): raporun süzgeçleriyle
+   * seçilen aralıkta iptal edilen fişler, Döviz / Kuyum / Ticari başlıkları altında. Tanıma "İptaller" (iptal tarihine / fiş tarihine göre) seçimi eklenir.
+   * Raporun kendi "İptal edilenler" kutusu işaretliyken bölüm çizilmez (ana liste zaten iptalleri gösterir). `yalniz`: yalnız bu fiş bölümleri (döviz fişine özgü raporlar: [1]).
+   */
+  iptalBolumu?: boolean | { yalniz?: number[] };
 }
+
+/** Rapor sonundaki ek tablo (iptal edilen fişler gibi): kendi başlığı, kolonları ve satırlarıyla; satır `_stil: "baslik"` taşıyorsa bantlı alt başlıktır */
+export interface RaporEkTablo { baslik: string; kolonlar: RaporKolon[]; satirlar: Record<string, any>[]; toplamEtiketi?: string }
 
 export interface RaporFirma { ad: string; vkn: string }
 
@@ -153,6 +162,8 @@ export interface RaporSonucVeri {
   grupAltSatirlar?: Record<string, Record<string, any>[]>;
   /** true → Excel yalın: 1. satır kolon başlıkları, altında veri; firma başlığı, filtre, toplam, özet ve dipnot yok (FISLIS1 Muhasebe — muhasebeye aktarılan dosya) */
   yalinExcel?: boolean;
+  /** Rapor sonundaki ek tablolar (özetten sonra basılır; Excel'de ayrı sayfa, yalın Excel'de yok) */
+  ekTablolar?: RaporEkTablo[];
 }
 
 export const RAPOR_UST_SINIR = 5000;

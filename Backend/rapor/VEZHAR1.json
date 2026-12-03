@@ -131,6 +131,7 @@
       "tip": "onay"
     }
   ],
+  "iptalBolumu": true,
   "kolonlar": [
     {
       "anahtar": "tarih",

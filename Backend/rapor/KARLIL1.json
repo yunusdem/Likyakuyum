@@ -54,6 +54,11 @@
       "varsayilan": "ozet"
     }
   ],
+  "iptalBolumu": {
+    "yalniz": [
+      1
+    ]
+  },
   "kolonlar": [
     {
       "anahtar": "para",

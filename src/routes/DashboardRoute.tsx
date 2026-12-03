@@ -188,6 +188,7 @@ export const DashboardMenu: MenuItemType[] = [
     children: [
       ...raporMenu.raporlar.map(r => ({ id: uuid(), name: r.ad, link: r.link })),
       { id: uuid(), title: raporMenu.masakBaslik, children: raporMenu.masak.map(r => ({ id: uuid(), name: r.ad, link: r.link })) },
+      ...raporMenu.son.map(r => ({ id: uuid(), name: r.ad, link: r.link })),
     ],
   },
 

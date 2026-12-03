@@ -8,7 +8,8 @@
  * Saf veri: ön yüz (src/services/raporService.ts) menüyü, sunucu raporun lisans (modül) kodunu buradan üretir.
  */
 export type RaporGrubu = "cari" | "kasa" | "vezne" | "yonetici" | "raporlar" | "masak" | "gizli" | "etiket";
-export const RAPOR_MENU: { kod: string; yol: string; ad: string; grup: RaporGrubu }[] = [
+/** sonda: G- Raporlar'da ada göre sıralanmaz, MASAK grubundan sonra gelir (mevcut maddelerin harfi kaymasın: kullanıcı yetkileri harfle saklı) */
+export const RAPOR_MENU: { kod: string; yol: string; ad: string; grup: RaporGrubu; sonda?: boolean }[] = [
   { kod: "CARBAK1", yol: "cari-bakiye", ad: "Cari Bakiye Raporu", grup: "cari" },
   { kod: "CAREKS1", yol: "cari-ekstre", ad: "Cari Ekstre", grup: "cari" },
   { kod: "CARHAR1", yol: "cari-hareket-listesi", ad: "Cari Hareket Listesi", grup: "gizli" },
@@ -50,6 +51,8 @@ export const RAPOR_MENU: { kod: string; yol: string; ad: string; grup: RaporGrub
   { kod: "BALSAT1", yol: "barkodlu-altin-satis", ad: "Barkodlu Altın Satış Raporu", grup: "etiket" },
   { kod: "BALSTK1", yol: "barkodlu-altin-stok", ad: "Barkodlu Altın Stok Raporu", grup: "etiket" },
   { kod: "XMLDOS1", yol: "xml-dosya", ad: "XML Dosya", grup: "raporlar" },
+  // İptal edilen fişler (docs/EBELGE_IPTAL_YOL_HARITASI.md K17, K20): G- Raporlar'ın sonunda, MASAK'tan sonra (L)
+  { kod: "IPTFIS1", yol: "iptal-edilen-fisler", ad: "İptal Edilen Fişler", grup: "raporlar", sonda: true },
 ];
 
 /** Rapor grubunun durduğu ana menü (DashboardRoute key); MASAK grubu G- Raporlar altındadır */

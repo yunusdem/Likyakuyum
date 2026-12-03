@@ -50,6 +50,8 @@ export const RAPOR_MADDELERI: Record<string, Madde[]> = {
   MSKKON1: [["raporlar", "K"]],
   MSKYAS1: [["raporlar", "K"]],
   MSKYUK1: [["raporlar", "K"]],
+  // İptal Edilen Fişler MASAK'tan sonra L (raporMenu `sonda`; mevcut harfler kaymaz)
+  IPTFIS1: [["raporlar", "L"]],
   BALURE1: [["etiket", null]],
   BALSAT1: [["etiket", null]],
   BALSTK1: [["etiket", null]],

@@ -79,6 +79,7 @@
       "varsayilan": "degil"
     }
   ],
+  "iptalBolumu": true,
   "kolonlar": [
     {
       "anahtar": "tarih",

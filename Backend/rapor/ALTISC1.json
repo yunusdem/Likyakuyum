@@ -27,6 +27,12 @@
       "tip": "paraCoklu"
     }
   ],
+  "iptalBolumu": {
+    "yalniz": [
+      1,
+      2
+    ]
+  },
   "kolonlar": [
     {
       "anahtar": "tarih",

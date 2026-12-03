@@ -12,7 +12,7 @@ export type RaporSecimKaynagi = "hesap" | "istatistik" | "meslek" | "sektor" | "
 export interface RaporSecimKaydi { id: number; kod: string; ad: string }
 export interface RaporParametre { ad: string; etiket: string; tip: RaporParametreTipi; zorunlu?: boolean; varsayilan?: string | number | null;
   secenekler?: { deger: string; ad: string }[]; kaynak?: RaporSecimKaynagi; not?: string }
-export type RaporBicim = "metin" | "sayi" | "sayi4" | "kur" | "tarih" | "tarihSaat" | "tam" | "saat";
+export type RaporBicim = "metin" | "sayi" | "sayi4" | "kur" | "tarih" | "tarihSaat" | "tam" | "saat" | "no";
 /** Grup altı / rapor altı net satırı: "Bakiye : |Σartı − Σeksi| B/A" */
 export interface RaporNet { arti: string; eksi: string; etiket?: string; artiHarf?: string; eksiHarf?: string }
 /** Grup tanımı (bir seviye); çok seviyeli gruplar `gruplar` dizisinde dıştan içe */
@@ -36,7 +36,11 @@ export interface RaporArama { aramaId: number; raporKod: string; ozet: string; p
 export interface RaporSablon { kod: string; ad: string; kagit: string; aciklama: string; parametreler: RaporParametre[] }
 export interface RaporVeri { satirlar: Record<string, any>[]; filtreOzeti: string; ekDipnot?: string; sinirAsildi: boolean; toplamKayit: number; tanim: RaporTanim; ozetSatirlar?: Record<string, any>[];
   /** Sorgunun seçtiği gruplar (tanımdakinin yerine) ve grup altı tablo satırları (grup anahtar değeri → satırlar) */
-  gruplar?: RaporGrup[]; grupAltSatirlar?: Record<string, Record<string, any>[]> }
+  gruplar?: RaporGrup[]; grupAltSatirlar?: Record<string, Record<string, any>[]>;
+  /** Rapor sonundaki ek tablolar (iptal edilen fişler: Döviz / Kuyum / Ticari başlık satırları `_stil: "baslik"`) */
+  ekTablolar?: RaporEkTablo[] }
+/** Rapor sonundaki ek tablo: kendi başlığı, kolonları ve satırları */
+export interface RaporEkTablo { baslik: string; kolonlar: RaporKolon[]; satirlar: Record<string, any>[]; toplamEtiketi?: string }
 
 export type RaporParametreDegerleri = Record<string, string | number | undefined | "">;
 
@@ -116,6 +120,7 @@ export const raporBicimle = (v: any, bicim?: RaporBicim): string => {
     case "sayi4": return tr(Number(v), 4);
     case "kur": return tr(Number(v), 2, 5);
     case "tam": return trSayiBicimi(undefined, 0).format(Number(v || 0));
+    case "no": return String(Math.trunc(Number(v)));
     case "tarih": { const d = new Date(v); return Number.isNaN(d.getTime()) ? String(v) : trTarihBicimi().format(d); }
     case "tarihSaat": { const d = new Date(v); return Number.isNaN(d.getTime()) ? String(v) : trTarihSaatBicimi().format(d).replace(",", ""); }
     case "saat": { if (typeof v === "string" && /^\d{1,2}:\d{2}/.test(v)) return v.slice(0, 5);
@@ -123,7 +128,7 @@ export const raporBicimle = (v: any, bicim?: RaporBicim): string => {
     default: return String(v);
   }
 };
-export const raporSayisalMi = (b?: RaporBicim) => b === "sayi" || b === "sayi4" || b === "kur" || b === "tam";
+export const raporSayisalMi = (b?: RaporBicim) => b === "sayi" || b === "sayi4" || b === "kur" || b === "tam" || b === "no";
 
 /**
  * Rapor kodu ↔ URL parçası eşlemesi ve menüdeki yeri: Backend/src/services/rapor/raporMenu.ts (sunucu raporun lisans
@@ -134,10 +139,14 @@ export type { RaporGrubu };
 const HARF = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 /** Bir rapor kodunun menü linki ("raporlar/<yol>") */
 export const raporLinki = (kod: string) => `raporlar/${RAPOR_MENU.find(m => m.kod === kod)?.yol ?? ""}`;
-/** G- Raporlar menüsü: "raporlar" klasöründekiler ada göre harflenir, sonda açılır MASAK grubu */
+/**
+ * G- Raporlar menüsü: "raporlar" klasöründekiler ada göre harflenir, sonra açılır MASAK grubu; `sonda` işaretli raporlar MASAK'tan sonra
+ * eklendikleri sırayla gelir (yeni rapor mevcut maddelerin harfini kaydırmasın: kullanıcı menü yetkileri harfle saklıdır).
+ */
 export const raporlarMenusu = () => {
-  const sirala = (grup: RaporGrubu) => RAPOR_MENU.filter(m => m.grup === grup).sort((a, b) => a.ad.localeCompare(b.ad, "tr"));
+  const sirala = (grup: RaporGrubu) => RAPOR_MENU.filter(m => m.grup === grup && !m.sonda).sort((a, b) => a.ad.localeCompare(b.ad, "tr"));
   const duz = sirala("raporlar").map((m, i) => ({ ad: `${HARF[i]}- ${m.ad}`, link: `raporlar/${m.yol}` }));
   const masak = sirala("masak").map((m, i) => ({ ad: `${HARF[i]}- ${m.ad}`, link: `raporlar/${m.yol}` }));
-  return { raporlar: duz, masakBaslik: `${HARF[duz.length]}- MASAK`, masak };
+  const son = RAPOR_MENU.filter(m => m.grup === "raporlar" && m.sonda).map((m, i) => ({ ad: `${HARF[duz.length + 1 + i]}- ${m.ad}`, link: `raporlar/${m.yol}` }));
+  return { raporlar: duz, masakBaslik: `${HARF[duz.length]}- MASAK`, masak, son };
 };

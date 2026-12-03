@@ -46,6 +46,7 @@
       "not": "Dönem toplamı en az bu tutar olan müşteriler; boş = sınır yok"
     }
   ],
+  "iptalBolumu": true,
   "kolonlar": [
     {
       "anahtar": "unvan",

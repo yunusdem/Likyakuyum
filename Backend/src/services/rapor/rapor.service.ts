@@ -8,6 +8,7 @@ import { raporTanimOku, raporPdf } from "./raporMotor.js";
 import { raporExcel } from "./raporExcel.js";
 import { RAPOR_SORGULARI, type RaporParametreler } from "./raporVeri.js";
 import type { RaporTanim, RaporKolon, RaporSonucVeri, RaporFirma, RaporSecimKaynagi, RaporKosul } from "./raporTanim.js";
+import { IPTAL_TARIH_PARAMETRESI, iptalBolumuGerekli, iptalTablosu } from "./veri/iptal.js";
 
 export class RaporService {
   static async sablonlar(ctx?: DbContext) {
@@ -16,7 +17,7 @@ export class RaporService {
   }
 
   static tanim(kod: string): RaporTanim {
-    const t = raporTanimOku(kod.toUpperCase());
+    const t = iptalSecimiEkle(raporTanimOku(kod.toUpperCase()));
     if (!RAPOR_SORGULARI[t.kod]) throw ApiError.notFound(`Rapor sorgusu tanımlı değil: ${t.kod}`);
     return t;
   }
@@ -41,6 +42,11 @@ export class RaporService {
       .catch((e: any) => logger.warn("Vezne bakiye düzeltme tablosu kurulamadı:", e?.message || e));
     p = ekVarsayilanlari(tanim, p);
     const sonuc = await RAPOR_SORGULARI[tanim.kod](pool, p, tanim);
+    // İptal edilen fişler tablosu (docs/EBELGE_IPTAL_YOL_HARITASI.md K17, K20, K21): raporun süzgeçleriyle, ana raporun altında
+    if (!sonuc.sinirAsildi && iptalBolumuGerekli(tanim, p)) {
+      const iptal = await iptalTablosu(pool, p, tanim);
+      if (iptal) sonuc.ekTablolar = [...(sonuc.ekTablolar || []), iptal];
+    }
     return { ...sonuc, tanim: sorguDuzeltmesi(kosulUygula(kmtUygula(tanim, p.kmt), p), sonuc) };
   }
 
@@ -74,7 +80,7 @@ export class RaporService {
     if (v.sinirAsildi) throw ApiError.badRequest(`Rapor ${v.toplamKayit} satır üretiyor; üst sınır ${v.tanim.ustSinir || 5000}. Tarih aralığını daraltın.`);
     const firma = await this.firma(ctx);
     return { pdf: await raporPdf({ tanim: v.tanim, satirlar: v.satirlar, filtreOzeti: v.filtreOzeti, firma, kullanici, ekDipnot: v.ekDipnot, ozetSatirlar: v.ozetSatirlar,
-      gruplar: v.gruplar, grupAltSatirlar: v.grupAltSatirlar }), tanim: v.tanim };
+      gruplar: v.gruplar, grupAltSatirlar: v.grupAltSatirlar, ekTablolar: v.ekTablolar }), tanim: v.tanim };
   }
 
   static async excel(kod: string, p: RaporParametreler, kullanici: string, ctx?: DbContext) {
@@ -82,11 +88,17 @@ export class RaporService {
     if (v.sinirAsildi) throw ApiError.badRequest(`Rapor ${v.toplamKayit} satır üretiyor; üst sınır ${v.tanim.ustSinir || 5000}. Tarih aralığını daraltın.`);
     const firma = await this.firma(ctx);
     return { xlsx: await raporExcel({ tanim: v.tanim, satirlar: v.satirlar, filtreOzeti: v.filtreOzeti, firma, kullanici, ekDipnot: v.ekDipnot, ozetSatirlar: v.ozetSatirlar,
-      gruplar: v.gruplar, grupAltSatirlar: v.grupAltSatirlar, yalin: v.yalinExcel }), tanim: v.tanim };
+      gruplar: v.gruplar, grupAltSatirlar: v.grupAltSatirlar, ekTablolar: v.ekTablolar, yalin: v.yalinExcel }), tanim: v.tanim };
   }
 }
 
-function guvenliTanim(kod: string): RaporTanim | null { try { return raporTanimOku(kod); } catch { return null; } }
+function guvenliTanim(kod: string): RaporTanim | null { try { return iptalSecimiEkle(raporTanimOku(kod)); } catch { return null; } }
+
+/** `iptalBolumu` olan rapora "İptaller" (iptal tarihine / fiş tarihine göre) seçimi eklenir (K18); tanımda zaten varsa eklenmez */
+function iptalSecimiEkle(t: RaporTanim): RaporTanim {
+  if (!t.iptalBolumu || t.parametreler.some(p => p.ad === IPTAL_TARIH_PARAMETRESI.ad)) return t;
+  return { ...t, parametreler: [...t.parametreler, IPTAL_TARIH_PARAMETRESI] };
+}
 
 /** Lisansa göre seçenekler: `modul` taşıyan seçenek yalnız o modül açıksa kalır (null = kısıt yok). "ticari" = ticari modüllerinden biri. */
 export function lisansSecenekleri(tanim: RaporTanim, moduller?: string[] | null): RaporTanim {

@@ -86,6 +86,7 @@
       "not": "Sıralama grubu da belirler: para / gün / cari"
     }
   ],
+  "iptalBolumu": true,
   "kolonlar": [
     {
       "anahtar": "siraNo",

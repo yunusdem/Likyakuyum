@@ -1,0 +1,162 @@
+{
+  "kod": "IPTFIS1",
+  "ad": "İptal Edilen Fişler",
+  "aciklama": "Seçilen aralıkta iptal edilen fişlerin satırları, Döviz / Kuyum / Ticari bölümlü; iptal tarihine ya da fiş tarihine göre. İptal edilen fişler öteki raporlarda kendi tarihinden düşer.",
+  "kagit": "A4-yatay",
+  "parametreler": [
+    {
+      "ad": "baslangic",
+      "etiket": "Tarih aralığı",
+      "tip": "tarihAralik",
+      "zorunlu": true,
+      "varsayilan": "bugun"
+    },
+    {
+      "ad": "iptalTarihTuru",
+      "etiket": "Tarih türü",
+      "tip": "secim",
+      "secenekler": [
+        {
+          "deger": "iptal",
+          "ad": "İptal tarihi"
+        },
+        {
+          "deger": "fis",
+          "ad": "Fiş tarihi"
+        }
+      ]
+    },
+    {
+      "ad": "fisBolumu",
+      "etiket": "Bölüm",
+      "tip": "secim",
+      "secenekler": [
+        {
+          "deger": "",
+          "ad": "Tümü"
+        },
+        {
+          "deger": "1",
+          "ad": "Döviz",
+          "modul": "vezne:vezne/doviz-fisi-kayit"
+        },
+        {
+          "deger": "2",
+          "ad": "Kuyum",
+          "modul": "vezne:vezne/sarraf-fisi-kayit"
+        },
+        {
+          "deger": "4",
+          "ad": "Ticari",
+          "modul": "ticari"
+        }
+      ]
+    },
+    {
+      "ad": "fisTipi",
+      "etiket": "Fiş tipi",
+      "tip": "fisTipi"
+    },
+    {
+      "ad": "vezneIdler",
+      "etiket": "Vezne (dürbünden seçin)",
+      "tip": "vezneCoklu"
+    },
+    {
+      "ad": "cariIdler",
+      "etiket": "Cari (dürbünden seçin)",
+      "tip": "cariCoklu"
+    },
+    {
+      "ad": "paraIdler",
+      "etiket": "Para (dürbünden seçin)",
+      "tip": "paraCoklu"
+    }
+  ],
+  "kolonlar": [
+    {
+      "anahtar": "fisNo",
+      "baslik": "Fiş no",
+      "g": 1.3,
+      "bicim": "no",
+      "hiza": "center"
+    },
+    {
+      "anahtar": "belgeNo",
+      "baslik": "Belge no",
+      "g": 2.2
+    },
+    {
+      "anahtar": "fisTarihi",
+      "baslik": "Fiş tarihi",
+      "g": 1.6,
+      "bicim": "tarih"
+    },
+    {
+      "anahtar": "iptalTarihi",
+      "baslik": "İptal tarihi",
+      "g": 1.6,
+      "bicim": "tarih"
+    },
+    {
+      "anahtar": "iptalSaati",
+      "baslik": "Saat",
+      "g": 1,
+      "bicim": "saat"
+    },
+    {
+      "anahtar": "tip",
+      "baslik": "Tip",
+      "g": 1.1
+    },
+    {
+      "anahtar": "unvan",
+      "baslik": "Müşteri / Cari",
+      "g": 3.6
+    },
+    {
+      "anahtar": "vezneKod",
+      "baslik": "Vezne",
+      "g": 1.1
+    },
+    {
+      "anahtar": "paraKod",
+      "baslik": "Para",
+      "g": 1.2
+    },
+    {
+      "anahtar": "miktar",
+      "baslik": "Miktar",
+      "g": 1.7,
+      "bicim": "sayi"
+    },
+    {
+      "anahtar": "kur",
+      "baslik": "Kur",
+      "g": 1.5,
+      "bicim": "kur"
+    },
+    {
+      "anahtar": "tutar",
+      "baslik": "Tutar (TL)",
+      "g": 1.9,
+      "bicim": "sayi",
+      "toplam": true
+    },
+    {
+      "anahtar": "ebelge",
+      "baslik": "e-Belge",
+      "g": 2.5
+    },
+    {
+      "anahtar": "iptalEden",
+      "baslik": "İptal eden",
+      "g": 1.8
+    }
+  ],
+  "bolum": {
+    "anahtar": "grup",
+    "baslik": "{{grup}}",
+    "herZaman": true
+  }
+}

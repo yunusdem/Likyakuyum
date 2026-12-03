@@ -1,5 +1,5 @@
 import ExcelJS from "exceljs";
-import type { RaporTanim, RaporFirma, RaporKolon, RaporGrup, RaporAltTablo } from "./raporTanim.js";
+import type { RaporTanim, RaporFirma, RaporKolon, RaporGrup, RaporAltTablo, RaporEkTablo } from "./raporTanim.js";
 import { bicimle, bolumlereAyir, baslikMetni, etkinGruplar, genelToplamVar, netMetni, veriSatirlari } from "./raporMotor.js";
 import { raporIsiCalistir } from "./raporIsHavuzu.js";
 
@@ -9,6 +9,8 @@ import { raporIsiCalistir } from "./raporIsHavuzu.js";
  */
 export type RaporExcelGirdi = { tanim: RaporTanim; satirlar: Record<string, any>[]; filtreOzeti: string; firma: RaporFirma; kullanici: string; ekDipnot?: string; ozetSatirlar?: Record<string, any>[];
   gruplar?: RaporGrup[]; grupAltSatirlar?: Record<string, Record<string, any>[]>;
+  /** Rapor sonundaki ek tablolar (iptal edilen fişler): her biri ayrı sayfada */
+  ekTablolar?: RaporEkTablo[];
   /** true → yalın tablo (raporExcelYalin) */
   yalin?: boolean };
 
@@ -39,8 +41,8 @@ export async function raporExcelUret(p: RaporExcelGirdi): Promise<Buffer> {
     c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE9ECEF" } };
     c.border = { bottom: { style: "thin" } };
     ws.getColumn(i + 1).width = Math.max(10, Math.min(45, (k.g || 1) * 6));
-    const sayisal = ["sayi", "sayi4", "kur", "tam"].includes(k.bicim || "");
-    if (sayisal) ws.getColumn(i + 1).numFmt = k.bicim === "sayi4" ? "#,##0.0000" : k.bicim === "kur" ? "#,##0.00###" : k.bicim === "tam" ? "#,##0" : "#,##0.00";
+    const sayisal = ["sayi", "sayi4", "kur", "tam", "no"].includes(k.bicim || "");
+    if (sayisal) ws.getColumn(i + 1).numFmt = k.bicim === "sayi4" ? "#,##0.0000" : k.bicim === "kur" ? "#,##0.00###" : k.bicim === "tam" ? "#,##0" : k.bicim === "no" ? "0" : "#,##0.00";
     if (k.bicim === "tarih") ws.getColumn(i + 1).numFmt = "dd.mm.yyyy";
     if (k.bicim === "tarihSaat") ws.getColumn(i + 1).numFmt = "dd.mm.yyyy hh:mm";
     ws.getColumn(i + 1).alignment = { horizontal: k.hiza || (sayisal ? "right" : "left") };
@@ -52,15 +54,15 @@ export async function raporExcelUret(p: RaporExcelGirdi): Promise<Buffer> {
     kolonlar.forEach((k, i) => {
       const v = satir[k.anahtar];
       const c = row.getCell(i + 1);
-      if (["sayi", "sayi4", "kur", "tam"].includes(k.bicim || "")) c.value = v === null || v === undefined || v === "" ? null : Number(v);
+      if (["sayi", "sayi4", "kur", "tam", "no"].includes(k.bicim || "")) c.value = v === null || v === undefined || v === "" ? null : Number(v);
       else if (k.bicim === "tarih" || k.bicim === "tarihSaat") { const d = v ? new Date(v) : null; c.value = d && !Number.isNaN(d.getTime()) ? d : (v ? String(v) : null); }
       else if (k.bicim === "saat") c.value = bicimle(v, "saat");
       else c.value = v === null || v === undefined ? "" : (typeof v === "string" ? v : bicimle(v, k.bicim));
       if (kalin) c.font = { bold: true };
     });
   };
-  const SAYISAL = ["sayi", "sayi4", "kur", "tam"];
-  const sayiBicimi = (b?: string) => (b === "sayi4" ? "#,##0.0000" : b === "kur" ? "#,##0.00###" : b === "tam" ? "#,##0" : "#,##0.00");
+  const SAYISAL = ["sayi", "sayi4", "kur", "tam", "no"];
+  const sayiBicimi = (b?: string) => (b === "sayi4" ? "#,##0.0000" : b === "kur" ? "#,##0.00###" : b === "tam" ? "#,##0" : b === "no" ? "0" : "#,##0.00");
   const toplam = (satirlar: Record<string, any>[], etiket: string) => {
     const t: Record<string, any> = {}; let etiketli = false;
     for (const k of kolonlar) {
@@ -149,13 +151,13 @@ export async function raporExcelUret(p: RaporExcelGirdi): Promise<Buffer> {
   // Özet bölümü ayrı sayfada (kolonları farklı olduğu için ana sayfanın sütun biçimlerini bozmaz)
   if (p.tanim.ozet && p.ozetSatirlar?.length) {
     const oz = p.tanim.ozet, ws2 = wb.addWorksheet("Özet", { views: [{ state: "frozen", ySplit: 3 }] });
-    const say = (b?: string) => ["sayi", "sayi4", "kur", "tam"].includes(b || "");
+    const say = (b?: string) => ["sayi", "sayi4", "kur", "tam", "no"].includes(b || "");
     ws2.mergeCells(1, 1, 1, oz.kolonlar.length); ws2.getCell(1, 1).value = `${p.tanim.ad} — ${oz.baslik}`; ws2.getCell(1, 1).font = { bold: true, size: 12 };
     oz.kolonlar.forEach((k, i) => {
       const c = ws2.getRow(3).getCell(i + 1); c.value = k.baslik; c.font = { bold: true };
       c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE9ECEF" } }; c.border = { bottom: { style: "thin" } };
       ws2.getColumn(i + 1).width = Math.max(10, Math.min(45, (k.g || 1) * 6));
-      if (say(k.bicim)) ws2.getColumn(i + 1).numFmt = k.bicim === "sayi4" ? "#,##0.0000" : k.bicim === "kur" ? "#,##0.00###" : k.bicim === "tam" ? "#,##0" : "#,##0.00";
+      if (say(k.bicim)) ws2.getColumn(i + 1).numFmt = k.bicim === "sayi4" ? "#,##0.0000" : k.bicim === "kur" ? "#,##0.00###" : k.bicim === "tam" ? "#,##0" : k.bicim === "no" ? "0" : "#,##0.00";
       ws2.getColumn(i + 1).alignment = { horizontal: k.hiza || (say(k.bicim) ? "right" : "left") };
     });
     let r2 = 4;
@@ -171,6 +173,10 @@ export async function raporExcelUret(p: RaporExcelGirdi): Promise<Buffer> {
       for (const k of oz.kolonlar) if (k.toplam) t[k.anahtar] = p.ozetSatirlar.reduce((a, x) => a + (Number(x[k.anahtar]) || 0), 0); yaz2(t, true); }
   }
 
+  // Ek tablolar (iptal edilen fişler) ayrı sayfada: kendi kolonları, Döviz / Kuyum / Ticari başlık satırları ve toplam
+  const sayfaAdlari = new Set(wb.worksheets.map(w => w.name));
+  for (const et of p.ekTablolar || []) if (veriSatirlari(et.satirlar).length) ekTabloSayfasi(wb, sayfaAdlari, p.tanim.ad, et);
+
   const dipnot = [p.tanim.dipnot, p.ekDipnot].filter(Boolean).join("\n");
   r++;
   if (dipnot) { ws.mergeCells(r, 1, r, kolonlar.length); ws.getCell(r, 1).value = dipnot; ws.getCell(r, 1).alignment = { wrapText: true }; ws.getCell(r, 1).font = { size: 9, color: { argb: "FF555555" } }; r++; }
@@ -179,6 +185,50 @@ export async function raporExcelUret(p: RaporExcelGirdi): Promise<Buffer> {
   ws.getCell(r, 1).font = { size: 9, color: { argb: "FF777777" } };
 
   return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+/** Ek tablo sayfası: başlık, kolon başlıkları, satırlar (tarih kolonları tarih, sayılar sayı), bantlı alt başlıklar, toplam:true kolonların toplamı */
+function ekTabloSayfasi(wb: ExcelJS.Workbook, adlar: Set<string>, raporAdi: string, et: RaporEkTablo) {
+  const ks = et.kolonlar;
+  let ad = et.baslik.split(" (")[0].replace(/[*?:\/\[\]]/g, "-").slice(0, 28) || "Ek";
+  for (let n = 2; adlar.has(ad); n++) ad = `${ad.slice(0, 26)} ${n}`;
+  adlar.add(ad);
+  const ws = wb.addWorksheet(ad, { views: [{ state: "frozen", ySplit: 3 }] });
+  const say = (b?: string) => ["sayi", "sayi4", "kur", "tam", "no"].includes(b || "");
+  ws.mergeCells(1, 1, 1, ks.length); ws.getCell(1, 1).value = `${raporAdi} — ${et.baslik}`; ws.getCell(1, 1).font = { bold: true, size: 12 };
+  ks.forEach((k, i) => {
+    const c = ws.getRow(3).getCell(i + 1); c.value = k.baslik; c.font = { bold: true };
+    c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE9ECEF" } }; c.border = { bottom: { style: "thin" } };
+    ws.getColumn(i + 1).width = Math.max(10, Math.min(45, (k.g || 1) * 6));
+    if (say(k.bicim)) ws.getColumn(i + 1).numFmt = k.bicim === "sayi4" ? "#,##0.0000" : k.bicim === "kur" ? "#,##0.00###" : k.bicim === "tam" ? "#,##0" : k.bicim === "no" ? "0" : "#,##0.00";
+    if (k.bicim === "tarih") ws.getColumn(i + 1).numFmt = "dd.mm.yyyy";
+    if (k.bicim === "tarihSaat") ws.getColumn(i + 1).numFmt = "dd.mm.yyyy hh:mm";
+    ws.getColumn(i + 1).alignment = { horizontal: k.hiza || (say(k.bicim) ? "right" : "left") };
+  });
+  let r = 4;
+  const yaz = (satir: Record<string, any>, kalin = false) => {
+    const row = ws.getRow(r++);
+    ks.forEach((k, i) => {
+      const v = satir[k.anahtar], c = row.getCell(i + 1);
+      if (say(k.bicim)) c.value = v === null || v === undefined || v === "" ? null : Number(v);
+      else if (k.bicim === "tarih" || k.bicim === "tarihSaat") { const d = v ? new Date(v) : null; c.value = d && !Number.isNaN(d.getTime()) ? d : (v ? String(v) : null); }
+      else c.value = v === null || v === undefined ? "" : (typeof v === "string" ? v : bicimle(v, k.bicim));
+      if (kalin) c.font = { bold: true };
+    });
+  };
+  for (const s of et.satirlar) {
+    if (s._stil !== "baslik") { yaz(s); continue; }
+    const row = ws.getRow(r++); ws.mergeCells(row.number, 1, row.number, ks.length);
+    row.getCell(1).value = baslikMetni(s, ks); row.getCell(1).font = { bold: true }; row.getCell(1).alignment = { horizontal: "left" };
+    row.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE4E8EE" } };
+  }
+  if (ks.some(k => k.toplam)) {
+    const veri = veriSatirlari(et.satirlar), t: Record<string, any> = {};
+    const etiketYeri = ks.find(k => !k.toplam && !say(k.bicim) && !["tarih", "tarihSaat", "saat"].includes(k.bicim || "")) || ks[0];
+    for (const k of ks) if (k.toplam) t[k.anahtar] = veri.reduce((a, x) => a + (Number(x[k.anahtar]) || 0), 0);
+    t[etiketYeri.anahtar] = `${et.toplamEtiketi || "Toplam"} (${veri.length} satır)`;
+    yaz(t, true);
+  }
 }
 
 /**
@@ -198,7 +248,7 @@ export async function raporExcelYalin(p: RaporExcelGirdi): Promise<Buffer> {
     kolonlar.forEach((k, i) => {
       const v = s[k.anahtar], c = ws.getCell(r, i + 1);
       if (v === null || v === undefined || v === "") return;
-      if (["sayi", "sayi4", "kur", "tam"].includes(k.bicim || "")) c.value = Number(v);
+      if (["sayi", "sayi4", "kur", "tam", "no"].includes(k.bicim || "")) c.value = Number(v);
       else if (k.bicim === "tarih" || k.bicim === "tarihSaat") {
         const d = typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00Z`) : new Date(v);
         if (Number.isNaN(d.getTime())) c.value = String(v); else { c.value = d; c.numFmt = "mm-dd-yy"; }

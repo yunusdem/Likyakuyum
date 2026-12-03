@@ -33,6 +33,7 @@
       "not": "İşaretlenirse yalnızca iptal edilen fişler listelenir"
     }
   ],
+  "iptalBolumu": true,
   "kolonlar": [
     {
       "anahtar": "zaman",

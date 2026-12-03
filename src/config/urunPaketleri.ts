@@ -156,7 +156,7 @@ const KURALLAR: [Secici[], IlkPaket[]][] = [
 
   // G- Raporlar
   [
-    ["raporlar:raporlar/fis-listeleme", "raporlar:raporlar/gunluk-fis-detay", "raporlar:raporlar/vergi-numarasi-raporu", "raporlar:raporlar/xml-dosya"],
+    ["raporlar:raporlar/fis-listeleme", "raporlar:raporlar/gunluk-fis-detay", "raporlar:raporlar/vergi-numarasi-raporu", "raporlar:raporlar/xml-dosya", "raporlar:raporlar/iptal-edilen-fisler"],
     [D, G, K, T, A],
   ],
   // Vergiler ve Komisyon döviz fişine özgüdür (komisyon / BSMV / KMV yalnız döviz fişinde): Ticari paketinde yok (docs/SEKTORLU_RAPORLAR_YOL_HARITASI.md B23)

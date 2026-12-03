@@ -4,7 +4,7 @@ import path from "node:path";
 import { ApiError } from "../../utils/ApiError.js";
 import { RAPOR_DIZINI, yaziTipleri, doldur } from "../belge/belgeMotor.js";
 import { raporIsiCalistir } from "./raporIsHavuzu.js";
-import type { RaporTanim, RaporKolon, RaporFirma, RaporBicim, RaporGrup, RaporNet, RaporAltTablo } from "./raporTanim.js";
+import type { RaporTanim, RaporKolon, RaporFirma, RaporBicim, RaporGrup, RaporNet, RaporAltTablo, RaporEkTablo } from "./raporTanim.js";
 
 /**
  * Rapor PDF motoru — bant tabanlı (Crystal mantığı):
@@ -56,6 +56,7 @@ export function bicimle(v: any, bicim?: RaporBicim): string {
     case "sayi4": return trSayi(Number(v), 4);
     case "kur": return sayiBicimi(2, 5).format(Number(v || 0));
     case "tam": return sayiBicimi(undefined, 0).format(Number(v || 0));
+    case "no": return String(Math.trunc(Number(v)));  // fiş / belge numarası: sayı, binlik ayraçsız
     case "tarih": return tarihTr(v);
     case "tarihSaat": return tarihSaatTr(v);
     case "saat": return saatTr(v);
@@ -117,9 +118,11 @@ export interface RaporPdfGirdi {
   gruplar?: RaporGrup[];
   /** `tanim.grupAltTablo` satırları (grup anahtar değeri → satırlar) */
   grupAltSatirlar?: Record<string, Record<string, any>[]>;
+  /** Rapor sonundaki ek tablolar (iptal edilen fişler): özetten sonra, her biri kendi başlığı ve kolonlarıyla */
+  ekTablolar?: RaporEkTablo[];
 }
 
-const sayisal = (b?: RaporBicim) => b === "sayi" || b === "sayi4" || b === "kur" || b === "tam";
+const sayisal = (b?: RaporBicim) => b === "sayi" || b === "sayi4" || b === "kur" || b === "tam" || b === "no";
 
 /**
  * PDF'i ayrı iş parçacığında üretir: pdfkit çizimi senkron olduğundan büyük raporda ana süreçte tüm istekleri bekletirdi.
@@ -168,7 +171,7 @@ export async function raporPdfUret(g: RaporPdfGirdi): Promise<Buffer> {
     };
 
     let y = 0;
-    let ozetSayfasi = false; // özet bölümüne geçildi: yeni sayfalarda bölüm başlığı yinelenir
+    let tekrarBaslik: string | null = null; // özet / ek tablo bölümüne geçildi: yeni sayfalarda bölüm başlığı yinelenir
 
     const sayfaBasligi = () => {
       y = ustSayfa();
@@ -186,7 +189,7 @@ export async function raporPdfUret(g: RaporPdfGirdi): Promise<Buffer> {
       doc.moveTo(sol, y).lineTo(sol + genislik, y).lineWidth(1).strokeColor("#222").stroke();
       y += 6;
       zebra = 0;
-      if (ozetSayfasi && g.tanim.ozet) { doc.fillColor("#111"); hucre(g.tanim.ozet.baslik, sol, y, genislik, "left", true, boyut + 1.5); y += satirH; }
+      if (tekrarBaslik) { doc.fillColor("#111"); hucre(tekrarBaslik, sol, y, genislik, "left", true, boyut + 1.5); y += satirH; }
       kolonBasliklari();
     };
 
@@ -373,20 +376,22 @@ export async function raporPdfUret(g: RaporPdfGirdi): Promise<Buffer> {
       if (g.tanim.net) netSatiri(veri, g.tanim.net);
     }
 
-    // Özet bölümü (Crystal alt raporu karşılığı): başlık + kendi kolonları + satırlar + toplam
-    if (g.tanim.ozet && g.ozetSatirlar?.length) {
-      const oz = g.tanim.ozet;
-      kolonlar = oz.kolonlar.filter(k => k.pdf !== false); kolonG = genislikler(kolonlar);
-      if (y + satirH * 5 > altSinir) { doc.addPage(); ozetSayfasi = true; sayfaBasligi(); }
-      else { y += 14; doc.fillColor("#111"); hucre(oz.baslik, sol, y, genislik, "left", true, boyut + 1.5); y += satirH; zebra = 0; kolonBasliklari(); }
-      ozetSayfasi = true;
+    /** Rapor sonundaki ikinci tablo (özet, ek tablo): başlık + kendi kolonları + satırlar + toplam; sığmazsa yeni sayfada, sonraki sayfalarda başlık yinelenir */
+    const sonTablo = (baslik: string, ks: RaporKolon[], satirlar: Record<string, any>[], toplamEtiketi: string) => {
+      kolonlar = ks.filter(k => k.pdf !== false); kolonG = genislikler(kolonlar);
+      if (y + satirH * 5 > altSinir) { tekrarBaslik = baslik; doc.addPage(); sayfaBasligi(); }
+      else { tekrarBaslik = baslik; y += 14; doc.fillColor("#111"); hucre(baslik, sol, y, genislik, "left", true, boyut + 1.5); y += satirH; zebra = 0; kolonBasliklari(); }
       // Satır `_stil: "baslik"` taşıyorsa grup başlığıdır (Döviz / Kuyum / Ticari): kalın ve bantlı basılır
-      for (const s of g.ozetSatirlar) {
-        if (s._stil === "baslik") baslikBandi(baslikMetni(s, oz.kolonlar));
+      for (const s of satirlar) {
+        if (s._stil === "baslik") baslikBandi(baslikMetni(s, ks));
         else satirYaz(s);
       }
-      if (toplamVar()) toplamSatiri(g.ozetSatirlar, "Toplam", "#dfe3e8");
-    }
+      if (toplamVar()) toplamSatiri(veriSatirlari(satirlar), toplamEtiketi, "#dfe3e8");
+    };
+    // Özet bölümü (Crystal alt raporu karşılığı)
+    if (g.tanim.ozet && g.ozetSatirlar?.length) sonTablo(g.tanim.ozet.baslik, g.tanim.ozet.kolonlar, g.ozetSatirlar, "Toplam");
+    // Ek tablolar (iptal edilen fişler)
+    for (const et of g.ekTablolar || []) if (veriSatirlari(et.satirlar).length) sonTablo(et.baslik, et.kolonlar, et.satirlar, et.toplamEtiketi || "Toplam");
 
     const dipnot = [g.tanim.dipnot, veri.length ? g.ekDipnot : undefined].filter(Boolean).join("\n");
     if (dipnot) {
