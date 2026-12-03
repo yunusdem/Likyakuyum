@@ -404,6 +404,14 @@ export const isDovizOrZiynetItem = (kod?: string, ad?: string, urunTipi?: number
   return true;
 };
 
+/** e-Döviz iptal kilidinin kullanıcı yazısı (docs/EBELGE_IPTAL_YOL_HARITASI.md K3) */
+const ebelgeIptalKilidiYazisi = (k: "IPTAL_EDILIYOR" | "IPTAL_BELIRSIZ" | "KISMI"): string =>
+  k === "IPTAL_EDILIYOR"
+    ? "e-Döviz iptal bildirimi ICE'ye gönderildi, sonucu bekleniyor. Kabul edilince fiş kendiliğinden iptal edilir; o zamana kadar fiş değiştirilemez."
+    : k === "IPTAL_BELIRSIZ"
+      ? "e-Döviz iptal sonucu ICE'den alınamadı; fiş değiştirilemez. İptal Et ile yeniden deneyin (önce ICE'deki durum sorulur)."
+      : "Fişin bazı e-Döviz belgeleri ICE'de iptal edildi, bazıları edilmedi; fiş değiştirilemez. İptal Et ile kalan belgeleri iptal edin.";
+
 export const DovizFisiPage: React.FC = () => {
   const { user } = useAuth();
   const userDovizZiynetGirisSekli = Number(user?.dovizZiynetGirisSekli ?? AuthService.getUser()?.dovizZiynetGirisSekli ?? 0);
@@ -640,6 +648,8 @@ export const DovizFisiPage: React.FC = () => {
   const [gibeGonderildi, setGibeGonderildi] = useState<boolean>(false); // GİB'e gönderilmiş fiş
   const [iptal, setIptal] = useState<boolean>(false); // İptal edilmiş fiş
   const [iptalTarihi, setIptalTarihi] = useState<string | null>(null);
+  // e-Döviz iptali sürüyor / yarım kaldı: fiş değiştirilemez (docs/EBELGE_IPTAL_YOL_HARITASI.md K3, Y3)
+  const [ebelgeIptalKilidi, setEbelgeIptalKilidi] = useState<"IPTAL_EDILIYOR" | "IPTAL_BELIRSIZ" | "KISMI" | null>(null);
   const [isGonderildi, setIsGonderildi] = useState<boolean>(false);
   const [vezneId, setVezneId] = useState<number>(1);
   // undefined: vezneler henüz yüklenmedi; null: kullanıcının kartında vezne yok (sunucu da kaydı reddeder)
@@ -1261,6 +1271,7 @@ export const DovizFisiPage: React.FC = () => {
     setGibeGonderildi(false);
     setIptal(false);
     setIptalTarihi(null);
+    setEbelgeIptalKilidi(null);
     setIsGonderildi(false);
     const now = new Date();
     setTarih(yerelGun(now));
@@ -1647,6 +1658,8 @@ export const DovizFisiPage: React.FC = () => {
       setGibeGonderildi(gonderildi);
       setIptal(Boolean(fis.iptal));
       setIptalTarihi(fis.iptalTarihi || null);
+      const iptalKilidi = fis.ebelgeIptalKilidi ?? null;
+      setEbelgeIptalKilidi(iptalKilidi);
 
       // Kendi kayıtları yetkisi denetimi: Sınırsız yetkili olmayan kullanıcılar fiş düzeltme ekranında vezne kayıtlarını pasif olarak görür, düzenleyemez
       const hasOnlyOwn = !user?.isSysAdmin && (user?.hasOnlyOwnRecordsPerm || kYetki.kendiKayitlari);
@@ -1655,12 +1668,14 @@ export const DovizFisiPage: React.FC = () => {
       setIsRecordLockedByUser(lockedByUser);
 
       const isGibLocked = isDuzeltmeMode ? false : gonderildi;
-      setIsLocked(isGibLocked || lockedByUser);
+      setIsLocked(isGibLocked || lockedByUser || Boolean(iptalKilidi));
       if (lockedByUser) {
         setNotification({
           type: "warning",
           message: "Kayıt Kilitli (Pasif Mod): Yetkiniz doğrultusunda vezne kayıtlarını yalnızca pasif olarak görüntüleyebilirsiniz; düzenleme ve silme yetkiniz bulunmamaktadır.",
         });
+      } else if (iptalKilidi) {
+        setNotification({ type: "warning", message: ebelgeIptalKilidiYazisi(iptalKilidi) });
       } else if (isGibLocked) {
         setNotification({
           type: "warning",
@@ -4701,6 +4716,10 @@ export const DovizFisiPage: React.FC = () => {
       });
       return;
     }
+    if (fisId && ebelgeIptalKilidi) {
+      setNotification({ type: "warning", message: ebelgeIptalKilidiYazisi(ebelgeIptalKilidi) });
+      return;
+    }
 
     // MASAK Malvarlığı Dondurulanlar Bloke Kontrolü (Kesinlikle Kayıt Yapılamaz!)
     if (isMasakKontroluVar && isMasakBlocked) {
@@ -5615,6 +5634,10 @@ export const DovizFisiPage: React.FC = () => {
       });
       return;
     }
+    if (ebelgeIptalKilidi === "IPTAL_EDILIYOR") {
+      setNotification({ type: "warning", message: ebelgeIptalKilidiYazisi(ebelgeIptalKilidi) });
+      return;
+    }
     setShowDeleteConfirmModal(true);
   };
 
@@ -5624,11 +5647,22 @@ export const DovizFisiPage: React.FC = () => {
 
     try {
       const updated = await DovizFisService.iptalFis(fisId);
+      const e = updated?.ebelgeIptal;
+      if (e?.durum === "IPTAL_EDILIYOR") {
+        // Önce ICE, sonra fiş (K3): sonuç gelince fiş kendiliğinden iptal edilir; o zamana kadar kilitli
+        setEbelgeIptalKilidi("IPTAL_EDILIYOR");
+        setIsLocked(true);
+        setNotification({ type: "warning", message: e.mesaj });
+        return;
+      }
       setIptal(true);
+      setEbelgeIptalKilidi(null);
       setIptalTarihi(updated?.iptalTarihi || new Date().toISOString());
       setNotification({
         type: "success",
-        message: "Döviz fişi iptal edildi ve tutarları vezneden düşüldü.",
+        message: e?.mesaj && e.mesaj !== "Fiş iptal edildi."
+          ? `${e.mesaj} Tutarları vezneden düşüldü.`
+          : "Döviz fişi iptal edildi ve tutarları vezneden düşüldü.",
       });
       vezneSync.notifyVezneChanged({ source: "doviz_iptal", fisId });
       await fetchVezneBalances(vezneId);
@@ -7459,7 +7493,7 @@ export const DovizFisiPage: React.FC = () => {
               <span>
                 {isArbitrajActive ? `ARBİTRAJ ${tip === 0 ? "ALIŞ" : "SATIŞ"}` : (tip === 0 ? "ALIŞ" : "SATIŞ")}
               </span>
-              {(iptal || gibeGonderildi) && (
+              {(iptal || gibeGonderildi || ebelgeIptalKilidi) && (
                 <div
                   className="d-flex flex-column justify-content-center align-items-end"
                   style={{
@@ -7484,6 +7518,19 @@ export const DovizFisiPage: React.FC = () => {
                       title={iptalTarihi ? `İptal Tarihi: ${new Date(iptalTarihi).toLocaleString("tr-TR")}` : "İptal Edilmiş Fiş"}
                     >
                       İPTAL
+                    </span>
+                  )}
+                  {!iptal && ebelgeIptalKilidi && (
+                    <span
+                      style={{
+                        fontSize: "9.5px",
+                        fontWeight: 800,
+                        color: "#b45309",
+                        whiteSpace: "nowrap",
+                      }}
+                      title={ebelgeIptalKilidiYazisi(ebelgeIptalKilidi)}
+                    >
+                      {ebelgeIptalKilidi === "IPTAL_EDILIYOR" ? "İptal ediliyor" : ebelgeIptalKilidi === "IPTAL_BELIRSIZ" ? "İptal sonucu alınamadı" : "Kısmen iptal"}
                     </span>
                   )}
                   {gibeGonderildi && (
@@ -7553,7 +7600,9 @@ export const DovizFisiPage: React.FC = () => {
       {isLocked && (
         <Alert variant="warning" className="d-flex align-items-center gap-2 my-1 py-1.5 px-3 shadow-2xs">
           <IconLock size={16} className="text-danger" />
-          <span className="fw-bold small">GİB'e gönderilen fişler değiştirilemez. (Salt Okunur)</span>
+          <span className="fw-bold small">
+            {!iptal && ebelgeIptalKilidi ? ebelgeIptalKilidiYazisi(ebelgeIptalKilidi) : "GİB'e gönderilen fişler değiştirilemez. (Salt Okunur)"}
+          </span>
         </Alert>
       )}
 
@@ -11206,6 +11255,11 @@ export const DovizFisiPage: React.FC = () => {
           <p className="mb-2">
             <strong>#{belgeNo || fisId}</strong> numaralı döviz fişi <strong>iptal edilecek</strong> ve tutarları vezne bakiyesinden düşülecektir.
           </p>
+          {(gibeGonderildi || ebelgeIptalKilidi) && (
+            <p className="mb-2 small text-muted">
+              Fişin e-Döviz belgesi GİB'e gönderildiği için önce ICE'ye iptal bildirimi gider; kabul edilince fiş iptal edilir.
+            </p>
+          )}
           <p className="mb-0 fw-semibold text-danger">Fiş iptal edilsin mi?</p>
         </Modal.Body>
         <Modal.Footer className="py-2 bg-light d-flex justify-content-between">

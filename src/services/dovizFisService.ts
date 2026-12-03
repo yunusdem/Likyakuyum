@@ -111,12 +111,26 @@ export interface DovizFisModel {
   /** GİB'e gönderilmiş fiş: silinemez */
   gibeGonderildi?: boolean;
   iptalTarihi?: string | null;
+  /**
+   * e-Döviz iptali sürüyor / yarım kaldı (docs/EBELGE_IPTAL_YOL_HARITASI.md K3, Y3): fiş değiştirilemez.
+   * IPTAL_EDILIYOR: ICE sonucu bekleniyor; IPTAL_BELIRSIZ: sonuç alınamadı; KISMI: bazı belgeler iptal edildi.
+   */
+  ebelgeIptalKilidi?: "IPTAL_EDILIYOR" | "IPTAL_BELIRSIZ" | "KISMI" | null;
+  /** İptal Et cevabı: ICE tarafının sonucu (IPTAL_EDILIYOR ise fiş henüz iptal edilmedi) */
+  ebelgeIptal?: DovizFisEbelgeIptal;
   ekleyenId: number;
   eklemeZamani: string;
   guncelleyenId: number;
   guncellemeZamani: string;
   satirlar: DovizFisSatiriModel[];
   arbitrajSatirlar?: any[];
+}
+
+export interface DovizFisEbelgeIptal {
+  /** YOK: bildirim gerekmedi; IPTAL: kabul edildi; IPTAL_EDILIYOR: sonuç arka planda bekleniyor */
+  durum: "YOK" | "IPTAL" | "IPTAL_EDILIYOR";
+  mesaj: string;
+  belgeSayisi: number;
 }
 
 export interface DovizFisListItem {
@@ -277,7 +291,9 @@ export class DovizFisService {
   }
 
   /**
-   * Cancel Doviz Fis (Döviz fişleri silinmez, iptal edilir ve vezne bakiyesinden düşer)
+   * Cancel Doviz Fis (Döviz fişleri silinmez, iptal edilir ve vezne bakiyesinden düşer).
+   * Gönderilmiş e-Döviz belgesi varsa önce ICE'ye iptal bildirimi gider; `ebelgeIptal.durum` IPTAL_EDILIYOR ise
+   * fiş henüz iptal edilmedi, ICE sonucu gelince kendiliğinden iptal edilir.
    */
   public static async iptalFis(id: number): Promise<DovizFisModel> {
     const res = await apiClient.post<DovizFisModel>(`/doviz-fis/${id}/iptal`);

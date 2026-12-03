@@ -274,8 +274,9 @@ export const DovizFisiSatirGridPage: React.FC = () => {
   // Düzeltme modu state
   const [fisList, setFisList] = useState<DovizFisListItem[]>([]);
   const [loadedFis, setLoadedFis] = useState<DovizFisModel | null>(null);
+  // İptal edilmiş ya da e-Döviz iptali süren fiş de değiştirilemez (docs/EBELGE_IPTAL_YOL_HARITASI.md Y3)
   const isLocked = Boolean(
-    (isDuzeltmeMode && isRecordLockedByUser) || loadedFis?.gibeGonderildi
+    (isDuzeltmeMode && isRecordLockedByUser) || loadedFis?.gibeGonderildi || loadedFis?.iptal || loadedFis?.ebelgeIptalKilidi
   );
 
   // Grid state (ilk açılışta hemen 1 satır hazır olsun ki Alış/Satış'a anında odaklansın)
@@ -1589,20 +1590,22 @@ export const DovizFisiSatirGridPage: React.FC = () => {
     showNotif,
   ]);
 
-  // Sil (Düzeltme modu)
+  // Sil (Düzeltme modu): döviz fişi silinmez, iptal edilir (docs/EBELGE_IPTAL_YOL_HARITASI.md Y4)
   const handleDelete = useCallback(async () => {
     if (!loadedFis?.fisId || isLocked) return;
     try {
-      await DovizFisService.deleteFis(loadedFis.fisId);
+      const sonuc = await DovizFisService.iptalFis(loadedFis.fisId);
       setShowDeleteConfirm(false);
-      showNotif("success", `#${loadedFis.belgeNo || loadedFis.fisId} fişi silindi.`);
+      const e = sonuc?.ebelgeIptal;
+      if (e?.durum === "IPTAL_EDILIYOR") showNotif("warning", e.mesaj);
+      else showNotif("success", `#${loadedFis.belgeNo || loadedFis.fisId} fişi iptal edildi.${e?.mesaj && e.mesaj !== "Fiş iptal edildi." ? ` ${e.mesaj.replace(/^Fiş iptal edildi[.;]\s*/, "")}` : ""}`);
       refreshBalances(vezneId);
       const list = await DovizFisService.getFisList({ limit: 300 }).catch(() => []);
       setFisList(Array.isArray(list) ? list : []);
       handleNew();
     } catch (err: any) {
       setShowDeleteConfirm(false);
-      showNotif("danger", err?.message || "Fiş silinemedi.");
+      showNotif("danger", err?.message || "Fiş iptal edilemedi.");
     }
   }, [loadedFis, isLocked, vezneId, refreshBalances, handleNew, showNotif]);
 
@@ -2581,7 +2584,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
           <Modal.Title className="fs-6 fw-bold text-danger">Fişi Sil</Modal.Title>
         </Modal.Header>
         <Modal.Body className="py-3 text-center small">
-          <strong>#{loadedFis?.belgeNo || loadedFis?.fisId}</strong> numaralı döviz fişi silinecektir. Emin misiniz?
+          <strong>#{loadedFis?.belgeNo || loadedFis?.fisId}</strong> numaralı döviz fişi iptal edilecek, tutarları vezneden düşülecektir. Emin misiniz?
         </Modal.Body>
         <Modal.Footer className="py-2">
           <Button variant="secondary" size="sm" onClick={() => setShowDeleteConfirm(false)}>

@@ -27,9 +27,18 @@ export const kaynakKimlikCoz = (anahtar: string): KaynakKimlik | null => {
   const k = { evrakTuru: Number(evrak), belgeId: Number(id), belgeTuru: Number(tur), belgeNo: no.join(':') || undefined };
   return Number.isInteger(k.evrakTuru) && Number.isInteger(k.belgeId) && Number.isInteger(k.belgeTuru) && anahtar?.includes(':') ? k : null;
 };
+/** İptal edilmiş döviz fişinin satır belgesi: Gönder ile belge + iptal (ya da yalnız iptal) gider (docs/EBELGE_IPTAL_YOL_HARITASI.md K2) */
+export const IPTAL_GONDERILECEK = 'IPTAL_GONDERILECEK';
 export function kaynakSecim(k: any): { secilebilir: boolean; engel: string | null } {
   let engel: string | null = null;
-  if (k.uuid) engel = 'Belge giden kutusunda mevcut. Gönderim durumunu giden kutusundan kontrol edin.';
+  // e-Döviz iptal durumları (Faz 2): iptal fişte gönderilecek ya da sonucu belirsiz kalmış iptal Kaynak'tan gönderilir;
+  // iptal edilmemiş fişin iptali yalnız fişten yapılır (K14)
+  if (k.kaynak === 'DOVIZ' && (k.durum === IPTAL_GONDERILECEK || (k.durum === 'IPTAL_BELIRSIZ' && Number(k.fisIptal) === 1))) return { secilebilir: true, engel: null };
+  if (k.kaynak === 'DOVIZ' && k.durum === 'IPTAL') engel = 'Belge ICE\'de iptal edildi.';
+  else if (k.kaynak === 'DOVIZ' && k.durum === 'IPTAL_EDILIYOR') engel = 'İptal bildirimi sürüyor; sonuç birkaç dakika içinde kesinleşir.';
+  else if (k.kaynak === 'DOVIZ' && k.durum === 'IPTAL_BELIRSIZ') engel = 'İptal sonucu alınamadı; döviz fişini açıp İptal Et ile yeniden deneyin.';
+  else if (k.kaynak === 'DOVIZ' && Number(k.fisIptal) === 1 && k.durum === 'KONTROL_GEREKLI') engel = 'Fiş iptal edildi; belge eski programın gönderim kaydını taşıyor, iptal bildirimi buradan gönderilemez.';
+  else if (k.uuid) engel = 'Belge giden kutusunda mevcut. Gönderim durumunu giden kutusundan kontrol edin.';
   // Perakende (P1, P6): iade gönderilmez; VKN'li cariden alışta belgeyi karşı taraf keser; POS onayı bitmeden satış gönderilmez
   else if (k.kaynak === 'PERAKENDE' && k.belgeTuru === 2) engel = 'İade fişi bu ekrandan gönderilmez.';
   else if (k.kaynak === 'PERAKENDE' && k.belgeTuru === 0 && String(k.aliciVkn || '').replace(/\D/g, '').length === 10) engel = 'Gönderilmez: mükellef (VKN\'li) cariden alışta faturayı karşı taraf keser.';
@@ -80,20 +89,32 @@ export class EbelgeKaynakRepository {
       .input("ilk", sql.Date, f.baslangicTarihi || null).input("son", sql.Date, f.bitisTarihi || null)
       .input("atla", sql.Int, (f.sayfa - 1) * 50);
     // e-Döviz fişleri görünümden gelir (EVRAK_TURU yoktur; DOVIZ_EVRAK_TURU sabitiyle temsil edilir).
-    // İptal edilmiş döviz fişleri hiç listelenmez. Sarraf ve Perakende fişleri aşağıda doğrudan tablolarından eklenir.
+    // İptal edilmiş döviz fişleri de listelenir (docs/EBELGE_IPTAL_YOL_HARITASI.md K2, Y2): gönderilmemiş / iptali
+    // gitmemiş belge "İptal — gönderilecek" (IPTAL_GONDERILECEK), sonra İptal ediliyor / İptal edildi. Eski programın
+    // gönderim kaydını taşıyan iptal fiş KONTROL_GEREKLI. Sarraf ve Perakende fişleri aşağıda doğrudan tablolarından eklenir.
     const result = await r.query(`
       SELECT ${DOVIZ_EVRAK_TURU} evrakTuru, D.BELGE_ID belgeId, D.FIS_TIPI belgeTuru,
         CAST('DOVIZ' AS varchar(20)) kaynak, CAST(RTRIM(D.BELGE_NO) AS varchar(40)) belgeNo, D.TARIH tarih, CAST(RTRIM(D.UNVAN) AS nvarchar(300)) unvan,
         CAST(D.MIKTAR AS decimal(19,4)) tutar, CAST(RTRIM(D.PARA_KODU) AS varchar(10)) paraBirimi, CAST(RTRIM(D.ETTN) AS varchar(40)) eskiEttn,
         CAST(D.E_BELGE_DURUMU AS int) eskiDurum, CAST(D.E_BELGE_HATA_ACIKLAMASI AS nvarchar(2000)) eskiHata,
-        -- Gönderim kuyruğu görünmez (docs/EBELGE_KUYRUK_YOL_HARITASI.md): sonucu beklenen belge "Gönderildi"
-        COALESCE(CASE WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN 'GONDERILDI' ELSE G.GONDERIM_DURUMU END,R.DURUM,
+        CAST(COALESCE(
+          -- İptal edilmiş fiş (Faz 2)
+          CASE WHEN ISNULL(D.IPTAL,0)=0 THEN NULL
+            WHEN G.GONDERIM_DURUMU IN ('IPTAL','IPTAL_EDILIYOR','IPTAL_BELIRSIZ') THEN G.GONDERIM_DURUMU
+            WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN 'IPTAL_EDILIYOR'
+            WHEN G.GONDERIM_DURUMU='GONDERILDI' THEN '${IPTAL_GONDERILECEK}'
+            WHEN G.GONDERIM_DURUMU='HATA' THEN 'HATA'
+            WHEN R.DURUM='GONDERILDI' OR ISNULL(D.E_BELGE_DURUMU,0)<>0 OR R.DURUM IN ('GONDERILIYOR','KONTROL_GEREKLI') THEN 'KONTROL_GEREKLI'
+            WHEN NULLIF(RTRIM(D.E_BELGE_HATA_ACIKLAMASI),'') IS NOT NULL THEN 'HATA'
+            ELSE '${IPTAL_GONDERILECEK}' END,
+          -- Gönderim kuyruğu görünmez (docs/EBELGE_KUYRUK_YOL_HARITASI.md): sonucu beklenen belge "Gönderildi"
+          CASE WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN 'GONDERILDI' ELSE G.GONDERIM_DURUMU END,R.DURUM,
           CASE WHEN NULLIF(RTRIM(D.E_BELGE_HATA_ACIKLAMASI),'') IS NOT NULL THEN 'HATA'
             WHEN ISNULL(D.E_BELGE_DURUMU,0)=0 THEN 'GONDERILMEDI'
-            ELSE 'KONTROL_GEREKLI' END) durum,
+            ELSE 'KONTROL_GEREKLI' END) AS varchar(30)) durum,
         CASE WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN NULL ELSE COALESCE(G.ICE_RESPONSE_MESAJ,R.HATA,D.E_BELGE_HATA_ACIKLAMASI) END hata,
         G.UUID uuid,
-        CAST(NULL AS varchar(20)) aliciVkn, CAST(0 AS int) posBekliyor
+        CAST(NULL AS varchar(20)) aliciVkn, CAST(0 AS int) posBekliyor, CAST(ISNULL(D.IPTAL,0) AS int) fisIptal
       INTO #Kaynak
       FROM dbo.VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI D
       OUTER APPLY (SELECT TOP 1 R.* FROM dbo.TODVZ_EBELGE_KAYNAK R
@@ -106,7 +127,7 @@ export class EbelgeKaynakRepository {
         -- yeni numaralı fişle yapılır.
         WHERE G.BELGE_NO=RTRIM(D.BELGE_NO) OR G.UUID=NULLIF(RTRIM(D.ETTN),'')
         ORDER BY G.OLUSTURMA_TARIHI DESC) G
-      WHERE ISNULL(D.IPTAL,0)=0 AND (@kkKullanici IS NULL OR EXISTS (SELECT 1 FROM dbo.TODVZ_FIS KF WHERE KF.FIS_ID=D.BELGE_ID AND (KF.EKLEYEN_ID=@kkKullanici OR (@kkVezne>0 AND KF.VEZNE_ID=@kkVezne)))) AND ((@kaynak IS NULL AND @gD=1) OR @kaynak='DOVIZ')
+      WHERE (@kkKullanici IS NULL OR EXISTS (SELECT 1 FROM dbo.TODVZ_FIS KF WHERE KF.FIS_ID=D.BELGE_ID AND (KF.EKLEYEN_ID=@kkKullanici OR (@kkVezne>0 AND KF.VEZNE_ID=@kkVezne)))) AND ((@kaynak IS NULL AND @gD=1) OR @kaynak='DOVIZ')
         AND (@tur IS NULL OR D.FIS_TIPI=@tur)
         AND (@ilk IS NULL OR D.TARIH>=@ilk) AND (@son IS NULL OR D.TARIH<DATEADD(day,1,@son))
         AND (D.BELGE_NO LIKE @arama OR D.UNVAN LIKE @arama);
@@ -170,8 +191,11 @@ export class EbelgeKaynakRepository {
         AND (F.FATURA_NO LIKE @arama OR F.ALICI_UNVAN LIKE @arama);
       -- Ekranda tek 'Hatalı' filtresi vardır: gönderilmiş ve gönderilmemiş dışındaki her durum
       -- (KONTROL_GEREKLI, BELIRSIZ, GONDERILIYOR…) onun altında listelenir. Bkz. docs/ebelge-revizyon.md K6
-      SELECT COUNT(*) toplam FROM #Kaynak WHERE (@durum IS NULL OR durum=@durum OR (@durum='HATA' AND durum NOT IN('GONDERILDI','GONDERILMEDI')));
-      SELECT * FROM #Kaynak WHERE (@durum IS NULL OR durum=@durum OR (@durum='HATA' AND durum NOT IN('GONDERILDI','GONDERILMEDI')))
+      -- 'İptal' süzgeci (docs/EBELGE_IPTAL_YOL_HARITASI.md Faz 2): iptal durumlarının hepsi (gönderilecek, ediliyor, edildi, belirsiz)
+      SELECT COUNT(*) toplam FROM #Kaynak WHERE (@durum IS NULL OR durum=@durum OR (@durum='HATA' AND durum NOT IN('GONDERILDI','GONDERILMEDI') AND durum NOT LIKE 'IPTAL%')
+        OR (@durum='IPTAL' AND durum LIKE 'IPTAL%'));
+      SELECT * FROM #Kaynak WHERE (@durum IS NULL OR durum=@durum OR (@durum='HATA' AND durum NOT IN('GONDERILDI','GONDERILMEDI') AND durum NOT LIKE 'IPTAL%')
+        OR (@durum='IPTAL' AND durum LIKE 'IPTAL%'))
         ORDER BY tarih DESC,evrakTuru,belgeId DESC,belgeTuru,belgeNo OFFSET @atla ROWS FETCH NEXT 50 ROWS ONLY;
     `);
     return { toplam: (result.recordsets as any)[0][0].toplam, kayitlar: (result.recordsets as any)[1].map((k: any) => ({ ...k, ...kaynakSecim(k) })) };
@@ -191,20 +215,23 @@ export class EbelgeKaynakRepository {
       .input("no", sql.VarChar(40), k.belgeNo?.trim() || null).query(`
       -- ICE, Ek_Bilgiler.Istatistik_No'yu belge türüyle doğrular; kod fişin istatistik tanımından gelir.
       -- Banka hesabı: e-Döviz 2.0 ödeme yöntemi (seçiliyse TL tarafı havale, K2).
+      -- İptal edilmiş fiş de okunur (docs/EBELGE_IPTAL_YOL_HARITASI.md Faz 2): gönderimi dovizGirdisi IPTAL ile durdurur,
+      -- gönder + iptal yolu ayrı. FIS_IPTAL_GUNU: fişin iptal günü (K4), kaydın yazıldığı sunucu saatiyle.
       SELECT TOP 2 D.*, RTRIM(I.KOD) AS ISTATISTIK_KOD, I.FIS_TIPI AS ISTATISTIK_FIS_TIPI,
-             F.BANKA_HESABI_ID AS FIS_BANKA_HESABI_ID, F.GISE_USD_KURU AS FIS_GISE_USD_KURU, ${notKolonu}
+             F.BANKA_HESABI_ID AS FIS_BANKA_HESABI_ID, F.GISE_USD_KURU AS FIS_GISE_USD_KURU, ${notKolonu},
+             CONVERT(char(10), F.IPTAL_TARIHI, 23) AS FIS_IPTAL_GUNU
       FROM dbo.VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI D
       LEFT JOIN dbo.TODVZ_FIS F ON F.FIS_ID=D.BELGE_ID
       LEFT JOIN dbo.TODVZ_ISTATISTIK I ON I.ISTATISTIK_ID=F.ISTATISTIK_ID
-      WHERE D.BELGE_ID=@id AND D.FIS_TIPI=@tip AND ISNULL(D.IPTAL,0)=0 AND (@no IS NULL OR RTRIM(D.BELGE_NO)=@no);
+      WHERE D.BELGE_ID=@id AND D.FIS_TIPI=@tip AND (@no IS NULL OR RTRIM(D.BELGE_NO)=@no);
       SELECT TOP 2 X.* FROM dbo.VODVZ_E_DOVIZ_BELGESI_XSLT X
       JOIN dbo.VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI D ON X.FIS_ID=D.BELGE_ID AND RTRIM(X.ID)=RTRIM(D.BELGE_NO)
         AND (NULLIF(RTRIM(D.ETTN),'') IS NULL OR X.UUID=D.ETTN)
-      WHERE D.BELGE_ID=@id AND D.FIS_TIPI=@tip AND ISNULL(D.IPTAL,0)=0 AND (@no IS NULL OR RTRIM(D.BELGE_NO)=@no);
+      WHERE D.BELGE_ID=@id AND D.FIS_TIPI=@tip AND (@no IS NULL OR RTRIM(D.BELGE_NO)=@no);
     `);
     const sets = res.recordsets as any;
     if (sets[0].length !== 1) {
-      throw ApiError.notFound("Kaynak döviz fişi bulunamadı, iptal edilmiş veya tekil değil.");
+      throw ApiError.notFound("Kaynak döviz fişi bulunamadı veya tekil değil.");
     }
     if (sets[1].length !== 1) throw ApiError.conflict('Döviz belgesinin ayrıntıları tekil olarak okunamadı. Fişin belge numarası ve ETTN alanlarını kontrol edin.');
     return { baslik: { ...sets[1][0], ...sets[0][0] }, satirlar: [] as any[] };

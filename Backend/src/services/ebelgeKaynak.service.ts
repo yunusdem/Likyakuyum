@@ -3,7 +3,10 @@ import { EbelgeKaynakRepository, KaynakKimlik, dovizMi, kaynakAnahtar, kaynakKim
 import { NIHAI_TUKETICI, PERAKENDE_KDV_SIFIR_UYARISI, PerakendeBaslik, PerakendeSatir, perakendeFaturaGirdisi, perakendeKdvVar, perakendeKuyumGiderGirdisi } from "./ebelgePerakende.js";
 import { kuyumNotlari } from "./kuyumFatura.js";
 import { KDV_SIFIR_UYARISI, sarrafAliciVkn, sarrafFaturaGirdisi, sarrafFaturaOnizlemeSatirlari, sarrafGiderGirdisi, sarrafKaynakTuru, sarrafKdvVar, sarrafPerakendeBicimi, sarrafSatirKdvleri, sarrafToplam } from "./ebelgeSarraf.js";
-import { EDovizGirdi, getEDovizCikti, getEDovizStatus, previewEDoviz } from "./ice/ice.edoviz.js";
+import { EDovizGirdi, edovizIptalTarihi, getEDovizCikti, getEDovizStatus, previewEDoviz } from "./ice/ice.edoviz.js";
+import { trTarihSaat } from "./ice/ubl/edovizBuilder.js";
+import { DovizFisIptalService, type EbelgeIptalOzeti } from "./dovizFisIptal.service.js";
+import type { ArdindanIptal } from "./ebelgeKuyruk.service.js";
 import type { IceGoruntu } from "./ice/ice.earsiv.js";
 import { logger } from "../utils/logger.js";
 import { EbelgeKuyrukService } from "./ebelgeKuyruk.service.js";
@@ -14,7 +17,6 @@ import { ApiError } from "../utils/ApiError.js";
 import { KaynakFisDetay, kaynakFisPdf, eDovizBelgePdf } from './ebelgeKaynakPdf.js';
 import { KaynakSilTuru } from "../models/ebelgeGonderimKilidi.js";
 import { SarrafFisService } from "./sarrafFis.service.js";
-import { DovizFisService } from "./dovizFis.service.js";
 import { PerakendeService } from "./perakende.service.js";
 import { TicariSatisSqlRepository } from "../models/ticariSatisSql.repository.js";
 import { isKiymetliMadenIslem, isKiymetliMadenXmlKodu } from "./belge/kiymetliMaden.js";
@@ -214,11 +216,135 @@ export class EbelgeKaynakService {
     return sonuc.pdf;
   }
 
-  static async dovizIptal(uuid: string, iptalTarihi: Date, kullanici: string, ctx?: DbContext) {
-    const kayit = await this.dovizGiden(uuid, ctx);
-    if (kayit.gonderimDurumu !== "GONDERILDI") throw ApiError.conflict("Yalnız gönderilmiş e-Döviz belgesi iptal edilebilir.");
-    // İptal kuyruktan geçer (docs/EBELGE_KUYRUK_YOL_HARITASI.md Q5)
-    return EbelgeService.iptalKuyrugu(kayit, iptalTarihi, kullanici, ctx);
+  /**
+   * Belge numarasıyla (ETTN) e-Döviz iptali artık yapılmaz: iptal yalnız döviz fişinden (docs/EBELGE_IPTAL_YOL_HARITASI.md K14).
+   * Fişten bağımsız iptal, fişi açık bırakıp belgeyi kapatırdı (Y1'in tersi). Uç geriye uyum için durur, ekran çağırmıyor.
+   */
+  static async dovizIptal(uuid: string, _iptalTarihi: Date, _kullanici: string, ctx?: DbContext): Promise<never> {
+    await this.dovizGiden(uuid, ctx);
+    throw ApiError.badRequest("e-Döviz iptali döviz fişinden yapılır: fişi açıp İptal Et'e basın.");
+  }
+
+  /**
+   * Kaynak listesinden "Seçilenleri sil" (döviz): fiş silinmez, iptal edilir. GİB'e gitmiş belgesi olan fişin iptali
+   * ICE bildirimi gerektirir ve yalnız fişin kendi ekranından yapılır (K14); burada engellenir.
+   */
+  static async dovizFisIptal(k: KaynakKimlik, kullaniciId: number, ctx?: DbContext): Promise<EbelgeIptalOzeti> {
+    const belgeler = await DovizFisIptalService.belgeler(k.belgeId, ctx);
+    if (belgeler.some((b) => b.hal !== "GONDERILMEDI")) {
+      throw ApiError.badRequest("Fişin GİB'e gönderilmiş ya da işlemdeki e-Döviz belgesi var; iptal döviz fişinin kendi ekranından yapılır (İptal Et).");
+    }
+    const r = await DovizFisIptalService.iptalEt(k.belgeId, ctx, kullaniciId);
+    return r?.ebelgeIptal ?? { durum: "YOK", mesaj: "Fiş iptal edildi.", belgeSayisi: 0 };
+  }
+
+  /** İptal edilmiş fişin bu satır belgesi (Kaynak listesindeki eşlemeyle) */
+  private static async iptalFisBelgesi(k: KaynakKimlik, kaynak: { baslik: any }, ctx?: DbContext) {
+    const no = temiz(kaynak.baslik.BELGE_NO || k.belgeNo).toUpperCase();
+    const belge = (await DovizFisIptalService.belgeler(k.belgeId, ctx)).find((b) => b.belgeNo.toUpperCase() === no);
+    if (!belge) throw ApiError.notFound("İptal fişinin e-Döviz belgesi bulunamadı. Listeyi yenileyin.");
+    if (belge.hal === "IPTAL_GEREK" || (belge.hal === "GONDERILMEDI" && !belge.giden)) return belge;
+    const neden: Record<string, string> = {
+      IPTAL: "Belge ICE'de zaten iptal edildi.",
+      IPTAL_SURUYOR: "Belgenin iptal bildirimi sürüyor; sonuç birkaç dakika içinde kesinleşir.",
+      GONDERIM_SURUYOR: "Belgenin gönderimi sürüyor; sonuç kesinleşince iptali gönderilebilir.",
+      ESKI: "Belge eski programın gönderim kaydını taşıyor; iptal bildirimi buradan gönderilemez.",
+      DOGRULANMALI: "Belgenin gönderim sonucu doğrulanmalı; giden kutusunu kontrol edin.",
+      GONDERILMEDI: "Belge ICE tarafından reddedilmişti; numarası kullanılmış, yeniden gönderilemez.",
+    };
+    throw ApiError.conflict(neden[belge.hal] || "Belge bu durumda gönderilemez.");
+  }
+
+  /** İptal fişinin hazırlığı: belge gönderilmişse yalnız iptal; gönderilmemişse belge doğrulanır (gönder + iptal) */
+  private static async dovizIptalHazirla(k: KaynakKimlik, kaynak: { baslik: any }, ctx?: DbContext) {
+    const b = kaynak.baslik;
+    const belge = await this.iptalFisBelgesi(k, kaynak, ctx);
+    const ortak = { ...k, belgeNo: temiz(b.BELGE_NO), parmakizi: kaynakParmakizi(kaynak), paraBirimi: temiz(b.PayableAmountCurrency) || temiz(b.PARA_KODU), durum: "HAZIR" };
+    if (belge.hal === "IPTAL_GEREK") {
+      return { ...ortak, unvan: temiz(b.UNVAN) || "-", belgeTuruAdi: "e-Döviz iptali", senaryo: "IPTAL", tutar: Number(b.PayableAmount) || 0 };
+    }
+    const ayar = await EbelgeSqlRepository.getAyar(ctx);
+    const firma = await EbelgeSqlRepository.getFirmaBilgisi(ctx);
+    const girdi = dovizGirdisi(iptalsiz(kaynak), { vknTckn: ayar?.firmaVkn, dosyaNo: firma.dosyaNo });
+    if (await EbelgeSqlRepository.gidenBelgeNoVarMi(girdi.belgeNo, ctx)) throw ApiError.conflict("Bu belge giden kutusunda zaten mevcut.");
+    const config = await this.dovizIceKontrol(girdi, kaynak, ctx);
+    await previewEDoviz(config, girdi);
+    const adSoyad = [girdi.musteri.ad, girdi.musteri.soyad].filter(Boolean).join(" ");
+    return { ...ortak, belgeNo: girdi.belgeNo, unvan: girdi.musteri.unvan || adSoyad || "-", belgeTuruAdi: "e-Döviz (gönder + iptal)",
+      senaryo: girdi.creditNoteTypeCode, tutar: girdi.tutar.payableAmount, paraBirimi: ortak.paraBirimi || girdi.tutar.kod };
+  }
+
+  /**
+   * İptal fişinin gönderimi (K1/K2). Gönderilmiş belge: yalnız iptal bildirimi. Gönderilmemiş belge: normal gönderimle
+   * aynı güvenlik sırası, kuyruk belge kabul edilir edilmez iptali gönderir (ardindanIptal). İptal günü K4: fişin iptal günü.
+   */
+  private static async dovizIptalGonder(k: KaynakKimlik, kaynak: { baslik: any }, parmakizi: string, kullanici: string, ctx?: DbContext) {
+    const belge = await this.iptalFisBelgesi(k, kaynak, ctx);
+    const iptalTarihiIce = iptalFisiIptalTarihi(kaynak.baslik);
+    if (belge.hal === "IPTAL_GEREK") {
+      const kayit = await this.dovizGiden(belge.uuid!, ctx);
+      const r = await EbelgeService.iptalKuyrugu(kayit, new Date(), kullanici, ctx, {
+        iptalTarihiIce,
+        beklenen: kayit.gonderimDurumu === "IPTAL_BELIRSIZ" ? "IPTAL_BELIRSIZ" : "GONDERILDI",
+      });
+      return r.giden === "IPTAL"
+        ? { uuid: kayit.uuid, belgeNo: kayit.belgeNo, durum: "IPTAL", mesaj: "İptal edildi." }
+        : { uuid: kayit.uuid, belgeNo: kayit.belgeNo, durum: "IPTAL_EDILIYOR", mesaj: "İptal bildirimi gönderildi; sonuç birkaç dakika içinde kesinleşir." };
+    }
+
+    const ayar = await EbelgeSqlRepository.getAyar(ctx);
+    const firma = await EbelgeSqlRepository.getFirmaBilgisi(ctx);
+    const girdi = dovizGirdisi(iptalsiz(kaynak), { vknTckn: ayar?.firmaVkn, dosyaNo: firma.dosyaNo });
+    if (await EbelgeSqlRepository.gidenBelgeNoVarMi(girdi.belgeNo, ctx)) throw ApiError.conflict("Belge giden kutusunda zaten mevcut; yeniden gönderilmedi.");
+    const config = await this.dovizIceKontrol(girdi, kaynak, ctx);
+    await EbelgeKaynakRepository.reserve(k, girdi.belgeNo, ctx);
+    try {
+      await previewEDoviz(config, girdi);
+      const guncel = await EbelgeKaynakRepository.dovizDetay(k, ctx);
+      if (kaynakParmakizi(guncel) !== parmakizi) throw ApiError.conflict("Kaynak döviz fişi değişmiş; yeniden hazırlayın.");
+      await EbelgeSqlRepository.insertGiden({
+        uuid: girdi.uuid,
+        belgeNo: girdi.belgeNo,
+        belgeTuru: "EDoviz",
+        profil: girdi.profileId,
+        faturaTipi: girdi.creditNoteTypeCode,
+        taslakMi: false,
+        aliciVkn: girdi.musteri.vknTckn || null,
+        aliciUnvan: girdi.musteri.unvan || [girdi.musteri.ad, girdi.musteri.soyad].filter(Boolean).join(" ") || null,
+        duzenlemeTarihi: new Date(girdi.duzenlemeTarihi),
+        tutar: girdi.tutar.payableAmount,
+        paraBirimi: temiz(kaynak.baslik.PayableAmountCurrency) || girdi.tutar.kod,
+        gonderimDurumu: "KUYRUKTA",
+        iceResponseMesaj: "Gönderim kuyruğunda (ardından iptal edilecek).",
+        kaynakFisId: kaynakAnahtar(k),
+        olusturan: kullanici,
+        gonderen: kullanici,
+        gonderimTarihi: new Date(),
+      } as any, ctx);
+      const ardindanIptal: ArdindanIptal = { iptalTarihiIce };
+      await EbelgeKuyrukService.kuyrugaAl(
+        { uuid: girdi.uuid, belgeTuru: "EDoviz", islem: "GONDER", kullanici, veri: { dovizGirdi: girdi, ardindanIptal } },
+        ctx
+      );
+      const son = await EbelgeSqlRepository.getGiden(girdi.uuid, ctx);
+      const d = String(son?.gonderimDurumu || "");
+      const mesaj = temiz(son?.ICE_RESPONSE_MESAJ);
+      const sonuc = (durum: string, m: string) => ({ uuid: girdi.uuid, belgeNo: girdi.belgeNo, durum, mesaj: m });
+      if (d === "HATA") throw ApiError.conflict(mesaj || "e-Döviz gönderimi reddedildi.");
+      if (d === "IPTAL") return sonuc("IPTAL", "Gönderildi ve iptal edildi.");
+      if (d === "IPTAL_EDILIYOR") return sonuc("IPTAL_EDILIYOR", "Gönderildi; iptal bildirimi sürüyor.");
+      // Belge gitti, iptal reddedildi: kuyruk kaynağa GONDERILDI yazdı; liste "İptal — gönderilecek" gösterir, yeniden denenebilir
+      if (d === "GONDERILDI") return sonuc("GONDERILDI", `Gönderildi ama iptal kabul edilmedi: ${mesaj.replace(/^İptal reddedildi:\s*/, "") || "ICE iptali kabul etmedi."} Listeden yeniden Gönder ile iptal denenebilir.`);
+      // Gönderim sonucu bekleniyor (kuyruk sürüyor): normal gönderim gibi; iptal, gönderim kesinleşince kuyruktan gider
+      await EbelgeKaynakRepository.sonuc(k, "GONDERILDI", "Gönderildi", ctx);
+      return sonuc("GONDERILDI", "Gönderildi; iptal bildirimi gönderim kesinleşince gidecek.");
+    } catch (e: any) {
+      const g = await EbelgeSqlRepository.getGiden(girdi.uuid, ctx).catch(() => null);
+      const mevcut = g ? true : await EbelgeSqlRepository.gidenBelgeNoVarMi(girdi.belgeNo, ctx).catch(() => true);
+      await EbelgeKaynakRepository.sonuc(k, g?.gonderimDurumu === "HATA" ? "HATA" : mevcut ? "KONTROL_GEREKLI" : "HATA",
+        e.message || "İşlem tamamlanamadı.", ctx).catch(() => undefined);
+      throw e;
+    }
   }
 
   /**
@@ -398,7 +524,7 @@ export class EbelgeKaynakService {
     // Sarraf: POS ile tahsil edilmiş çekimler "iade bekliyor" olur; adet / tutar ekrana döner ki kasiyer cihazdan iade etsin (POS K14,
     // fişin kendi ekranındaki uyarıyla aynı; ortak alan denetimi 20.11.2026)
     if (tur === "sarraf") return SarrafFisService.deleteFis(k.belgeId, kullaniciId, ctx);
-    if (tur === "doviz") { await DovizFisService.deleteFis(k.belgeId, ctx, kullaniciId); return null; }
+    if (tur === "doviz") { await this.dovizFisIptal(k, kullaniciId, ctx); return null; }
     if (tur === "perakende") { await PerakendeService.deleteInvoice(k.belgeId, ctx); return null; }
     await TicariSatisSqlRepository.sil(k.belgeId, ctx);
     return null;
@@ -417,6 +543,7 @@ export class EbelgeKaynakService {
    */
   static async dovizHazirla(k: KaynakKimlik, ctx?: DbContext) {
     const kaynak = await EbelgeKaynakRepository.dovizDetay(k, ctx);
+    if (Number(kaynak.baslik.IPTAL || 0) !== 0) return this.dovizIptalHazirla(k, kaynak, ctx);
     const ayar = await EbelgeSqlRepository.getAyar(ctx);
     const firma = await EbelgeSqlRepository.getFirmaBilgisi(ctx);
     const girdi = dovizGirdisi(kaynak, { vknTckn: ayar?.firmaVkn, dosyaNo: firma.dosyaNo });
@@ -449,6 +576,7 @@ export class EbelgeKaynakService {
     if (kaynakParmakizi(kaynak) !== parmakizi) {
       throw ApiError.conflict("Kaynak döviz fişi değişmiş. Yeniden hazırlayın ve onaylayın.");
     }
+    if (Number(kaynak.baslik.IPTAL || 0) !== 0) return this.dovizIptalGonder(k, kaynak, parmakizi, kullanici, ctx);
     const ayar = await EbelgeSqlRepository.getAyar(ctx);
     const firma = await EbelgeSqlRepository.getFirmaBilgisi(ctx);
     const girdi = dovizGirdisi(kaynak, { vknTckn: ayar?.firmaVkn, dosyaNo: firma.dosyaNo });
@@ -526,6 +654,24 @@ const isoTarih = (v: unknown, ad: string): string => {
   if (Number.isNaN(d.getTime())) throw ApiError.badRequest(`${ad} kaynak fişte geçersiz.`);
   return d.toISOString();
 };
+
+/** İptal fişinin belgesi iptal edilmemiş gibi kurulur (gönder + iptal yolu; normal gönderim IPTAL'de durur) */
+const iptalsiz = (kaynak: { baslik: any }) => ({ ...kaynak, baslik: { ...kaynak.baslik, IPTAL: 0 } });
+
+/**
+ * İptal edilmiş fişin belgesine gidecek ICE iptal tarihi (docs/EBELGE_IPTAL_YOL_HARITASI.md K4, R2, R13): fişin iptal günü;
+ * belge gününden önce olamaz (iki okumadan geç olanı: ICE'ye giden Türkiye günü ve tarih dizesinin günü), bugünden sonra
+ * olamaz. Fişin iptal günü okunamazsa belge günü / bugün.
+ */
+export function iptalFisiIptalTarihi(baslik: any, an: Date = new Date()): string {
+  const gunler: string[] = [];
+  const ham = baslik?.IssueDate || baslik?.TARIH;
+  const d = new Date(ham as any);
+  if (ham && !Number.isNaN(d.getTime())) gunler.push(trTarihSaat(d.toISOString()).tarih, d.toISOString().slice(0, 10));
+  const fisGunu = temiz(baslik?.FIS_IPTAL_GUNU);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(fisGunu)) gunler.push(fisGunu);
+  return edovizIptalTarihi(gunler.sort().pop() ?? null, an);
+}
 
 /**
  * ERP döviz fişini ICE `eDoviz_Belge` girdisine çevirir.

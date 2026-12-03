@@ -30,7 +30,17 @@ const turAdi = (k: { kaynak?: string; belgeTuru: number }) =>
     : ({ 0: 'Fatura', 1: 'Fatura', 2: 'e-İrsaliye', 3: 'e-Gider' }[k.belgeTuru] || `Tür ${k.belgeTuru}`);
 // Ekranda yalnızca Gönderildi / Gönderilmedi / Hatalı gösterilir; arka plandaki kilit durumları
 // (KONTROL_GEREKLI, BELIRSIZ, GONDERILIYOR…) "Hatalı" rozetiyle görünür. Bkz. docs/ebelge-revizyon.md K6
-const durumRozet = (durum: string) => ebelgeGidenDurumRozet(['GONDERILDI', 'GONDERILMEDI', 'IPTAL', 'TASLAK'].includes(durum) ? durum : 'HATA');
+// İptal edilen döviz fişleri (docs/EBELGE_IPTAL_YOL_HARITASI.md K2): iptal durumları kendi rozetiyle görünür
+const IPTAL_ROZETLERI: Record<string, { bg: string; text: string; etiket: string }> = {
+  IPTAL_GONDERILECEK: { bg: 'warning-subtle', text: 'warning', etiket: 'İptal — gönderilecek' },
+  IPTAL_EDILIYOR: { bg: 'info-subtle', text: 'info', etiket: 'İptal ediliyor' },
+  IPTAL: { bg: 'secondary-subtle', text: 'secondary', etiket: 'İptal edildi' },
+  IPTAL_BELIRSIZ: { bg: 'danger-subtle', text: 'danger', etiket: 'İptal sonucu alınamadı' },
+};
+const durumRozet = (durum: string) => IPTAL_ROZETLERI[durum] || ebelgeGidenDurumRozet(['GONDERILDI', 'GONDERILMEDI', 'TASLAK'].includes(durum) ? durum : 'HATA');
+const iptalDurumuMu = (durum: string) => String(durum || '').startsWith('IPTAL');
+/** Gönder cevabının sonuç yazısı: iptal fişte belge + iptal ya da yalnız iptal gider */
+const gonderSonucu = (durum?: string) => durum === 'IPTAL' ? 'İptal edildi' : durum === 'IPTAL_EDILIYOR' ? 'İptal ediliyor' : 'Gönderildi';
 export default function EBelgeKaynakPage() {
   const ozellik = useUrunOzellikleri();
   const secenekler = KAYNAK_SECENEKLERI.filter(s => ozellik[s.grup]);
@@ -109,17 +119,21 @@ export default function EBelgeKaynakPage() {
           continue;
         }
         const cevap = await ebelgeService.kaynakGonder(hazir.uyari ? { ...hazir, kdvSifir: true } : hazir);
-        setSonuclar(o => ({ ...o, [key(k)]: { no: k.belgeNo, durum: 'Gönderildi', mesaj: cevap.mesaj } }));
+        setSonuclar(o => ({ ...o, [key(k)]: { no: k.belgeNo, durum: gonderSonucu(cevap.durum), mesaj: cevap.mesaj } }));
       } catch (e: any) { setSonuclar(o => ({ ...o, [key(k)]: { no: k.belgeNo, durum: 'Hatalı', mesaj: e.message || 'Gönderim sonucu alınamadı; giden kutusunu kontrol edin.' } })); }
     }
     await yukle(sayfa);
   };
-  // GİB'e gitmemiş (Gönderildi rozeti olmayan) fiş listeden silinebilir; kesin karar sunucuda (gönderilmiş / kuyruktaki fiş reddedilir)
-  const silinebilir = (k: EbelgeKaynakSatiri) => k.durum !== 'GONDERILDI';
+  // GİB'e gitmemiş (Gönderildi rozeti olmayan) fiş listeden silinebilir; kesin karar sunucuda (gönderilmiş / kuyruktaki fiş reddedilir).
+  // Döviz fişi silinmez, iptal edilir: zaten iptal edilmiş ya da e-Döviz iptali süren fiş seçilemez (docs/EBELGE_IPTAL_YOL_HARITASI.md)
+  const silinebilir = (k: EbelgeKaynakSatiri) => k.kaynak === 'DOVIZ'
+    ? Number(k.fisIptal) !== 1 && ['GONDERILMEDI', 'HATA'].includes(k.durum)
+    : k.durum !== 'GONDERILDI';
   const sil = async () => {
     const silinecekler = kayitlar.filter(r => silinebilir(r) && secili.includes(key(r)));
     if (!silinecekler.length) return;
-    if (!window.confirm(`${silinecekler.length} fiş silinecek (${silinecekler.map(r => r.belgeNo).slice(0, 5).join(', ')}${silinecekler.length > 5 ? ', …' : ''}). Fişler kaynak kayıtlarıyla birlikte silinir; GİB'e gönderilmiş fiş silinmez. Devam edilsin mi?`)) return;
+    const dovizVar = silinecekler.some(r => r.kaynak === 'DOVIZ');
+    if (!window.confirm(`${silinecekler.length} fiş silinecek (${silinecekler.map(r => r.belgeNo).slice(0, 5).join(', ')}${silinecekler.length > 5 ? ', …' : ''}). Fişler kaynak kayıtlarıyla birlikte silinir; GİB'e gönderilmiş fiş silinmez.${dovizVar ? ' Döviz fişleri silinmez, iptal edilir; numaraları listede "İptal — gönderilecek" olarak kalır.' : ''} Devam edilsin mi?`)) return;
     setBusy(true); setHata(''); setSonuclar({});
     for (const k of silinecekler) {
       setSonuclar(o => ({ ...o, [key(k)]: { no: k.belgeNo, durum: 'Siliniyor', mesaj: '' } }));
@@ -130,7 +144,9 @@ export default function EBelgeKaynakPage() {
         const mesaj = iade && iade.iadeBekleyenAdet > 0
           ? `POS ile tahsil edilen ${Number(iade.iadeBekleyenTutar || 0).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL (${iade.iadeBekleyenAdet} işlem) cihazdan iade edilmeli; kayıt POS'ta "iade bekliyor" olarak işaretlendi.`
           : '';
-        setSonuclar(o => ({ ...o, [key(k)]: { no: k.belgeNo, durum: 'Silindi', mesaj } }));
+        setSonuclar(o => ({ ...o, [key(k)]: sonuc?.iptal
+          ? { no: k.belgeNo, durum: 'İptal edildi', mesaj: sonuc.ebelgeIptal?.mesaj && sonuc.ebelgeIptal.mesaj !== 'Fiş iptal edildi.' ? sonuc.ebelgeIptal.mesaj : 'Döviz fişi iptal edildi.' }
+          : { no: k.belgeNo, durum: 'Silindi', mesaj } }));
       }
       catch (e: any) { setSonuclar(o => ({ ...o, [key(k)]: { no: k.belgeNo, durum: 'Silinemedi', mesaj: e.message || 'Fiş silinemedi.' } })); }
     }
@@ -148,7 +164,7 @@ export default function EBelgeKaynakPage() {
       <Form.Group controlId="kaynak-ilk"><Form.Label>İlk tarih</Form.Label><Form.Control size="sm" type="date" value={ilk} onChange={e => setIlk(e.target.value)} /></Form.Group>
       <Form.Group controlId="kaynak-son"><Form.Label>Son tarih</Form.Label><Form.Control size="sm" type="date" value={son} onChange={e => setSon(e.target.value)} /></Form.Group>
       <Form.Group controlId="kaynak-tur"><Form.Label>Kaynak</Form.Label><Form.Select size="sm" value={kaynak} onChange={e => setKaynak(e.target.value as Kaynak)}><option value="">Tümü</option>{secenekler.map(s => <option key={s.deger} value={s.deger}>{s.ad}</option>)}</Form.Select></Form.Group>
-      <Form.Group controlId="kaynak-durum"><Form.Label>Durum</Form.Label><Form.Select size="sm" value={durum} onChange={e => setDurum(e.target.value)}><option value="">Tümü</option><option value="GONDERILMEDI">Gönderilmedi</option><option value="GONDERILDI">Gönderildi</option><option value="HATA">Gönderilemedi</option></Form.Select></Form.Group>
+      <Form.Group controlId="kaynak-durum"><Form.Label>Durum</Form.Label><Form.Select size="sm" value={durum} onChange={e => setDurum(e.target.value)}><option value="">Tümü</option><option value="GONDERILMEDI">Gönderilmedi</option><option value="GONDERILDI">Gönderildi</option><option value="HATA">Gönderilemedi</option>{ozellik.doviz && <option value="IPTAL">İptal</option>}</Form.Select></Form.Group>
       {kaynak === 'DOVIZ' && <Form.Group controlId="kaynak-doviz-tipi"><Form.Label>Alış / Satış</Form.Label><Form.Select size="sm" value={dovizTipi} onChange={e => setDovizTipi(e.target.value)}><option value="">Tümü</option><option value="0">Alış</option><option value="1">Satış</option></Form.Select></Form.Group>}
       <Button size="sm" type="submit">{busy ? 'Bekleyin…' : 'Listele'}</Button><Link className="text-nowrap pb-1" to="/e-belge/giden">Giden Kutusu</Link>
     </fieldset></Form></Card.Body></Card>
@@ -166,6 +182,7 @@ export default function EBelgeKaynakPage() {
             setSecili(o => e.target.checked ? [...o,key(k)] : o.filter(id => id!==key(k)));
           }} /></td><td>{k.kaynak === 'DOVIZ' ? <Link to={`/vezne/doviz-fisi-duzeltme?id=${k.belgeId}`} title="Döviz fişini aç">{k.belgeNo}</Link> : <Button className="p-0 text-start" variant="link" disabled={busy} onClick={() => detayAc(k)}>{k.belgeNo}</Button>}</td><td><Button className="p-0 text-nowrap" variant="link" disabled={busy} title="PDF önizlemesini aç" onClick={() => pdfAc(k)}>{tarihYaz(k.tarih)}</Button></td><td>{k.unvan}</td><td className="text-nowrap">{ebelgeTutar(k.tutar,k.paraBirimi)}</td><td>{turAdi(k)}</td>
           <td className="kaynak-aciklama"><Badge bg={rozet.bg} text={rozet.text}>{rozet.etiket}</Badge>{k.hata && <div className="mt-1">{k.hata}</div>}
+            {Number(k.fisIptal) === 1 && !iptalDurumuMu(k.durum) && <div className="mt-1">Fiş iptal edildi.</div>}
             {k.engel && k.engel !== k.hata && <div className="mt-1">{k.engel}</div>}
             {Number(k.eskiDurum) !== 0 && <div>Kaynak durum kodu: {k.eskiDurum}</div>}
             {k.eskiEttn && <div className="mt-1">ETTN: <span className="kaynak-ettn">{k.eskiEttn}</span></div>}

@@ -81,7 +81,7 @@ import {
   toBase64,
 } from "./ice/ubl/invoiceBuilder.js";
 import { assertAllowedServiceUrl } from "./ice/ice.client.js";
-import { ASKIDAKI_DURUMLAR, EbelgeKuyrukService, type BelgeTuru } from "./ebelgeKuyruk.service.js";
+import { ASKIDAKI_DURUMLAR, EbelgeKuyrukService, type BelgeTuru, type FisIptali } from "./ebelgeKuyruk.service.js";
 import { goruntuCoz } from "./ice/ice.earsiv.js";
 import {
   callWithSession,
@@ -1403,18 +1403,25 @@ export class EbelgeService {
   /**
    * İptal kuyruğu (Q5): iptal isteği kuyruğa alınır ve kısa süre sonucu beklenir; ICE yetişmezse
    * arka planda tamamlanır. Açık ret belgeyi GONDERILDI'ye geri çeker ve hata olarak döner.
+   * `ek` (docs/EBELGE_IPTAL_YOL_HARITASI.md Faz 2): ICE'ye gidecek Türkiye yerel iptal tarihi, iptal kesinleşince
+   * tamamlanacak fiş iptali ve sonucu belirsiz kalmış iptalin yeniden denenmesi (beklenen IPTAL_BELIRSIZ).
+   * `giden`: çağrı dönerken giden kaydının gerçek durumu (IPTAL ya da arka planda süren IPTAL_EDILIYOR).
    */
   public static async iptalKuyrugu(
     kayit: any,
     iptalTarihi: Date,
     kullanici: string,
-    dbContext?: DbContext
-  ): Promise<{ uuid: string; durum: string; mesaj: string }> {
+    dbContext?: DbContext,
+    ek: { iptalTarihiIce?: string; fisIptal?: FisIptali | null; beklenen?: "GONDERILDI" | "IPTAL_BELIRSIZ" } = {}
+  ): Promise<{ uuid: string; durum: string; mesaj: string; giden: string }> {
     await EbelgeSqlRepository.earsivDurumGecir(
-      kayit.uuid, "GONDERILDI", "IPTAL_EDILIYOR", { mesaj: "İptal ediliyor." }, dbContext, kayit.belgeTuru
+      kayit.uuid, ek.beklenen ?? "GONDERILDI", "IPTAL_EDILIYOR", { mesaj: "İptal ediliyor." }, dbContext, kayit.belgeTuru
     );
+    const veri: Record<string, unknown> = { iptalTarihi: iptalTarihi.toISOString() };
+    if (ek.iptalTarihiIce) veri.iptalTarihiIce = ek.iptalTarihiIce;
+    if (ek.fisIptal) veri.fisIptal = ek.fisIptal;
     await EbelgeKuyrukService.kuyrugaAl(
-      { uuid: kayit.uuid, belgeTuru: kayit.belgeTuru, islem: "IPTAL", kullanici, veri: { iptalTarihi: iptalTarihi.toISOString() } },
+      { uuid: kayit.uuid, belgeTuru: kayit.belgeTuru, islem: "IPTAL", kullanici, veri },
       dbContext
     );
     const son = await EbelgeSqlRepository.getGiden(kayit.uuid, dbContext);
@@ -1425,6 +1432,7 @@ export class EbelgeService {
       uuid: kayit.uuid,
       durum: "IPTAL",
       mesaj: son?.gonderimDurumu === "IPTAL" ? String(son.ICE_RESPONSE_MESAJ || "").trim() || "İptal edildi." : "İptal edildi.",
+      giden: String(son?.gonderimDurumu ?? "IPTAL_EDILIYOR"),
     };
   }
 

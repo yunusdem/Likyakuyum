@@ -7,6 +7,7 @@ import { ApiError } from "../utils/ApiError.js";
  * Giden kaydı (KAYNAK_FIS_ID = "<evrakTuru>:<belgeId>:…") gönderilmiş ya da sonucu beklenen (kuyrukta) ise,
  * ya da kaynak sonuç kaydı gönderilmedi/hata dışında bir durumdaysa fiş gönderilmiş sayılır ve silinemez.
  * Eski satır alanları (E_BELGE_DURUMU, E_FATURA_DURUMU) tek başına gönderildi sayılmaz (ekranda "Kontrol gerekli").
+ * İptali bildirilen / iptal edilen belge de GİB'e gitmiştir (docs/EBELGE_IPTAL_YOL_HARITASI.md K8: fiş silinmez, iptal kalır).
  * Sarraf evrakTuru 0, Perakende / Ticari 98, Döviz 99 (ebelgeKaynak.repository ile aynı).
  */
 export async function gibeGonderildiMi(pool: sql.ConnectionPool, evrakTuru: number, belgeId: number): Promise<boolean> {
@@ -16,7 +17,8 @@ export async function gibeGonderildiMi(pool: sql.ConnectionPool, evrakTuru: numb
       IF OBJECT_ID('dbo.TODVZ_EBELGE_GIDEN', 'U') IS NOT NULL
       BEGIN
         EXEC sp_executesql N'SELECT @G = CASE WHEN EXISTS (SELECT 1 FROM [dbo].[TODVZ_EBELGE_GIDEN]
-          WHERE KAYNAK_FIS_ID LIKE @K AND GONDERIM_DURUMU IN (''GONDERILDI'',''KUYRUKTA'',''GONDERILIYOR'',''BELIRSIZ'',''ONAYLANIYOR''))
+          WHERE KAYNAK_FIS_ID LIKE @K AND GONDERIM_DURUMU IN (''GONDERILDI'',''KUYRUKTA'',''GONDERILIYOR'',''BELIRSIZ'',''ONAYLANIYOR'',
+            ''IPTAL_EDILIYOR'',''IPTAL_BELIRSIZ'',''IPTAL''))
           THEN 1 ELSE 0 END', N'@K VARCHAR(60), @G BIT OUTPUT', @K, @G OUTPUT;
       END;
 
