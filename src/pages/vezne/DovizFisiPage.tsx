@@ -405,7 +405,7 @@ export const isDovizOrZiynetItem = (kod?: string, ad?: string, urunTipi?: number
 };
 
 /** e-Döviz iptal kilidinin kullanıcı yazısı (docs/EBELGE_IPTAL_YOL_HARITASI.md K3) */
-const ebelgeIptalKilidiYazisi = (k: "IPTAL_EDILIYOR" | "IPTAL_BELIRSIZ" | "KISMI"): string =>
+export const ebelgeIptalKilidiYazisi = (k: "IPTAL_EDILIYOR" | "IPTAL_BELIRSIZ" | "KISMI"): string =>
   k === "IPTAL_EDILIYOR"
     ? "e-Döviz iptal bildirimi ICE'ye gönderildi, sonucu bekleniyor. Kabul edilince fiş kendiliğinden iptal edilir; o zamana kadar fiş değiştirilemez."
     : k === "IPTAL_BELIRSIZ"

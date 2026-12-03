@@ -8,6 +8,7 @@ import {
   IconInfoCircle,
   IconLock,
   IconColumns,
+  IconBan,
 } from "@tabler/icons-react";
 import ERPToolbar from "../../components/common/ERPToolbar";
 import LookupModal, { LookupColumn } from "../../components/common/LookupModal";
@@ -16,7 +17,7 @@ import { ParaUstuModal } from "./ParaUstuModal";
 import { DovizFisiPrintModal } from "./DovizFisiPrintModal";
 import { CerceveSozlesmeModal } from "../../components/vezne/CerceveSozlesmeModal";
 import { vezneSync } from "../../services/vezneSyncService";
-import { ParaItem, isDovizOrZiynetItem } from "./DovizFisiPage";
+import { ParaItem, isDovizOrZiynetItem, ebelgeIptalKilidiYazisi } from "./DovizFisiPage";
 import { useAuth } from "../../context/AuthContext";
 import { AuthService } from "../../services/authService";
 import { apiClient } from "../../services/apiClient";
@@ -277,6 +278,15 @@ export const DovizFisiSatirGridPage: React.FC = () => {
   // İptal edilmiş ya da e-Döviz iptali süren fiş de değiştirilemez (docs/EBELGE_IPTAL_YOL_HARITASI.md Y3)
   const isLocked = Boolean(
     (isDuzeltmeMode && isRecordLockedByUser) || loadedFis?.gibeGonderildi || loadedFis?.iptal || loadedFis?.ebelgeIptalKilidi
+  );
+  // Kilit yalnız değiştirmeyi kapatır: gönderilmiş ya da iptali yarım kalmış fiş İptal Et ile iptal edilir, önce ICE'ye
+  // iptal gider (normal ekranla aynı kural; docs/EBELGE_IPTAL_YOL_HARITASI.md K3)
+  const iptalEdilebilir = Boolean(
+    isDuzeltmeMode &&
+      !isRecordLockedByUser &&
+      loadedFis?.fisId &&
+      !loadedFis?.iptal &&
+      loadedFis?.ebelgeIptalKilidi !== "IPTAL_EDILIYOR"
   );
 
   // Grid state (ilk açılışta hemen 1 satır hazır olsun ki Alış/Satış'a anında odaklansın)
@@ -1590,15 +1600,39 @@ export const DovizFisiSatirGridPage: React.FC = () => {
     showNotif,
   ]);
 
+  // İptal Et düğmesi / F2: normal ekrandaki gibi önce durumu söyler, uygunsa onay sorar
+  const requestIptal = useCallback(() => {
+    if (!loadedFis?.fisId) {
+      showNotif("warning", "İptal edilecek kayıt seçili değil.");
+      return;
+    }
+    if (loadedFis.iptal) {
+      showNotif("warning", "Bu döviz fişi zaten iptal edilmiş.");
+      return;
+    }
+    if (loadedFis.ebelgeIptalKilidi === "IPTAL_EDILIYOR") {
+      showNotif("warning", ebelgeIptalKilidiYazisi("IPTAL_EDILIYOR"));
+      return;
+    }
+    if (!iptalEdilebilir) return;
+    setShowDeleteConfirm(true);
+  }, [loadedFis, iptalEdilebilir, showNotif]);
+
   // Sil (Düzeltme modu): döviz fişi silinmez, iptal edilir (docs/EBELGE_IPTAL_YOL_HARITASI.md Y4)
   const handleDelete = useCallback(async () => {
-    if (!loadedFis?.fisId || isLocked) return;
+    if (!loadedFis?.fisId || !iptalEdilebilir) return;
+    const fisId = loadedFis.fisId;
     try {
-      const sonuc = await DovizFisService.iptalFis(loadedFis.fisId);
+      const sonuc = await DovizFisService.iptalFis(fisId);
       setShowDeleteConfirm(false);
       const e = sonuc?.ebelgeIptal;
-      if (e?.durum === "IPTAL_EDILIYOR") showNotif("warning", e.mesaj);
-      else showNotif("success", `#${loadedFis.belgeNo || loadedFis.fisId} fişi iptal edildi.${e?.mesaj && e.mesaj !== "Fiş iptal edildi." ? ` ${e.mesaj.replace(/^Fiş iptal edildi[.;]\s*/, "")}` : ""}`);
+      if (e?.durum === "IPTAL_EDILIYOR") {
+        // Önce ICE, sonra fiş (K3): sonuç gelince fiş kendiliğinden iptal edilir; o zamana kadar ekranda kilitli kalır
+        showNotif("warning", e.mesaj);
+        await loadFisById(fisId);
+        return;
+      }
+      showNotif("success", `#${loadedFis.belgeNo || fisId} fişi iptal edildi.${e?.mesaj && e.mesaj !== "Fiş iptal edildi." ? ` ${e.mesaj.replace(/^Fiş iptal edildi[.;]\s*/, "")}` : ""}`);
       refreshBalances(vezneId);
       const list = await DovizFisService.getFisList({ limit: 300 }).catch(() => []);
       setFisList(Array.isArray(list) ? list : []);
@@ -1607,7 +1641,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
       setShowDeleteConfirm(false);
       showNotif("danger", err?.message || "Fiş iptal edilemedi.");
     }
-  }, [loadedFis, isLocked, vezneId, refreshBalances, handleNew, showNotif]);
+  }, [loadedFis, iptalEdilebilir, vezneId, refreshBalances, handleNew, loadFisById, showNotif]);
 
   // Gezinme (Düzeltme modu)
   const currentFisIdx = useMemo(
@@ -1698,9 +1732,9 @@ export const DovizFisiSatirGridPage: React.FC = () => {
         e.preventDefault();
         e.stopPropagation();
         if (!e.repeat && !savingRef.current) handleSave(true);
-      } else if (e.key === "F2" && isDuzeltmeMode && loadedFis?.fisId && !isLocked) {
+      } else if (e.key === "F2" && isDuzeltmeMode && !isRecordLockedByUser) {
         e.preventDefault();
-        setShowDeleteConfirm(true);
+        if (!e.repeat) requestIptal();
       } else if (e.key === "F3" && isDuzeltmeMode) {
         e.preventDefault();
         setShowFisSecimModal(true);
@@ -1730,8 +1764,8 @@ export const DovizFisiSatirGridPage: React.FC = () => {
     showPrintModal,
     paraUstuPrompt,
     isDuzeltmeMode,
-    loadedFis?.fisId,
-    isLocked,
+    isRecordLockedByUser,
+    requestIptal,
     handleSave,
     handleOpenPrintPreviewF9,
     requestNew,
@@ -1849,9 +1883,11 @@ export const DovizFisiSatirGridPage: React.FC = () => {
         onDirectPrint={handleOpenPrintPreviewF9}
         onPreview={handleOpenPrintPreviewF9}
         onSearch={isDuzeltmeMode ? () => setShowFisSecimModal(true) : undefined}
-        onDelete={isDuzeltmeMode && !isLocked && loadedFis?.fisId ? () => setShowDeleteConfirm(true) : undefined}
+        onDelete={isDuzeltmeMode && !isRecordLockedByUser ? requestIptal : undefined}
         hideSearch={!isDuzeltmeMode}
-        hideDelete={!isDuzeltmeMode || isLocked}
+        hideDelete={!isDuzeltmeMode || isRecordLockedByUser}
+        deleteTitle="Fişi İptal Et (F2)"
+        deleteIcon={<IconBan size={20} color="#dc2626" stroke={2} />}
         hideNavigation={!isDuzeltmeMode}
         onFirst={handleFirst}
         onPrev={handlePrev}
@@ -1955,7 +1991,13 @@ export const DovizFisiSatirGridPage: React.FC = () => {
       {isLocked && (
         <Alert variant="warning" className="d-flex align-items-center gap-2 my-1 py-1.5 px-3">
           <IconLock size={16} className="text-danger" />
-          <span className="fw-bold small">Bu fiş salt okunurdur, değiştirilemez.</span>
+          <span className="fw-bold small">
+            {!loadedFis?.iptal && loadedFis?.ebelgeIptalKilidi
+              ? ebelgeIptalKilidiYazisi(loadedFis.ebelgeIptalKilidi)
+              : !loadedFis?.iptal && loadedFis?.gibeGonderildi
+                ? "GİB'e gönderilen fişler değiştirilemez. (Salt Okunur)"
+                : "Bu fiş salt okunurdur, değiştirilemez."}
+          </span>
         </Alert>
       )}
 
@@ -2581,17 +2623,24 @@ export const DovizFisiSatirGridPage: React.FC = () => {
       {/* Silme Onay Modalı */}
       <Modal show={showDeleteConfirm} onHide={() => setShowDeleteConfirm(false)} centered size="sm">
         <Modal.Header closeButton>
-          <Modal.Title className="fs-6 fw-bold text-danger">Fişi Sil</Modal.Title>
+          <Modal.Title className="fs-6 fw-bold text-danger">Fiş İptal Onayı</Modal.Title>
         </Modal.Header>
         <Modal.Body className="py-3 text-center small">
-          <strong>#{loadedFis?.belgeNo || loadedFis?.fisId}</strong> numaralı döviz fişi iptal edilecek, tutarları vezneden düşülecektir. Emin misiniz?
+          <p className="mb-2">
+            <strong>#{loadedFis?.belgeNo || loadedFis?.fisId}</strong> numaralı döviz fişi iptal edilecek, tutarları vezneden düşülecektir. Emin misiniz?
+          </p>
+          {(loadedFis?.gibeGonderildi || loadedFis?.ebelgeIptalKilidi) && (
+            <p className="mb-0 text-muted">
+              Fişin e-Döviz belgesi GİB'e gönderildiği için önce ICE'ye iptal bildirimi gider; kabul edilince fiş iptal edilir.
+            </p>
+          )}
         </Modal.Body>
         <Modal.Footer className="py-2">
           <Button variant="secondary" size="sm" onClick={() => setShowDeleteConfirm(false)}>
             Vazgeç
           </Button>
           <Button variant="danger" size="sm" onClick={handleDelete}>
-            Evet, Sil
+            Evet, İptal Et
           </Button>
         </Modal.Footer>
       </Modal>
