@@ -113,7 +113,7 @@ export class RaporController {
     static veri = asyncHandler(async (req, res) => {
         const v = await RaporService.veri(RaporController.kod(req), await RaporController.parametreler(req), RaporController.getDbContext(req));
         return ApiResponse.ok(res, v.sinirAsildi ? `Rapor ${v.toplamKayit} satır üretiyor; üst sınır aşıldı. Tarih aralığını daraltın.` : "Rapor verisi.", { satirlar: v.satirlar, filtreOzeti: v.filtreOzeti, ekDipnot: v.ekDipnot, sinirAsildi: !!v.sinirAsildi, toplamKayit: v.toplamKayit, tanim: v.tanim, ozetSatirlar: v.ozetSatirlar || [],
-            gruplar: v.gruplar, grupAltSatirlar: v.grupAltSatirlar });
+            gruplar: v.gruplar, grupAltSatirlar: v.grupAltSatirlar, ekTablolar: v.ekTablolar || [] });
     });
     /** GET /api/v1/rapor/secim/:kaynak — dürbün listeleri (hesap | istatistik | meslek | sektor | kullanici | banka) */
     static secim = asyncHandler(async (req, res) => {

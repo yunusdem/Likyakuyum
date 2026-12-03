@@ -329,6 +329,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
     belgeNo?: string;
     unvan?: string;
     vergiKimlikNo?: string;
+    istatistikId?: number | null;
     istatistikKodu?: string;
     lines: Array<{
       paraKodu: string;
@@ -1406,6 +1407,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
                 unvan: focusedSavedFis.unvan || DEFAULT_CUSTOMER_NAME,
                 vergiKimlikNo: focusedSavedFis.vergiKimlikNo || "",
                 vezneKod,
+                istatistikId: focusedSavedFis.istatistikId ?? null,
                 istatistikKodu: focusedSavedFis.istatistikKodu || "",
                 lines: (focusedSavedFis.satirlar || []).map((l) => ({
                   paraKodu: l.paraKodu,
@@ -1581,6 +1583,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
       belgeNo: isExistingGroup ? loadedFis?.belgeNo : "",
       unvan: (isExistingGroup && loadedFis?.unvan) || DEFAULT_CUSTOMER_NAME,
       vergiKimlikNo: (isExistingGroup && loadedFis?.vergiKimlikNo) || "",
+      istatistikId: firstRow.istatistikId ?? (isExistingGroup ? loadedFis?.istatistikId : null) ?? null,
       istatistikKodu: firstRow.istatistikKodu || (isExistingGroup ? loadedFis?.istatistikKodu : "") || "",
       lines,
       toplamTutar,
@@ -2606,6 +2609,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
           vergiKimlikNo={printPreviewData.vergiKimlikNo}
           vezneKod={vezneKod}
           vezne={vezneList.find((v) => v.id === vezneId) || (vezneList.length > 0 ? vezneList[0] : null)}
+          istatistikId={(printPreviewData as any).istatistikId ?? null}
           istatistikKodu={printPreviewData.istatistikKodu}
           lines={printPreviewData.lines}
           toplamTutar={printPreviewData.toplamTutar}

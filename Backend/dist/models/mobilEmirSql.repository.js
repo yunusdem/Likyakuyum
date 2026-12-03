@@ -5,10 +5,17 @@ import { getDbPool } from "../config/mssql.config.js";
  * Süre denetimi daima SQL saatiyle (GETDATE): sürücü DATETIME'ı UTC saydığı için JS'te karşılaştırılmaz.
  */
 const havuz = (ctx) => getDbPool(ctx.dbServer, ctx.dbName);
+/**
+ * Onaylanmış emrin fişi iptal edilmişse FI satırı gelir (FI.FIS_ID dolu). Yalnız döviz fişinde IPTAL kolonu var; Kuyum/Ticari iptali gelince
+ * buraya eklenir. FIS_ID birincil anahtar: en çok bir satır, toplamları çoğaltmaz. (SUM içinde alt sorgu kullanılamadığı için JOIN.)
+ */
+const FIS_IPTAL_JOIN = `LEFT JOIN dbo.TODVZ_FIS FI ON E.DURUM = 'ONAYLANDI' AND E.FIS_TURU = 'DOVIZ' AND FI.FIS_ID = E.FIS_ID AND FI.IPTAL = 1`;
 const SECIM = `
   SELECT E.*, RTRIM(C.KOD) CARI_KOD, RTRIM(C.AD) CARI_AD,
-         CASE WHEN E.DURUM = 'BEKLIYOR' THEN DATEDIFF(SECOND, DATEADD(HOUR, 3, GETUTCDATE()), E.GECERLILIK_BITIS) ELSE 0 END KALAN_SN
-  FROM dbo.LKY_MOBIL_EMIR E LEFT JOIN dbo.TODVZ_CARI_KART C ON C.CARI_KART_ID = E.CARI_KART_ID`;
+         CASE WHEN E.DURUM = 'BEKLIYOR' THEN DATEDIFF(SECOND, DATEADD(HOUR, 3, GETUTCDATE()), E.GECERLILIK_BITIS) ELSE 0 END KALAN_SN,
+         CASE WHEN FI.FIS_ID IS NULL THEN 0 ELSE 1 END FIS_IPTAL
+  FROM dbo.LKY_MOBIL_EMIR E LEFT JOIN dbo.TODVZ_CARI_KART C ON C.CARI_KART_ID = E.CARI_KART_ID
+  ${FIS_IPTAL_JOIN}`;
 const emirOku = (x, satirlar) => ({
     emirId: x.EMIR_ID,
     cariKartId: x.CARI_KART_ID,
@@ -32,6 +39,7 @@ const emirOku = (x, satirlar) => ({
     fisTuru: x.FIS_TURU ?? null,
     fisId: x.FIS_ID ?? null,
     fisNo: x.FIS_NO ?? null,
+    fisIptal: Number(x.FIS_IPTAL) === 1,
     satirlar: satirlar
         .filter((s) => s.EMIR_ID === x.EMIR_ID)
         .map((s) => ({
@@ -57,13 +65,14 @@ export class MobilEmirSqlRepository {
         const r = await (await havuz(ctx)).request().query(`SELECT CASE WHEN EXISTS (SELECT 1 FROM dbo.LKY_MOBIL_EMIR WHERE DURUM = 'BEKLIYOR') THEN 1 ELSE 0 END AS V`);
         return !!r.recordset[0].V;
     }
-    /** Carinin bugünkü (bekleyen + onaylanan) emir toplamı ve onay bekleyen alış emirleri toplamı */
+    /** Carinin bugünkü (bekleyen + onaylanan; fişi iptal edilen sayılmaz) emir toplamı ve onay bekleyen alış emirleri toplamı */
     static async cariToplamlari(ctx, cariKartId) {
         const r = await (await havuz(ctx)).request().input("cari", sql.Int, cariKartId).query(`
       SELECT
-        ISNULL(SUM(CASE WHEN DURUM IN ('BEKLIYOR','ONAYLANDI') AND CAST(OLUSTURMA_TARIHI AS date) = CAST(DATEADD(HOUR, 3, GETUTCDATE()) AS date) THEN TOPLAM_TL END), 0) AS BUGUN,
-        ISNULL(SUM(CASE WHEN DURUM = 'BEKLIYOR' AND YON = 'AL' THEN TOPLAM_TL END), 0) AS BEKLEYEN_ALIS
-      FROM dbo.LKY_MOBIL_EMIR WHERE CARI_KART_ID = @cari;`);
+        ISNULL(SUM(CASE WHEN E.DURUM IN ('BEKLIYOR','ONAYLANDI') AND FI.FIS_ID IS NULL
+                         AND CAST(E.OLUSTURMA_TARIHI AS date) = CAST(DATEADD(HOUR, 3, GETUTCDATE()) AS date) THEN E.TOPLAM_TL END), 0) AS BUGUN,
+        ISNULL(SUM(CASE WHEN E.DURUM = 'BEKLIYOR' AND E.YON = 'AL' THEN E.TOPLAM_TL END), 0) AS BEKLEYEN_ALIS
+      FROM dbo.LKY_MOBIL_EMIR E ${FIS_IPTAL_JOIN} WHERE E.CARI_KART_ID = @cari;`);
         return { bugun: Number(r.recordset[0].BUGUN), bekleyenAlis: Number(r.recordset[0].BEKLEYEN_ALIS) };
     }
     /**

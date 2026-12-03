@@ -73,6 +73,12 @@ export class EbelgeController {
         // Silme: "Kendi kayıtları" kullanıcısı fişin kendi ekranındaki gibi silemez (ortak alan denetimi 19.11.2026, #24)
         await kayitErisimi(req, tur === "sarraf" || tur === "doviz" ? tur : "fatura", k.belgeId, { isDelete: true });
         const kullaniciId = Number(req.user?.userId || 0) || 1;
+        // Döviz fişi silinmez, iptal edilir (docs/EBELGE_IPTAL_YOL_HARITASI.md Y4); numarası listede "İptal — gönderilecek" kalır
+        if (tur === "doviz") {
+            const ebelgeIptal = await EbelgeKaynakService.dovizFisIptal(k, kullaniciId, ctx);
+            notifyVezneBakiyeDegisti({ type: "doviz_iptal", id: k.belgeId });
+            return ApiResponse.ok(res, ebelgeIptal.mesaj || "Fiş iptal edildi.", { belgeId: k.belgeId, tur, iade: null, iptal: true, ebelgeIptal });
+        }
         const iade = await EbelgeKaynakService.sil(k, tur, kullaniciId, ctx);
         notifyVezneBakiyeDegisti({ type: `${tur}_delete`, id: k.belgeId });
         return ApiResponse.ok(res, "Fiş silindi.", { belgeId: k.belgeId, tur, iade });

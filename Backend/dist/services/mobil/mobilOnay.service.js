@@ -14,7 +14,7 @@ import { MobilFiyatService } from "./mobilFiyat.service.js";
 import { TicariSatisSqlRepository } from "../../models/ticariSatisSql.repository.js";
 import { ODEME_SEKLI_ADLARI, dovizFisYuku, fisTuruBul, sarrafFisYuku, ticariFisYuku } from "./mobilFisYuku.js";
 import { MobilKatalogService } from "./mobilKatalog.service.js";
-import { EMIR_DURUM_ADLARI, TERCIH_ADLARI } from "./mobilKural.js";
+import { EMIR_DURUM_ADLARI, TERCIH_ADLARI, emirDurumAdi } from "./mobilKural.js";
 /**
  * Mobil Emirler — personel tarafı (docs/MOBIL_CARI_YOL_HARITASI.md K17, K19, K31, V7): onay bekleyen emirler (güncel fiyatla
  * fark), onay penceresi (fiş özeti + ödeme şekli) ve onay → fiş (mobil vezne + mobil kullanıcı adına), ret.
@@ -28,7 +28,7 @@ const simdi = (d = new Date()) => {
 const kisaAd = async (firmaId) => (await mobilFirmaDurumu(firmaId))?.kisaAd || "Likya";
 const disa = (e) => ({
     ...e,
-    durumAdi: EMIR_DURUM_ADLARI[e.durum] || (e.durum === "ISLENIYOR" ? "İşleniyor" : e.durum),
+    durumAdi: emirDurumAdi(e),
     tercihAdi: e.tercih ? TERCIH_ADLARI[e.tercih] || e.tercih : null,
 });
 export class MobilOnayService {

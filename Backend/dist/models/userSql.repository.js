@@ -485,7 +485,7 @@ export class UserSqlRepository {
             request.input("username", sql.VarChar(50), username.trim());
             const result = await request.query(`
         ${UserSqlRepository.BASE_SELECT}
-        WHERE U.[AD] = @username
+        WHERE LTRIM(RTRIM(U.[AD])) = @username
       `);
             if (!result.recordset || result.recordset.length === 0) {
                 return null;

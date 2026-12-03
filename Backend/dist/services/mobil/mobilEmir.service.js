@@ -7,7 +7,7 @@ import { MobilBildirimService } from "./mobilBildirim.service.js";
 import { mobilFirmaDurumu } from "./mobilFirma.js";
 import { MobilFiyatService } from "./mobilFiyat.service.js";
 import { MobilKatalogService } from "./mobilKatalog.service.js";
-import { EMIR_DURUM_ADLARI, calismaDisi, emirHatasi, etkinKurallar, miktarHatasi, siparisSatirlari, tercihSecenekleri, tutarHesapla } from "./mobilKural.js";
+import { calismaDisi, emirDurumAdi, emirHatasi, etkinKurallar, miktarHatasi, siparisSatirlari, tercihSecenekleri, tutarHesapla } from "./mobilKural.js";
 /**
  * Carinin emri (docs/MOBIL_CARI_YOL_HARITASI.md K17, K20, K30, K32, K33): sade alışveriş ekranından alış / satış emri.
  * Fiyat emir anındaki son fiyattır (makas dahil) ve firmanın belirlediği süre boyunca sabittir; süre dolunca emir düşer.
@@ -25,7 +25,8 @@ const emirDisa = (e) => e && {
     tur: e.tur,
     yon: e.yon,
     durum: e.durum,
-    durumAdi: EMIR_DURUM_ADLARI[e.durum] || e.durum,
+    durumAdi: emirDurumAdi(e),
+    fisIptal: e.fisIptal,
     toplamTl: e.toplamTl,
     tercih: e.tercih,
     notu: e.notu,

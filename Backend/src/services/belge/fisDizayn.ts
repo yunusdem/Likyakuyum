@@ -43,9 +43,10 @@ export const kartAyariOku = (v: unknown): KartDizaynAyari => {
 export function dizaynSec(g: { acik?: unknown; kart?: unknown; istatistik?: unknown }): { dizayn: FisDizayni; kaynak: DizaynKaynagi } {
   const acik = dizaynOku(g.acik);
   if (acik !== null) return { dizayn: acik, kaynak: "PENCERE" };
-  const kart = kartAyariOku(g.kart);
-  if (kart !== null && kart !== DIZAYN_SON_SECILEN) return { dizayn: kart, kaynak: "KULLANICI" };
+  // Seçilen istatistik kodunun Fiş Dizayn Tipi (0, 1, 2, 3) doğrudan Belge Tasarımı'ndaki ilgili tasarımı seçer
   const ist = dizaynOku(g.istatistik);
   if (ist !== null) return { dizayn: ist, kaynak: "ISTATISTIK" };
+  const kart = kartAyariOku(g.kart);
+  if (kart !== null && kart !== DIZAYN_SON_SECILEN) return { dizayn: kart, kaynak: "KULLANICI" };
   return { dizayn: 0, kaynak: "VARSAYILAN" };
 }

@@ -1,5 +1,6 @@
 import { DovizFisSqlRepository, } from "../models/dovizFisSql.repository.js";
 import { ApiError } from "../utils/ApiError.js";
+import { DovizFisIptalService } from "./dovizFisIptal.service.js";
 export class DovizFisService {
     static async getFisList(filter, dbContext) {
         return DovizFisSqlRepository.findAll(filter, dbContext);
@@ -12,25 +13,36 @@ export class DovizFisService {
         if (!item) {
             throw ApiError.notFound("İstenen Döviz Fişi kaydı bulunamadı.");
         }
-        return item;
+        // e-Döviz iptal bildirimi süren / yarım kalan fiş ekranda kilitlenir (docs/EBELGE_IPTAL_YOL_HARITASI.md K3, Y3).
+        // Okunamazsa fiş yine açılır, kilit sunucuda kayıtta ayrıca denetlenir.
+        const ebelgeIptalKilidi = await DovizFisIptalService.kilit(id, dbContext, item.iptal).catch(() => null);
+        return { ...item, ebelgeIptalKilidi };
     }
     static async saveFis(dto, dbContext) {
         if ((!dto.satirlar || dto.satirlar.length === 0) && (!dto.arbitrajSatirlar || dto.arbitrajSatirlar.length === 0)) {
             throw ApiError.badRequest("Fiş kaydı için en az bir döviz kalemi girilmelidir.");
         }
+        // Y3: iptal edilmiş ya da e-Döviz iptali süren fiş değiştirilemez (ekrandaki kilidin sunucu karşılığı)
+        await DovizFisIptalService.kayitEngeli(dto.fisId, dbContext);
         return DovizFisSqlRepository.saveViaProcedure(dto, dbContext);
     }
+    /**
+     * Fişi iptal eder; gönderilmiş e-Döviz belgesi varsa önce ICE'ye iptal bildirimi gider (docs/EBELGE_IPTAL_YOL_HARITASI.md K3).
+     * `ebelgeIptal.durum` IPTAL_EDILIYOR ise fiş henüz iptal edilmedi: ICE sonucu gelince kendiliğinden iptal edilir.
+     */
     static async iptalEt(id, dbContext, kullaniciId) {
         if (!id || isNaN(id)) {
             throw ApiError.badRequest("İptal edilecek Fiş ID belirtilmelidir.");
         }
-        return DovizFisSqlRepository.iptalEt(id, dbContext, kullaniciId);
+        return DovizFisIptalService.iptalEt(id, dbContext, kullaniciId || 1);
     }
+    /** Döviz fişleri silinmez, iptal edilir (iptalEt ile aynı yol) */
     static async deleteFis(id, dbContext, kullaniciId) {
         if (!id || isNaN(id)) {
             throw ApiError.badRequest("İptal edilecek Fiş ID belirtilmelidir.");
         }
-        return DovizFisSqlRepository.deleteFis(id, dbContext, kullaniciId);
+        await DovizFisIptalService.iptalEt(id, dbContext, kullaniciId || 1);
+        return true;
     }
     static async getVezneBakiye(vezneId, dbContext) {
         return DovizFisSqlRepository.getVezneBakiye(vezneId, dbContext);

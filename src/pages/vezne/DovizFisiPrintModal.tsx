@@ -49,6 +49,7 @@ export interface DovizFisiPrintModalProps {
   detayTelefonNo?: string;
   vezneKod?: string;
   vezne?: any;
+  istatistikId?: number | null;
   istatistikKodu?: string;
   guid?: string;
   isArbitraj?: boolean;

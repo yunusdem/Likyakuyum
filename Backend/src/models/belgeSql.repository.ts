@@ -285,15 +285,21 @@ export class BelgeSqlRepository {
         .input("kod", sql.VarChar(20), String(g.istatistikKodu ?? "").trim() || null)
         .input("kid", sql.Int, tamsayi(g.kullaniciId)).query(`
         DECLARE @ist INT = @istId, @dz INT = NULL, @kart INT = NULL;
-        IF @fisId IS NOT NULL AND @tur = 'DOVIZ'
-          SELECT @ist = ISNULL(ISTATISTIK_ID, @ist) FROM dbo.TODVZ_FIS WHERE FIS_ID = @fisId;
-        IF @fisId IS NOT NULL AND @tur = 'SARRAF' AND COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'ISTATISTIK_ID') IS NOT NULL
-          EXEC sp_executesql N'SELECT @i = ISNULL(ISTATISTIK_ID, @i) FROM dbo.TODVZ_SARRAF_FISI WHERE SARRAF_FISI_ID = @f',
+        -- Ekranda seçilen istatistik kodu/ID önceliklidir; gönderilmediyse kayıtlı fişin istatistiğinden okunur
+        IF @ist IS NULL AND @kod IS NULL AND @fisId IS NOT NULL AND @tur = 'DOVIZ'
+          SELECT @ist = ISTATISTIK_ID FROM dbo.TODVZ_FIS WHERE FIS_ID = @fisId;
+        IF @ist IS NULL AND @kod IS NULL AND @fisId IS NOT NULL AND @tur = 'SARRAF' AND COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'ISTATISTIK_ID') IS NOT NULL
+          EXEC sp_executesql N'SELECT @i = ISTATISTIK_ID FROM dbo.TODVZ_SARRAF_FISI WHERE SARRAF_FISI_ID = @f',
             N'@f INT, @i INT OUTPUT', @f = @fisId, @i = @ist OUTPUT;
         IF @ist IS NOT NULL
           SELECT @dz = FIS_DIZAYN_TIPI FROM dbo.TODVZ_ISTATISTIK WHERE ISTATISTIK_ID = @ist;
-        IF @ist IS NULL AND @kod IS NOT NULL
-          SELECT TOP 1 @dz = FIS_DIZAYN_TIPI FROM dbo.TODVZ_ISTATISTIK WHERE RTRIM(KOD) = @kod ORDER BY ISTATISTIK_ID;
+        IF @dz IS NULL AND @kod IS NOT NULL
+          SELECT TOP 1 @dz = FIS_DIZAYN_TIPI FROM dbo.TODVZ_ISTATISTIK WHERE LTRIM(RTRIM(KOD)) = @kod ORDER BY ISTATISTIK_ID;
+        IF @dz IS NULL AND @fisId IS NOT NULL AND @tur = 'DOVIZ'
+          SELECT TOP 1 @dz = I.FIS_DIZAYN_TIPI FROM dbo.TODVZ_FIS F INNER JOIN dbo.TODVZ_ISTATISTIK I ON I.ISTATISTIK_ID = F.ISTATISTIK_ID WHERE F.FIS_ID = @fisId;
+        IF @dz IS NULL AND @fisId IS NOT NULL AND @tur = 'SARRAF' AND COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'ISTATISTIK_ID') IS NOT NULL
+          EXEC sp_executesql N'SELECT TOP 1 @d = I.FIS_DIZAYN_TIPI FROM dbo.TODVZ_SARRAF_FISI F INNER JOIN dbo.TODVZ_ISTATISTIK I ON I.ISTATISTIK_ID = F.ISTATISTIK_ID WHERE F.SARRAF_FISI_ID = @f',
+            N'@f INT, @d INT OUTPUT', @f = @fisId, @d = @dz OUTPUT;
         IF @kid IS NOT NULL AND COL_LENGTH('dbo.TODVZ_KULLANICI', '${kolon}') IS NOT NULL
           EXEC sp_executesql N'SELECT @k = ${kolon} FROM dbo.TODVZ_KULLANICI WHERE KULLANICI_ID = @u', N'@u INT, @k INT OUTPUT', @u = @kid, @k = @kart OUTPUT;
         SELECT @dz AS DIZAYN, @kart AS KART;`);

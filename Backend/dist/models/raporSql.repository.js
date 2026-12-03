@@ -44,6 +44,8 @@ export const RAPOR_SEED = [
     { kod: "LONSHO1", ad: "Long / Short Denge Analizi", kagit: "A4-yatay" },
     { kod: "KNSKLOG1", ad: "KNSK Sorgulama Log Listesi", kagit: "A4-yatay" },
     { kod: "KURKON2", ad: "Kur Kontrolü", kagit: "A4-yatay" },
+    // İptal edilen fişler (docs/EBELGE_IPTAL_YOL_HARITASI.md K17, K20)
+    { kod: "IPTFIS1", ad: "İptal Edilen Fişler", kagit: "A4-yatay" },
     // Barkodlu altın raporları (I- Etiket İşlemleri; docs/BARKODLU_ALTIN_RAPORLARI.md)
     { kod: "BALURE1", ad: "Barkodlu Altın Üretim Raporu", kagit: "A4-yatay" },
     { kod: "BALSAT1", ad: "Barkodlu Altın Satış Raporu", kagit: "A4-yatay" },

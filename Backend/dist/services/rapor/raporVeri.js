@@ -11,6 +11,7 @@ import { CARI_SORGULARI } from "./veri/cariTemel.js";
 import { VEZNE_TEMEL_SORGULARI } from "./veri/vezneTemel.js";
 import { FIRMA_VARLIK_SORGULARI } from "./veri/firmaVarlik.js";
 import { VERGI_KOMISYON_SORGULARI } from "./veri/vergiKomisyon.js";
+import { IPTAL_SORGULARI } from "./veri/iptal.js";
 /**
  * Rapor veri katmanı — yalnızca SELECT. Hiçbir tabloya yazılmaz, SP çağrılmaz.
  * Tablolar: TODVZ_CARI_KART, TODVZ_CARI_HAREKET(+_SATIRI), TODVZ_FIS(+_SATIRI), TODVZ_VEZNE, TODVZ_PARA,
@@ -31,4 +32,5 @@ export const RAPOR_SORGULARI = {
     ...VEZNE_TEMEL_SORGULARI,
     ...FIRMA_VARLIK_SORGULARI,
     ...VERGI_KOMISYON_SORGULARI,
+    ...IPTAL_SORGULARI,
 };

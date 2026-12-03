@@ -62,6 +62,7 @@ export function bicimle(v, bicim) {
         case "sayi4": return trSayi(Number(v), 4);
         case "kur": return sayiBicimi(2, 5).format(Number(v || 0));
         case "tam": return sayiBicimi(undefined, 0).format(Number(v || 0));
+        case "no": return String(Math.trunc(Number(v))); // fiş / belge numarası: sayı, binlik ayraçsız
         case "tarih": return tarihTr(v);
         case "tarihSaat": return tarihSaatTr(v);
         case "saat": return saatTr(v);
@@ -104,7 +105,7 @@ export function netMetni(net, satirlar) {
     const fark = topla(net.arti) - topla(net.eksi);
     return `${net.etiket || "Bakiye"} : ${trSayi(Math.abs(fark))}${Math.abs(fark) < 0.005 ? "" : ` ${fark > 0 ? net.artiHarf || "B" : net.eksiHarf || "A"}`}`;
 }
-const sayisal = (b) => b === "sayi" || b === "sayi4" || b === "kur" || b === "tam";
+const sayisal = (b) => b === "sayi" || b === "sayi4" || b === "kur" || b === "tam" || b === "no";
 /**
  * PDF'i ayrı iş parçacığında üretir: pdfkit çizimi senkron olduğundan büyük raporda ana süreçte tüm istekleri bekletirdi.
  * Yazı tipi denetimi burada yapılır ki hata ApiError olarak dönsün.
@@ -155,7 +156,7 @@ export async function raporPdfUret(g) {
             f.fontSize(b).text(t, x + 3, yy + (satirH - b) / 2 - 0.5, { width: avail, align: hiza, lineBreak: false });
         };
         let y = 0;
-        let ozetSayfasi = false; // özet bölümüne geçildi: yeni sayfalarda bölüm başlığı yinelenir
+        let tekrarBaslik = null; // özet / ek tablo bölümüne geçildi: yeni sayfalarda bölüm başlığı yinelenir
         const sayfaBasligi = () => {
             y = ustSayfa();
             // Sade başlık: solda rapor adı + filtre özeti, sağda firma (küçük)
@@ -182,9 +183,9 @@ export async function raporPdfUret(g) {
             doc.moveTo(sol, y).lineTo(sol + genislik, y).lineWidth(1).strokeColor("#222").stroke();
             y += 6;
             zebra = 0;
-            if (ozetSayfasi && g.tanim.ozet) {
+            if (tekrarBaslik) {
                 doc.fillColor("#111");
-                hucre(g.tanim.ozet.baslik, sol, y, genislik, "left", true, boyut + 1.5);
+                hucre(tekrarBaslik, sol, y, genislik, "left", true, boyut + 1.5);
                 y += satirH;
             }
             kolonBasliklari();
@@ -429,35 +430,41 @@ export async function raporPdfUret(g) {
             if (g.tanim.net)
                 netSatiri(veri, g.tanim.net);
         }
-        // Özet bölümü (Crystal alt raporu karşılığı): başlık + kendi kolonları + satırlar + toplam
-        if (g.tanim.ozet && g.ozetSatirlar?.length) {
-            const oz = g.tanim.ozet;
-            kolonlar = oz.kolonlar.filter(k => k.pdf !== false);
+        /** Rapor sonundaki ikinci tablo (özet, ek tablo): başlık + kendi kolonları + satırlar + toplam; sığmazsa yeni sayfada, sonraki sayfalarda başlık yinelenir */
+        const sonTablo = (baslik, ks, satirlar, toplamEtiketi) => {
+            kolonlar = ks.filter(k => k.pdf !== false);
             kolonG = genislikler(kolonlar);
             if (y + satirH * 5 > altSinir) {
+                tekrarBaslik = baslik;
                 doc.addPage();
-                ozetSayfasi = true;
                 sayfaBasligi();
             }
             else {
+                tekrarBaslik = baslik;
                 y += 14;
                 doc.fillColor("#111");
-                hucre(oz.baslik, sol, y, genislik, "left", true, boyut + 1.5);
+                hucre(baslik, sol, y, genislik, "left", true, boyut + 1.5);
                 y += satirH;
                 zebra = 0;
                 kolonBasliklari();
             }
-            ozetSayfasi = true;
             // Satır `_stil: "baslik"` taşıyorsa grup başlığıdır (Döviz / Kuyum / Ticari): kalın ve bantlı basılır
-            for (const s of g.ozetSatirlar) {
+            for (const s of satirlar) {
                 if (s._stil === "baslik")
-                    baslikBandi(baslikMetni(s, oz.kolonlar));
+                    baslikBandi(baslikMetni(s, ks));
                 else
                     satirYaz(s);
             }
             if (toplamVar())
-                toplamSatiri(g.ozetSatirlar, "Toplam", "#dfe3e8");
-        }
+                toplamSatiri(veriSatirlari(satirlar), toplamEtiketi, "#dfe3e8");
+        };
+        // Özet bölümü (Crystal alt raporu karşılığı)
+        if (g.tanim.ozet && g.ozetSatirlar?.length)
+            sonTablo(g.tanim.ozet.baslik, g.tanim.ozet.kolonlar, g.ozetSatirlar, "Toplam");
+        // Ek tablolar (iptal edilen fişler)
+        for (const et of g.ekTablolar || [])
+            if (veriSatirlari(et.satirlar).length)
+                sonTablo(et.baslik, et.kolonlar, et.satirlar, et.toplamEtiketi || "Toplam");
         const dipnot = [g.tanim.dipnot, veri.length ? g.ekDipnot : undefined].filter(Boolean).join("\n");
         if (dipnot) {
             const h = N().fontSize(7).heightOfString(dipnot, { width: genislik }) + 8;

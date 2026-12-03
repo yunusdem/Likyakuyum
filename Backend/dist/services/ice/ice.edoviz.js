@@ -393,8 +393,59 @@ export const sendEDoviz = async (config, girdi) => {
     }
     return sonuc;
 };
+const TR_ZAMAN = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Istanbul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+});
+/**
+ * Türkiye yerel saati, bölge eki olmadan: `yyyy-MM-ddTHH:mm:ss`.
+ * ICE `iptalTarihi`'nin gününü dizeden olduğu gibi okur, saat dilimini çevirmez (docs/EBELGE_IPTAL_YOL_HARITASI.md R1):
+ * `toISOString()` (UTC) Türkiye'de 00:00–03:00 arası bir önceki günü verir ve iptal "belge tarihinden küçük" diye reddedilir.
+ */
+export const iceYerelZaman = (an = new Date()) => {
+    const p = {};
+    for (const x of TR_ZAMAN.formatToParts(an))
+        p[x.type] = x.value;
+    return `${p.year}-${p.month}-${p.day}T${p.hour === "24" ? "00" : p.hour}:${p.minute}:${p.second}`;
+};
+/**
+ * e-Döviz iptal tarihi. `gun` (YYYY-AA-GG, Türkiye günü) verilmezse ya da bugün / ileri bir günse şimdiki Türkiye saati
+ * gider; ICE ileri tarihi reddetmiyor (R12), uygulama hiçbir zaman ileri tarih göndermez. Geçmiş gün (gönderilmemiş
+ * iptal fişin iptal günü, K4) öğlen saatiyle gider; ICE geçmiş tarihi belge gününden önce değilse kabul ediyor (R13).
+ */
+export const edovizIptalTarihi = (gun, an = new Date()) => {
+    const simdi = iceYerelZaman(an);
+    const g = String(gun ?? "").trim();
+    return /^\d{4}-\d{2}-\d{2}$/.test(g) && g < simdi.slice(0, 10) ? `${g}T12:00:00` : simdi;
+};
+/** `Get_EDoviz_Status` kaydı belgenin iptal edildiğini söylüyor mu: REPORT_STATUS "İPTAL EDİLDİ" (R4, R14). */
+export const edovizIptalKaydiMi = (kayit) => /[İI]PTAL/i.test(`${kayit?.REPORT_STATUS ?? ""} ${kayit?.REPORT_STATUS_DESCRIPTION ?? ""} ${kayit?.STATUS ?? ""}`);
+/**
+ * Belgenin ICE'deki iptal durumu (ETTN ile): IPTAL = iptal edilmiş, ACIK = belge var ve iptal edilmemiş, YOK = ICE belgeyi
+ * tanımıyor. "Kullanıcıya ait böyle bir belge bulunamadı." cevabı hem var olmayan hem **zaten iptal edilmiş** belgede
+ * gelir (R5, R9); iptalin kaderi bununla kesinleşir. Sorgu hatası fırlatılır (çağıran belirsiz sayar).
+ */
+export const edovizIptalDurumu = async (config, uuid) => (await edovizBelgeDurumu(config, uuid)).durum;
+/**
+ * `edovizIptalDurumu` + ICE'nin bu ETTN için tuttuğu belge numarası (`ID`). İptal numarayla gider (`send_edoviz_iptal`),
+ * bu yüzden bu programın giden kaydı olmayan (eski programla gönderilmiş) belgede numara ETTN'den doğrulanır (K15).
+ */
+export const edovizBelgeDurumu = async (config, uuid) => {
+    const kayitlar = await getEDovizStatus(config, [uuid]);
+    const k = kayitlar.find((r) => String(r?.UUID || "").toLowerCase() === uuid.toLowerCase()) || (kayitlar.length === 1 ? kayitlar[0] : undefined);
+    if (!k)
+        return { durum: "YOK", belgeNo: "" };
+    return { durum: edovizIptalKaydiMi(k) ? "IPTAL" : "ACIK", belgeNo: String(k?.ID ?? "").trim() };
+};
 /**
  * `send_edoviz_iptal` — gönderilmiş e-Döviz belgesini iptal eder.
+ * `iptalTarihi` Türkiye yerel saatiyle verilir (`edovizIptalTarihi`).
  *
  * ⚠️ Mali sonuç doğurur.
  */

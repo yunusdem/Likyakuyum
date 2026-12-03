@@ -119,6 +119,9 @@ export const islemOnayKapisi = async (req, res, next) => {
             dbName: u?.dbName || req.headers["x-db-name"],
         };
         const dbUser = await UserSqlRepository.findById(String(userId), dbContext).catch(() => null);
+        // Sistem yöneticisi hiçbir işlemde onay almaz
+        if (dbUser?.isSysAdmin)
+            return next();
         const onayVezneId = Number(dbUser?.onayAlinacakVezneId || 0);
         const onayIslemler = Array.isArray(dbUser?.onayAlinacakIslemler) ? dbUser.onayAlinacakIslemler : [];
         if (!onayVezneId || !onayIslemler.includes(matched.islemTuru)) {

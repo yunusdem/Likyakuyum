@@ -35,10 +35,9 @@ export const kartDizaynAyari = (tur: DizaynliFis) => {
  * İsteğe konacak dizayn: girdide açıkça verilmişse o (pencerede seçilen), kart "son seçilen" ise son seçim; yoksa undefined
  * (sunucu kart → istatistik → 0 sırasıyla bulur).
  */
-export const istekDizayni = (tur: DizaynliFis, girdi?: Record<string, any> | null): FisDizayni | undefined => {
+export const istekDizayni = (_tur: DizaynliFis, girdi?: Record<string, any> | null): FisDizayni | undefined => {
   const acik = dizaynOku(girdi?.dizayn);
   if (acik !== null) return acik;
-  if (kartDizaynAyari(tur) === DIZAYN_SON_SECILEN) return sonSecilenDizayn(tur) ?? undefined;
   return undefined;
 };
 

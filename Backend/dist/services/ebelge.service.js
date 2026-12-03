@@ -983,10 +983,18 @@ export class EbelgeService {
     /**
      * İptal kuyruğu (Q5): iptal isteği kuyruğa alınır ve kısa süre sonucu beklenir; ICE yetişmezse
      * arka planda tamamlanır. Açık ret belgeyi GONDERILDI'ye geri çeker ve hata olarak döner.
+     * `ek` (docs/EBELGE_IPTAL_YOL_HARITASI.md Faz 2): ICE'ye gidecek Türkiye yerel iptal tarihi, iptal kesinleşince
+     * tamamlanacak fiş iptali ve sonucu belirsiz kalmış iptalin yeniden denenmesi (beklenen IPTAL_BELIRSIZ).
+     * `giden`: çağrı dönerken giden kaydının gerçek durumu (IPTAL ya da arka planda süren IPTAL_EDILIYOR).
      */
-    static async iptalKuyrugu(kayit, iptalTarihi, kullanici, dbContext) {
-        await EbelgeSqlRepository.earsivDurumGecir(kayit.uuid, "GONDERILDI", "IPTAL_EDILIYOR", { mesaj: "İptal ediliyor." }, dbContext, kayit.belgeTuru);
-        await EbelgeKuyrukService.kuyrugaAl({ uuid: kayit.uuid, belgeTuru: kayit.belgeTuru, islem: "IPTAL", kullanici, veri: { iptalTarihi: iptalTarihi.toISOString() } }, dbContext);
+    static async iptalKuyrugu(kayit, iptalTarihi, kullanici, dbContext, ek = {}) {
+        await EbelgeSqlRepository.earsivDurumGecir(kayit.uuid, ek.beklenen ?? "GONDERILDI", "IPTAL_EDILIYOR", { mesaj: "İptal ediliyor." }, dbContext, kayit.belgeTuru);
+        const veri = { iptalTarihi: iptalTarihi.toISOString() };
+        if (ek.iptalTarihiIce)
+            veri.iptalTarihiIce = ek.iptalTarihiIce;
+        if (ek.fisIptal)
+            veri.fisIptal = ek.fisIptal;
+        await EbelgeKuyrukService.kuyrugaAl({ uuid: kayit.uuid, belgeTuru: kayit.belgeTuru, islem: "IPTAL", kullanici, veri }, dbContext);
         const son = await EbelgeSqlRepository.getGiden(kayit.uuid, dbContext);
         if (son?.gonderimDurumu === "GONDERILDI") {
             throw ApiError.badRequest(String(son.ICE_RESPONSE_MESAJ || "").trim() || "İptal bildirimi kabul edilmedi.");
@@ -995,6 +1003,7 @@ export class EbelgeService {
             uuid: kayit.uuid,
             durum: "IPTAL",
             mesaj: son?.gonderimDurumu === "IPTAL" ? String(son.ICE_RESPONSE_MESAJ || "").trim() || "İptal edildi." : "İptal edildi.",
+            giden: String(son?.gonderimDurumu ?? "IPTAL_EDILIYOR"),
         };
     }
     /**

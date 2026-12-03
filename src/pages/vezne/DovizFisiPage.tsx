@@ -5395,6 +5395,7 @@ export const DovizFisiPage: React.FC = () => {
         gelisNedeni: saved.gelisNedeni || payload.gelisNedeni || gelisNedeni || undefined,
         isArbitraj: isArbitrajActive || validArbToSave.length > 0,
         vezneKod,
+        istatistikId: saved.istatistikId ?? istatistikId,
         istatistikKodu,
         lines: [...mappedMainSnapshotLines, ...mappedArbSnapshotLines],
         toplamTutar: totalTutar,
@@ -10705,6 +10706,7 @@ export const DovizFisiPage: React.FC = () => {
         detayTelefonNo={printSnapshot?.detayTelefonNo ?? detayTelefon}
         vezneKod={printSnapshot?.vezneKod ?? vezneKod}
         vezne={vezneList.find((v) => v.id === vezneId) || (vezneList.length > 0 ? vezneList[0] : null)}
+        istatistikId={printSnapshot?.istatistikId ?? istatistikId}
         istatistikKodu={printSnapshot?.istatistikKodu ?? istatistikKodu}
         isArbitraj={printSnapshot?.isArbitraj ?? isArbitrajActive}
         gelisNedeni={printSnapshot?.gelisNedeni ?? gelisNedeni}
