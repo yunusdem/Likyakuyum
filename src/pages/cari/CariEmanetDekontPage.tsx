@@ -110,7 +110,7 @@ export const CariEmanetDekontPage: React.FC = () => {
   // Form State (matching TODVZ_CARI_DEKONT and SODVZ_CARI_DEKONT_KAYDET)
   const [cariDekontId, setCariDekontId] = useState<number | null>(null);
   const [dekontNo, setDekontNo] = useState<string>("");
-  const [tip, setTip] = useState<number>(0); // 0: Emanet alma, 1: Emanet verme, 2: Dekont (Virman)
+  const [tip, setTip] = useState<number>(0); // 0: Emanet alma, 1: Emanet verme, 2: Dekont (Virman), 3: Çevirme (aynı cari)
   const [mutabakatTuru, setMutabakatTuru] = useState<MutabakatType>("capraz");
   const [tarih, setTarih] = useState<string>(() => yerelGun());
   const [vade, setVade] = useState<string>("");
@@ -596,7 +596,12 @@ export const CariEmanetDekontPage: React.FC = () => {
         const data = await CariDekontService.getDekontById(recordId);
         setCariDekontId(data.cariDekontId);
         setDekontNo(data.dekontNo);
-        setTip(data.tip ?? 0);
+        const isCevirmeKaydi =
+          data.tip === 2 &&
+          Boolean(data.borcluId) &&
+          Boolean(data.alacakliId) &&
+          Number(data.borcluId) === Number(data.alacakliId);
+        setTip(isCevirmeKaydi ? 3 : (data.tip ?? 0));
         setTarih(data.tarih ? data.tarih.split("T")[0] : yerelGun());
         setVade(data.vade ? data.vade.split("T")[0] : "");
         setIptalTarihi(data.iptalTarihi ? data.iptalTarihi.split("T")[0] : "");
@@ -1650,6 +1655,12 @@ export const CariEmanetDekontPage: React.FC = () => {
     setCariTelefon((cari.telefon || "").trim());
     setCariInputText(cleanKod && cleanAd ? `${cleanKod} - ${cleanAd}` : cleanAd || cleanKod);
     setShowCariSuggest(false);
+    if (tip === 3) {
+      setCari2KartId(cari.id);
+      setCari2Kod(cleanKod);
+      setCari2Ad(cleanAd);
+      setCari2Telefon((cari.telefon || "").trim());
+    }
     if (tip === 0) {
       setTeslimEden(cleanAd);
     } else {
@@ -1694,6 +1705,12 @@ export const CariEmanetDekontPage: React.FC = () => {
       setCariKod("");
       setCariAd("");
       setCariTelefon("");
+      if (tip === 3) {
+        setCari2KartId(null);
+        setCari2Kod("");
+        setCari2Ad("");
+        setCari2Telefon("");
+      }
       setCariSuggestions([]);
       setShowCariSuggest(false);
       return;
@@ -1712,10 +1729,17 @@ export const CariEmanetDekontPage: React.FC = () => {
       setCariKod(cleanKod);
       setCariAd(cleanAd);
       setCariTelefon((exact.telefon || "").trim());
+      if (tip === 3) {
+        setCari2KartId(exact.id);
+        setCari2Kod(cleanKod);
+        setCari2Ad(cleanAd);
+        setCari2Telefon((exact.telefon || "").trim());
+      }
       if (tip === 0) setTeslimEden(cleanAd);
       else setTeslimAlan(cleanAd);
     } else {
       setCariKartId(null);
+      if (tip === 3) setCari2KartId(null);
     }
   };
 
@@ -1858,12 +1882,13 @@ export const CariEmanetDekontPage: React.FC = () => {
     try {
       const payload: SaveCariDekontPayload = {
         cariDekontId: cariDekontId && cariDekontId > 0 ? cariDekontId : null,
-        tip,
+        // Çevirme (3) veritabanında Dekont/Virman (2) olarak kaydedilir ve her iki tarafta aynı cari bulunur
+        tip: tip === 3 ? 2 : tip,
         tarih: fisGunu(tarih, !(cariDekontId && cariDekontId > 0), tarihYetkisi),
         aciklama: aciklama.trim() || undefined,
         kurCinsi: mutabakatTuru === "capraz" ? kurCinsi || 0 : mutabakatTuru === "has" ? 1 : 2,
-        borcluId: tip === 2 ? (cariKartId || 1) : (targetCariId || 1),
-        alacakliId: tip === 2 ? (cari2KartId || 1) : (targetCariId || 1),
+        borcluId: tip === 2 || tip === 3 ? (cariKartId || 1) : (targetCariId || 1),
+        alacakliId: tip === 3 ? (cariKartId || 1) : tip === 2 ? (cari2KartId || 1) : (targetCariId || 1),
         telefon: cariTelefon.trim() || undefined,
         vezneId: vezneId || 1,
         kullaniciId: Number(user?.id) || 1,
@@ -2174,18 +2199,28 @@ export const CariEmanetDekontPage: React.FC = () => {
                     autoFocus
                     size="sm"
                     value={tip}
-                    onChange={(e) => setTip(Number(e.target.value))}
+                    onChange={(e) => {
+                      const nextTip = Number(e.target.value);
+                      setTip(nextTip);
+                      if (nextTip === 3) {
+                        setCari2KartId(cariKartId);
+                        setCari2Kod(cariKod);
+                        setCari2Ad(cariAd);
+                        setCari2Telefon(cariTelefon);
+                      }
+                    }}
                     onKeyDown={(e) => handleHeaderKeyDown(e, "islemTuruSelect")}
                     className="fw-bold"
                     style={{
                       height: "26px",
                       fontSize: "12px",
-                      color: tip === 0 ? "#15803d" : tip === 1 ? "#dc2626" : "#2563eb",
+                      color: tip === 0 ? "#15803d" : tip === 1 ? "#dc2626" : tip === 3 ? "#7c3aed" : "#2563eb",
                     }}
                   >
                     <option value={0}>Emanet alma</option>
                     <option value={1}>Emanet verme</option>
                     <option value={2}>Dekont / Virman</option>
+                    <option value={3}>Çevirme</option>
                   </Form.Select>
                 </div>
 
@@ -2272,7 +2307,7 @@ export const CariEmanetDekontPage: React.FC = () => {
                 {/* 1. Cari (Çıkış) / Cari Kodu/Adı */}
                 <div className="d-flex align-items-center gap-2 position-relative">
                   <label className="text-secondary fw-semibold small text-nowrap" style={{ width: "85px", minWidth: "85px", fontSize: "12px" }}>
-                    {tip === 2 ? "1. Cari (Çıkış)" : "Cari Kod/Ad"}
+                    {tip === 2 || tip === 3 ? "1. Cari (Çıkış)" : "Cari Kod/Ad"}
                   </label>
                   <div className="flex-grow-1 position-relative" style={{ minWidth: 0 }}>
                     <InputGroup size="sm" style={{ height: "26px" }}>
@@ -2331,8 +2366,8 @@ export const CariEmanetDekontPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Eğer tip === 2 (Dekont / Virman) ise 2. Cari göster */}
-                {tip === 2 && (
+                {/* Eğer tip === 2 (Dekont / Virman) veya tip === 3 (Çevirme) ise 2. Cari göster */}
+                {(tip === 2 || tip === 3) && (
                   <div className="d-flex align-items-center gap-2">
                     <label className="text-secondary fw-semibold small text-nowrap" style={{ width: "85px", minWidth: "85px", fontSize: "12px" }}>
                       2. Cari (Giriş)
@@ -2340,8 +2375,18 @@ export const CariEmanetDekontPage: React.FC = () => {
                     <InputGroup size="sm" style={{ height: "26px" }}>
                       <Form.Control
                         id="cari2Input"
-                        value={cari2Kod ? (cari2Ad ? `${cari2Kod} - ${cari2Ad}` : cari2Kod) : ""}
-                        onChange={(e) => setCari2Kod(e.target.value)}
+                        value={
+                          tip === 3
+                            ? (cariKod ? (cariAd ? `${cariKod} - ${cariAd}` : cariKod) : "")
+                            : (cari2Kod ? (cari2Ad ? `${cari2Kod} - ${cari2Ad}` : cari2Kod) : "")
+                        }
+                        readOnly={tip === 3}
+                        disabled={tip === 3}
+                        title={tip === 3 ? "Çevirme işleminde her iki tarafta aynı cari kullanılır" : undefined}
+                        onChange={(e) => {
+                          if (tip === 3) return;
+                          setCari2Kod(e.target.value);
+                        }}
                         onKeyDown={(e) => {
                           handleHeaderKeyDown(e, "cari2Input");
                           if (e.key === "Enter") {
@@ -2398,13 +2443,17 @@ export const CariEmanetDekontPage: React.FC = () => {
                             setShowCariLookupTarget("cari2");
                           }
                         }}
-                        className={cari2KartId ? "bg-white fw-bold text-dark" : "bg-white"}
+                        className={tip === 3 ? "bg-light fw-bold text-secondary" : cari2KartId ? "bg-white fw-bold text-dark" : "bg-white"}
                         style={{ height: "26px", fontSize: "12px" }}
                       />
                       <Button
                         variant="outline-secondary"
-                        onClick={() => setShowCariLookupTarget("cari2")}
-                        title="2. Cari Listesi"
+                        disabled={tip === 3}
+                        onClick={() => {
+                          if (tip === 3) return;
+                          setShowCariLookupTarget("cari2");
+                        }}
+                        title={tip === 3 ? "Çevirme işleminde her iki tarafta aynı cari kullanılır" : "2. Cari Listesi"}
                         className="d-flex align-items-center justify-content-center px-2 bg-light border-start-0"
                         style={{ borderColor: "#ced4da", height: "26px" }}
                       >

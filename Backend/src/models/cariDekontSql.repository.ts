@@ -801,7 +801,14 @@ export class CariDekontSqlRepository {
       cariDekontId: h.CARI_DEKONT_ID,
       dekontNo: `DK-${String(h.CARI_DEKONT_ID).padStart(6, "0")}`,
       tip: h.TIP,
-      tipLabel: h.TIP === 0 ? "Emanet Alma (Giriş)" : "Emanet Verme (Çıkış)",
+      tipLabel:
+        h.TIP === 0
+          ? "Emanet Alma (Giriş)"
+          : h.TIP === 1
+            ? "Emanet Verme (Çıkış)"
+            : h.BORCLU_ID && Number(h.BORCLU_ID) === Number(h.ALACAKLI_ID)
+              ? "Çevirme"
+              : "Dekont / Virman",
       tarih: h.TARIH ? new Date(h.TARIH).toISOString().split("T")[0] : "",
       aciklama: h.ACIKLAMA || "",
       kurCinsi: h.KUR_CINSI ?? 0,
@@ -919,6 +926,8 @@ export class CariDekontSqlRepository {
       SELECT TOP (@limit)
         D.CARI_DEKONT_ID,
         D.TIP,
+        D.BORCLU_ID,
+        D.ALACAKLI_ID,
         D.TARIH,
         ISNULL(D.ACIKLAMA, '') AS [ACIKLAMA],
         D.VEZNE_ID,
@@ -950,7 +959,14 @@ export class CariDekontSqlRepository {
       cariDekontId: r.CARI_DEKONT_ID,
       dekontNo: `DK-${String(r.CARI_DEKONT_ID).padStart(6, "0")}`,
       tip: r.TIP,
-      tipLabel: r.TIP === 0 ? "Emanet Alma (Giriş)" : "Emanet Verme (Çıkış)",
+      tipLabel:
+        r.TIP === 0
+          ? "Emanet Alma (Giriş)"
+          : r.TIP === 1
+            ? "Emanet Verme (Çıkış)"
+            : r.BORCLU_ID && Number(r.BORCLU_ID) === Number(r.ALACAKLI_ID)
+              ? "Çevirme"
+              : "Dekont / Virman",
       tarih: r.TARIH ? new Date(r.TARIH).toISOString().split("T")[0] : "",
       cariKod: (r.CARI_KOD || "").trim(),
       cariAd: (r.CARI_AD || "").trim(),

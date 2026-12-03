@@ -11,6 +11,7 @@ import {
   Row,
   Col,
   ButtonGroup,
+  InputGroup,
 } from "react-bootstrap";
 import {
   IconCheck,
@@ -30,6 +31,7 @@ import {
   IconArrowsVertical,
   IconChevronDown,
   IconChevronUp,
+  IconBinoculars,
 } from "@tabler/icons-react";
 import ERPToolbar from "../../components/common/ERPToolbar";
 import {
@@ -157,6 +159,19 @@ export const VezneIzlemePage: React.FC = () => {
   // F9 Firma Durumu Modal
   const [showFirmaDurumuModal, setShowFirmaDurumuModal] = useState<boolean>(false);
 
+  // Shift+F9 Firma Durumu Kur Modal (2 parametre: Para Birimi + Alış/Satış)
+  const [showFirmaDurumuKurModal, setShowFirmaDurumuKurModal] = useState<boolean>(false);
+  const [firmaDurumuKurParaKod, setFirmaDurumuKurParaKod] = useState<string>("TL");
+  const [firmaDurumuKurParaInput, setFirmaDurumuKurParaInput] = useState<string>("TL");
+  const [showFirmaDurumuKurParaModal, setShowFirmaDurumuKurParaModal] = useState<boolean>(false);
+  const [firmaDurumuKurParaSearch, setFirmaDurumuKurParaSearch] = useState<string>("");
+  const [firmaDurumuKurParaActiveIdx, setFirmaDurumuKurParaActiveIdx] = useState<number>(0);
+  const firmaDurumuKurParaInputRef = useRef<HTMLInputElement | null>(null);
+  const firmaDurumuKurParaSearchRef = useRef<HTMLInputElement | null>(null);
+  const firmaDurumuKurTipiRef = useRef<HTMLDivElement | null>(null);
+  const [firmaDurumuKurTipi, setFirmaDurumuKurTipi] = useState<"ALIS" | "SATIS">("ALIS");
+  const [isLoadingFirmaDurumuKur, setIsLoadingFirmaDurumuKur] = useState<boolean>(false);
+
   // Check if any modal is currently open
   const isAnyModalOpen =
     showSettingsModal ||
@@ -164,6 +179,7 @@ export const VezneIzlemePage: React.FC = () => {
     showDetayModal ||
     showVezneBakiyeModal ||
     showFirmaDurumuModal ||
+    showFirmaDurumuKurModal ||
     showSonIslemlerModal;
 
   // Load company definitions for decimal formatting and tazeleme suresi
@@ -422,6 +438,120 @@ export const VezneIzlemePage: React.FC = () => {
     setShowFirmaDurumuModal(true);
   }, []);
 
+  // Shift+F9) Open Firma Durumu Kur Modal
+  const handleOpenFirmaDurumuKur = useCallback(async () => {
+    setShowFirmaDurumuKurModal(true);
+    setIsLoadingFirmaDurumuKur(true);
+    try {
+      const res = await KurService.getKurTablosu({ tur: 0 });
+      if (res && res.satirlar) {
+        setKurList(res.satirlar);
+      }
+    } catch (e) {
+      console.error("Firma durumu kur yükleme hatası:", e);
+    } finally {
+      setIsLoadingFirmaDurumuKur(false);
+    }
+  }, []);
+
+  // Shift+F9 Firma Durumu Kur hesaplaması (seçilen para birimi & Alış/Satış kuruna göre)
+  const firmaDurumuKurHesap = useMemo(() => {
+    const isTl = (kod?: string) => {
+      const u = String(kod || "").trim().toUpperCase();
+      return u === "TL" || u === "TRY" || u === "TRL";
+    };
+
+    const kurMap = new Map<string, KurRowItem>();
+    for (const k of kurList) {
+      const u = String(k.kod || "").trim().toUpperCase();
+      if (u) kurMap.set(u, k);
+    }
+
+    const getTlRate = (kod: string): number => {
+      if (isTl(kod)) return 1;
+      const k = kurMap.get(kod.toUpperCase());
+      if (!k) return 0;
+      if (firmaDurumuKurTipi === "ALIS") {
+        return Number(k.efektifAlis || k.dovizAlis || 0);
+      }
+      return Number(k.efektifSatis || k.dovizSatis || 0);
+    };
+
+    // Seçilebilecek hedef para birimleri: TL + kur tablosundaki / vezne satırlarındaki geçerli kurlu paralar
+    const paraSecenekleriMap = new Map<string, { kod: string; ad: string }>();
+    paraSecenekleriMap.set("TL", { kod: "TL", ad: "Türk Lirası" });
+    for (const r of rows) {
+      const u = String(r.paraKodu || "").trim().toUpperCase();
+      if (u && !isTl(u) && getTlRate(u) > 0 && !paraSecenekleriMap.has(u)) {
+        paraSecenekleriMap.set(u, { kod: u, ad: r.paraAdi || u });
+      }
+    }
+    for (const k of kurList) {
+      const u = String(k.kod || "").trim().toUpperCase();
+      if (u && !isTl(u) && getTlRate(u) > 0 && !paraSecenekleriMap.has(u)) {
+        paraSecenekleriMap.set(u, { kod: u, ad: k.ad || u });
+      }
+    }
+    const paraSecenekleri = Array.from(paraSecenekleriMap.values());
+
+    const hedefKod = firmaDurumuKurParaKod.trim().toUpperCase() || "TL";
+    const hedefTlKuru = getTlRate(hedefKod);
+
+    const satirlar = rows
+      .filter((r) => Math.abs(Number(r.toplam) || 0) > 0.000001)
+      .map((r) => {
+        const kod = String(r.paraKodu || "").trim().toUpperCase();
+        const miktar = Number(r.toplam) || 0;
+        const kaynakTlKuru = getTlRate(kod);
+        let birimKur = 0;
+        let karsilik = 0;
+
+        if (kod === hedefKod || (isTl(kod) && isTl(hedefKod))) {
+          birimKur = 1;
+          karsilik = miktar;
+        } else if (kaynakTlKuru > 0 && hedefTlKuru > 0) {
+          birimKur = kaynakTlKuru / hedefTlKuru;
+          karsilik = miktar * birimKur;
+        }
+
+        return {
+          paraId: r.paraId,
+          paraKodu: r.paraKodu,
+          paraAdi: r.paraAdi,
+          miktar,
+          birimKur,
+          karsilik,
+        };
+      });
+
+    const genelToplam = satirlar.reduce((acc, s) => acc + s.karsilik, 0);
+    return {
+      paraSecenekleri,
+      hedefKod,
+      hedefTlKuru,
+      satirlar,
+      genelToplam,
+    };
+  }, [rows, kurList, firmaDurumuKurParaKod, firmaDurumuKurTipi]);
+
+  const filteredFirmaDurumuKurParalar = useMemo(() => {
+    const q = firmaDurumuKurParaSearch.trim().toLocaleLowerCase("tr-TR");
+    if (!q) return firmaDurumuKurHesap.paraSecenekleri;
+    const byPrefix = firmaDurumuKurHesap.paraSecenekleri.filter((p) =>
+      p.kod.toLocaleLowerCase("tr-TR").startsWith(q)
+    );
+    if (byPrefix.length > 0) return byPrefix;
+    return firmaDurumuKurHesap.paraSecenekleri.filter(
+      (p) =>
+        p.kod.toLocaleLowerCase("tr-TR").includes(q) ||
+        p.ad.toLocaleLowerCase("tr-TR").includes(q)
+    );
+  }, [firmaDurumuKurHesap.paraSecenekleri, firmaDurumuKurParaSearch]);
+
+  useEffect(() => {
+    setFirmaDurumuKurParaActiveIdx(0);
+  }, [firmaDurumuKurParaSearch, showFirmaDurumuKurParaModal]);
+
   // Helper to scroll active row & chunk into view
   const scrollActiveIntoView = useCallback((targetChunkIdx: number, targetParaId: number) => {
     setTimeout(() => {
@@ -530,7 +660,11 @@ export const VezneIzlemePage: React.FC = () => {
       } else if (e.key === "F9") {
         e.preventDefault();
         e.stopPropagation();
-        handleOpenFirmaDurumu();
+        if (e.shiftKey) {
+          handleOpenFirmaDurumuKur();
+        } else {
+          handleOpenFirmaDurumu();
+        }
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
         if (columns.length > 0) {
@@ -643,6 +777,7 @@ export const VezneIzlemePage: React.FC = () => {
     canViewSonIslemler,
     handleOpenVezneBakiye,
     handleOpenFirmaDurumu,
+    handleOpenFirmaDurumuKur,
   ]);
 
   // Format Toplam column: shows sum of only the vezneler in that table chunk (not grand total)
@@ -1249,6 +1384,28 @@ export const VezneIzlemePage: React.FC = () => {
               <span style={{ color: "#16a34a", fontWeight: "bold", fontSize: "13px", marginRight: "7px" }}>✔</span>
               <span>F9) Firma durumu</span>
             </button>
+
+            {/* Shift+F9) Firma durumu kur */}
+            <button
+              type="button"
+              onClick={handleOpenFirmaDurumuKur}
+              className="btn btn-sm d-inline-flex align-items-center"
+              style={{
+                backgroundColor: "#f4f4f4",
+                border: "1px solid #a8a8a8",
+                borderRadius: "2px",
+                padding: "2px 12px",
+                height: "28px",
+                fontSize: "12px",
+                fontWeight: 500,
+                color: "#000000",
+                boxShadow: "0 1px 1px rgba(0,0,0,0.05)",
+              }}
+              title="Seçilen Para Birimi ve Alış/Satış Kuruna Göre Karşılık Hesapla (Shift+F9)"
+            >
+              <span style={{ color: "#16a34a", fontWeight: "bold", fontSize: "13px", marginRight: "7px" }}>✔</span>
+              <span>Shift+F9) Firma durumu kur</span>
+            </button>
           </div>
         </div>
       </div>
@@ -1768,6 +1925,336 @@ export const VezneIzlemePage: React.FC = () => {
             Kapat (ESC)
           </Button>
         </Modal.Footer>
+      </Modal>
+
+      {/* ─── MODAL 7: Shift+F9 Firma Durumu Kur (Para Birimi & Alış/Satış Karşılığı) ─── */}
+      <Modal
+        show={showFirmaDurumuKurModal}
+        onHide={() => setShowFirmaDurumuKurModal(false)}
+        onEntered={() => {
+          firmaDurumuKurParaInputRef.current?.focus();
+          firmaDurumuKurParaInputRef.current?.select();
+        }}
+        size="lg"
+        centered
+      >
+        <Modal.Header closeButton className="bg-light py-2 px-3">
+          <Modal.Title className="fs-6 fw-bold text-primary d-flex align-items-center gap-2">
+            <IconChartLine size={18} />
+            <span>Shift+F9) Firma Durumu Kur</span>
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body className="p-3">
+          {/* 2 Parametre: Para Birimi (dar input + Enter / Dürbün) ve Alış / Satış */}
+          <div className="d-flex flex-wrap align-items-end gap-3 mb-3 p-2.5 bg-light rounded border">
+            <div style={{ width: "145px", flex: "0 0 auto" }}>
+              <Form.Label className="small fw-semibold text-secondary mb-1">
+                Para Birimi
+              </Form.Label>
+              <InputGroup size="sm">
+                <Form.Control
+                  ref={firmaDurumuKurParaInputRef}
+                  type="text"
+                  value={firmaDurumuKurParaInput}
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => setFirmaDurumuKurParaInput(e.target.value.toUpperCase())}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      const q = firmaDurumuKurParaInput.trim().toLocaleLowerCase("tr-TR");
+                      if (!q) {
+                        setFirmaDurumuKurParaSearch("");
+                        setShowFirmaDurumuKurParaModal(true);
+                        return;
+                      }
+                      const exact = firmaDurumuKurHesap.paraSecenekleri.find(
+                        (p) => p.kod.toLocaleLowerCase("tr-TR") === q
+                      );
+                      if (exact) {
+                        setFirmaDurumuKurParaKod(exact.kod);
+                        setFirmaDurumuKurParaInput(exact.kod);
+                        setTimeout(() => firmaDurumuKurTipiRef.current?.focus(), 0);
+                        return;
+                      }
+                      const kodPrefixMatches = firmaDurumuKurHesap.paraSecenekleri.filter((p) =>
+                        p.kod.toLocaleLowerCase("tr-TR").startsWith(q)
+                      );
+                      if (kodPrefixMatches.length === 1) {
+                        setFirmaDurumuKurParaKod(kodPrefixMatches[0].kod);
+                        setFirmaDurumuKurParaInput(kodPrefixMatches[0].kod);
+                        setTimeout(() => firmaDurumuKurTipiRef.current?.focus(), 0);
+                        return;
+                      }
+                      if (kodPrefixMatches.length > 1) {
+                        setFirmaDurumuKurParaSearch(firmaDurumuKurParaInput.trim());
+                        setShowFirmaDurumuKurParaModal(true);
+                        return;
+                      }
+                      const matches = firmaDurumuKurHesap.paraSecenekleri.filter(
+                        (p) =>
+                          p.kod.toLocaleLowerCase("tr-TR").includes(q) ||
+                          p.ad.toLocaleLowerCase("tr-TR").includes(q)
+                      );
+                      if (matches.length === 1) {
+                        setFirmaDurumuKurParaKod(matches[0].kod);
+                        setFirmaDurumuKurParaInput(matches[0].kod);
+                        setTimeout(() => firmaDurumuKurTipiRef.current?.focus(), 0);
+                        return;
+                      }
+                      setFirmaDurumuKurParaSearch(firmaDurumuKurParaInput.trim());
+                      setShowFirmaDurumuKurParaModal(true);
+                    } else if (e.key === "F4") {
+                      e.preventDefault();
+                      setFirmaDurumuKurParaSearch(firmaDurumuKurParaInput.trim());
+                      setShowFirmaDurumuKurParaModal(true);
+                    }
+                  }}
+                  placeholder="TL, USD..."
+                  className="fw-bold font-monospace bg-white"
+                  title="Para birimi kodu yazıp Enter'a basın veya dürbünden seçin"
+                />
+                <Button
+                  variant="outline-secondary"
+                  className="d-flex align-items-center justify-content-center px-2 bg-white"
+                  onClick={() => {
+                    setFirmaDurumuKurParaSearch("");
+                    setShowFirmaDurumuKurParaModal(true);
+                  }}
+                  title="Para Birimi Seç (Dürbün / F4)"
+                >
+                  <IconBinoculars size={14} />
+                </Button>
+              </InputGroup>
+            </div>
+
+            <div style={{ minWidth: "200px" }}>
+              <Form.Label className="small fw-semibold text-secondary mb-1 d-block">
+                Kur Tipi
+              </Form.Label>
+              <div
+                ref={firmaDurumuKurTipiRef}
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === " " || e.code === "Space" || e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    e.preventDefault();
+                    setFirmaDurumuKurTipi((prev) => (prev === "ALIS" ? "SATIS" : "ALIS"));
+                  }
+                }}
+                style={{ outlineOffset: "2px", borderRadius: "4px" }}
+                title="Boşluk (Space) veya yön tuşları ile Alış / Satış değiştirin"
+              >
+                <ButtonGroup size="sm" className="w-100">
+                  <Button
+                    tabIndex={-1}
+                    variant={firmaDurumuKurTipi === "ALIS" ? "success" : "outline-secondary"}
+                    onClick={() => setFirmaDurumuKurTipi("ALIS")}
+                    className="fw-semibold"
+                  >
+                    Alış Kuru
+                  </Button>
+                  <Button
+                    tabIndex={-1}
+                    variant={firmaDurumuKurTipi === "SATIS" ? "danger" : "outline-secondary"}
+                    onClick={() => setFirmaDurumuKurTipi("SATIS")}
+                    className="fw-semibold"
+                  >
+                    Satış Kuru
+                  </Button>
+                </ButtonGroup>
+              </div>
+            </div>
+
+            <div>
+              <Button
+                variant="outline-primary"
+                size="sm"
+                className="d-inline-flex align-items-center gap-1"
+                disabled={isLoadingFirmaDurumuKur}
+                onClick={handleOpenFirmaDurumuKur}
+                title="Anlık kurları yenile"
+              >
+                {isLoadingFirmaDurumuKur ? <Spinner animation="border" size="sm" /> : <IconRefresh size={14} />}
+                <span>Kurları Yenile</span>
+              </Button>
+            </div>
+          </div>
+
+          {isLoadingFirmaDurumuKur && kurList.length === 0 ? (
+            <div className="d-flex justify-content-center align-items-center py-5">
+              <Spinner animation="border" variant="primary" size="sm" />
+              <span className="ms-2 text-muted small fw-semibold">Anlık kurlar yükleniyor...</span>
+            </div>
+          ) : (
+            <div className="table-responsive" style={{ maxHeight: "58vh", overflowY: "auto" }}>
+              <Table bordered hover size="sm" className="mb-0 align-middle text-nowrap" style={{ fontSize: "12.5px" }}>
+                <thead className="table-light sticky-top" style={{ zIndex: 1 }}>
+                  <tr>
+                    <th style={{ width: "80px" }} className="text-center">Para</th>
+                    <th>Para Adı</th>
+                    <th className="text-end" style={{ width: "150px" }}>Vezne Toplamı</th>
+                    <th className="text-end" style={{ width: "130px" }}>
+                      {firmaDurumuKurTipi === "ALIS" ? "Alış Kuru" : "Satış Kuru"}
+                    </th>
+                    <th className="text-end" style={{ width: "175px" }}>
+                      Karşılığı ({firmaDurumuKurHesap.hedefKod})
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {firmaDurumuKurHesap.satirlar.map((s) => (
+                    <tr key={s.paraId}>
+                      <td className="text-center fw-bold font-monospace">{s.paraKodu}</td>
+                      <td>{s.paraAdi}</td>
+                      <td className="text-end font-monospace fw-semibold">
+                        {formatNumber(s.miktar, s.paraKodu)} {s.paraKodu}
+                      </td>
+                      <td className="text-end font-monospace text-muted">
+                        {s.birimKur > 0
+                          ? s.birimKur.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 })
+                          : "-"}
+                      </td>
+                      <td className="text-end font-monospace fw-bold text-dark">
+                        {s.birimKur > 0
+                          ? `${s.karsilik.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${firmaDurumuKurHesap.hedefKod}`
+                          : "-"}
+                      </td>
+                    </tr>
+                  ))}
+                  {firmaDurumuKurHesap.satirlar.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="text-center text-muted py-4">
+                        Bakiyesi bulunan para birimi yok.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+                <tfoot>
+                  <tr className="table-primary">
+                    <td colSpan={4} className="text-end fw-bold fs-6">
+                      TOPLAM ({firmaDurumuKurHesap.hedefKod} · {firmaDurumuKurTipi === "ALIS" ? "Alış" : "Satış"}):
+                    </td>
+                    <td className="text-end font-monospace fw-bold fs-6 text-primary">
+                      {firmaDurumuKurHesap.genelToplam.toLocaleString("tr-TR", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}{" "}
+                      {firmaDurumuKurHesap.hedefKod}
+                    </td>
+                  </tr>
+                </tfoot>
+              </Table>
+            </div>
+          )}
+        </Modal.Body>
+        <Modal.Footer className="bg-light py-1.5 px-3 d-flex justify-content-end">
+          <Button variant="secondary" size="sm" onClick={() => setShowFirmaDurumuKurModal(false)}>
+            Kapat (ESC)
+          </Button>
+        </Modal.Footer>
+      </Modal>
+
+      {/* Shift+F9 Para Birimi Seçim (Dürbün) Modalı */}
+      <Modal
+        show={showFirmaDurumuKurParaModal}
+        onHide={() => setShowFirmaDurumuKurParaModal(false)}
+        onEntered={() => {
+          firmaDurumuKurParaSearchRef.current?.focus();
+        }}
+        centered
+        size="sm"
+      >
+        <Modal.Header closeButton className="bg-light py-2 px-3">
+          <Modal.Title className="fs-6 fw-bold text-primary d-flex align-items-center gap-2">
+            <IconBinoculars size={17} />
+            <span>Para Birimi Seç</span>
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body className="p-2">
+          <Form.Control
+            ref={firmaDurumuKurParaSearchRef}
+            type="text"
+            size="sm"
+            autoFocus
+            placeholder="Kod veya ad ile ara..."
+            value={firmaDurumuKurParaSearch}
+            onChange={(e) => setFirmaDurumuKurParaSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                if (filteredFirmaDurumuKurParalar.length === 0) return;
+                setFirmaDurumuKurParaActiveIdx((prev) => {
+                  const next = Math.min(prev + 1, filteredFirmaDurumuKurParalar.length - 1);
+                  document.getElementById(`fdk-para-row-${next}`)?.scrollIntoView({ block: "nearest" });
+                  return next;
+                });
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                if (filteredFirmaDurumuKurParalar.length === 0) return;
+                setFirmaDurumuKurParaActiveIdx((prev) => {
+                  const next = Math.max(prev - 1, 0);
+                  document.getElementById(`fdk-para-row-${next}`)?.scrollIntoView({ block: "nearest" });
+                  return next;
+                });
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                const chosen =
+                  filteredFirmaDurumuKurParalar[firmaDurumuKurParaActiveIdx] ||
+                  filteredFirmaDurumuKurParalar[0];
+                if (chosen) {
+                  setFirmaDurumuKurParaKod(chosen.kod);
+                  setFirmaDurumuKurParaInput(chosen.kod);
+                  setShowFirmaDurumuKurParaModal(false);
+                  setTimeout(() => {
+                    firmaDurumuKurTipiRef.current?.focus();
+                  }, 30);
+                }
+              }
+            }}
+            className="mb-2"
+          />
+          <div style={{ maxHeight: "320px", overflowY: "auto" }}>
+            <Table bordered hover size="sm" className="mb-0" style={{ fontSize: "12px" }}>
+              <thead className="table-light sticky-top">
+                <tr>
+                  <th style={{ width: "80px" }}>Kod</th>
+                  <th>Para Adı</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredFirmaDurumuKurParalar.map((p, idx) => {
+                  const isHighlighted = idx === firmaDurumuKurParaActiveIdx;
+                  return (
+                    <tr
+                      key={p.kod}
+                      id={`fdk-para-row-${idx}`}
+                      style={{ cursor: "pointer" }}
+                      className={isHighlighted ? "table-primary fw-bold" : ""}
+                      onMouseEnter={() => setFirmaDurumuKurParaActiveIdx(idx)}
+                      onClick={() => {
+                        setFirmaDurumuKurParaKod(p.kod);
+                        setFirmaDurumuKurParaInput(p.kod);
+                        setShowFirmaDurumuKurParaModal(false);
+                        setTimeout(() => {
+                          firmaDurumuKurTipiRef.current?.focus();
+                        }, 30);
+                      }}
+                    >
+                      <td className="font-monospace fw-bold">{p.kod}</td>
+                      <td>{p.ad}</td>
+                    </tr>
+                  );
+                })}
+                {filteredFirmaDurumuKurParalar.length === 0 && (
+                  <tr>
+                    <td colSpan={2} className="text-center text-muted py-3">
+                      Eşleşen para birimi bulunamadı.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </Table>
+          </div>
+        </Modal.Body>
       </Modal>
     </div>
   );
