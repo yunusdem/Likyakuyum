@@ -125,8 +125,10 @@ export class BelgeSqlRepository {
       .input("ettn", sql.VarChar(60), p.ettn?.trim() || null)
       .input("no", sql.VarChar(40), p.belgeNo?.trim().toUpperCase() || null).query(`
       -- FIS_* kolonları: XSLT görünümünde tutar/vezne yoksa belgeVeri bunlara düşer.
+      -- FIS_GISE_USD_KURU: USD karşılığı (döviz kuru ÷ USD gişe kuru), ICE'ye giden girdiyle aynı kaynak (ebelgeKaynak dovizDetay).
       SELECT TOP 2 D.*, RTRIM(I.KOD) AS ISTATISTIK_KOD, I.FIS_TIPI AS ISTATISTIK_FIS_TIPI,
-        RTRIM(VZ.KOD) AS FIS_VEZNE_KODU, F.ODEME_TUTARI AS FIS_ODEME_TUTARI, F.TOPLAM_TUTAR AS FIS_TOPLAM_TUTAR
+        RTRIM(VZ.KOD) AS FIS_VEZNE_KODU, F.ODEME_TUTARI AS FIS_ODEME_TUTARI, F.TOPLAM_TUTAR AS FIS_TOPLAM_TUTAR,
+        F.GISE_USD_KURU AS FIS_GISE_USD_KURU
       FROM dbo.VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI D
       LEFT JOIN dbo.TODVZ_FIS F ON F.FIS_ID=D.BELGE_ID
       LEFT JOIN dbo.TODVZ_VEZNE VZ ON VZ.VEZNE_ID=F.VEZNE_ID

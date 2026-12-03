@@ -64,6 +64,9 @@ export interface EDovizGirdi {
   duzenlemeTarihi: string;
   duzenlemeSaati: string;
   notlar?: string[];
+  /** Vezne kodu ve döviz adı (fişten): 2.0 UBL'inin standart notlarına yazılır (edovizBuilder standartNotlar). */
+  vezne?: string;
+  paraAdi?: string;
   yetkiliMuessese: EDovizTaraf;
   musteri: EDovizTaraf;
   alisSatis: {

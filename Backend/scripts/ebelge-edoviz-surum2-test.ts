@@ -368,13 +368,20 @@ test("Ön kontrol: hesap kuru bozuksa (sıfır) karşılık üretilemez, durduru
   assert.ok(edovizSurum2OnKontrol(g).hatalar.some((h) => /hesap kuru hesaplanamadı/.test(h)));
 });
 
-test("Ön kontrol durdurur: ISO dışı para (AUX), dosya no boş, ad/soyad boş, hatalı kimlik, VKN'de unvan yok, 2 ondalık", () => {
+test("Ön kontrol durdurur: ISO dışı para (AUX), dosya no boş, hatalı kimlik, VKN'de unvan yok, 2 ondalık (ad/soyad boşsa tamamlanır)", () => {
   const h = (g: EDovizGirdi) => edovizSurum2OnKontrol(g).hatalar.join(" | ");
   assert.match(h(girdi(alimBaslik({ PARA_KODU: "AUX" }))), /ISO 4217/);
   assert.match(h(dovizGirdisi({ baslik: alimBaslik() }, { vknTckn: "1234567890" })), /Dosya No boş/);
-  assert.match(h(girdi(alimBaslik({ Customer_Person_FamilyName: "" }))), /ad ve soyad/);
+  // Ad/soyad boşsa durdurulmaz, ünvandan tamamlanır: son kelime soyad (yönetici kararı 03.12.2026, belge/edovizMusteri.ts)
+  const soyadsiz = girdi(alimBaslik({ Customer_PartyName: "NUREDDIN IRFAN KARACA", Customer_Person_FirstName: "", Customer_Person_FamilyName: "" }));
+  assert.equal(soyadsiz.musteri.ad, "NUREDDIN IRFAN");
+  assert.equal(soyadsiz.musteri.soyad, "KARACA");
+  assert.doesNotMatch(h(soyadsiz), /ad ve soyad/);
   assert.match(h(girdi(alimBaslik({ Customer_PartyIdentification_ID: "123456789" }))), /11 haneli TCKN ya da 10 haneli VKN/);
-  assert.match(h(girdi(alimBaslik({ Customer_PartyIdentification_ID: "1234567890", Customer_PartyName: "" }))), /unvan zorunlu/);
+  // VKN'li müşteride ünvan: yoksa kişinin adı soyadı (şahıs firması); o da yoksa uydurulmaz, durdurulur
+  assert.equal(girdi(alimBaslik({ Customer_PartyIdentification_ID: "1234567890", Customer_PartyName: "" })).musteri.unvan, "Ayşe Yılmaz");
+  assert.match(h(girdi(alimBaslik({ Customer_PartyIdentification_ID: "1234567890", Customer_PartyName: "",
+    Customer_Person_FirstName: "", Customer_Person_FamilyName: "" }))), /unvan zorunlu/);
   const g = girdi(alimBaslik());
   g.tutar.payableAmount = 100.123;
   assert.match(h(g), /en çok 2 ondalık/);
@@ -405,6 +412,75 @@ test("ICE hesap kuralı (ICE TEST 23.11 cevaplarıyla): tutar × kur kuruşa yuv
 const ublParser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@", removeNSPrefix: true, parseTagValue: false });
 const ubl = (g: EDovizGirdi) => ublParser.parse(edovizSurum2Ubl(g)).CreditNote;
 const metinOf = (v: any) => (v && typeof v === "object" ? String(v["#text"] ?? "") : String(v ?? ""));
+
+test("UBL isimsiz müşteri (örnek: Sebat SBA2026000122880 / SBT2026000160798): TCKN 11111111111, GERCEKKISI, İSİM BEYAN EDİLMEMİŞTİR, müessese adresi, TR; EUR'da USD karşılığı paritedir", () => {
+  // Görünüm kimliksiz müşteride kimlik kolonuna tür etiketi yazar, ünvan "İSİM BEYAN EDİLMEMİŞTİR."; adres ve uyruk boş
+  const g = girdi(alimBaslik({
+    PARA_KODU: "EUR", MIKTAR: 2000, KUR: 55, PaymentExchangeRate: 55, PayableAmount: 2000, PayableAmountCurrency: "EUR",
+    LineExtensionAmount: 109200, TaxExclusiveAmount: 109200, TaxInclusiveAmount: 109200, PricingExchangeRate: 1, FIS_GISE_USD_KURU: 47,
+    Customer_PartyIdentification: "GERCEKKISI", Customer_PartyIdentification_ID: "", Customer_PartyName: "İSİM BEYAN EDİLMEMİŞTİR.",
+    Customer_Person_FirstName: "", Customer_Person_FamilyName: "", Customer_Person_NationalityID: "", Customer_CountryName: "",
+    Supplier_StreetName: "Cumhuriyet Mah. Atatürk Cad. No:5", Supplier_CitySubdivisionName: "Didim", Supplier_CityName: "Aydın",
+  }));
+  assert.deepEqual(edovizSurum2OnKontrol(g).hatalar, [], "kimliksiz müşteri artık durdurulmaz");
+  const cus = ubl(g).AccountingCustomerParty.Party;
+  const cusId = ([] as any[]).concat(cus.PartyIdentification).map((p: any) => `${p.ID["@schemeID"]}=${metinOf(p.ID)}`);
+  assert.deepEqual(cusId, ["TCKN=11111111111", "MUSTERITURU=GERCEKKISI"]);
+  assert.equal(metinOf(cus.PartyName.Name), "İSİM BEYAN EDİLMEMİŞTİR");
+  assert.deepEqual([cus.Person.FirstName, cus.Person.FamilyName, cus.Person.NationalityID], ["İSİM BEYAN", "EDİLMEMİŞTİR", "TR"]);
+  assert.deepEqual([cus.PostalAddress.StreetName, cus.PostalAddress.CitySubdivisionName, cus.PostalAddress.CityName],
+    ["Cumhuriyet Mah. Atatürk Cad. No:5", "Didim", "Aydın"]);
+  const c = ubl(g);
+  // Kur kuruş sayısı 0 olan firmada kur 55'e yuvarlanmış kaydedilmiş; belgenin kuru tutardan: 109.200 / 2.000 = 54,6
+  assert.equal(g.alisSatis.tlKarsilikKuru, 54.6);
+  assert.equal(g.tutar.tlKarsilikKuru, 54.6);
+  assert.equal(c.PaymentExchangeRate.CalculationRate, "54.6");
+  // USD karşılığı görünümün PricingExchangeRate'i (1) değil: 54,6 / 47 = 1,161702 → 2.000 EUR ≈ 2.323,40 USD
+  assert.deepEqual([c.PricingExchangeRate.SourceCurrencyCode, c.PricingExchangeRate.TargetCurrencyCode, c.PricingExchangeRate.CalculationRate], ["EUR", "USD", "1.161702"]);
+});
+
+test("UBL isimli müşteri, kimlik var ama Person/adres boş (örnek: Sebat SBA2026000122780): ünvandan ad-soyad, il/ilçe müesseseden", () => {
+  const g = girdi(alimBaslik({
+    Customer_PartyIdentification_ID: "13663990984", Customer_PartyName: "VOLKAN ZERMAN",
+    Customer_Person_FirstName: "", Customer_Person_FamilyName: "", Customer_Person_NationalityID: "",
+    Customer_StreetName: "TEPEKÖY MAH. NO:6", Customer_CitySubdivisionName: "", Customer_CityName: "",
+    Supplier_CitySubdivisionName: "Didim", Supplier_CityName: "Aydın",
+  }));
+  assert.deepEqual(edovizSurum2OnKontrol(g).hatalar, []);
+  const cus = ubl(g).AccountingCustomerParty.Party;
+  const cusId = ([] as any[]).concat(cus.PartyIdentification).map((p: any) => `${p.ID["@schemeID"]}=${metinOf(p.ID)}`);
+  assert.deepEqual(cusId, ["TCKN=13663990984", "MUSTERITURU=GERCEKKISI"]);
+  assert.deepEqual([cus.Person.FirstName, cus.Person.FamilyName, cus.Person.NationalityID], ["VOLKAN", "ZERMAN", "TR"]);
+  assert.deepEqual([cus.PostalAddress.StreetName, cus.PostalAddress.CitySubdivisionName, cus.PostalAddress.CityName],
+    ["TEPEKÖY MAH. NO:6", "Didim", "Aydın"]);
+});
+
+test("UBL örnek belgelerdeki gibi (Sebat 4 belge, 03.12.2026 karşılaştırması): ülke kodu TR, TCKN'li müşteride vergi dairesi, Dosya No-Şube, alt kutu notları", () => {
+  const s = ubl(girdi(satimBaslik({ Customer_TaxSchemeName: "SARAYLAR VD", VEZNE_KODU: "04", PARA_ADI: "AVRUPA PARA BİRİMİ", FIS_E_BELGE_NOT: "Fiş notu" })));
+  const cus = s.AccountingCustomerParty.Party;
+  assert.equal(cus.PostalAddress.Country.IdentificationCode, "TR");
+  assert.equal(cus.PostalAddress.Country.Name, "Türkiye");
+  assert.equal(cus.PartyTaxScheme.TaxScheme.Name, "SARAYLAR VD", "TCKN'li müşteride de vergi dairesi (SBT2026000161696)");
+  // GİB XSLT'si "Dosya No-Şube Kodu"nu buradan basıyor; yazılmazsa satır boş kalıyordu
+  const pm = ([] as any[]).concat(s.PaymentMeans);
+  assert.equal(metinOf(pm[1].PayeeFinancialAccount.FinancialInstitutionBranch.FinancialInstitution.Name), "B2560");
+  assert.equal(pm[0].PayerFinancialAccount.FinancialInstitutionBranch, undefined, "müşterinin hesabına yazılmaz");
+  assert.deepEqual(([] as any[]).concat(s.Note).map(metinOf), [
+    "Yazıyla: #YÜZELLİYEDİBİNÜÇYÜZALTMIŞ TL#", "K.M.V. kura dahildir.", "Ülke kodu: TR", "Uyruk: TR",
+    "Satışın dayanağı: 32 Sayılı Karar", "Vezne: 04", "Açıklama: AVRUPA PARA BİRİMİ", "Fiş notu",
+  ]);
+  // Alım: yazıyla vergi dahil TL, satışın dayanağı yok
+  const a = ubl(girdi(alimBaslik({ VEZNE_KODU: "", PARA_ADI: "" })));
+  assert.deepEqual(([] as any[]).concat(a.Note).map(metinOf), ["Yazıyla: #ALTIBİNBEŞYÜZELLİ TL#", "K.M.V. kura dahildir.", "Ülke kodu: TR", "Uyruk: TR"]);
+  // Yabancı ülkede ülke kodu uydurulmaz (alan seçimli), vergi dairesi yoksa PartyTaxScheme yazılmaz
+  const y = ubl(girdi(alimBaslik({ Customer_CountryName: "Almanya", Customer_Person_NationalityID: "DE" }))).AccountingCustomerParty.Party;
+  assert.equal(y.PostalAddress.Country.IdentificationCode, undefined);
+  assert.equal(y.PostalAddress.Country.Name, "Almanya");
+  assert.equal(y.PartyTaxScheme, undefined);
+  // Dosya no boşsa şube bloğu yazılmaz (ön kontrol zaten durdurur)
+  const bos = ubl(dovizGirdisi({ baslik: alimBaslik() }, { vknTckn: "1234567890" }));
+  assert.equal(([] as any[]).concat(bos.PaymentMeans)[1].PayeeFinancialAccount.FinancialInstitutionBranch, undefined);
+});
 
 test("UBL alım (tüzel): GİB v1.3 alanları — SUBENO, MUSTERITURU, Person+uyruk, 2 PaymentMeans, USD karşılığı, yönlü kur, para birimleri, XSLT", () => {
   const c = ubl(girdi(alimBaslik()));

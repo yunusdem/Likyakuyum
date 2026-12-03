@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { escapeXml } from "../ice.client.js";
 import { ApiError } from "../../../utils/ApiError.js";
+import { tutarYaziyla } from "../../ebelgeKaynakPdf.js";
 /**
  * e-Döviz ve Kıymetli Maden Alım Satım Belgesi UBL (CreditNote) üreticisi — GİB paket v1.3 (docs/ice/gib-edoviz-v13 örnekleri,
  * docs/EDOVIZ_SURUM2_YOL_HARITASI.md K11).
@@ -71,6 +72,35 @@ const adresXml = (sokak, ilce, il, ulke, ulkeKodu) => `<cac:PostalAddress>` +
     etiket("cbc:CityName", il) +
     `<cac:Country>${etiket("cbc:IdentificationCode", ulkeKodu)}<cbc:Name>${e(dolu(ulke) ? String(ulke).trim() : "Türkiye")}</cbc:Name></cac:Country>` +
     `</cac:PostalAddress>`;
+/** Ülke adından GİB ülke kodu: yalnız Türkiye bilinir (boş ülke de Türkiye yazılır); başka ülkede kod yazılmaz (alan seçimli). */
+const ulkeKoduBul = (ulke) => {
+    const u = String(ulke ?? "").trim().toLocaleUpperCase("tr-TR").replace(/İ/g, "I").replace(/Ü/g, "U");
+    return u === "" || u === "TURKIYE" || u === "TURKEY" || u === "TR" ? "TR" : "";
+};
+/**
+ * Belgenin altındaki not kutusuna giden standart notlar (Sebat'ın GİB'e gitmiş isimli/isimsiz alım-satım belgeleri gibi):
+ * tutarın yazıyla hali (ALIM'da vergi dahil TL, SATIM'da ödenecek TL), "K.M.V. kura dahildir" (örneklerde alımda da var),
+ * SATIM'da satışın dayanağı (32 Sayılı Karar), müşterinin ülke kodu ve uyruğu, vezne, döviz adı. Saf fonksiyon.
+ */
+export const standartNotlar = (g, s) => {
+    const n = [];
+    const tl = s.alim ? Number(s.tutarlar.vergiDahil) : Number(g.tutar.payableAmount);
+    if (tl > 0)
+        n.push(`Yazıyla: #${tutarYaziyla(tl)}#`);
+    n.push("K.M.V. kura dahildir.");
+    const ulkeKodu = ulkeKoduBul(g.musteri.ulke);
+    if (ulkeKodu)
+        n.push(`Ülke kodu: ${ulkeKodu}`);
+    if (dolu(g.musteri.uyruk))
+        n.push(`Uyruk: ${String(g.musteri.uyruk).trim()}`);
+    if (!s.alim)
+        n.push("Satışın dayanağı: 32 Sayılı Karar");
+    if (dolu(g.vezne))
+        n.push(`Vezne: ${String(g.vezne).trim()}`);
+    if (dolu(g.paraAdi))
+        n.push(`Açıklama: ${String(g.paraAdi).trim()}`);
+    return n;
+};
 const iletisimXml = (telefon, eposta) => dolu(telefon) || dolu(eposta) ? `<cac:Contact>${etiket("cbc:Telephone", telefon)}${etiket("cbc:ElectronicMail", eposta)}</cac:Contact>` : "";
 const kisiXml = (ad, soyad, uyruk) => `<cac:Person>${etiket("cbc:FirstName", ad)}${etiket("cbc:FamilyName", soyad)}${etiket("cbc:NationalityID", uyruk)}</cac:Person>`;
 const ekBelgeXml = (id, tarih, tur, ek = "") => `<cac:AdditionalDocumentReference><cbc:ID>${e(id)}</cbc:ID><cbc:IssueDate>${e(tarih)}</cbc:IssueDate>` +
@@ -90,7 +120,10 @@ export const edovizUblXml = (g, s) => {
     const m = g.musteri;
     const mNo = String(m.vknTckn || "").trim();
     const mSema = kimlikSemasi(mNo);
-    const notlar = (g.notlar || []).filter(dolu).map((n) => `<cbc:Note>${e(n)}</cbc:Note>`).join("");
+    // Standart notlar + fişin e-Belge notu. GİB XSLT'si notları belgenin altındaki kutuda basar; boş kalmasın diye GİB'e gitmiş
+    // örnek belgelerdeki (Sebat, 11-12.11.2026) notlar yazılır.
+    const notListesi = [...standartNotlar(g, s), ...(g.notlar || []).filter(dolu)];
+    const notlar = [...new Set(notListesi)].map((n) => `<cbc:Note>${e(String(n).trim())}</cbc:Note>`).join("");
     // İlave dokümanlar: XSLT görünümü, istatistik no; alımda geldiği ülke / geliş nedeni ve (varsa) gümrük bilgileri
     const xslt = `<cac:AdditionalDocumentReference><cbc:ID>${e(g.uuid)}</cbc:ID><cbc:IssueDate>${e(tarih)}</cbc:IssueDate>` +
         `<cbc:DocumentType>XSLT</cbc:DocumentType><cac:Attachment>` +
@@ -138,8 +171,9 @@ export const edovizUblXml = (g, s) => {
                 : "") +
         `<cac:PartyIdentification><cbc:ID schemeID="MUSTERITURU">${e(String(m.musteriTuru || "GERCEKKISI").trim())}</cbc:ID></cac:PartyIdentification>` +
         (dolu(m.unvan) ? `<cac:PartyName><cbc:Name>${e(String(m.unvan).trim())}</cbc:Name></cac:PartyName>` : "") +
-        adresXml(m.adres, m.ilce, m.sehir, m.ulke) +
-        (dolu(m.vergiDairesi) && mSema === "VKN"
+        // Ülke kodu ve vergi dairesi GİB'e gitmiş örnek belgelerdeki gibi (Sebat SBT2026000161696: TCKN'li şahıs firmasında da vergi dairesi)
+        adresXml(m.adres, m.ilce, m.sehir, m.ulke, ulkeKoduBul(m.ulke)) +
+        (dolu(m.vergiDairesi)
             ? `<cac:PartyTaxScheme><cac:TaxScheme><cbc:Name>${e(String(m.vergiDairesi).trim())}</cbc:Name></cac:TaxScheme></cac:PartyTaxScheme>`
             : "") +
         iletisimXml(m.telefon, m.eposta) +
@@ -148,10 +182,17 @@ export const edovizUblXml = (g, s) => {
     // Müşteri = ödeyen (Payer), döviz bürosu = ödenen (Payee) — GİB'in iki örneğinde de böyle
     const my = g.odeme.musteriYontemi || "NAKIT";
     const by = g.odeme.buroYontemi || "NAKIT";
+    // GİB'in alım/satım XSLT'si "Dosya No-Şube Kodu"nu PayeeFinancialAccount/FinancialInstitutionBranch/FinancialInstitution/Name'den
+    // basıyor (v1.3 paketinde XSLT güncellenmemiş, dosya no SUBENO'ya taşınmış). Yazılmazsa basılı belgede satır boş kalır;
+    // Sebat'ın GİB'e gitmiş belgelerinde de bu alan dolu. Seçimli UBL alanı, GİB şematronu itiraz etmiyor.
+    const dosyaNo = String(g.odeme.yetkiliMuesseseDosyaNo || "").trim();
+    const subeXml = dosyaNo
+        ? `<cac:FinancialInstitutionBranch><cac:FinancialInstitution><cbc:Name>${e(dosyaNo)}</cbc:Name></cac:FinancialInstitution></cac:FinancialInstitutionBranch>`
+        : "";
     const odeme = `<cac:PaymentMeans><cbc:PaymentMeansCode listID="UN/4461">${ODEME_KODU[my]}</cbc:PaymentMeansCode>` +
         `<cac:PayerFinancialAccount><cbc:ID>${hesapNo(my)}</cbc:ID></cac:PayerFinancialAccount></cac:PaymentMeans>` +
         `<cac:PaymentMeans><cbc:PaymentMeansCode listID="UN/4461">${ODEME_KODU[by]}</cbc:PaymentMeansCode>` +
-        `<cac:PayeeFinancialAccount><cbc:ID>${hesapNo(by)}</cbc:ID></cac:PayeeFinancialAccount></cac:PaymentMeans>`;
+        `<cac:PayeeFinancialAccount><cbc:ID>${hesapNo(by)}</cbc:ID>${subeXml}</cac:PayeeFinancialAccount></cac:PaymentMeans>`;
     // USD karşılığı (K12): ICE send_edoviz bu eleman yokken belgeyi kaydedemiyor ("SP_Save_3rd_edoviz_detay ... kaydedilemedi",
     // ICE TEST 23.11.2026 V2; eklenince V1/V4 kabul). Kur yoksa ön kontrol belgeyi ICE'ye göndermez. USD belgede USD → USD 1.
     const usd = Number(g.tutar.usdKuru);

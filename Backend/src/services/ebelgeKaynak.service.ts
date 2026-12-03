@@ -20,6 +20,7 @@ import { SarrafFisService } from "./sarrafFis.service.js";
 import { PerakendeService } from "./perakende.service.js";
 import { TicariSatisSqlRepository } from "../models/ticariSatisSql.repository.js";
 import { isKiymetliMadenIslem, isKiymetliMadenXmlKodu } from "./belge/kiymetliMaden.js";
+import { belgeTlKuru, edovizMusteriKimligi, usdKarsilikKuru } from "./belge/edovizMusteri.js";
 
 const temiz = (v: unknown) => String(v ?? "").trim();
 export const kaynakParmakizi = (kaynak: unknown) => createHash("sha256").update(JSON.stringify(kaynak)).digest("hex");
@@ -735,8 +736,12 @@ export function dovizGirdisi(kaynak: { baslik: any }, gonderici?: { vknTckn?: st
   const taxIncl = sayi(b.TaxInclusiveAmount) ?? payable;
   const miktar = zorunluSayi(b.MIKTAR, "Döviz miktarı");
   if (miktar <= 0) throw ApiError.badRequest("Döviz miktarı sıfır veya negatif olamaz.");
-  const tlKarsilikKuru = zorunluSayi(b.TL_KARSILIK_KURU ?? b.KUR, "TL karşılık kuru");
-  if (tlKarsilikKuru <= 0) throw ApiError.badRequest("TL karşılık kuru sıfır veya negatif olamaz.");
+  const nominalKur = zorunluSayi(b.TL_KARSILIK_KURU ?? b.KUR, "TL karşılık kuru");
+  if (nominalKur <= 0) throw ApiError.badRequest("TL karşılık kuru sıfır veya negatif olamaz.");
+  // Belgenin TL kuru tutarla tutarlı olmalı (belge/edovizMusteri.belgeTlKuru): "Kur kuruş sayısı" 0 olan firmada TL'si yazılan
+  // fişin kuru tam sayıya yuvarlanıp kaydediliyor (2.000 EUR, 109.200 TL → kur 55). Tutmuyorsa TL karşılığı ÷ miktar
+  // (54,60); görünen kur (2.0 Kur_Bilgisi) ve USD karşılığı bu kurla. ALIM'da TL karşılığı LineExtension, SATIM'da TaxExclusive.
+  const tlKarsilikKuru = belgeTlKuru(nominalKur, miktar, Number(b.FIS_TIPI) === 1 ? taxExcl : lineExt);
   const dolarKarsilikKuru = sayi(b.DOLAR_KARSILIK_KURU ?? b.DOLAR_KURU ?? b.PricingExchangeRate) ?? 0;
   const vergiOrani = sayi(b.TaxPercent) ?? 0;
   const vergiTutari = sayi(b.TaxAmount) ?? 0;
@@ -761,21 +766,13 @@ export function dovizGirdisi(kaynak: { baslik: any }, gonderici?: { vknTckn?: st
     vezne: temiz(b.VEZNE_KODU),
   } : undefined;
 
-  // Görünüm, müşteri kimliği yokken kimlik kolonuna tür etiketi (GERCEKKISI /
-  // TUZELKISI) yazıyor. Bu bir TCKN/VKN değildir; ICE'ye kimlik diye gitmemeli,
-  // Musteri_Turu alanına taşınmalı.
-  const kimlikHam = temiz(b.Customer_PartyIdentification_ID || b.Customer_PartyIdentification);
-  const turEtiketi = /^(GERCEK_?KISI|TUZEL_?KISI)$/i.test(kimlikHam) ? kimlikHam.toUpperCase().replace("_", "") : "";
-  const musteriVkn = turEtiketi ? "" : kimlikHam;
-  const pasaport = temiz(b.Customer_PartyIdentification_PassportID);
-  if (!musteriVkn && !pasaport) {
-    throw ApiError.badRequest(
-      "Müşteri TCKN/VKN veya pasaport numarası kaynak fişte yok; gönderim durduruldu. " +
-        "Fişte müşteri kimliği beyan edilmemiş; e-Döviz belgesi kimliksiz müşteriye kesilemez."
-    );
-  }
-  // Tür belirtilmemişse kimlikten türetilir: 10 hane VKN tüzel kişi, TCKN/pasaport gerçek kişi.
-  const musteriTuru = turEtiketi || (musteriVkn.length === 10 ? "TUZELKISI" : "GERCEKKISI");
+  // Müşteri (belge/edovizMusteri.ts, yönetici kararı 03.12.2026): görünümün kimlik kolonundaki tür etiketi (GERCEKKISI /
+  // TUZELKISI) kimlik sayılmaz. Kimliği beyan edilmemiş müşteri durdurulmaz; piyasadaki gibi TCKN 11111111111,
+  // "İSİM BEYAN EDİLMEMİŞTİR", müessesenin adresi ve TR uyrukla tamamlanır. Önizleme PDF'i aynı fonksiyonu kullanır.
+  const mk = edovizMusteriKimligi(b);
+  const musteriVkn = mk.vknTckn;
+  const pasaport = mk.pasaportNo;
+  const musteriTuru = mk.musteriTuru;
 
   // ICE'nin gözlenen kuralı: Istatistik_No her iki belge türünde de bekleniyor ve
   // kodun türü belge türüyle eşleşmeli ("ISTATISTIKNO ile Belge türü uyumsuzluğu").
@@ -805,9 +802,8 @@ export function dovizGirdisi(kaynak: { baslik: any }, gonderici?: { vknTckn?: st
   // görünen TL kuru yazılır (ice.edoviz.ts, ICE TEST 23.11.2026).
   const hesapKuru = payable > 0 && lineExt > 0 ? Math.round((lineExt / payable) * 1e6) / 1e6 : 0;
   // K4 uyruk: fişin F8 Uyruk alanı (görünüm NationalityID). Boşsa yalnız Türk vatandaşı TCKN'si (99 ile başlamayan
-  // 11 hane) TR sayılır; yabancı kimlik no'lu müşteride tahmin edilmez, 2.0 ön kontrolü gönderimi durdurur.
-  const uyrukHam = temiz(b.Customer_Person_NationalityID).toUpperCase();
-  const uyruk = uyrukHam || (/^\d{11}$/.test(musteriVkn) && !musteriVkn.startsWith("99") ? "TR" : "");
+  // 11 hane) TR sayılır; yabancı kimlik no'lu müşteride tahmin edilmez, 2.0 ön kontrolü gönderimi durdurur (edovizMusteri).
+  const uyruk = mk.uyruk;
   // K2 ödeme yöntemleri: fişte banka hesabı seçiliyse TL tarafı havale/EFT, değilse nakit; döviz tarafı nakit.
   // Alımda müşteri döviz verir (döviz tarafı), büro TL öder; satımda müşteri TL öder, büro döviz verir.
   const tlTarafi = Number(b.FIS_BANKA_HESABI_ID) > 0 ? "EFTHAVALE" : "NAKIT";
@@ -817,9 +813,10 @@ export function dovizGirdisi(kaynak: { baslik: any }, gonderici?: { vknTckn?: st
   const eBelgeNot = temiz(b.FIS_E_BELGE_NOT).replace(/\s+/g, " ");
   // K12 USD karşılık kuru (2.0; GİB PricingExchangeRate "USD karşılığı"): döviz kuru ÷ fişin USD gişe kuru (TODVZ_FIS.GISE_USD_KURU,
   // gerçek veride her fişte dolu); USD belgede 1. ICE send_edoviz bu alan yokken belgeyi kaydedemiyor (ICE TEST 23.11.2026, V2).
-  // Sağlayıcının görünümü USD dışı dövizde 0 veriyor; 1.0 gövdesi eskisi gibi dolarKarsilikKuru'yu kullanır.
+  // Sağlayıcının görünümündeki PricingExchangeRate USD dışında kullanılamaz; 1.0 gövdesi eskisi gibi dolarKarsilikKuru'yu kullanır.
+  // Önizleme PDF'i (belgeVeri.ts) aynı fonksiyonla hesaplar.
   const giseUsd = sayi(b.FIS_GISE_USD_KURU) ?? 0;
-  const usdKuru = dovizKodu === "USD" ? 1 : giseUsd > 0 ? Math.round((tlKarsilikKuru / giseUsd) * 1e6) / 1e6 : 0;
+  const usdKuru = usdKarsilikKuru(dovizKodu, tlKarsilikKuru, giseUsd);
   // K9 şahıs müessese (11 haneli TCKN): GİB v1.3 "AccountingSupplierParty/Party altında TCKN varsa Person alanı zorunludur"
   // (ICE TEST, 23.11.2026, Lidya hesabı). Firma tablosunda yalnız unvan var; fatura akışıyla aynı kural
   // (ebelge.service goncericiTamamla): unvanın son kelimesi soyad, öncesi ad.
@@ -851,6 +848,8 @@ export function dovizGirdisi(kaynak: { baslik: any }, gonderici?: { vknTckn?: st
     duzenlemeTarihi: isoTarih(b.IssueDate || b.TARIH, "Düzenleme tarihi"),
     duzenlemeSaati: isoTarih(b.IssueTime || b.TARIH, "Düzenleme saati"),
     notlar: notListesi,
+    vezne: temiz(b.VEZNE_KODU) || undefined,
+    paraAdi: paraAdi || undefined,
     yetkiliMuessese: {
       vknTckn: yetkiliVkn,
       unvan: temiz(b.Supplier_PartyName),
@@ -869,13 +868,13 @@ export function dovizGirdisi(kaynak: { baslik: any }, gonderici?: { vknTckn?: st
       vknTckn: musteriVkn,
       pasaportNo: pasaport,
       musteriTuru,
-      unvan: temiz(b.Customer_PartyName),
-      ad: temiz(b.Customer_Person_FirstName),
-      soyad: temiz(b.Customer_Person_FamilyName),
-      adres: temiz(b.Customer_StreetName),
-      ulke: temiz(b.Customer_CountryName),
-      sehir: temiz(b.Customer_CityName),
-      ilce: temiz(b.Customer_CitySubdivisionName),
+      unvan: mk.unvan,
+      ad: mk.ad,
+      soyad: mk.soyad,
+      adres: mk.adres,
+      ulke: mk.ulke,
+      sehir: mk.sehir,
+      ilce: mk.ilce,
       vergiDairesi: temiz(b.Customer_TaxSchemeName),
       telefon: temiz(b.Customer_Telephone),
       eposta: temiz(b.Customer_ElectronicMail),

@@ -1,5 +1,6 @@
 import { tutarYaziyla } from "../ebelgeKaynakPdf.js";
 import { isKiymetliMadenIslem, isKiymetliMadenXmlKodu } from "./kiymetliMaden.js";
+import { belgeTlKuru, edovizMusteriKimligi, isimBeyanEdilmemisMi, usdKarsilikKuru } from "./edovizMusteri.js";
 const temiz = (v) => (v === null || v === undefined ? "" : String(v).trim());
 const sayi = (v, varsayilan = 0) => { const n = Number(v); return Number.isFinite(n) ? n : varsayilan; };
 const tarihYaz = (v) => {
@@ -27,25 +28,24 @@ export function fisBelgeVerisi(b, kod, s) {
         kimlikNo: firmaVkn, kimlikEtiketi: kimlikEtiketi(firmaVkn) || "VKN", vkn: firmaVkn,
         pasaportNo: "", musteriTuru: "", ticaretSicilNo: temiz(b.TICARET_SICIL_NO),
     };
-    // Görünüm, kimliksiz müşteride kimlik kolonuna GERCEKKISI/TUZELKISI etiketi yazar (bkz. dovizGirdisi).
-    const kimlikHam = temiz(b.Customer_PartyIdentification_ID || b.Customer_PartyIdentification);
-    const turEtiketi = /^(GERCEK_?KISI|TUZEL_?KISI)$/i.test(kimlikHam) ? kimlikHam.toUpperCase().replace("_", "") : "";
-    const musteriKimlik = turEtiketi ? "" : kimlikHam;
-    const pasaport = temiz(b.Customer_PartyIdentification_PassportID);
-    const adSoyad = [temiz(b.Customer_Person_FirstName), temiz(b.Customer_Person_FamilyName)].filter(Boolean).join(" ");
-    const musteriUnvan = temiz(b.Customer_PartyName) || temiz(b.UNVAN) || adSoyad;
+    // Müşteri ICE'ye giden belgeyle aynı kuralla kurulur (edovizMusteri.ts, bkz. dovizGirdisi): görünümün tür etiketi
+    // (GERCEKKISI/TUZELKISI) kimlik sayılmaz; kimliği beyan edilmemiş müşteri TCKN 11111111111, "İSİM BEYAN EDİLMEMİŞTİR",
+    // müessesenin adresi ve TR uyrukla tamamlanır — önizleme, gönderilecek belgeyi gösterir.
+    const mk = edovizMusteriKimligi(b);
+    const musteriKimlik = mk.vknTckn;
+    const pasaport = mk.pasaportNo;
+    const adSoyad = [mk.ad, mk.soyad].filter(Boolean).join(" ");
     const musteri = {
-        unvan: musteriUnvan, adSoyad: adSoyad && adSoyad !== musteriUnvan ? adSoyad : "",
-        adres: temiz(b.Customer_StreetName), ilce: temiz(b.Customer_CitySubdivisionName), sehir: temiz(b.Customer_CityName),
-        ulke: temiz(b.Customer_CountryName) || "Türkiye",
+        unvan: mk.unvan, adSoyad: adSoyad && adSoyad !== mk.unvan && !isimBeyanEdilmemisMi(mk.unvan) ? adSoyad : "",
+        adres: mk.adres, ilce: mk.ilce, sehir: mk.sehir, ulke: mk.ulke,
         telefon: temiz(b.Customer_Telephone), eposta: temiz(b.Customer_ElectronicMail), vergiDairesi: temiz(b.Customer_TaxSchemeName),
         kimlikNo: musteriKimlik, kimlikEtiketi: kimlikEtiketi(musteriKimlik), vkn: musteriKimlik,
-        pasaportNo: pasaport, musteriTuru: turEtiketi || (musteriKimlik.length === 10 ? "TUZELKISI" : "GERCEKKISI"),
+        pasaportNo: pasaport, musteriTuru: mk.musteriTuru,
         ticaretSicilNo: "",
     };
     const miktar = sayi(b.MIKTAR);
-    const kur = sayi(b.TL_KARSILIK_KURU ?? b.KUR);
-    const usdKuru = sayi(b.DOLAR_KARSILIK_KURU ?? b.DOLAR_KURU ?? b.PricingExchangeRate);
+    // Görünümün nominal kuru: ICE girdisindeki tlKarsilikKuru ile aynı kaynak (dovizGirdisi)
+    const nominalKur = sayi(b.TL_KARSILIK_KURU ?? b.KUR);
     // XSLT görünümü yoksa fişin kendi tutarlarına düşülür (FIS_* kolonları fisDetay'dan gelir).
     const net = sayi(b.TaxInclusiveAmount ?? b.PayableAmount ?? b.FIS_ODEME_TUTARI ?? b.FIS_TOPLAM_TUTAR);
     // TL karşılığı GİB CreditNote düzenine göre: ALIM'da LineExtensionAmount TL'dir; SATIM'da LineExtensionAmount satılan
@@ -62,9 +62,20 @@ export function fisBelgeVerisi(b, kod, s) {
         profileId: b.ProfileId,
     });
     const aciklama = isKiymetliMaden ? temiz(b.PARA_ADI || b.ACIKLAMA) : temiz(b.ACIKLAMA);
+    // Uygulanan kur: ICE'ye giden belgeyle aynı (edovizMusteri.belgeTlKuru; GİB kuralı miktar × kur = TL karşılığı, XSLT
+    // "Uygulanan Kur" diye basar). Nominal kur tutarla tutmuyorsa (ör. DAA2026000020441: kur kuruş sayısı 0 olan firmada
+    // 2.000 EUR, kur 55 kaydedilmiş, TL karşılığı 109.200) belgedeki kur TL karşılığı ÷ miktar = 54,60'tır.
+    const kur = belgeTlKuru(nominalKur, miktar, tl);
+    // USD karşılık kuru ICE girdisiyle aynı formül (edovizMusteri.usdKarsilikKuru: belge kuru ÷ fişin USD gişe kuru; USD'de 1).
+    // Görünümün PricingExchangeRate'i kullanılmaz: kur kuruş sayısıyla yuvarlanıyor (EUR paritesi 1 → 2.000 EUR "2.000 USD").
+    // Gişe kuru gelmeyen veride (şablon örneği) açık DOLAR_KARSILIK_KURU kolonu kullanılır.
+    const giseUsd = sayi(b.FIS_GISE_USD_KURU);
+    const usdKuru = giseUsd > 0 || temiz(efektifKod).toUpperCase() === "USD"
+        ? usdKarsilikKuru(efektifKod, kur, giseUsd)
+        : sayi(b.DOLAR_KARSILIK_KURU);
     const tutar = {
         miktar, kod: efektifKod, kur, usdKuru,
-        usdKarsiligi: usdKuru > 0 ? miktar * usdKuru : (temiz(b.PARA_KODU) === "USD" ? miktar : 0),
+        usdKarsiligi: Math.round(miktar * usdKuru * 100) / 100,
         tl, bsmv, net, yaziyla: tutarYaziyla(net),
     };
     const tarihKaynak = b.IssueDate || b.TARIH;

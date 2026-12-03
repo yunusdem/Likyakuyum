@@ -119,19 +119,28 @@ test('İptal, eski ETTN, eski hata ve bozuk belge no gönderimi durdurur', () =>
   assert.throws(() => dovizGirdisi(ile({ PayableAmount: null })), /Ödenecek tutar/);
 });
 
-test('Kimliksiz müşteri reddedilir; TCKN veya pasaport zorunludur', () => {
-  assert.throws(
-    () => dovizGirdisi({ baslik: { ...baslik(), Customer_PartyIdentification_ID: '', Customer_PartyIdentification: '', Customer_PartyIdentification_PassportID: '' } }),
-    /pasaport/
-  );
-  // Görünüm kimlik yerine tür etiketi (GERCEKKISI) yazıyorsa bu kimlik sayılmaz:
-  // pasaport da yoksa reddedilir; varsa etiket Musteri_Turu'na taşınır.
-  assert.throws(
-    () => dovizGirdisi({ baslik: { ...baslik(), Customer_PartyIdentification_ID: 'GERCEKKISI', Customer_PartyIdentification_PassportID: '' } }),
-    /kimliksiz/
-  );
+test('Kimliği beyan edilmemiş müşteri durdurulmaz; örnek XML gibi 11111111111 / İSİM BEYAN EDİLMEMİŞTİR ile tamamlanır', () => {
+  // Yönetici kararı 03.12.2026 (belge/edovizMusteri.ts): GİB her müşteride TCKN/VKN ister, boş gönderilemez.
+  const bos = { Customer_PartyIdentification_ID: '', Customer_PartyIdentification: '', Customer_PartyIdentification_PassportID: '',
+    Customer_PartyName: '', UNVAN: '', Customer_Person_FirstName: '', Customer_Person_FamilyName: '', Customer_CountryName: '' };
+  const isimsiz = dovizGirdisi({ baslik: { ...baslik(), ...bos } });
+  assert.equal(isimsiz.musteri.vknTckn, '11111111111');
+  assert.equal(isimsiz.musteri.musteriTuru, 'GERCEKKISI');
+  assert.equal(isimsiz.musteri.unvan, 'İSİM BEYAN EDİLMEMİŞTİR');
+  assert.deepEqual([isimsiz.musteri.ad, isimsiz.musteri.soyad, isimsiz.musteri.uyruk], ['İSİM BEYAN', 'EDİLMEMİŞTİR', 'TR']);
+  // Adres yoksa müessesenin adresi (örnek XML'de isimsiz müşteri böyle)
+  assert.deepEqual([isimsiz.musteri.ilce, isimsiz.musteri.sehir, isimsiz.musteri.ulke], ['Muratpaşa', 'Antalya', 'Türkiye']);
+  // Görünüm kimlik yerine tür etiketi (GERCEKKISI) yazıyor, ünvan "İSİM BEYAN EDİLMEMİŞTİR." → aynı sonuç
+  const etiketliIsimsiz = dovizGirdisi({ baslik: { ...baslik(), ...bos, Customer_PartyIdentification_ID: 'GERCEKKISI', UNVAN: 'İSİM BEYAN EDİLMEMİŞTİR.' } });
+  assert.equal(etiketliIsimsiz.musteri.vknTckn, '11111111111');
+  assert.equal(etiketliIsimsiz.musteri.unvan, 'İSİM BEYAN EDİLMEMİŞTİR');
+  // İsmi yazılmış ama kimliği yok: isim korunur, kimlik 11111111111
+  const isimli = dovizGirdisi({ baslik: { ...baslik(), ...bos, Customer_PartyName: 'AHMET YILMAZ' } });
+  assert.deepEqual([isimli.musteri.vknTckn, isimli.musteri.unvan, isimli.musteri.ad, isimli.musteri.soyad], ['11111111111', 'AHMET YILMAZ', 'AHMET', 'YILMAZ']);
+  // Pasaportlu yabancıya kimlik uydurulmaz; etiket Musteri_Turu'na taşınır.
   const etiketli = dovizGirdisi({ baslik: { ...baslik(), Customer_PartyIdentification_ID: 'GERCEKKISI' } });
   assert.equal(etiketli.musteri.vknTckn, '');
+  assert.equal(etiketli.musteri.pasaportNo, 'U1234567');
   assert.equal(etiketli.musteri.musteriTuru, 'GERCEKKISI');
   // Tür yoksa kimlikten türetilir: 10 hane VKN tüzel, TCKN/pasaport gerçek kişi.
   assert.equal(dovizGirdisi({ baslik: { ...baslik(), Customer_PartyIdentification_ID: '1234567890' } }).musteri.musteriTuru, 'TUZELKISI');
