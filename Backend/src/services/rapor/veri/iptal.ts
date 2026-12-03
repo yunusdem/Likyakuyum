@@ -49,11 +49,14 @@ const ASKIDA = ["KUYRUKTA", "GONDERILIYOR", "BELIRSIZ", "ONAYLANIYOR"];
 
 /** İptal edilmiş fişin belgesi için e-Belge kolonu. Döviz, e-Belge › Kaynak listesinin iptal kuralıyla birebir
  *  (ebelgeKaynak.repository.ts, IPTAL_GONDERILECEK): ekranda ne görünüyorsa raporda da o yazar.
- *  giden = TODVZ_EBELGE_GIDEN son kaydı, kaynak = TODVZ_EBELGE_KAYNAK.DURUM, eskiDurum / eskiHata = eski programın satır e-Belge alanları. */
-export function iptalEbelgeMetni(o: { bolum: number; belgeNo?: unknown; giden?: unknown; kaynak?: unknown; eskiDurum?: unknown; eskiHata?: unknown }): string {
+ *  giden = TODVZ_EBELGE_GIDEN son kaydı, kaynak = TODVZ_EBELGE_KAYNAK.DURUM, eskiDurum / eskiHata = eski programın satır e-Belge alanları.
+ *  kaynakta = 0: satırın numarası Kaynak listesinde (e-Döviz görünümü) yok — bordro numaralı (e-Döviz başlangıç tarihinden önceki
+ *  ya da e-Döviz seçilmemiş) fiş GİB'e hiç gitmez, kolon boş kalır. undefined: görünüm yok, bakılamadı. */
+export function iptalEbelgeMetni(o: { bolum: number; belgeNo?: unknown; giden?: unknown; kaynak?: unknown; eskiDurum?: unknown; eskiHata?: unknown; kaynakta?: unknown }): string {
   const g = String(o.giden ?? "").trim();
   if (!String(o.belgeNo ?? "").trim() && !g) return "";
-  if (g === "IPTAL") return "ICE'de iptal edildi";
+  if (o.bolum === 1 && !g && o.kaynakta !== undefined && o.kaynakta !== null && !Number(o.kaynakta)) return "";
+  if (g === "IPTAL") return "GİB'de iptal edildi";
   if (g === "IPTAL_BELIRSIZ") return "İptal sonucu alınamadı";
   if (o.bolum === 1) {
     if (g === "IPTAL_EDILIYOR" || ASKIDA.includes(g)) return "İptal ediliyor";
@@ -94,7 +97,8 @@ export async function iptalSatirlari(pool: sql.ConnectionPool, p: RaporParametre
       OR COL_LENGTH('dbo.TODVZ_FIS_SATIRI','ETTN') IS NULL THEN 0 ELSE 1 END satirEski,
     CASE WHEN OBJECT_ID('dbo.TODVZ_EBELGE_GIDEN','U') IS NULL THEN 0 ELSE 1 END giden,
     CASE WHEN OBJECT_ID('dbo.TODVZ_EBELGE_KAYNAK','U') IS NULL THEN 0 ELSE 1 END kaynak,
-    CASE WHEN OBJECT_ID('dbo.TODVZ_LOG_FIS','U') IS NULL THEN 0 ELSE 1 END logFis`)).recordset[0] || {};
+    CASE WHEN OBJECT_ID('dbo.TODVZ_LOG_FIS','U') IS NULL THEN 0 ELSE 1 END logFis,
+    CASE WHEN OBJECT_ID('dbo.VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI','V') IS NULL THEN 0 ELSE 1 END gorunum`)).recordset[0] || {};
   const tarih = iptalTarihTuru(p) === "fis" ? "F.TARIH" : "ISNULL(F.IPTAL_TARIHI, F.TARIH)";
   const req = pool.request().input("bas", sql.Date, p.baslangic).input("bit", sql.Date, p.bitis)
     .input("tip", sql.Int, p.fisTipi === 0 || p.fisTipi === 1 ? p.fisTipi : null);
@@ -114,7 +118,11 @@ export async function iptalSatirlari(pool: sql.ConnectionPool, p: RaporParametre
       ${v.giden ? "G.GONDERIM_DURUMU" : "CAST(NULL AS varchar(30))"} gidenDurum, ${v.logFis ? "LE.AD" : "CAST(NULL AS varchar(60))"} iptalEden,
       ${v.kaynak ? "R.DURUM" : "CAST(NULL AS varchar(30))"} kaynakDurum,
       ${eski ? "CASE WHEN F.BOLUM=1 THEN DS.E_BELGE_DURUMU END" : "CAST(NULL AS int)"} eskiDurum,
-      ${eski ? "CASE WHEN F.BOLUM=1 THEN DS.E_BELGE_HATA_ACIKLAMASI END" : "CAST(NULL AS nvarchar(10))"} eskiHata
+      ${eski ? "CASE WHEN F.BOLUM=1 THEN DS.E_BELGE_HATA_ACIKLAMASI END" : "CAST(NULL AS nvarchar(10))"} eskiHata,
+      ${v.gorunum && v.satirBelge ? `CASE WHEN F.BOLUM<>1 THEN NULL
+        -- Kaynak listesi bu görünümden: numarası görünümde olmayan satır (bordro numarası) e-Döviz değildir
+        WHEN EXISTS (SELECT 1 FROM dbo.VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI D WHERE D.BELGE_ID=F.FIS_ID AND RTRIM(D.BELGE_NO)=COALESCE(${belgeNo}, NULLIF(RTRIM(F.BELGE_NO),''))) THEN 1 ELSE 0 END`
+        : "CAST(NULL AS int)"} kaynakta
     FROM ${k.F} JOIN ${k.S} ON S.FIS_ID=F.FIS_ID JOIN dbo.TODVZ_PARA P ON P.PARA_ID=S.PARA_ID
       LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID
       ${cariSecili ? "JOIN" : "LEFT JOIN"} dbo.TODVZ_CARI_KART C ON C.CARI_KART_ID=F.CARI_KART_ID
@@ -139,7 +147,7 @@ export async function iptalSatirlari(pool: sql.ConnectionPool, p: RaporParametre
       fisTarihi: r.fisTarihi, iptalTarihi: r.iptalGun ? String(r.iptalGun) : null, iptalSaati: r.iptalSaati ? String(r.iptalSaati) : "",
       tip: Number(r.tipKod) === 1 ? "Satış" : "Alış", unvan: String(r.unvan || r.cariAd || ""), vezneKod: String(r.vezneKod || ""),
       paraKod: String(r.paraKod || ""), miktar: Number(r.miktar) || 0, kur: Number(r.kur) || 0, tutar: Number(r.tutar) || 0,
-      ebelge: iptalEbelgeMetni({ bolum, belgeNo: r.belgeNo, giden: r.gidenDurum, kaynak: r.kaynakDurum, eskiDurum: r.eskiDurum, eskiHata: r.eskiHata }),iptalEden: String(r.iptalEden || ""),
+      ebelge: iptalEbelgeMetni({ bolum, belgeNo: r.belgeNo, giden: r.gidenDurum, kaynak: r.kaynakDurum, eskiDurum: r.eskiDurum, eskiHata: r.eskiHata, kaynakta: r.kaynakta }), iptalEden: String(r.iptalEden || ""),
     };
   });
   return gruplarlaBasla(satirlar);

@@ -245,12 +245,12 @@ export class EbelgeKaynakService {
     if (!belge) throw ApiError.notFound("İptal fişinin e-Döviz belgesi bulunamadı. Listeyi yenileyin.");
     if (belge.hal === "IPTAL_GEREK" || (belge.hal === "GONDERILMEDI" && !belge.giden)) return belge;
     const neden: Record<string, string> = {
-      IPTAL: "Belge ICE'de zaten iptal edildi.",
+      IPTAL: "Belge GİB'de zaten iptal edildi.",
       IPTAL_SURUYOR: "Belgenin iptal bildirimi sürüyor; sonuç birkaç dakika içinde kesinleşir.",
       GONDERIM_SURUYOR: "Belgenin gönderimi sürüyor; sonuç kesinleşince iptali gönderilebilir.",
       ESKI: "Belge eski programın gönderim kaydını taşıyor; iptal bildirimi buradan gönderilemez.",
       DOGRULANMALI: "Belgenin gönderim sonucu doğrulanmalı; giden kutusunu kontrol edin.",
-      GONDERILMEDI: "Belge ICE tarafından reddedilmişti; numarası kullanılmış, yeniden gönderilemez.",
+      GONDERILMEDI: "Belge GİB'e gönderilirken reddedilmişti; numarası kullanılmış, yeniden gönderilemez.",
     };
     throw ApiError.conflict(neden[belge.hal] || "Belge bu durumda gönderilemez.");
   }
@@ -334,7 +334,7 @@ export class EbelgeKaynakService {
       if (d === "IPTAL") return sonuc("IPTAL", "Gönderildi ve iptal edildi.");
       if (d === "IPTAL_EDILIYOR") return sonuc("IPTAL_EDILIYOR", "Gönderildi; iptal bildirimi sürüyor.");
       // Belge gitti, iptal reddedildi: kuyruk kaynağa GONDERILDI yazdı; liste "İptal — gönderilecek" gösterir, yeniden denenebilir
-      if (d === "GONDERILDI") return sonuc("GONDERILDI", `Gönderildi ama iptal kabul edilmedi: ${mesaj.replace(/^İptal reddedildi:\s*/, "") || "ICE iptali kabul etmedi."} Listeden yeniden Gönder ile iptal denenebilir.`);
+      if (d === "GONDERILDI") return sonuc("GONDERILDI", `Gönderildi ama iptal kabul edilmedi: ${mesaj.replace(/^İptal reddedildi:\s*/, "") || "GİB iptali kabul etmedi."} Listeden yeniden Gönder ile iptal denenebilir.`);
       // Gönderim sonucu bekleniyor (kuyruk sürüyor): normal gönderim gibi; iptal, gönderim kesinleşince kuyruktan gider
       await EbelgeKaynakRepository.sonuc(k, "GONDERILDI", "Gönderildi", ctx);
       return sonuc("GONDERILDI", "Gönderildi; iptal bildirimi gönderim kesinleşince gidecek.");

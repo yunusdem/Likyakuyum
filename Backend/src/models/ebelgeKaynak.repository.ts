@@ -34,7 +34,7 @@ export function kaynakSecim(k: any): { secilebilir: boolean; engel: string | nul
   // e-Döviz iptal durumları (Faz 2): iptal fişte gönderilecek ya da sonucu belirsiz kalmış iptal Kaynak'tan gönderilir;
   // iptal edilmemiş fişin iptali yalnız fişten yapılır (K14)
   if (k.kaynak === 'DOVIZ' && (k.durum === IPTAL_GONDERILECEK || (k.durum === 'IPTAL_BELIRSIZ' && Number(k.fisIptal) === 1))) return { secilebilir: true, engel: null };
-  if (k.kaynak === 'DOVIZ' && k.durum === 'IPTAL') engel = 'Belge ICE\'de iptal edildi.';
+  if (k.kaynak === 'DOVIZ' && k.durum === 'IPTAL') engel = 'Belge GİB\'de iptal edildi.';
   else if (k.kaynak === 'DOVIZ' && k.durum === 'IPTAL_EDILIYOR') engel = 'İptal bildirimi sürüyor; sonuç birkaç dakika içinde kesinleşir.';
   else if (k.kaynak === 'DOVIZ' && k.durum === 'IPTAL_BELIRSIZ') engel = 'İptal sonucu alınamadı; döviz fişini açıp İptal Et ile yeniden deneyin.';
   else if (k.kaynak === 'DOVIZ' && Number(k.fisIptal) === 1 && k.durum === 'KONTROL_GEREKLI') engel = 'Fiş iptal edildi; belge eski programın gönderim kaydını taşıyor, iptal bildirimi buradan gönderilemez.';

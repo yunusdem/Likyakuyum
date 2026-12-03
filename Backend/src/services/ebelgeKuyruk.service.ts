@@ -524,7 +524,7 @@ export class EbelgeKuyrukService {
           await DovizFisIptalService.kuyrukSonrasi(ctx, f);
         } catch (e) {
           logger.warn(`e-Döviz ${kayit.belgeNo} iptal edildi ama döviz fişi ${f.fisId} iptal edilemedi:`, e);
-          DestekOlay.ebelgeHatasi(ctx, kayit, `Belge ICE'de iptal edildi ama döviz fişi programda iptal edilemedi: ${hataMesaji(e)} Fişi açıp yeniden İptal Et'e basın.`);
+          DestekOlay.ebelgeHatasi(ctx, kayit, `Belge GİB'de iptal edildi ama döviz fişi programda iptal edilemedi: ${hataMesaji(e)} Fişi açıp yeniden İptal Et'e basın.`);
         }
       })();
     }
@@ -707,14 +707,14 @@ export class EbelgeKuyrukService {
     const config = await EbelgeSqlRepository.getConnectionConfig(ctx);
 
     if (doviz && (await this.edovizIptalSor(config, kayit.uuid)) === "IPTAL") {
-      return this.iptalBasarili(ctx, is, kayit, "İptal edildi (ICE kaydı doğrulandı).", tarih);
+      return this.iptalBasarili(ctx, is, kayit, "İptal edildi (GİB kaydı doğrulandı).", tarih);
     }
     const suresiDoldu = is.deneme >= MAKS_DENEME || Date.now() - is.olusturma.getTime() > SURE_DK * 60_000;
     if (suresiDoldu) {
       // e-Döviz'de yeniden deneme güvenli: İptal Et önce ICE'deki durumu sorar (R4)
       const mesaj = doviz
-        ? "İptal sonucu ICE'den alınamadı; döviz fişini açıp İptal Et ile yeniden deneyin (önce ICE'deki durum sorulur)."
-        : "İptal sonucu alınamadı; ICE portalinden kontrol etmeden tekrar iptal göndermeyiniz.";
+        ? "İptal sonucu GİB'den alınamadı; döviz fişini açıp İptal Et ile yeniden deneyin (önce GİB'deki durum sorulur)."
+        : "İptal sonucu alınamadı; entegratör portalından kontrol etmeden tekrar iptal göndermeyiniz.";
       const oldu = await this.gecir(ctx, kayit, "IPTAL_EDILIYOR", "IPTAL_BELIRSIZ", { mesaj });
       if (oldu && doviz) DestekOlay.ebelgeHatasi(ctx, kayit, mesaj);
       return EbelgeKuyrukRepository.bitir(is.id, "BASARISIZ", mesaj, ctx);
@@ -737,7 +737,7 @@ export class EbelgeKuyrukService {
 
     if (doviz && s.durum !== "IPTAL") {
       const d = await this.edovizIptalSor(config, kayit.uuid);
-      if (d === "IPTAL") s = { durum: "IPTAL", mesaj: "İptal edildi (ICE kaydı doğrulandı)." };
+      if (d === "IPTAL") s = { durum: "IPTAL", mesaj: "İptal edildi (GİB kaydı doğrulandı)." };
       // "bulunamadı" ama durum sorulamadı: önceki deneme iptal etmiş olabilir, ret sayılmaz
       else if (d === "BILINMIYOR" && s.durum === "RED" && bulunamadiMi(s.mesaj)) s = { durum: "BELIRSIZ", mesaj: s.mesaj };
     }
@@ -746,7 +746,7 @@ export class EbelgeKuyrukService {
       s.durum === "IPTAL" || (!doviz && deneme > 1 && s.durum === "RED" && /iptal/i.test(s.mesaj) && tekrarMi(s.mesaj));
     if (iptalOldu) return this.iptalBasarili(ctx, is, kayit, s.mesaj || "İptal edildi.", tarih);
     if (s.durum === "RED") {
-      const mesaj = `İptal reddedildi: ${s.mesaj || "ICE iptali kabul etmedi."}`;
+      const mesaj = `İptal reddedildi: ${s.mesaj || "GİB iptali kabul etmedi."}`;
       const oldu = await this.gecir(ctx, kayit, "IPTAL_EDILIYOR", "GONDERILDI", { mesaj });
       if (oldu && doviz) {
         await this.kaynakYaz(ctx, kayit, "GONDERILDI", mesaj);

@@ -113,16 +113,16 @@ export function eskiBelgeKarari(
 ): { gonderimDurumu: "GONDERILDI" | "IPTAL"; mesaj: string } | { engel: string } {
   const no = temiz(belgeNo);
   if (ice.durum === "YOK") {
-    return { engel: `${no}: ICE bu ETTN ile belge bulmadı (başka entegratörle gönderilmiş ya da hiç gönderilmemiş olabilir); iptal buradan gönderilemez.` };
+    return { engel: `${no}: bu ETTN ile belge bulunamadı (başka entegratörle gönderilmiş ya da hiç gönderilmemiş olabilir); iptal buradan gönderilemez.` };
   }
   const iceNo = temiz(ice.belgeNo);
-  if (!iceNo) return { engel: `${no}: ICE belge numarasını döndürmedi; iptal numarayla gittiği için gönderilmedi.` };
+  if (!iceNo) return { engel: `${no}: belge numarası alınamadı; iptal numarayla gittiği için gönderilmedi.` };
   if (iceNo.toUpperCase() !== no.toUpperCase()) {
-    return { engel: `${no}: ICE'de bu ETTN'nin numarası ${iceNo}; fişteki numarayla uyuşmuyor, iptal gönderilmedi.` };
+    return { engel: `${no}: GİB'de bu ETTN'nin numarası ${iceNo}; fişteki numarayla uyuşmuyor, iptal gönderilmedi.` };
   }
   return ice.durum === "IPTAL"
-    ? { gonderimDurumu: "IPTAL", mesaj: "Eski programla gönderilmiş; ICE'de zaten iptal edilmiş (ETTN ile doğrulandı)." }
-    : { gonderimDurumu: "GONDERILDI", mesaj: "Eski programla gönderilmiş; ICE'de ETTN ile doğrulandı." };
+    ? { gonderimDurumu: "IPTAL", mesaj: "Eski programla gönderilmiş; GİB'de zaten iptal edilmiş (ETTN ile doğrulandı)." }
+    : { gonderimDurumu: "GONDERILDI", mesaj: "Eski programla gönderilmiş; GİB'de ETTN ile doğrulandı." };
 }
 
 export class DovizFisIptalService {
@@ -189,7 +189,7 @@ export class DovizFisIptalService {
     const k = await this.kilit(Number(fisId), ctx, false);
     if (k === "IPTAL_EDILIYOR") throw ApiError.conflict("Fişin e-Döviz iptal bildirimi sürüyor; sonuç gelene kadar fiş değiştirilemez.");
     if (k === "IPTAL_BELIRSIZ") throw ApiError.conflict("Fişin e-Döviz iptal sonucu alınamadı; fiş değiştirilemez. İptal Et ile yeniden deneyin.");
-    if (k === "KISMI") throw ApiError.conflict("Fişin bazı e-Döviz belgeleri ICE'de iptal edildi; fiş değiştirilemez. İptal Et ile kalan belgeleri iptal edin.");
+    if (k === "KISMI") throw ApiError.conflict("Fişin bazı e-Döviz belgeleri GİB'de iptal edildi; fiş değiştirilemez. İptal Et ile kalan belgeleri iptal edin.");
   }
 
   /**
@@ -220,7 +220,7 @@ export class DovizFisIptalService {
         belgeler = await this.belgeler(fisId, ctx);
         if (engeller.length || engel("ESKI")) {
           throw ApiError.conflict(
-            `Eski programla gönderilmiş e-Döviz belgesi ICE'de doğrulanamadı; fiş iptal edilmedi. ${
+            `Eski programla gönderilmiş e-Döviz belgesi GİB'de doğrulanamadı; fiş iptal edilmedi. ${
               engeller.join(" | ") || `${engel("ESKI")}: numara giden kutusunda başka bir kayıtla duruyor; giden kutusunu kontrol edin.`
             }`
           );
@@ -236,9 +236,9 @@ export class DovizFisIptalService {
         return this.fisiIptalEt(fisId, ctx, kullaniciId, {
           durum: "YOK",
           mesaj: bekleyen
-            ? `Fiş iptal edildi. e-Döviz ${bekleyen === 1 ? "belgesi" : `belgeleri (${bekleyen})`} gönderilmemişti; e-Belge › Kaynak ekranında "İptal — gönderilecek" olarak görünür, Gönder ile ICE'ye gönderilip iptal edilir.`
+            ? `Fiş iptal edildi. e-Döviz ${bekleyen === 1 ? "belgesi" : `belgeleri (${bekleyen})`} gönderilmemişti; e-Belge › Kaynak ekranında "İptal — gönderilecek" olarak görünür, Gönder ile GİB'e gönderilip iptal edilir.`
             : zatenIptal
-              ? "Fiş iptal edildi; e-Döviz belgesi ICE'de zaten iptal edilmişti."
+              ? "Fiş iptal edildi; e-Döviz belgesi GİB'de zaten iptal edilmişti."
               : "Fiş iptal edildi.",
           belgeSayisi: 0,
         });
@@ -270,13 +270,13 @@ export class DovizFisIptalService {
       if (s.tamam) {
         return this.fisiIptalEt(fisId, ctx, kullaniciId, {
           durum: "IPTAL",
-          mesaj: `Fiş iptal edildi; ${gidecek.length === 1 ? "e-Döviz belgesinin" : `${gidecek.length} e-Döviz belgesinin`} iptali ICE'ye bildirildi ve kabul edildi.`,
+          mesaj: `Fiş iptal edildi; ${gidecek.length === 1 ? "e-Döviz belgesinin" : `${gidecek.length} e-Döviz belgesinin`} iptali GİB'e bildirildi ve kabul edildi.`,
           belgeSayisi: gidecek.length,
         });
       }
       const retler = s.acik.filter((b) => b.hal === "IPTAL_GEREK");
       if (retler.length && !s.suruyor) {
-        const ayrinti = retler.map((b) => `${b.belgeNo}: ${hatalar.get(b.belgeNo) || b.mesaj || "ICE iptali kabul etmedi."}`).join(" | ");
+        const ayrinti = retler.map((b) => `${b.belgeNo}: ${hatalar.get(b.belgeNo) || b.mesaj || "GİB iptali kabul etmedi."}`).join(" | ");
         const kismi = s.iptal ? ` ${s.iptal} belgenin iptali kabul edildi; kalanlar için yeniden İptal Et'e basın (fiş o zamana kadar değiştirilemez).` : "";
         throw ApiError.badRequest(`e-Döviz iptal bildirimi kabul edilmedi, fiş iptal edilmedi. ${ayrinti}.${kismi}`);
       }
@@ -289,7 +289,7 @@ export class DovizFisIptalService {
         ...model,
         ebelgeIptal: {
           durum: "IPTAL_EDILIYOR",
-          mesaj: `e-Döviz iptal bildirimi ICE'ye gönderildi, sonucu bekleniyor. Kabul edilince fiş kendiliğinden iptal edilir; o zamana kadar fiş değiştirilemez.${retYazisi}`,
+          mesaj: `e-Döviz iptal bildirimi GİB'e gönderildi, sonucu bekleniyor. Kabul edilince fiş kendiliğinden iptal edilir; o zamana kadar fiş değiştirilemez.${retYazisi}`,
           belgeSayisi: gidecek.length,
         },
       };
@@ -311,18 +311,18 @@ export class DovizFisIptalService {
     let config: Awaited<ReturnType<typeof EbelgeSqlRepository.getConnectionConfig>> | null = null;
     for (const b of tum.filter((x) => x.hal === "ESKI")) {
       if (!b.ettn) {
-        engeller.push(`${b.belgeNo}: fiş satırında ETTN yok; ICE'ye sorulamıyor.`);
+        engeller.push(`${b.belgeNo}: fiş satırında ETTN yok; GİB'e sorulamıyor.`);
         continue;
       }
       if ((numaraSayisi.get(b.belgeNo.toUpperCase()) || 0) > 1) {
-        engeller.push(`${b.belgeNo}: aynı numara fişin birden çok satırında (farklı ETTN); ICE iptali numarayla gittiği için buradan iptal edilemez, ICE portalından kontrol edin.`);
+        engeller.push(`${b.belgeNo}: aynı numara fişin birden çok satırında (farklı ETTN); iptal numarayla gittiği için buradan iptal edilemez, entegratör portalından kontrol edin.`);
         continue;
       }
       if (!config) {
         try {
           config = await EbelgeSqlRepository.getConnectionConfig(ctx);
         } catch (e: any) {
-          engeller.push(`ICE bağlantı bilgisi alınamadı: ${temiz(e?.message) || "bilinmeyen hata"}`);
+          engeller.push(`e-Belge bağlantı bilgisi alınamadı: ${temiz(e?.message) || "bilinmeyen hata"}`);
           break;
         }
       }
@@ -330,7 +330,7 @@ export class DovizFisIptalService {
       try {
         ice = await KUYRUK_ICE.edovizBelgeDurumu(config, b.ettn);
       } catch (e: any) {
-        engeller.push(`${b.belgeNo}: ICE'ye sorulamadı (${temiz(e?.message) || "bağlantı hatası"}); biraz sonra yeniden İptal Et'e basın.`);
+        engeller.push(`${b.belgeNo}: GİB'e sorulamadı (${temiz(e?.message) || "bağlantı hatası"}); biraz sonra yeniden İptal Et'e basın.`);
         continue;
       }
       await EbelgeSqlRepository.writeLog(

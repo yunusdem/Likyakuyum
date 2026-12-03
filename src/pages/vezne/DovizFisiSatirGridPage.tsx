@@ -2631,7 +2631,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
           </p>
           {(loadedFis?.gibeGonderildi || loadedFis?.ebelgeIptalKilidi) && (
             <p className="mb-0 text-muted">
-              Fişin e-Döviz belgesi GİB'e gönderildiği için önce ICE'ye iptal bildirimi gider; kabul edilince fiş iptal edilir.
+              Fişin e-Döviz belgesi GİB'e gönderildiği için önce GİB'e iptal bildirimi gider; kabul edilince fiş iptal edilir.
             </p>
           )}
         </Modal.Body>
