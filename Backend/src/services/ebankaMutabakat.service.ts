@@ -151,8 +151,12 @@ export class EBankaMutabakatService {
       return k ? yuvarla(Math.abs(h.tutar) * k) : null;
     };
 
-    // Eşlenmiş fişler
+    // Eşlenmiş fişler ve güncel bilgileri (faturası sonradan kesilmiş olabilir). Fişi iptal edilmiş ya da silinmiş eşleşme sayılmaz
+    // (fisler() onu okumaz): hareket eşleşmemiş gibi yeniden aday arar (docs/EBELGE_IPTAL_YOL_HARITASI.md O2). Kayıt yerinde kalır.
     let eslesmeler = await EBankaMutabakatSqlRepository.eslesmeler(hareketler.map((h) => h.vomsisId), dbContext);
+    const eslenenFisler = eslesmeler.length ? await EBankaMutabakatSqlRepository.fisler({ kimlikler: eslesmeler }, dbContext) : [];
+    const yasayanFisler = new Set(eslenenFisler.map(anahtar));
+    eslesmeler = eslesmeler.filter((e) => yasayanFisler.has(anahtar(e)));
 
     // Kuyum: hareketten doğrudan kesilen belgeler (U1); bağı kullanıcıca kaldırılanlar sayılmaz (U2)
     const kaldirilan = new Map(hareketler.map((h) => [h.vomsisId, new Set(h.kaldirilanBelgeler)]));
@@ -216,14 +220,13 @@ export class EBankaMutabakatService {
         eslesmeler.push(e);
         adaylarByHareket.delete(e.vomsisId);
       }
+      if (otomatikler.length) eslenenFisler.push(...(await EBankaMutabakatSqlRepository.fisler({ kimlikler: otomatikler }, dbContext)));
     }
 
     // Fişin Hesap satırı bankayı taşıyorsa banka fişi olmaz (M18); fiş sonradan değişmiş olabileceği için her listelemede bakılır
     await EBankaAktarimService.kapsamiDene(hareketler.map((h) => h.vomsisId), kullaniciId, dbContext);
     const fisleKarsilanan = await EBankaMutabakatSqlRepository.fisleKarsilananlar(hareketler.map((h) => h.vomsisId), dbContext);
 
-    // Eşlenmiş fişlerin güncel bilgisi (faturası sonradan kesilmiş olabilir; fiş silinmişse eşleşme görünmez)
-    const eslenenFisler = eslesmeler.length ? await EBankaMutabakatSqlRepository.fisler({ kimlikler: eslesmeler }, dbContext) : [];
     const fisSozlugu = new Map(eslenenFisler.map((f) => [anahtar(f), f]));
     const cariAdlari = new Map<number, string>([...eslenenFisler, ...[...adaylarByHareket.values()].flat()].filter((f) => f.cariKartId && f.cariAdi).map((f) => [f.cariKartId!, f.cariAdi!]));
     for (const c of [...s.vknSozlugu.values()].flat()) cariAdlari.set(c.cariKartId, c.ad);

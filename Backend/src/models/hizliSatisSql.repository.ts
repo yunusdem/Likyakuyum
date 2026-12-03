@@ -455,7 +455,7 @@ export class HizliSatisSqlRepository {
     return null;
   }
 
-  /** Alıcı arama kaynakları, öncelik sırasıyla (testte her sorgunun derlendiği ayrıca denenir) */
+  /** Alıcı arama kaynakları, öncelik sırasıyla (testte her sorgunun derlendiği ayrıca denenir). İptal edilen döviz fişi kaynak olmaz (EBELGE_IPTAL O4). */
   static aliciKaynaklari(): { kaynak: AliciKaydi["kaynak"]; tablo: string; sql: string }[] {
     const madde = (kolon: string, takma: string) => `(SELECT TOP 1 RTRIM(M.AD) FROM dbo.TODVZ_TABLO_MADDESI M WHERE M.TABLO_MADDESI_ID = ${takma}.${kolon})`;
     return [
@@ -473,7 +473,7 @@ export class HizliSatisSqlRepository {
       { kaynak: "doviz", tablo: "TODVZ_FIS", sql: `SELECT TOP 1 NULL AS CARI_KART_ID, NULL AS KOD, RTRIM(X.UNVAN) AS UNVAN, RTRIM(X.ADRES) AS ADRES,
           ${madde("IL_ID", "X")} AS IL, ${madde("ILCE_ID", "X")} AS ILCE, ${madde("VERGI_DAIRESI_ID", "X")} AS VERGI_DAIRESI,
           RTRIM(X.TELEFON_NO) AS TELEFON, RTRIM(X.EPOSTA) AS EPOSTA, RTRIM(X.E_FATURA_POSTA_KUTUSU) AS PK
-        FROM dbo.TODVZ_FIS X WHERE RTRIM(X.VERGI_KIMLIK_NO) = @NO ORDER BY X.FIS_ID DESC` },
+        FROM dbo.TODVZ_FIS X WHERE RTRIM(X.VERGI_KIMLIK_NO) = @NO AND ISNULL(X.IPTAL, 0) = 0 ORDER BY X.FIS_ID DESC` },
       { kaynak: "kayitsiz", tablo: "TODVZ_KAYITSIZ_MUSTERI", sql: `SELECT TOP 1 NULL AS CARI_KART_ID, NULL AS KOD, RTRIM(X.AD) AS UNVAN, RTRIM(X.ADRES) AS ADRES,
           ${madde("IL_ID", "X")} AS IL, ${madde("ILCE_ID", "X")} AS ILCE, ${madde("VERGI_DAIRESI_ID", "X")} AS VERGI_DAIRESI,
           RTRIM(X.TELEFON) AS TELEFON, RTRIM(X.EPOSTA) AS EPOSTA, RTRIM(X.E_FATURA_POSTA_KUTUSU) AS PK

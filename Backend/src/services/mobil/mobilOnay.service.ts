@@ -14,7 +14,7 @@ import { MobilFiyatService } from "./mobilFiyat.service.js";
 import { TicariSatisSqlRepository } from "../../models/ticariSatisSql.repository.js";
 import { FisOdemesi, ODEME_SEKLI_ADLARI, OdemeSekli, TicariAlici, TicariKart, dovizFisYuku, fisTuruBul, sarrafFisYuku, ticariFisYuku } from "./mobilFisYuku.js";
 import { MobilKatalogService } from "./mobilKatalog.service.js";
-import { EMIR_DURUM_ADLARI, TERCIH_ADLARI, OdemeTercihi } from "./mobilKural.js";
+import { EMIR_DURUM_ADLARI, TERCIH_ADLARI, OdemeTercihi, emirDurumAdi } from "./mobilKural.js";
 import type { MobilBaglam as YonetimBaglam } from "./mobilYonetim.service.js";
 
 /**
@@ -33,7 +33,7 @@ const kisaAd = async (firmaId: number) => (await mobilFirmaDurumu(firmaId))?.kis
 
 const disa = (e: MobilEmir) => ({
   ...e,
-  durumAdi: EMIR_DURUM_ADLARI[e.durum] || (e.durum === ("ISLENIYOR" as any) ? "İşleniyor" : e.durum),
+  durumAdi: emirDurumAdi(e),
   tercihAdi: e.tercih ? TERCIH_ADLARI[e.tercih as OdemeTercihi] || e.tercih : null,
 });
 

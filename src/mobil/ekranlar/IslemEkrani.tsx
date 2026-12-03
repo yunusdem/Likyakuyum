@@ -39,6 +39,8 @@ interface Emir {
   kalanSn: number;
   redNedeni: string | null;
   fisNo: string | null;
+  /** Onaylanan emrin fişi sonradan iptal edildi: rozet iptal renginde */
+  fisIptal?: boolean;
   olusturmaTarihi: string;
   satirlar: { urunAd: string | null; miktar: number; birim: string | null; birimFiyat: number; tutar: number }[];
 }
@@ -351,7 +353,7 @@ const IslemEkrani: React.FC<{ firmaId: number; yetkiler: MobilYetkiler; baslangi
                   <div className="tutar">
                     {tl(e.toplamTl, 2)} TL
                     <div className="mt-1">
-                      <span className={`m-rozet ${e.durum}`}>{e.durumAdi}</span>
+                      <span className={`m-rozet ${e.fisIptal ? "IPTAL" : e.durum}`}>{e.durumAdi}</span>
                     </div>
                   </div>
                 </div>

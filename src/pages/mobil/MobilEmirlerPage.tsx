@@ -41,6 +41,8 @@ interface Emir {
   odemeSekli: string | null;
   fisTuru: string | null;
   fisNo: string | null;
+  /** Onaylanan emrin fişi sonradan iptal edildi: rozet iptal renginde */
+  fisIptal?: boolean;
   satirlar: EmirSatiri[];
 }
 interface Onizleme {
@@ -227,7 +229,7 @@ const MobilEmirlerPage: React.FC = () => {
                   {e.notu && <div className="text-muted">“{e.notu}”</div>}
                 </td>
                 <td>
-                  <Badge bg={RENK[e.durum] || "secondary"}>{e.durumAdi}</Badge>
+                  <Badge bg={RENK[e.fisIptal ? "IPTAL" : e.durum] || "secondary"}>{e.durumAdi}</Badge>
                   {e.durum === "BEKLIYOR" && <div className={e.kalanSn < 60 ? "text-danger" : "text-muted"}>{sure(e.kalanSn)} kaldı</div>}
                   {e.fisNo && <div className="text-muted">Fiş {e.fisNo}</div>}
                   {e.isleyenKullaniciAdi && <div className="text-muted">{e.isleyenKullaniciAdi}</div>}

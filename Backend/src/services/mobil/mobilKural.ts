@@ -403,6 +403,10 @@ export const EMIR_DURUM_ADLARI: Record<string, string> = {
   IPTAL: "İptal edildi",
 };
 
+/** Emir durumunun ekrandaki adı; onaylanıp fişi sonradan iptal edilen emir "Fiş iptal edildi" (docs/EBELGE_IPTAL_YOL_HARITASI.md O3) */
+export const emirDurumAdi = (e: { durum: string; fisIptal?: boolean }): string =>
+  e.durum === "ONAYLANDI" && e.fisIptal ? "Fiş iptal edildi" : EMIR_DURUM_ADLARI[e.durum] || e.durum;
+
 /** Firmanın açık tercih listesi (cariye gösterilecek ad ile) */
 export const tercihSecenekleri = (k: Pick<EtkinKurallar, "tercihler">) => k.tercihler.map((t) => ({ kod: t, ad: TERCIH_ADLARI[t] }));
 

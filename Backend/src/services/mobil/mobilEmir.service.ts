@@ -8,7 +8,7 @@ import { MobilBildirimService } from "./mobilBildirim.service.js";
 import { mobilFirmaDurumu } from "./mobilFirma.js";
 import { MobilFiyatService } from "./mobilFiyat.service.js";
 import { MobilKatalogService } from "./mobilKatalog.service.js";
-import { EMIR_DURUM_ADLARI, OdemeTercihi, calismaDisi, emirHatasi, etkinKurallar, miktarHatasi, siparisSatirlari, tercihSecenekleri, tutarHesapla } from "./mobilKural.js";
+import { OdemeTercihi, calismaDisi, emirDurumAdi, emirHatasi, etkinKurallar, miktarHatasi, siparisSatirlari, tercihSecenekleri, tutarHesapla } from "./mobilKural.js";
 
 type EmirSatiri = { urunId: number; urunKod: string; urunAd: string; miktar: number; birim: string; birimFiyat: number; tutar: number };
 
@@ -33,7 +33,8 @@ const emirDisa = (e: Awaited<ReturnType<typeof MobilEmirSqlRepository.getir>>) =
     tur: e.tur,
     yon: e.yon,
     durum: e.durum,
-    durumAdi: EMIR_DURUM_ADLARI[e.durum] || e.durum,
+    durumAdi: emirDurumAdi(e),
+    fisIptal: e.fisIptal,
     toplamTl: e.toplamTl,
     tercih: e.tercih,
     notu: e.notu,
