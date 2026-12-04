@@ -11,6 +11,8 @@ interface MasakSonucModalProps {
   matches: MasakEslesme[];
   searched: boolean;
   onOpenMasakManagement?: () => void;
+  canContinueAnyway?: boolean;
+  onContinueAnyway?: () => void;
 }
 
 export const MasakSonucModal: React.FC<MasakSonucModalProps> = ({
@@ -21,6 +23,8 @@ export const MasakSonucModal: React.FC<MasakSonucModalProps> = ({
   matches,
   searched,
   onOpenMasakManagement,
+  canContinueAnyway = false,
+  onContinueAnyway,
 }) => {
   const hasMatches = matches && matches.length > 0;
 
@@ -74,6 +78,11 @@ export const MasakSonucModal: React.FC<MasakSonucModalProps> = ({
                 <div className="mt-1 text-danger-emphasis">
                   Bu kişi / kuruluş Terörizmin Finansmanı veya Kitle İmha Silahları Malvarlığının Dondurulması (MASAK) listelerinde yer almaktadır. Mevzuat uyarınca işlem yapılması engellenmeli veya derhal Uyum Görevlisine / Yetkiliye bildirilmelidir.
                 </div>
+                {canContinueAnyway && onContinueAnyway && (
+                  <div className="mt-2 pt-2 border-top border-danger-subtle fw-semibold text-dark">
+                    İsim / ünvan eşleşmesi tespit edildi ancak girilen T.C. Kimlik / VKN bilgisi listedeki kayıtla eşleşmemektedir. İsim benzerliği (farklı kişi) olduğundan eminseniz <strong>"Yine de Devam Et"</strong> ile işleme devam edebilirsiniz.
+                  </div>
+                )}
               </div>
             </Alert>
 
@@ -162,9 +171,21 @@ export const MasakSonucModal: React.FC<MasakSonucModalProps> = ({
             </Button>
           )}
         </div>
-        <Button variant={hasMatches ? "danger" : "secondary"} size="sm" onClick={onHide} className="px-4 fw-semibold">
-          Kapat
-        </Button>
+        <div className="d-flex align-items-center gap-2">
+          {hasMatches && canContinueAnyway && onContinueAnyway && (
+            <Button
+              variant="warning"
+              size="sm"
+              onClick={onContinueAnyway}
+              className="px-3 fw-bold text-dark"
+            >
+              Yine de Devam Et
+            </Button>
+          )}
+          <Button variant={hasMatches ? "danger" : "secondary"} size="sm" onClick={onHide} className="px-4 fw-semibold">
+            Kapat
+          </Button>
+        </div>
       </Modal.Footer>
     </Modal>
   );

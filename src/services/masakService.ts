@@ -112,6 +112,41 @@ export interface MasakEslesme extends MasakKayit {
   dogumUyumlu: boolean | null;
 }
 
+/**
+ * MASAK eşleşmeleri içinde T.C. Kimlik / VKN / Kimlik No eşleşmesi var mı?
+ * En az bir kayıtta kimlik eşleşmesi varsa kesin engel uygulanır ("Yine de Devam Et" açılmaz).
+ */
+export function masakKimlikEslesmesiVarMi(
+  matches: MasakEslesme[] | undefined | null,
+  queriedId?: string | null
+): boolean {
+  if (!matches || matches.length === 0) return false;
+  const normQueried = String(queriedId || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  return matches.some((m) => {
+    if (m.eslesmeTipi === "KIMLIK_TAM") return true;
+    if (!normQueried) return false;
+    const candidates = [m.tckn, m.vkn, m.kimlikNo]
+      .filter(Boolean)
+      .map((c) => String(c).replace(/[^A-Za-z0-9]/g, "").toUpperCase());
+    return candidates.some((c) => c === normQueried);
+  });
+}
+
+/**
+ * Sadece isim/ünvan eşleşmiş ancak girilen T.C. Kimlik / VKN eşleşen MASAK kayıtlarından farklıysa
+ * kullanıcıya aynı uyarı ekranında "Yine de Devam Et" seçeneği sunulabilir.
+ * Kimlik numarası girilmemişse veya listedeki kimlik numarasıyla eşleşiyorsa false döner (kesin engel).
+ */
+export function masakYineDeDevamEdilebilirMi(
+  matches: MasakEslesme[] | undefined | null,
+  queriedId?: string | null
+): boolean {
+  if (!matches || matches.length === 0) return false;
+  const normQueried = String(queriedId || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  if (!normQueried) return false;
+  return !masakKimlikEslesmesiVarMi(matches, normQueried);
+}
+
 export interface MasakListeSayfasi {
   kayitlar: MasakKayit[];
   toplam: number;

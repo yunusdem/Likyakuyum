@@ -18,7 +18,7 @@ import FisDurbunModal from "../../components/common/FisDurbunModal";
 import { yeniOnceKarsilastirici } from "../../utils/fisDurbunFiltre";
 import { useAuth } from "../../context/AuthContext";
 import { AuthService } from "../../services/authService";
-import { MasakService, MasakEslesme } from "../../services/masakService";
+import { MasakService, MasakEslesme, masakYineDeDevamEdilebilirMi } from "../../services/masakService";
 import { MasakSonucModal } from "../../components/masak/MasakSonucModal";
 import MasakModal from "../../components/masak/MasakModal";
 import {
@@ -2094,6 +2094,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   // MASAK Sorgulama ve Limit Takip Durumu
   const [isSearchingMasak, setIsSearchingMasak] = useState<boolean>(false);
   const [masakModalOpen, setMasakModalOpen] = useState<boolean>(false);
+  const [masakOverrideKey, setMasakOverrideKey] = useState<string>("");
   const [masakManagementOpen, setMasakManagementOpen] = useState<boolean>(false);
   const [masakResult, setMasakResult] = useState<{
     queriedName?: string;
@@ -2132,8 +2133,18 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     showDeleteConfirm
   );
 
-  // MASAK Malvarlığı Dondurulanlar Bloke Durumu
-  const isMasakBlocked = Boolean(isMasakKontroluVar && masakResult.searched && masakResult.matches && masakResult.matches.length > 0);
+  // MASAK Malvarlığı Dondurulanlar Bloke Durumu (İsim benzerliği + farklı TC durumunda "Yine de Devam Et" onayı varsa blok kalkar)
+  const effectiveMasakQueriedId = (masakResult.queriedId || detayVergiKimlikNo || "").trim();
+  const currentMasakOverrideKey = `${(masakResult.queriedName || unvan || detayUnvan || "").trim().toLowerCase()}|${effectiveMasakQueriedId.toLowerCase()}`;
+  const canContinueMasak = masakYineDeDevamEdilebilirMi(masakResult.matches, effectiveMasakQueriedId);
+  const isMasakOverridden = Boolean(canContinueMasak && masakOverrideKey && masakOverrideKey === currentMasakOverrideKey);
+  const isMasakBlocked = Boolean(
+    isMasakKontroluVar &&
+    masakResult.searched &&
+    masakResult.matches &&
+    masakResult.matches.length > 0 &&
+    !isMasakOverridden
+  );
 
   const masakStatus = useMemo(() => {
     const compDef = companyDefinitionsRef.current || companyDefinitions || CompanyService.cachedDefinitions;
@@ -3649,7 +3660,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         const cleanId = (detayVergiKimlikNo || "").trim();
         const currentTargetName = cleanName || cleanId;
         if (masakResult.searched && masakResult.queriedId === cleanId && masakResult.queriedName === currentTargetName) {
-          if (masakResult.matches && masakResult.matches.length > 0) {
+          const matchedKey = `${currentTargetName.trim().toLowerCase()}|${cleanId.trim().toLowerCase()}`;
+          const canBypassHere = masakYineDeDevamEdilebilirMi(masakResult.matches, cleanId) && masakOverrideKey === matchedKey;
+          if (masakResult.matches && masakResult.matches.length > 0 && !canBypassHere) {
             setMasakModalOpen(true);
             showNotif("danger", `🚨 DİKKAT: "${currentTargetName}" MASAK Malvarlığı Dondurulanlar Listesinde bulundu! İşlem kesinlikle engellendi.`);
             return;
@@ -3667,7 +3680,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
             matches,
             searched: true,
           });
-          if (matches.length > 0) {
+          const matchedKey = `${currentTargetName.trim().toLowerCase()}|${cleanId.trim().toLowerCase()}`;
+          const canBypassHere = masakYineDeDevamEdilebilirMi(matches, cleanId) && masakOverrideKey === matchedKey;
+          if (matches.length > 0 && !canBypassHere) {
             setMasakModalOpen(true);
             showNotif("danger", `🚨 DİKKAT: "${currentTargetName}" MASAK Malvarlığı Dondurulanlar Listesinde bulundu! İşlem kesinlikle engellendi.`);
             return;
@@ -13014,10 +13029,16 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         show={masakModalOpen}
         onHide={() => setMasakModalOpen(false)}
         queriedName={masakResult.queriedName}
-        queriedId={masakResult.queriedId}
+        queriedId={effectiveMasakQueriedId || masakResult.queriedId}
         matches={masakResult.matches}
         searched={masakResult.searched}
         onOpenMasakManagement={() => setMasakManagementOpen(true)}
+        canContinueAnyway={canContinueMasak}
+        onContinueAnyway={() => {
+          setMasakOverrideKey(currentMasakOverrideKey);
+          setMasakModalOpen(false);
+          showNotif("warning", "İsim benzerliği onaylandı (T.C. Kimlik / VKN farklı). İşleme devam edebilirsiniz.");
+        }}
       />
       )}
 

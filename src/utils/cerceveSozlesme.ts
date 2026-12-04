@@ -287,6 +287,60 @@ export function buildCerceveSozlesmeHtml(v: CerceveSozlesmeVerisi): string {
       font-size: 10pt;
       line-height: 1.5;
     }
+    .annex-page {
+      page-break-before: always;
+      break-before: page;
+      margin-top: 28px;
+      padding-top: 16px;
+      border-top: 1px dashed #cbd5e1;
+    }
+    @media print {
+      .annex-page {
+        margin-top: 0;
+        padding-top: 0;
+        border-top: none;
+      }
+    }
+    .annex-code {
+      font-size: 10.5pt;
+      font-weight: 700;
+      text-align: center;
+      margin-bottom: 4px;
+      text-transform: uppercase;
+    }
+    .annex-title {
+      font-size: 11pt;
+      font-weight: 700;
+      text-align: center;
+      margin-bottom: 14px;
+      line-height: 1.4;
+    }
+    table.auth-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0 16px 0;
+      font-size: 9pt;
+    }
+    table.auth-table th,
+    table.auth-table td {
+      border: 1px solid #334155;
+      padding: 6px 6px;
+      vertical-align: middle;
+    }
+    table.auth-table th {
+      background-color: #f1f5f9;
+      font-weight: 700;
+      text-align: center;
+      font-size: 8.5pt;
+    }
+    table.auth-table tbody td {
+      height: 36px;
+    }
+    table.auth-table td.col-no {
+      width: 34px;
+      text-align: center;
+      font-weight: 700;
+    }
   </style>
 </head>
 <body>
@@ -445,6 +499,94 @@ export function buildCerceveSozlesmeHtml(v: CerceveSozlesmeVerisi): string {
       <div class="ek-box">
         <div><strong>Sözleşme Eki :</strong></div>
         <div>${F} KYC (MÜŞTERİNİ TANI) FORMU</div>
+      </div>
+    </div>
+
+    <!-- EK 1: BEYAN (Yeni Sayfa) -->
+    <div class="annex-page">
+      <div class="annex-code">EK 1</div>
+      <div class="annex-title">BEYAN</div>
+
+      <p>
+        Müşteri/Hak Sahibi, <strong>${F}</strong>’ye teslim edilecek malların hak sahibi olduğunu veya hak sahibi değilse, bu malların hak sahibinin ……………………………………………………………………………… (adı/unvanı, adresi, ülkesi/uyruğu) olduğunu; Bankalarda ve şirketlerinde tutulan fonların doğrudan veya dolaylı olarak Birleşmiş Milletler Güvenlik Konseyi tarafından uygulanan yaptırımların kapsamına girmediğini ve Birleşmiş Milletler Güvenlik Konseyi’nin herhangi bir yaptırımını ve Dünyanın herhangi bir ülkesindeki para aklamayla ilgili yasaları ihlal etmediğini ve bu fonların Birleşmiş Milletler Güvenlik Konseyi kararlarıyla uygulanan yaptırımlarla, Amerika Birleşik Devletleri’nin İran yaptırımlarıyla ve kıymetli metaller piyasasının tabi olduğu diğer yaptırımlarla herhangi bir şekilde ilgili olmadıklarını, bu yaptırımlar doğrultusunda ticari ilişkisini yürüteceğini, <strong>${F}</strong>’den temin edilen ürünlerin her ne suretle olursa olsun İran İslam Cumhuriyeti menşeli gerçek ve/veya tüzel kişilerine doğrudan veya dolaylı olarak konu edilmeyeceğini; bu malları, malların meşru sahipleri olduklarının kanıtını ibraz eden kişilerden temin ettiğini; suç faaliyetleri yoluyla elde edilen veya suç faaliyetleriyle ilgili olan ya da suç faaliyetlerini finanse eden, geliştiren veya üzerini örten malların satın alınmasını ve ticaretini önlemek için gerekli bütün önlemleri almış olduğunu; tedarik zincirinin hiçbir halkasında çatışmaları finanse etmediğini, insan hakları ihlallerine, kara para aklamaya ve terörizmin finansmanına karışmadığını; devlet dışı silahlı grupları veya kamusal ve özel güvenlik güçlerini desteklemediğini; bu malları, malların menşe ülkesinin ilgili mevzuatına uygun olarak teslim aldığını; altının/gümüşün menşei hususunda yalan beyanda bulunmadığını; herhangi bir işin veya hizmetin ifasında çocuk işçi kullanmadığını; ilgili çevre mevzuatına uyduğunu ve çevrenin korunmasıyla ve sürdürülebilir kalkınmayla ilgili bütün yasal hükümleri yerine getirdiğini; iş almak veya başka bir avantaj elde etmek amacıyla doğrudan veya aracılar vasıtasıyla yabancı bir devlet görevlisine veya bir özel sektör çalışanına haksız kazanç veya rüşvet teklif etmediğini veya sağlamadığını; OECD Altın Tedarik ve OECD’nin Madenlerin İhtilaflardan Etkilenen ve Yüksek Riskli Bölgelerden Sorumluluk Bilinciyle Tedariki için Gerekli Özeni Gösterme Rehberine ve LBMA Sorumlu Altın/Gümüş Rehberine uyum gösterildiğini; altının/gümüşün çıkarılmasında, naklinde veya ticaretinde sistematik veya genel insan hakları ihlaline taraf olmadığını; müşterinin/hak sahibinin bir tüzel kişi olması durumunda, müşterinin/hak sahibinin bu beyanı kendi hissedarları, yönetim kurulu üyeleri, kendi çalışanları ve temsilcileri adına yaptığını ve bu beyanın kapsamına giren bütün faaliyetleri, kendi tedarikçilerinin, danışmanlarının, müşterilerinin ve diğer ortaklarının bu ilkelerle bağlı olmalarını sağlayacak şekilde yürütmeyi taahhüt ettiğini ve bu beyanda meydana gelen değişiklikleri <strong>${F}</strong>’ye bildireceğini beyan eder.
+      </p>
+
+      <p>
+        Yukarıdaki beyanlardan herhangi birinin yanlış olduğunun tespit edilmesi halinde, Müşteri/Hak Sahibi, <strong>${F}</strong>’nin bundan dolayı maruz kaldığı her türlü doğrudan ve dolaylı zarar, ziyan ve hasarı <strong>${F}</strong>’nin ilk yazılı talebi üzerine <strong>${F}</strong>’ye ödemeyi ve bundan kaynaklanacak her türlü sorumluluğun münhasıran kendisine ait olacağını kabul ve taahhüt eder.
+      </p>
+
+      <div class="sig-section">
+        <table class="sig-table">
+          <tr>
+            <td>
+              <div class="sig-hdr">MÜŞTERİ / HAK SAHİBİ</div>
+              <div class="sig-line"><strong>Cari Kodu:</strong> ${escapeHtml(v.musteriCariKodu)}</div>
+              <div class="sig-line"><strong>Ad/Soyad (Unvan):</strong> ${escapeHtml(v.musteriUnvan)}</div>
+              <div class="sig-line"><strong>Adres:</strong> ${escapeHtml(v.musteriAdres)}</div>
+              <div class="sig-line"><strong>Vergi Dairesi:</strong> ${escapeHtml(v.musteriVergiDairesi)}</div>
+              <div class="sig-line"><strong>T.C. Kimlik / Vergi No:</strong> ${escapeHtml(v.musteriVkn)}</div>
+            </td>
+            <td style="text-align:center;">
+              <div class="sig-hdr">TEMSİLCİ — TARİH, KAŞE, İMZA</div>
+              <div class="sig-line"><strong>Tarih:</strong> ${escapeHtml(v.tarihStr)}</div>
+              <div class="sig-line" style="margin-top:26px;">Kaşe / İmza</div>
+            </td>
+          </tr>
+        </table>
+      </div>
+    </div>
+
+    <!-- EK 4: YETKİLENDİRME YAZISI (Yeni Sayfa) -->
+    <div class="annex-page">
+      <div class="annex-code">EK 4</div>
+      <div class="annex-title">
+        ${F} ile Müşteri Adına İşlem Yapmaya Yetkili Gerçek Kişi/Kişilerle İlgili Bilgiler
+      </div>
+
+      <p>
+        Aşağıda adı geçen kişi/kişileri münferiden <strong>${F}</strong> ile yapılacak işlemlerde, Şirketimiz adına kıymetli metal satın alma/satma ve kıymetli metal teslim alma ve/veya kıymetli metal teslim etme, Türk Lirası ve/veya efektif yabancı para teslim alma ve/veya teslim etme işlemlerini yerine getirmeye, işleme konu döviz/kıymetli madeni göndermeye veya gönderilmesine ilişkin talimatlar vermeye ve bu işlemler ile ilgili olarak <strong>${F}</strong> tarafından düzenlenecek Kıymetli Maden Alım/Satım Belgelerini ve/veya Döviz Alım/Satım Belgelerini imzalamaya tam olarak yetkili kıldık.
+      </p>
+
+      <table class="auth-table">
+        <thead>
+          <tr>
+            <th style="width:34px;">NO</th>
+            <th style="width:27%;">ADI SOYADI<br/>(T.C. KİMLİK NO)</th>
+            <th style="width:24%;">İLETİŞİM BİLGİLERİ<br/>(TEL / E-POSTA)</th>
+            <th style="width:27%;">ADRES</th>
+            <th style="width:16%;">İMZA</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td class="col-no">1</td><td></td><td></td><td></td><td></td></tr>
+          <tr><td class="col-no">2</td><td></td><td></td><td></td><td></td></tr>
+          <tr><td class="col-no">3</td><td></td><td></td><td></td><td></td></tr>
+          <tr><td class="col-no">4</td><td></td><td></td><td></td><td></td></tr>
+          <tr><td class="col-no">5</td><td></td><td></td><td></td><td></td></tr>
+        </tbody>
+      </table>
+
+      <p>
+        İşbu yetki belgesinde adı geçen kişi/kişilerin imza yetkileri hakkında aksine karar alınması halinde, ilgili karar tarafınıza yazılı olarak bildirilinceye kadar yukarıdaki bilgilerin ve yetkilendirmenin geçerli olacağını kabul, beyan ve taahhüt ederiz.
+      </p>
+
+      <div class="sig-section">
+        <table class="sig-table">
+          <tr>
+            <td>
+              <div class="sig-hdr">MÜŞTERİ / HAK SAHİBİ TEMSİLCİSİ</div>
+              <div class="sig-line"><strong>Cari Kodu:</strong> ${escapeHtml(v.musteriCariKodu)}</div>
+              <div class="sig-line"><strong>Ad/Soyad (Unvan):</strong> ${escapeHtml(v.musteriUnvan)}</div>
+              <div class="sig-line"><strong>T.C. Kimlik / Vergi No:</strong> ${escapeHtml(v.musteriVkn)}</div>
+              ${v.musteriTelefon ? `<div class="sig-line"><strong>Telefon:</strong> ${escapeHtml(v.musteriTelefon)}</div>` : ""}
+            </td>
+            <td style="text-align:center;">
+              <div class="sig-hdr">TARİH, KAŞE, İMZA</div>
+              <div class="sig-line"><strong>Tarih:</strong> ${escapeHtml(v.tarihStr)}</div>
+              <div class="sig-line" style="margin-top:26px;">Kaşe / İmza</div>
+            </td>
+          </tr>
+        </table>
       </div>
     </div>
   </div>

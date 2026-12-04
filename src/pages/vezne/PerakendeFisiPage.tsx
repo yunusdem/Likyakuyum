@@ -111,7 +111,7 @@ import { checkAndAutoUpdatePrinterAgent } from "../../services/silentPrintServic
 import { SarrafFisService, UrunItem } from "../../services/sarrafFisService";
 import { KurService } from "../../services/kurService";
 import { triggerAdjacentBinoculars } from "../../utils/shortcutUtils";
-import { MasakService, MasakEslesme } from "../../services/masakService";
+import { MasakService, MasakEslesme, masakYineDeDevamEdilebilirMi } from "../../services/masakService";
 import { MasakSonucModal } from "../../components/masak/MasakSonucModal";
 import { StatisticService, StatisticItem } from "../../services/statisticService";
 import { IstatistikSecimModal } from "./IstatistikSecimModal";
@@ -1058,6 +1058,7 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
 
   // MASAK States
   const [masakModalOpen, setMasakModalOpen] = useState<boolean>(false);
+  const [masakOverrideKey, setMasakOverrideKey] = useState<string>("");
   const [masakResult, setMasakResult] = useState<{
     queriedName?: string;
     queriedId?: string;
@@ -1086,9 +1087,16 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
   const [detayTelefon, setDetayTelefon] = useState<string>("");
   const [detayEposta, setDetayEposta] = useState<string>("");
 
+  const effectiveMasakQueriedId = (masakResult.queriedId || aliciVknTckn || detayVknTckn || "").trim();
+  const currentMasakOverrideKey = `${(masakResult.queriedName || aliciUnvan || detayUnvan || "").trim().toLowerCase()}|${effectiveMasakQueriedId.toLowerCase()}`;
+  const canContinueMasak = masakYineDeDevamEdilebilirMi(masakResult.matches, effectiveMasakQueriedId);
+  const isMasakOverridden = Boolean(canContinueMasak && masakOverrideKey && masakOverrideKey === currentMasakOverrideKey);
   const isMasakBlocked = Boolean(
     isMasakKontroluVar &&
-    masakResult.searched && masakResult.matches && masakResult.matches.length > 0
+    masakResult.searched &&
+    masakResult.matches &&
+    masakResult.matches.length > 0 &&
+    !isMasakOverridden
   );
 
   // Print Preview Modal
@@ -10366,9 +10374,15 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
         show={masakModalOpen}
         onHide={() => setMasakModalOpen(false)}
         queriedName={masakResult.queriedName}
-        queriedId={masakResult.queriedId}
+        queriedId={effectiveMasakQueriedId || masakResult.queriedId}
         matches={masakResult.matches}
         searched={masakResult.searched}
+        canContinueAnyway={canContinueMasak}
+        onContinueAnyway={() => {
+          setMasakOverrideKey(currentMasakOverrideKey);
+          setMasakModalOpen(false);
+          showWarning("İsim benzerliği onaylandı (T.C. Kimlik / VKN farklı). İşleme devam edebilirsiniz.");
+        }}
       />
       )}
 

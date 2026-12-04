@@ -46,7 +46,7 @@ import { SayfaCikisUyarisiModal, useSayfaCikisUyarisi } from "../../components/c
 import { isCtrlNEvent } from "../../utils/keyboardShortcuts";
 import LookupModal, { LookupColumn } from "../../components/common/LookupModal";
 import FisDurbunModal from "../../components/common/FisDurbunModal";
-import { MasakService, MasakEslesme } from "../../services/masakService";
+import { MasakService, MasakEslesme, masakYineDeDevamEdilebilirMi } from "../../services/masakService";
 import { MasakSonucModal } from "../../components/masak/MasakSonucModal";
 import MasakModal from "../../components/masak/MasakModal";
 import { DovizFisiPrintModal } from "./DovizFisiPrintModal";
@@ -813,6 +813,7 @@ export const DovizFisiPage: React.FC = () => {
   // MASAK Sorgulama ve Limit Takip Durumu
   const [isSearchingMasak, setIsSearchingMasak] = useState<boolean>(false);
   const [masakModalOpen, setMasakModalOpen] = useState<boolean>(false);
+  const [masakOverrideKey, setMasakOverrideKey] = useState<string>("");
   const [masakManagementOpen, setMasakManagementOpen] = useState<boolean>(false);
   const [showMasakConfirmModal, setShowMasakConfirmModal] = useState<boolean>(false);
   const [showMasakCustomerWarningModal, setShowMasakCustomerWarningModal] = useState<boolean>(false);
@@ -3895,8 +3896,18 @@ export const DovizFisiPage: React.FC = () => {
   const masakLimitLabel = masakStatus.limitLabel;
   const masakLimitTitle = masakStatus.limitTitle;
 
-  // MASAK Malvarlığı Dondurulanlar Bloke Durumu
-  const isMasakBlocked = Boolean((isMasakKontroluVar || isMasakLimitExceeded) && masakResult.searched && masakResult.matches && masakResult.matches.length > 0);
+  // MASAK Malvarlığı Dondurulanlar Bloke Durumu (İsim benzerliği + farklı TC durumunda "Yine de Devam Et" onayı varsa blok kalkar)
+  const effectiveMasakQueriedId = (masakResult.queriedId || vergiKimlikNo || "").trim();
+  const currentMasakOverrideKey = `${(masakResult.queriedName || unvan || "").trim().toLowerCase()}|${effectiveMasakQueriedId.toLowerCase()}`;
+  const canContinueMasak = masakYineDeDevamEdilebilirMi(masakResult.matches, effectiveMasakQueriedId);
+  const isMasakOverridden = Boolean(canContinueMasak && masakOverrideKey && masakOverrideKey === currentMasakOverrideKey);
+  const isMasakBlocked = Boolean(
+    (isMasakKontroluVar || isMasakLimitExceeded) &&
+    masakResult.searched &&
+    masakResult.matches &&
+    masakResult.matches.length > 0 &&
+    !isMasakOverridden
+  );
 
   // VKN / TCKN elle girildiğinde (10-11 hane) otomatik MASAK yaptırım / dondurulanlar sorgusu
   const lastAutoMasakVknRef = useRef<string>("");
@@ -4920,7 +4931,9 @@ export const DovizFisiPage: React.FC = () => {
         const cleanId = (vergiKimlikNo || "").trim();
         const currentTargetName = cleanName || cleanId;
         if (masakResult.searched && masakResult.queriedId === cleanId && masakResult.queriedName === currentTargetName) {
-          if (masakResult.matches && masakResult.matches.length > 0) {
+          const matchedKey = `${currentTargetName.trim().toLowerCase()}|${cleanId.trim().toLowerCase()}`;
+          const canBypassHere = masakYineDeDevamEdilebilirMi(masakResult.matches, cleanId) && masakOverrideKey === matchedKey;
+          if (masakResult.matches && masakResult.matches.length > 0 && !canBypassHere) {
             setMasakModalOpen(true);
             setNotification({
               type: "danger",
@@ -4941,7 +4954,9 @@ export const DovizFisiPage: React.FC = () => {
             matches,
             searched: true,
           });
-          if (matches.length > 0) {
+          const matchedKey = `${currentTargetName.trim().toLowerCase()}|${cleanId.trim().toLowerCase()}`;
+          const canBypassHere = masakYineDeDevamEdilebilirMi(matches, cleanId) && masakOverrideKey === matchedKey;
+          if (matches.length > 0 && !canBypassHere) {
             setMasakModalOpen(true);
             setNotification({
               type: "danger",
@@ -11155,10 +11170,19 @@ export const DovizFisiPage: React.FC = () => {
         show={masakModalOpen}
         onHide={() => setMasakModalOpen(false)}
         queriedName={masakResult.queriedName}
-        queriedId={masakResult.queriedId}
+        queriedId={effectiveMasakQueriedId || masakResult.queriedId}
         matches={masakResult.matches}
         searched={masakResult.searched}
         onOpenMasakManagement={() => setMasakManagementOpen(true)}
+        canContinueAnyway={canContinueMasak}
+        onContinueAnyway={() => {
+          setMasakOverrideKey(currentMasakOverrideKey);
+          setMasakModalOpen(false);
+          setNotification({
+            type: "warning",
+            message: "İsim benzerliği onaylandı (T.C. Kimlik / VKN farklı). İşleme devam edebilirsiniz.",
+          });
+        }}
       />
       )}
 
