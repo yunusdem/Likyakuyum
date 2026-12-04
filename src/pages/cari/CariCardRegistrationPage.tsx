@@ -58,6 +58,8 @@ import { CariKimlikFotografSection } from "../../components/cari/CariKimlikFotog
 import { KimlikDegistirmeNedeniBelgeSection } from "../../components/cari/KimlikDegistirmeNedeniBelgeSection";
 import { CerceveSozlesmeModal } from "../../components/vezne/CerceveSozlesmeModal";
 import { OcrExtractedData } from "../../utils/kimlikOcrParser";
+import { trAnahtar, ilKaydiBul, turkiyeKaydi, ulkeKaydiBul } from "../../utils/ilUlkeEslesme";
+import { ilPlakaKodu } from "../../utils/ilPlaka";
 import { ebelgeService } from "../../services/ebelgeService";
 import { KnskCariAlani } from "../ebelge/EBelgeKnsk";
 // Mobil cari erişimi (docs/MOBIL_CARI_YOL_HARITASI.md): yöneticiye, Mobil modülü açık firmada ayrı sekme
@@ -156,12 +158,8 @@ const labelColStyleSettings: React.CSSProperties = {
   maxWidth: "175px",
 };
 
-const normalizeTr = (str: string): string => {
-  return (str || "")
-    .toLocaleLowerCase("tr-TR")
-    .replace(/[\s\-_]/g, "")
-    .trim();
-};
+// Türkçe harfler katlanır: country-state-city "Istanbul" ile il listesindeki "İSTANBUL" eşleşir (utils/ilUlkeEslesme.ts).
+const normalizeTr = (str: string): string => trAnahtar(str);
 
 export interface CariCardRegistrationPageProps {
   isModal?: boolean;
@@ -358,10 +356,8 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
         extracted.belgeTuru === 2 ||
         extracted.belgeTuru === 3
       ) {
-        const matchTr = lookups.ulkeList.find((u) => {
-          const n = normalizeTr(u.ad);
-          return n.includes("turk") || (u.kod && u.kod.trim().toUpperCase() === "TR");
-        });
+        // Kodu TR olan ilk satır değil (serbest bölgeler de TR kodlu): Türkiye satırı
+        const matchTr = turkiyeKaydi(lookups.ulkeList);
         const turkeyId = matchTr ? matchTr.id : 218;
         next.ulkeId = turkeyId;
         next.uyrukId = turkeyId;
@@ -389,14 +385,7 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
         if (matchIl) {
           matchedIlId = matchIl.id;
           next.ilId = matchIl.id;
-          const stateMatch = availableStates.find((s) => normalizeTr(s.name) === normalizeTr(matchIl.ad));
-          if (stateMatch) {
-            setSelectedStateCode(stateMatch.isoCode);
-            setSelectedProvinceName(stateMatch.name);
-          } else {
-            setSelectedStateCode(String(matchIl.id).padStart(2, "0"));
-            setSelectedProvinceName(matchIl.ad);
-          }
+          ilKutusunuDoldur(matchIl);
         }
       }
 
@@ -421,16 +410,7 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
           if (!next.ilId && matchIlce.ustId) {
             next.ilId = matchIlce.ustId;
             const parentIl = lookups.ilList.find((il) => il.id === matchIlce.ustId);
-            if (parentIl) {
-              const stateMatch = availableStates.find((s) => normalizeTr(s.name) === normalizeTr(parentIl.ad));
-              if (stateMatch) {
-                setSelectedStateCode(stateMatch.isoCode);
-                setSelectedProvinceName(stateMatch.name);
-              } else {
-                setSelectedStateCode(String(parentIl.id).padStart(2, "0"));
-                setSelectedProvinceName(parentIl.ad);
-              }
-            }
+            if (parentIl) ilKutusunuDoldur(parentIl);
           }
         }
       }
@@ -490,7 +470,7 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
       return selectedUlke.kod.trim().toUpperCase();
     }
     const norm = normalizeTr(selectedUlke.ad);
-    if (norm.includes("turk") || norm === "tr") return "TR";
+    if (norm.startsWith("turkiye") || norm === "turkey" || norm === "tr") return "TR";
     const match = Country.getAllCountries().find(
       (c) => normalizeTr(c.name) === norm
     );
@@ -502,6 +482,17 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
     return State.getStatesOfCountry(selectedCountryIso);
   }, [selectedCountryIso]);
 
+  // İl satırını il kutusuna yazar: kütüphanedeki il, adıyla ya da plakasıyla (KOD / il adı) bulunur. Kayıt numarası plaka
+  // sayılmaz: İSTANBUL'un numarası 43, 43 plakası Kütahya.
+  const ilKutusunuDoldur = (il: { ad: string; kod?: string | null }) => {
+    const plaka = ilPlakaKodu(il.ad, il.kod);
+    const st =
+      availableStates.find((s) => normalizeTr(s.name) === normalizeTr(il.ad)) ||
+      (plaka ? availableStates.find((s) => s.isoCode === plaka) : undefined);
+    setSelectedStateCode(st ? st.isoCode : "");
+    setSelectedProvinceName(st ? st.name : il.ad);
+  };
+
   // İl ve İlçe adlarını formData veya lookup değiştikçe senkronize et
   useEffect(() => {
     if (!formData.ilId) {
@@ -511,14 +502,7 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
     }
     const foundIl = lookups.ilList.find((x) => x.id === formData.ilId);
     if (foundIl) {
-      const match = availableStates.find((s) => normalizeTr(s.name) === normalizeTr(foundIl.ad));
-      if (match) {
-        setSelectedStateCode(match.isoCode);
-        setSelectedProvinceName(match.name);
-      } else {
-        setSelectedStateCode(String(foundIl.id).padStart(2, "0"));
-        setSelectedProvinceName(foundIl.ad);
-      }
+      ilKutusunuDoldur(foundIl);
     } else {
       const match = availableStates.find((s) => parseInt(s.isoCode, 10) === formData.ilId);
       if (match) {
@@ -568,7 +552,7 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
       return selectedUlke.kod.trim().toUpperCase();
     }
     const norm = normalizeTr(selectedUlke.ad);
-    if (norm.includes("turk") || norm === "tr") return "TR";
+    if (norm.startsWith("turkiye") || norm === "turkey" || norm === "tr") return "TR";
     const match = Country.getAllCountries().find(
       (c) => normalizeTr(c.name) === norm
     );
@@ -581,12 +565,8 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
 
     // 1. Ülke Değişikliği (Ülke değişince otomatik uyruk gelir, il ve ilçe sıfırlanır)
     if (loc.countryCode !== selectedCountryIso) {
-      const match = lookups.ulkeList.find((u) => {
-        if (u.kod && u.kod.trim().toUpperCase() === loc.countryCode) return true;
-        const n1 = normalizeTr(u.ad);
-        const n2 = normalizeTr(loc.countryName);
-        return n1 === n2 || (loc.countryCode === "TR" && n1.includes("turk"));
-      });
+      // TR için Türkiye satırı; kodu TR olan ilk satır ada göre sıralı listede "Ahl Serbest Bölge"dir
+      const match = ulkeKaydiBul(lookups.ulkeList, loc.countryCode, loc.countryName);
       const resolvedUlkeId = match ? match.id : (loc.countryCode === "TR" ? 218 : null);
       handleInputChange("ulkeId", resolvedUlkeId);
       // Ülke seçilince otomatik uyruk gelecek
@@ -609,18 +589,10 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
       if (!loc.stateCode && !loc.stateName) {
         handleInputChange("ilId", null);
       } else {
-        const matchIl = lookups.ilList.find(
-          (il) =>
-            normalizeTr(il.ad) === normalizeTr(loc.stateName) ||
-            il.id === parseInt(loc.stateCode, 10)
-        );
-        if (matchIl) {
-          handleInputChange("ilId", matchIl.id);
-        } else if (loc.stateCode && !isNaN(parseInt(loc.stateCode, 10))) {
-          handleInputChange("ilId", parseInt(loc.stateCode, 10));
-        } else {
-          handleInputChange("ilId", null);
-        }
+        // İl listesinden (TUR=3) ad ya da plaka ile. Plaka (34) kayıt numarası olarak yazılmaz: şablonda 34 = TAVAS vergi
+        // dairesi. Listede yoksa kimlik boş gider; kayıtta il adından (ilAdi) sunucu il satırını bulur ya da ekler.
+        const matchIl = ilKaydiBul(lookups.ilList, loc.stateName, loc.stateCode, loc.countryCode);
+        handleInputChange("ilId", matchIl ? matchIl.id : null);
       }
     }
 
@@ -1815,12 +1787,8 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
                               onChange={(e) => {
                                 const chosenIso = e.target.value;
                                 const chosenCountry = Country.getCountryByCode(chosenIso);
-                                const match = lookups.ulkeList.find((u) => {
-                                  if (u.kod && u.kod.trim().toUpperCase() === chosenIso) return true;
-                                  const n1 = normalizeTr(u.ad);
-                                  const n2 = normalizeTr(chosenCountry?.name || "");
-                                  return n1 === n2 || (chosenIso === "TR" && n1.includes("turk"));
-                                });
+                                // TR için Türkiye satırı (serbest bölgeler de TR kodlu)
+                                const match = ulkeKaydiBul(lookups.ulkeList, chosenIso, chosenCountry?.name || "");
                                 handleInputChange("uyrukId", match ? match.id : (chosenIso === "TR" ? 218 : null));
                               }}
                             >

@@ -2,6 +2,7 @@ import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { logger } from "../utils/logger.js";
 import { ApiError } from "../utils/ApiError.js";
+import { iptalsizVe, kuyumIptalKolonlari } from "../utils/kuyumIptal.js";
 
 /** TL'nin PARA_ID'si (services/rapor/raporOrtak.ts TL_PARA_SQL ile aynı ifade; rapor modülüne bağımlılık kurmamak için burada). */
 const TL_PARA_SQL = `ISNULL((SELECT TOP 1 PARA_ID FROM dbo.TODVZ_PARA WHERE RTRIM(UPPER(KOD)) IN ('TL','TRY') ORDER BY PARA_ID), 1)`;
@@ -203,6 +204,8 @@ export class CariHareketSqlRepository {
     try {
       const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
       await CariHareketSqlRepository.ensureTablesExist(pool);
+      // İptal edilen sarraf / perakende fişi (göç 056) cari hareketi değildir — silinmiş gibi (docs/EBELGE_IPTAL_YOL_HARITASI.md K8)
+      const iptalKolonu = await kuyumIptalKolonlari(pool);
 
       const request = pool.request();
       let startParam: Date | null = null;
@@ -295,6 +298,7 @@ export class CariHareketSqlRepository {
       if (!onlyCariHareket) {
       // 2. TODVZ_SARRAF_FISI (Sadece Türü Cari (ODEME_ARACI_TURU = 1) olan Ödeme Satırları)
       let sfWhere = ["OS.[ODEME_ARACI_TURU] = 1", "(COALESCE(NULLIF(OS.[CARI_KART_ID], 0), NULLIF(SF.[CARI_KART_ID], 0)) IS NOT NULL)"];
+      if (iptalKolonu.sarraf) sfWhere.push("ISNULL(SF.[IPTAL], 0) = 0");
       if (startParam) sfWhere.push("SF.[TARIH] >= @startDate");
       if (endParam) sfWhere.push("SF.[TARIH] <= @endDate");
       if (filters?.cariKartId) sfWhere.push("COALESCE(NULLIF(OS.[CARI_KART_ID], 0), NULLIF(SF.[CARI_KART_ID], 0)) = @cariKartId");
@@ -416,6 +420,7 @@ export class CariHareketSqlRepository {
 
       // 4. TODVZ_FATURA (Perakende Faturası - Sadece Cari seçilmiş ödemeler)
       let fatWhere = ["(COALESCE(NULLIF(FO.[CARI_KART_ID], 0), NULLIF(FAT.[CARI_KART_ID], 0)) IS NOT NULL)"];
+      if (iptalKolonu.fatura) fatWhere.push("ISNULL(FAT.[IPTAL], 0) = 0");
       if (startParam) fatWhere.push("FAT.[TARIH] >= @startDate");
       if (endParam) fatWhere.push("FAT.[TARIH] <= @endDate");
       if (filters?.cariKartId) fatWhere.push("COALESCE(NULLIF(FO.[CARI_KART_ID], 0), NULLIF(FAT.[CARI_KART_ID], 0)) = @cariKartId");
@@ -1418,6 +1423,8 @@ export class CariHareketSqlRepository {
       const sfFilter = userFilter ? "AND (SF.[EKLEYEN_ID] = @uId OR (@vId > 0 AND SF.[VEZNE_ID] = @vId))" : "";
       const fFilter = userFilter ? "AND (F.[EKLEYEN_ID] = @uId OR (@vId > 0 AND F.[VEZNE_ID] = @vId))" : "";
       const fatFilter = userFilter ? "AND (FAT.[EKLEYEN_ID] = @uId OR (@vId > 0 AND FAT.[VEZNE_ID] = @vId))" : "";
+      // İptal edilen sarraf / perakende fişi listede olmadığı gibi gezinmede de yok (göç 056)
+      const iptalKolonu = await kuyumIptalKolonlari(pool);
 
       const query = `
         WITH CombinedMovements AS (
@@ -1441,7 +1448,7 @@ export class CariHareketSqlRepository {
           WHERE OS.[ODEME_ARACI_TURU] = 1 
             AND (COALESCE(NULLIF(OS.[CARI_KART_ID], 0), NULLIF(SF.[CARI_KART_ID], 0)) IS NOT NULL)
             ${baslangic ? "AND SF.[TARIH] >= CAST(@BAS AS date)" : ""}
-            ${sfFilter}
+            ${sfFilter}${iptalsizVe(iptalKolonu.sarraf, "SF")}
 
           UNION ALL
 
@@ -1464,7 +1471,7 @@ export class CariHareketSqlRepository {
           LEFT JOIN [dbo].[TODVZ_FATURA_ODEME] FO WITH (NOLOCK) ON FO.[FATURA_ID] = FAT.[FATURA_ID] AND (FO.[ODEME_ARACI_TURU] = 1 OR FO.[CARI_KART_ID] IS NOT NULL)
           WHERE (COALESCE(NULLIF(FO.[CARI_KART_ID], 0), NULLIF(FAT.[CARI_KART_ID], 0)) IS NOT NULL)
             ${baslangic ? "AND FAT.[TARIH] >= CAST(@BAS AS date)" : ""}
-            ${fatFilter}
+            ${fatFilter}${iptalsizVe(iptalKolonu.fatura, "FAT")}
         )
         SELECT 
           [ID] AS [CARI_HAREKET_ID],
@@ -1523,6 +1530,7 @@ export class CariHareketSqlRepository {
     try {
       const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
       await CariHareketSqlRepository.ensureTablesExist(pool);
+      const iptalKolonu = await kuyumIptalKolonlari(pool); // iptal edilen sarraf fişi bakiyeye girmez (göç 056)
 
       const id = parseInt(String(cariKartId), 10);
 
@@ -1625,7 +1633,7 @@ export class CariHareketSqlRepository {
             INNER JOIN [dbo].[TODVZ_ODEME_SATIRI] S WITH (NOLOCK) ON S.[SARRAF_FISI_ID] = F.[SARRAF_FISI_ID]
             LEFT JOIN [dbo].[TODVZ_PARA] P WITH (NOLOCK) ON (S.[PARA_ID] = P.[PARA_ID] OR UPPER(LTRIM(RTRIM(P.[KOD]))) = UPPER(LTRIM(RTRIM(S.[PARA_KODU]))))
           WHERE S.[ODEME_ARACI_TURU] = 1 
-            AND (S.[CARI_KART_ID] = @id OR (ISNULL(S.[CARI_KART_ID], 0) = 0 AND F.[CARI_KART_ID] = @id))
+            AND (S.[CARI_KART_ID] = @id OR (ISNULL(S.[CARI_KART_ID], 0) = 0 AND F.[CARI_KART_ID] = @id))${iptalsizVe(iptalKolonu.sarraf, "F")}
         )
         SELECT 
           PR.[PARA_ID],

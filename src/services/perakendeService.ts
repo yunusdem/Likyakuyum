@@ -1,5 +1,6 @@
 import { apiClient } from "./apiClient";
 import { notifyVezneBakiyeChanged } from "./vezneSyncService";
+import type { KuyumIptalSonucu } from "./sarrafFisService";
 
 export interface PerakendeUrunItem {
   altinUrunId: number | null;
@@ -107,6 +108,9 @@ export interface PerakendeFaturaModel {
   gibStatuKodu?: string | null;
   ekleyenId?: number | null;
   eklemeZamani?: string | null;
+  /** Fiş iptal edildi; ebelgeKilidi: fişi değiştirmeyi engelleyen e-Belge durumu (docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K13) */
+  iptal?: boolean;
+  ebelgeKilidi?: string | null;
   satirlar?: PerakendeFaturaSatiriItem[];
   odemeler?: PerakendeFaturaOdemeItem[];
 }
@@ -217,6 +221,8 @@ export interface PerakendeFaturaListItem {
   gibStatuKodu?: string | null;
   ekleyenId?: number | null;
   eklemeZamani?: string | null;
+  /** Fiş iptal edildi (göç 056) */
+  iptal?: boolean;
 }
 
 export interface PerakendeFaturaFilter {
@@ -278,10 +284,19 @@ export class PerakendeService {
   }
 
   /**
-   * Faturayı siler ve satılan altın ürünlerini stoğa iade eder
+   * Fişi iptal eder (perakende fişleri silinmez; docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K23, K26): ürünler stoğa döner, vezne ve
+   * cari etkileri geri alınır. Gönderilmiş e-Arşiv'in iptali önce GİB'e bildirilir; gönderilmemiş e-Arşiv gönderilip hemen
+   * iptal edilir. `iptal` false dönerse sonuç bekleniyordur, kabul edilince fiş kendiliğinden iptal edilir.
    */
-  static async deleteInvoice(id: number): Promise<void> {
-    await apiClient.delete(`/perakende/fatura/${id}`);
-    notifyVezneBakiyeChanged({ type: "perakende_delete", id });
+  static async iptalInvoice(id: number): Promise<KuyumIptalSonucu> {
+    const res = await apiClient.post<KuyumIptalSonucu>(`/perakende/fatura/${id}/iptal`);
+    notifyVezneBakiyeChanged({ type: "perakende_iptal", id });
+    const d: any = res?.data || {};
+    return {
+      iptal: Boolean(d.iptal),
+      ebelgeIptal: d.ebelgeIptal || { durum: "YOK", mesaj: res?.message || "", belgeSayisi: 0 },
+      iadeBekleyenAdet: Number(d.iadeBekleyenAdet) || 0,
+      iadeBekleyenTutar: Number(d.iadeBekleyenTutar) || 0,
+    };
   }
 }

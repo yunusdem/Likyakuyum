@@ -9,9 +9,10 @@ import { PERAKENDE_SATIR_PARASI, belgeTablolari, sarrafAdetliKurSql, type BelgeT
  * Bölümler firmanın lisansına göre süzülür. Yalnızca SELECT.
  *
  * Eşlemeler:
- *  - Sarraf fişi: FIS_NO → BELGE_NO, SAAT → ZAMAN, ürün → PARA_ID; miktar ürün tipine göre gram ya da adet (Kâr/Zarar ile aynı kural); işçilik → ISCILIK (TL).
+ *  - Sarraf fişi: FIS_NO → BELGE_NO, SAAT → ZAMAN, ürün → PARA_ID; miktar ürün tipine göre gram ya da adet (Kâr/Zarar ile aynı kural); işçilik → ISCILIK (TL);
+ *    IPTAL / IPTAL_TARIHI (göç 056; kolon yoksa 0).
  *  - Perakende / ticari fiş (TODVZ_FATURA): FATURA_NO → BELGE_NO, ALICI_UNVAN → UNVAN, ALICI_VKN_TCKN → VERGI_KIMLIK_NO, saat UTC → İstanbul (+3),
- *    FATURA_TIPI 1 → satış, E_BELGE_DURUMU 4 → IPTAL; tutarlar fatura kuruyla TL. Perakende barkodsuz satır: stok parası ve miktarı; barkodlu satır: HAS gramı
+ *    FATURA_TIPI 1 → satış, IPTAL kolonu (göç 056) ya da E_BELGE_DURUMU 4 → IPTAL, IPTAL_TARIHI; tutarlar fatura kuruyla TL. Perakende barkodsuz satır: stok parası ve miktarı; barkodlu satır: HAS gramı
  *    (para = HAS); ticari satır: fatura parası (yoksa TL), miktar = adet. Kimlik alanları (meslek, doğum tarihi, uyruk, pasaport …) bu fişlerde yoktur → NULL.
  *  - Komisyon, BSMV, KMV yalnız döviz fişinde vardır; diğer bölümlerde 0.
  * FIS_ID kaynaklar arasında tekildir (sarraf +500.000.000, perakende +1.000.000.000, ticari +1.500.000.000) → `S.FIS_ID=F.FIS_ID` aynen çalışır.
@@ -73,6 +74,8 @@ export async function fisKaynagi(pool: sql.ConnectionPool, p: RaporParametreler,
     CASE WHEN COL_LENGTH('dbo.TODVZ_SARRAF_FISI_SATIRI','URUN_TIPI') IS NULL THEN 0 ELSE 1 END satirUrunTipi,
     CASE WHEN COL_LENGTH('dbo.TODVZ_PARA','URUN_TIPI') IS NULL THEN 0 ELSE 1 END paraUrunTipi,
     CASE WHEN COL_LENGTH('dbo.TODVZ_FIS_SATIRI','SERI_NO') IS NULL THEN 0 ELSE 1 END satirSeri,
+    CASE WHEN COL_LENGTH('dbo.TODVZ_SARRAF_FISI','IPTAL') IS NULL OR COL_LENGTH('dbo.TODVZ_SARRAF_FISI','IPTAL_TARIHI') IS NULL THEN 0 ELSE 1 END sarrafIptal,
+    CASE WHEN COL_LENGTH('dbo.TODVZ_FATURA','IPTAL') IS NULL OR COL_LENGTH('dbo.TODVZ_FATURA','IPTAL_TARIHI') IS NULL THEN 0 ELSE 1 END faturaIptal,
     ${TL_PARA_SQL} tlId, (SELECT TOP 1 PARA_ID FROM dbo.TODVZ_PARA WHERE RTRIM(UPPER(KOD))='HAS' ORDER BY PARA_ID) hasId`)).recordset[0] || {};
   const tlId = Number(k.tlId) || 1, hasId = Number(k.hasId) || tlId;
   const fParcalar: string[] = [], sParcalar: string[] = [];
@@ -92,7 +95,7 @@ export async function fisKaynagi(pool: sql.ConnectionPool, p: RaporParametreler,
     fParcalar.push(`SELECT ${kayma}+SF.SARRAF_FISI_ID, CAST(2 AS int), SF.VEZNE_ID, CAST(SF.TIP AS int), SF.TARIH, ISNULL(SF.SAAT, SF.TARIH), CAST('' AS char(20)), SF.FIS_NO,
       ${k.sarrafIstatistik ? "SF.ISTATISTIK_ID" : "CAST(NULL AS int)"}, SF.CARI_KART_ID, SF.UNVAN, SF.KISILIK_TIPI,
       SF.UYRUK_ID, SF.ULKE_ID, SF.VERGI_DAIRESI_ID, SF.VERGI_KIMLIK_NO, SF.BABA_ADI, SF.ADRES, SF.PASAPORT_NO, ISNULL(ST.tutar,0), ISNULL(ST.tutar,0), SF.EKLEYEN_ID, SF.EKLEME_ZAMANI,
-      CAST(0 AS float), CAST(0 AS bit), CAST(NULL AS datetime), SF.DOGUM_TARIHI, SF.DOGUM_YERI, SF.KIMLIK_SERI_NO, SF.ANNE_ADI, SF.MASAK_LISTESINDE_VAR, SF.MESLEK_ID, SF.SUPHELI_ISLEMLER_YETKILI_ID,
+      CAST(0 AS float), ${k.sarrafIptal ? "CAST(ISNULL(SF.IPTAL,0) AS bit), SF.IPTAL_TARIHI" : "CAST(0 AS bit), CAST(NULL AS datetime)"}, SF.DOGUM_TARIHI, SF.DOGUM_YERI, SF.KIMLIK_SERI_NO, SF.ANNE_ADI, SF.MASAK_LISTESINDE_VAR, SF.MESLEK_ID, SF.SUPHELI_ISLEMLER_YETKILI_ID,
       SF.BELGE_TURU, SF.TELEFON_NO
       FROM dbo.TODVZ_SARRAF_FISI SF
         OUTER APPLY (SELECT SUM(ISNULL(SX.TUTAR,0)) tutar FROM dbo.TODVZ_SARRAF_FISI_SATIRI SX WHERE SX.SARRAF_FISI_ID=SF.SARRAF_FISI_ID AND SX.URUN_ID IS NOT NULL) ST`);
@@ -123,7 +126,7 @@ export async function fisKaynagi(pool: sql.ConnectionPool, p: RaporParametreler,
       ${k.faturaIstatistik ? "FA.ISTATISTIK_ID" : "CAST(NULL AS int)"}, FA.CARI_KART_ID, FA.ALICI_UNVAN, CAST(NULL AS tinyint),
       CAST(NULL AS int), CAST(NULL AS int), CAST(NULL AS int), FA.ALICI_VKN_TCKN, CAST(NULL AS varchar(200)), FA.ADRES, CAST(NULL AS char(20)),
       ISNULL(FA.GENEL_TOPLAM,0)*${kur}, ISNULL(FA.GENEL_TOPLAM,0)*${kur}, FA.EKLEYEN_ID, FA.EKLEME_ZAMANI,
-      CAST(0 AS float), CAST(CASE WHEN ISNULL(FA.E_BELGE_DURUMU,0)=4 THEN 1 ELSE 0 END AS bit), CAST(NULL AS datetime), CAST(NULL AS datetime), CAST(NULL AS varchar(100)), CAST(NULL AS char(20)),
+      CAST(0 AS float), CAST(CASE WHEN ${k.faturaIptal ? "ISNULL(FA.IPTAL,0)=1 OR " : ""}ISNULL(FA.E_BELGE_DURUMU,0)=4 THEN 1 ELSE 0 END AS bit), ${k.faturaIptal ? "FA.IPTAL_TARIHI" : "CAST(NULL AS datetime)"}, CAST(NULL AS datetime), CAST(NULL AS varchar(100)), CAST(NULL AS char(20)),
       CAST(NULL AS varchar(200)), CAST(0 AS bit), CAST(NULL AS int), CAST(NULL AS int), CAST(NULL AS tinyint), FA.TELEFON
       FROM dbo.TODVZ_FATURA FA WHERE ${kosul}`);
     // Satır parası ve miktarı: ticari → fatura parası + adet; perakende barkodlu → HAS + has gramı; perakende barkodsuz → stok parası + stok miktarı

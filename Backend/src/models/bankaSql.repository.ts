@@ -3,6 +3,7 @@ import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { logger } from "../utils/logger.js";
 import { ApiError } from "../utils/ApiError.js";
+import { iptalsizVe, kuyumIptalKolonlari } from "../utils/kuyumIptal.js";
 import { FisDurbunFiltre, FisDurbunKolonlari, durbunFiltresiVar, durbunParametreleriniBagla, fisDurbunKosullari } from "../utils/fisDurbunFiltre.js";
 
 /** Banka hareketi dürbünü: vezne filtresi = banka hesabı, ürün = para birimi (hareket satırı), tutar = satırların TL toplamı */
@@ -205,11 +206,13 @@ export class BankaSqlRepository {
     const sarrafKaynak = (await pool.request().query(`
       SELECT CASE WHEN OBJECT_ID('dbo.TODVZ_ODEME_SATIRI') IS NULL OR OBJECT_ID('dbo.TODVZ_SARRAF_FISI') IS NULL
         OR COL_LENGTH('dbo.TODVZ_ODEME_SATIRI', 'CARI_KART_ID') IS NULL THEN 0 ELSE 1 END AS V`)).recordset[0]?.V;
+    // İptal edilen sarraf / perakende fişi (göç 056) banka bakiyesine girmez — silinmiş gibi (docs/EBELGE_IPTAL_YOL_HARITASI.md K8)
+    const iptalKolonu = await kuyumIptalKolonlari(pool);
     const sarrafBanka = (tip: number) => sarrafKaynak ? `ISNULL((
           SELECT SUM(os.TUTAR)
           FROM TODVZ_ODEME_SATIRI os
           JOIN TODVZ_SARRAF_FISI sf ON os.SARRAF_FISI_ID = sf.SARRAF_FISI_ID
-          WHERE (os.CARI_KART_ID = b.BANKA_ID OR os.POS_CIHAZI_ID = b.BANKA_ID) AND os.ODEME_ARACI_TURU = 3 AND sf.TIP = ${tip}
+          WHERE (os.CARI_KART_ID = b.BANKA_ID OR os.POS_CIHAZI_ID = b.BANKA_ID) AND os.ODEME_ARACI_TURU = 3 AND sf.TIP = ${tip}${iptalsizVe(iptalKolonu.sarraf, "sf")}
         ), 0)` : "0";
 
     let query = `
@@ -238,7 +241,7 @@ export class BankaSqlRepository {
           SELECT SUM(fo.TUTAR)
           FROM TODVZ_FATURA_ODEME fo
           JOIN TODVZ_FATURA fat ON fo.FATURA_ID = fat.FATURA_ID
-          WHERE (fo.CARI_KART_ID = b.BANKA_ID OR fo.POS_CIHAZI_ID = b.BANKA_ID) AND fo.ODEME_ARACI_TURU = 3 AND fat.FATURA_TIPI = 1
+          WHERE (fo.CARI_KART_ID = b.BANKA_ID OR fo.POS_CIHAZI_ID = b.BANKA_ID) AND fo.ODEME_ARACI_TURU = 3 AND fat.FATURA_TIPI = 1${iptalsizVe(iptalKolonu.fatura, "fat")}
         ), 0) AS TOPLAM_GIRIS,
         ISNULL((
           SELECT SUM(s.TUTAR_TL)
@@ -249,7 +252,7 @@ export class BankaSqlRepository {
           SELECT SUM(fo.TUTAR)
           FROM TODVZ_FATURA_ODEME fo
           JOIN TODVZ_FATURA fat ON fo.FATURA_ID = fat.FATURA_ID
-          WHERE (fo.CARI_KART_ID = b.BANKA_ID OR fo.POS_CIHAZI_ID = b.BANKA_ID) AND fo.ODEME_ARACI_TURU = 3 AND fat.FATURA_TIPI = 2
+          WHERE (fo.CARI_KART_ID = b.BANKA_ID OR fo.POS_CIHAZI_ID = b.BANKA_ID) AND fo.ODEME_ARACI_TURU = 3 AND fat.FATURA_TIPI = 2${iptalsizVe(iptalKolonu.fatura, "fat")}
         ), 0) AS TOPLAM_CIKIS
       FROM TODVZ_BANKA b
       LEFT JOIN TODVZ_TABLO_MADDESI tm ON tm.TABLO_MADDESI_ID = b.BANKA_ADI_ID
@@ -652,6 +655,7 @@ export class BankaSqlRepository {
              COL_LENGTH('dbo.TODVZ_FATURA', 'FIS_KAYNAGI') AS FIS_KAYNAGI,
              COL_LENGTH('dbo.TODVZ_ODEME_SATIRI', 'CARI_KART_ID') AS ODEME_CARI,
              COL_LENGTH('dbo.TODVZ_FATURA_ODEME', 'CARI_KART_ID') AS FATURA_ODEME_CARI`)).recordset[0] || {};
+    const iptalKolonu = await kuyumIptalKolonlari(pool); // iptal edilen sarraf / perakende fişi listelenmez (göç 056)
 
     const satirlar: BankaHareketModel[] = [];
     const ekle = (r: any, kaynak: "sarraf" | "perakende" | "ticari", giris: boolean, id: number, fisAdi: string) => {
@@ -697,7 +701,7 @@ export class BankaSqlRepository {
         JOIN TODVZ_BANKA b ON (os.CARI_KART_ID = b.BANKA_ID OR os.POS_CIHAZI_ID = b.BANKA_ID)
         LEFT JOIN TODVZ_CARI_KART c ON c.CARI_KART_ID = sf.CARI_KART_ID
         LEFT JOIN TODVZ_VEZNE v ON v.VEZNE_ID = sf.VEZNE_ID
-        WHERE os.ODEME_ARACI_TURU = 3${kosul("sf.TARIH")}
+        WHERE os.ODEME_ARACI_TURU = 3${kosul("sf.TARIH")}${iptalsizVe(iptalKolonu.sarraf, "sf")}
         ORDER BY sf.TARIH DESC, os.SARRAF_FISI_ID DESC, os.SATIR_NO`);
       for (const r of res.recordset || []) {
         const satis = Number(r.TIP) === 1;
@@ -716,7 +720,7 @@ export class BankaSqlRepository {
         JOIN TODVZ_BANKA b ON (fo.CARI_KART_ID = b.BANKA_ID OR fo.POS_CIHAZI_ID = b.BANKA_ID)
         LEFT JOIN TODVZ_CARI_KART c ON c.CARI_KART_ID = fat.CARI_KART_ID
         LEFT JOIN TODVZ_VEZNE v ON v.VEZNE_ID = fat.VEZNE_ID
-        WHERE fo.ODEME_ARACI_TURU = 3 AND fat.FATURA_TIPI IN (1, 2)${kosul("fat.TARIH")}
+        WHERE fo.ODEME_ARACI_TURU = 3 AND fat.FATURA_TIPI IN (1, 2)${kosul("fat.TARIH")}${iptalsizVe(iptalKolonu.fatura, "fat")}
         ORDER BY fat.TARIH DESC, fo.FATURA_ID DESC, fo.SATIR_NO`);
       for (const r of res.recordset || []) {
         const giris = Number(r.FATURA_TIPI) === 1;

@@ -7,6 +7,7 @@ import { kullaniciYetkisi } from "../services/yetki/kullaniciYetkisi.js";
 import { bankaHesabiDenetle, sarrafKurDenetle, sarrafMilyemDenetle } from "../services/yetki/fisIcerikYetkisi.js";
 import { notifyVezneBakiyeDegisti } from "../services/vezneEventService.js";
 import { fisDurbunFiltresiOku } from "../utils/fisDurbunFiltre.js";
+import { KuyumFisIptalService } from "../services/kuyumFisIptal.service.js";
 
 export const SarrafFisController = {
   getDbContext(req: Request) {
@@ -62,7 +63,9 @@ export const SarrafFisController = {
       await kayitErisimi(req, "sarraf", id);
       const data = await SarrafFisService.getFisById(id, dbContext);
       if (!data) return res.status(404).json({ success: false, message: "Fiş bulunamadı" });
-      res.json({ success: true, data });
+      // İptal işareti ve e-Belge kilidi (docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K13): ekran rozeti ve düzenleme kilidi
+      const durum = await KuyumFisIptalService.ekranDurumu("sarraf", id, dbContext);
+      res.json({ success: true, data: { ...data, iptal: durum.iptal, ebelgeKilidi: durum.ebelgeKilidi } });
     } catch (err) { next(err); }
   },
 
@@ -93,6 +96,8 @@ export const SarrafFisController = {
       }
       // Fişi kaydeden oturumdaki kullanıcıdır (istekteki kullaniciId'ye bakılmaz)
       if (req.user?.userId) dto.kullaniciId = Number(req.user.userId);
+      // İptal edilmiş, e-Belge iptali süren ya da GİB'e gönderilmiş fiş değiştirilemez (K13)
+      await KuyumFisIptalService.kayitEngeli("sarraf", Number(dto.sarrafFisiId) || null, dbContext);
       // Gün sınırı, tarih ve fiş numarası yetkisi: numara yetkisi yoksa yenide numaratör, düzeltmede kaydın numarası
       const { nolar, yetki } = await fisKayitYetkisi(req, "sarraf", dto.sarrafFisiId, dto.tarih);
       // Sınırsız yetkili yönetici istediği vezneyi seçebilir; değilse kart/kayıt veznesi kullanılır
@@ -122,9 +127,10 @@ export const SarrafFisController = {
       const kullaniciId = Number(req.user?.userId || req.body.kullaniciId || req.query.kullaniciId);
       if (!id) return res.status(400).json({ success: false, message: "Geçersiz ID" });
       await kayitErisimi(req, "sarraf", id, { isDelete: true });
-      const iade = await SarrafFisService.deleteFis(id, kullaniciId, dbContext);
-      notifyVezneBakiyeDegisti({ type: "sarraf_delete", id });
-      res.json({ success: true, data: iade }); // iade bekleyen POS çekimi varsa ekran uyarır (POS K14)
+      // Fiş silinmez, iptal edilir (docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K11): gönderilmiş e-Arşiv'in iptali GİB'e bildirilir
+      const sonuc = await KuyumFisIptalService.iptalEt("sarraf", id, dbContext, kullaniciId);
+      // iade bekleyen POS çekimi varsa ekran uyarır (POS K14); ebelgeIptal.mesaj ekranda gösterilir
+      res.json({ success: true, data: sonuc, message: sonuc.ebelgeIptal.mesaj });
     } catch (err) { next(err); }
   },
 
@@ -133,6 +139,7 @@ export const SarrafFisController = {
       const dbContext = SarrafFisController.getDbContext(req);
       const sarrafFisiId = Number(req.params.id);
       await kayitErisimi(req, "sarraf", sarrafFisiId);
+      await KuyumFisIptalService.kayitEngeli("sarraf", sarrafFisiId, dbContext);
       const dto = {
         ...req.body,
         sarrafFisiId,

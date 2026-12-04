@@ -57,6 +57,16 @@ export interface SarrafFisListItem {
   vezneId: number;
   vezneKod?: string;
   eklemeZamani?: string;
+  /** Fiş iptal edildi (docs/EBELGE_IPTAL_YOL_HARITASI.md K8) */
+  iptal?: boolean;
+}
+
+/** Kuyum fişi iptalinin sonucu (sunucu KuyumFisIptalService): `iptal` false ise e-Belge iptali sürüyor, fiş sonra iptal edilir */
+export interface KuyumIptalSonucu {
+  iptal: boolean;
+  ebelgeIptal: { durum: "YOK" | "IPTAL" | "IPTAL_EDILIYOR"; mesaj: string; belgeSayisi: number };
+  iadeBekleyenAdet: number;
+  iadeBekleyenTutar: number;
 }
 
 export interface SarrafFisModel {
@@ -324,10 +334,20 @@ export class SarrafFisService {
   }
 
   /** Döner: silmede "iade bekliyor" işaretlenen POS çekimleri (POS K14) */
-  static async deleteFis(id: number, kullaniciId: number): Promise<{ iadeBekleyenAdet: number; iadeBekleyenTutar: number }> {
-    const res = await apiClient.delete<{ iadeBekleyenAdet: number; iadeBekleyenTutar: number }>(`/sarraf-fis/${id}?kullaniciId=${kullaniciId}`);
-    notifyVezneBakiyeChanged({ type: "sarraf_delete", id });
-    return { iadeBekleyenAdet: Number(res?.data?.iadeBekleyenAdet) || 0, iadeBekleyenTutar: Number(res?.data?.iadeBekleyenTutar) || 0 };
+  /**
+   * Fişi iptal eder (sarraf fişleri silinmez; docs/EBELGE_IPTAL_YOL_HARITASI.md K8). Gönderilmiş e-Arşiv'in iptali önce GİB'e
+   * bildirilir; `iptal` false dönerse sonuç bekleniyordur, kabul edilince fiş kendiliğinden iptal edilir.
+   */
+  static async iptalFis(id: number): Promise<KuyumIptalSonucu> {
+    const res = await apiClient.post<KuyumIptalSonucu>(`/sarraf-fis/${id}/iptal`);
+    notifyVezneBakiyeChanged({ type: "sarraf_iptal", id });
+    const d: any = res?.data || {};
+    return {
+      iptal: Boolean(d.iptal),
+      ebelgeIptal: d.ebelgeIptal || { durum: "YOK", mesaj: res?.message || "", belgeSayisi: 0 },
+      iadeBekleyenAdet: Number(d.iadeBekleyenAdet) || 0,
+      iadeBekleyenTutar: Number(d.iadeBekleyenTutar) || 0,
+    };
   }
 
   static async saveDetay(id: number, payload: Partial<SaveSarrafFisPayload>): Promise<void> {

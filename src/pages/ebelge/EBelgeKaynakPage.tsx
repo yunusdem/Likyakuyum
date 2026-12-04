@@ -30,8 +30,11 @@ const turAdi = (k: { kaynak?: string; belgeTuru: number }) =>
     : ({ 0: 'Fatura', 1: 'Fatura', 2: 'e-İrsaliye', 3: 'e-Gider' }[k.belgeTuru] || `Tür ${k.belgeTuru}`);
 // Ekranda yalnızca Gönderildi / Gönderilmedi / Hatalı gösterilir; arka plandaki kilit durumları
 // (KONTROL_GEREKLI, BELIRSIZ, GONDERILIYOR…) "Hatalı" rozetiyle görünür. Bkz. docs/ebelge-revizyon.md K6
-// İptal edilen döviz fişleri (docs/EBELGE_IPTAL_YOL_HARITASI.md K2): iptal durumları kendi rozetiyle görünür
+// İptal edilen fişler (docs/EBELGE_IPTAL_YOL_HARITASI.md K2, 4.2e): iptal durumları kendi rozetiyle görünür. IPTAL_PORTAL: kuyum
+// fişi iptal edildi ama e-Fatura / e-İrsaliye GİB'de duruyor (portaldan iptal / ret); IPTAL_FIS: belgesi gönderilmemiş fiş iptal edildi
 const IPTAL_ROZETLERI: Record<string, { bg: string; text: string; etiket: string }> = {
+  IPTAL_PORTAL: { bg: 'warning-subtle', text: 'warning', etiket: 'Portaldan iptal edilmeli' },
+  IPTAL_FIS: { bg: 'secondary-subtle', text: 'secondary', etiket: 'Fiş iptal edildi' },
   IPTAL_GONDERILECEK: { bg: 'warning-subtle', text: 'warning', etiket: 'İptal — gönderilecek' },
   IPTAL_EDILIYOR: { bg: 'info-subtle', text: 'info', etiket: 'İptal ediliyor' },
   IPTAL: { bg: 'secondary-subtle', text: 'secondary', etiket: 'İptal edildi' },
@@ -125,15 +128,17 @@ export default function EBelgeKaynakPage() {
     await yukle(sayfa);
   };
   // GİB'e gitmemiş (Gönderildi rozeti olmayan) fiş listeden silinebilir; kesin karar sunucuda (gönderilmiş / kuyruktaki fiş reddedilir).
-  // Döviz fişi silinmez, iptal edilir: zaten iptal edilmiş ya da e-Döviz iptali süren fiş seçilemez (docs/EBELGE_IPTAL_YOL_HARITASI.md)
+  // Döviz, sarraf ve perakende fişi silinmez, iptal edilir: zaten iptal edilmiş ya da e-Belge iptali süren fiş seçilemez
+  // (docs/EBELGE_IPTAL_YOL_HARITASI.md K14: GİB'e iptal bildirimi gereken fiş kendi ekranından iptal edilir; sunucu reddeder)
   const silinebilir = (k: EbelgeKaynakSatiri) => k.kaynak === 'DOVIZ'
     ? Number(k.fisIptal) !== 1 && ['GONDERILMEDI', 'HATA'].includes(k.durum)
-    : k.durum !== 'GONDERILDI';
+    : Number(k.fisIptal) !== 1 && !iptalDurumuMu(k.durum) && k.durum !== 'GONDERILDI';
   const sil = async () => {
     const silinecekler = kayitlar.filter(r => silinebilir(r) && secili.includes(key(r)));
     if (!silinecekler.length) return;
     const dovizVar = silinecekler.some(r => r.kaynak === 'DOVIZ');
-    if (!window.confirm(`${silinecekler.length} fiş silinecek (${silinecekler.map(r => r.belgeNo).slice(0, 5).join(', ')}${silinecekler.length > 5 ? ', …' : ''}). Fişler kaynak kayıtlarıyla birlikte silinir; GİB'e gönderilmiş fiş silinmez.${dovizVar ? ' Döviz fişleri silinmez, iptal edilir; numaraları listede "İptal — gönderilecek" olarak kalır.' : ''} Devam edilsin mi?`)) return;
+    const kuyumVar = silinecekler.some(r => r.kaynak === 'SARRAF' || r.kaynak === 'PERAKENDE');
+    if (!window.confirm(`${silinecekler.length} fiş silinecek (${silinecekler.map(r => r.belgeNo).slice(0, 5).join(', ')}${silinecekler.length > 5 ? ', …' : ''}). Fişler kaynak kayıtlarıyla birlikte silinir; GİB'e gönderilmiş fiş silinmez.${dovizVar ? ' Döviz fişleri silinmez, iptal edilir; numaraları listede "İptal — gönderilecek" olarak kalır.' : ''}${kuyumVar ? ' Sarraf ve perakende fişleri silinmez, iptal edilir; listede "Fiş iptal edildi" olarak kalır. e-Arşiv gönderimi gereken perakende satışı fişin kendi ekranından İptal Et ile iptal edilir.' : ''} Devam edilsin mi?`)) return;
     setBusy(true); setHata(''); setSonuclar({});
     for (const k of silinecekler) {
       setSonuclar(o => ({ ...o, [key(k)]: { no: k.belgeNo, durum: 'Siliniyor', mesaj: '' } }));
@@ -145,7 +150,7 @@ export default function EBelgeKaynakPage() {
           ? `POS ile tahsil edilen ${Number(iade.iadeBekleyenTutar || 0).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL (${iade.iadeBekleyenAdet} işlem) cihazdan iade edilmeli; kayıt POS'ta "iade bekliyor" olarak işaretlendi.`
           : '';
         setSonuclar(o => ({ ...o, [key(k)]: sonuc?.iptal
-          ? { no: k.belgeNo, durum: 'İptal edildi', mesaj: sonuc.ebelgeIptal?.mesaj && sonuc.ebelgeIptal.mesaj !== 'Fiş iptal edildi.' ? sonuc.ebelgeIptal.mesaj : 'Döviz fişi iptal edildi.' }
+          ? { no: k.belgeNo, durum: 'İptal edildi', mesaj: sonuc.ebelgeIptal?.mesaj && sonuc.ebelgeIptal.mesaj !== 'Fiş iptal edildi.' ? sonuc.ebelgeIptal.mesaj : k.kaynak === 'DOVIZ' ? 'Döviz fişi iptal edildi.' : 'Fiş iptal edildi.' }
           : { no: k.belgeNo, durum: 'Silindi', mesaj } }));
       }
       catch (e: any) { setSonuclar(o => ({ ...o, [key(k)]: { no: k.belgeNo, durum: 'Silinemedi', mesaj: e.message || 'Fiş silinemedi.' } })); }
@@ -164,7 +169,7 @@ export default function EBelgeKaynakPage() {
       <Form.Group controlId="kaynak-ilk"><Form.Label>İlk tarih</Form.Label><Form.Control size="sm" type="date" value={ilk} onChange={e => setIlk(e.target.value)} /></Form.Group>
       <Form.Group controlId="kaynak-son"><Form.Label>Son tarih</Form.Label><Form.Control size="sm" type="date" value={son} onChange={e => setSon(e.target.value)} /></Form.Group>
       <Form.Group controlId="kaynak-tur"><Form.Label>Kaynak</Form.Label><Form.Select size="sm" value={kaynak} onChange={e => setKaynak(e.target.value as Kaynak)}><option value="">Tümü</option>{secenekler.map(s => <option key={s.deger} value={s.deger}>{s.ad}</option>)}</Form.Select></Form.Group>
-      <Form.Group controlId="kaynak-durum"><Form.Label>Durum</Form.Label><Form.Select size="sm" value={durum} onChange={e => setDurum(e.target.value)}><option value="">Tümü</option><option value="GONDERILMEDI">Gönderilmedi</option><option value="GONDERILDI">Gönderildi</option><option value="HATA">Gönderilemedi</option>{ozellik.doviz && <option value="IPTAL">İptal</option>}</Form.Select></Form.Group>
+      <Form.Group controlId="kaynak-durum"><Form.Label>Durum</Form.Label><Form.Select size="sm" value={durum} onChange={e => setDurum(e.target.value)}><option value="">Tümü</option><option value="GONDERILMEDI">Gönderilmedi</option><option value="GONDERILDI">Gönderildi</option><option value="HATA">Gönderilemedi</option><option value="IPTAL">İptal</option></Form.Select></Form.Group>
       {kaynak === 'DOVIZ' && <Form.Group controlId="kaynak-doviz-tipi"><Form.Label>Alış / Satış</Form.Label><Form.Select size="sm" value={dovizTipi} onChange={e => setDovizTipi(e.target.value)}><option value="">Tümü</option><option value="0">Alış</option><option value="1">Satış</option></Form.Select></Form.Group>}
       <Button size="sm" type="submit">{busy ? 'Bekleyin…' : 'Listele'}</Button><Link className="text-nowrap pb-1" to="/e-belge/giden">Giden Kutusu</Link>
     </fieldset></Form></Card.Body></Card>
@@ -173,7 +178,7 @@ export default function EBelgeKaynakPage() {
         <Button size="sm" disabled={busy || !isaretlenebilir.length} onClick={() => setSecili(isaretlenebilir.map(key))}>Tümünü seç</Button>
         <Button size="sm" variant="outline-secondary" disabled={busy || !secili.length} onClick={() => setSecili([])}>Seçimi kaldır</Button>
         <Button size="sm" disabled={busy || !seciliGidecek} onClick={gonder}>Gönder</Button>
-        <Button size="sm" variant="danger" disabled={busy || !seciliSilinecek} onClick={sil} title="Seçili fişlerden GİB'e gönderilmemiş olanları siler">Seçilenleri sil</Button>
+        <Button size="sm" variant="danger" disabled={busy || !seciliSilinecek} onClick={sil} title="Seçili fişlerden GİB'e gönderilmemiş olanları siler; döviz, sarraf ve perakende fişlerini iptal eder">Seçilenleri sil</Button>
         <span className="small">{secili.length} seçili{secili.length ? ` · ${seciliGidecek} gönderilebilir · ${seciliSilinecek} silinebilir` : ''}</span>
       </div>
       <Table responsive size="sm" hover className="kaynak-tablo"><thead><tr><th>Seç</th><th>Belge no</th><th>Tarih</th><th>Ünvan</th><th>Tutar</th><th>Tür</th><th>Durum / hata açıklaması</th></tr></thead>

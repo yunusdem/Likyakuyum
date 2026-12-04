@@ -29,7 +29,16 @@ export interface BelgeTablolari {
   dekontOnceki: boolean;
   /** TODVZ_FIS_SATIRI.SERI_NO var: e-Döviz döneminde döviz fişinin her satırı kendi serisiyle ayrı belgedir (eski raporlar satır serisini basar) */
   satirSeri: boolean;
+  /** TODVZ_SARRAF_FISI.IPTAL / TODVZ_FATURA.IPTAL var (göç 056; docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K22): iptal edilen kuyum fişi raporlara girmez */
+  sarrafIptal: boolean; faturaIptal: boolean;
 }
+
+/**
+ * İptal edilen sarraf / perakende fişi (göç 056) fiş ve hareket kaynaklarından düşer — silinmiş gibi (iptal ≡ silme, K8); iptaller IPTFIS1 ve raporların
+ * "İptal edilen fişler" bölümünde. Kolon yoksa koşul boş. `a` = fiş tablosunun takma adı. Saf fonksiyonlar.
+ */
+export const sarrafIptalsiz = (d: Pick<BelgeTablolari, "sarrafIptal">, a = "SF"): string => (d.sarrafIptal ? ` AND ISNULL(${a}.IPTAL,0)=0` : "");
+export const faturaIptalsiz = (d: Pick<BelgeTablolari, "faturaIptal">, a = "F"): string => (d.faturaIptal ? ` AND ISNULL(${a}.IPTAL,0)=0` : "");
 
 /** Var olan açıklama kolonlarından ilk dolu olanı, hiçbiri yoksa son değeri veren SQL ifadesi. Saf fonksiyon. */
 export const ilkDoluAciklama = (kolonlar: (string | false)[], son: string): string => {
@@ -61,12 +70,15 @@ export async function belgeTablolari(pool: sql.ConnectionPool): Promise<BelgeTab
     CASE WHEN COL_LENGTH('dbo.TODVZ_FATURA','BANKA_ACIKLAMA') IS NULL THEN 0 ELSE 1 END faturaBankaAciklama,
     CASE WHEN COL_LENGTH('dbo.TODVZ_FATURA','ACIKLAMA') IS NULL THEN 0 ELSE 1 END faturaAciklama,
     CASE WHEN COL_LENGTH('dbo.TODVZ_CARI_DEKONT','ONCEKI_ID') IS NULL THEN 0 ELSE 1 END dekontOnceki,
-    CASE WHEN COL_LENGTH('dbo.TODVZ_FIS_SATIRI','SERI_NO') IS NULL THEN 0 ELSE 1 END satirSeri`)).recordset[0] || {};
+    CASE WHEN COL_LENGTH('dbo.TODVZ_FIS_SATIRI','SERI_NO') IS NULL THEN 0 ELSE 1 END satirSeri,
+    CASE WHEN COL_LENGTH('dbo.TODVZ_SARRAF_FISI','IPTAL') IS NULL THEN 0 ELSE 1 END sarrafIptal,
+    CASE WHEN COL_LENGTH('dbo.TODVZ_FATURA','IPTAL') IS NULL THEN 0 ELSE 1 END faturaIptal`)).recordset[0] || {};
   return { kasa: !!r.kasa, transfer: !!r.transfer, dekont: !!r.dekont, sarraf: !!r.sarraf, odemeCari: !!r.sarraf && !!r.odemeCari, pos: !!r.pos,
     perakende: !!r.perakende, perakendeStok: !!r.perakende && !!r.perakendeStok, ticariSatir: !!r.perakende && !!r.ticariSatir, altinUrun: !!r.altinUrun, altinStok: !!r.altinUrun && !!r.altinStok,
     ozelUrun: !!r.ozelUrun, ozelStok: !!r.ozelUrun && !!r.ozelStok, ayar: !!r.ayar, duzeltme: !!r.duzeltme, fisKaynagi: !!r.perakende && !!r.fisKaynagi,
     fisBankaAciklama: !!r.fisBankaAciklama, sarrafBankaAciklama: !!r.sarrafBankaAciklama, odemeAciklama: !!r.odemeAciklama,
-    faturaBankaAciklama: !!r.faturaBankaAciklama, faturaAciklama: !!r.faturaAciklama, dekontOnceki: !!r.dekont && !!r.dekontOnceki, satirSeri: !!r.satirSeri };
+    faturaBankaAciklama: !!r.faturaBankaAciklama, faturaAciklama: !!r.faturaAciklama, dekontOnceki: !!r.dekont && !!r.dekontOnceki, satirSeri: !!r.satirSeri,
+    sarrafIptal: !!r.sarraf && !!r.sarrafIptal, faturaIptal: !!r.perakende && !!r.faturaIptal };
 }
 
 /**
@@ -205,12 +217,12 @@ export function vezneHareketleriSql(d: BelgeTablolari, tipFiltresi = false): str
        CASE WHEN SF.TIP=0 THEN 0 ELSE ${mikExpr} END,
        ${sarrafAdetliKurSql("SS.KUR", mikExpr, "SS.TUTAR", "ISNULL(SS.URUN_TIPI, SP.URUN_TIPI)")}, RTRIM(ISNULL(SF.FIS_NO,'')), NULL, CAST(SF.TIP AS int), RTRIM(ISNULL(SF.IRSALIYE_NO,'')), RTRIM(ISNULL(SF.UNVAN,'')), ISNULL(SS.TUTAR,0), 0, 0
      FROM dbo.TODVZ_SARRAF_FISI SF JOIN dbo.TODVZ_SARRAF_FISI_SATIRI SS ON SS.SARRAF_FISI_ID=SF.SARRAF_FISI_ID LEFT JOIN dbo.TODVZ_PARA SP ON SP.PARA_ID=SS.URUN_ID
-     WHERE SS.URUN_ID IS NOT NULL${tip("SF.TIP")}`;
+     WHERE SS.URUN_ID IS NOT NULL${tip("SF.TIP")}${sarrafIptalsiz(d)}`;
     })(),
     `SELECT 5, SF.SARRAF_FISI_ID, OS.SATIR_NO, 1, SF.VEZNE_ID, SF.TARIH, SF.SAAT, OS.PARA_ID, CASE WHEN SF.TIP=1 THEN OS.MIKTAR ELSE 0 END, CASE WHEN SF.TIP=1 THEN 0 ELSE OS.MIKTAR END,
        ${sarrafAdetliKurSql("OS.KUR", "OS.MIKTAR", "OS.TUTAR", "OP.URUN_TIPI")}, RTRIM(ISNULL(SF.FIS_NO,'')), NULL, CAST(SF.TIP AS int), RTRIM(ISNULL(SF.IRSALIYE_NO,'')), RTRIM(ISNULL(SF.UNVAN,'')), ISNULL(OS.TUTAR,0), 0, 0
      FROM dbo.TODVZ_SARRAF_FISI SF JOIN dbo.TODVZ_ODEME_SATIRI OS ON OS.SARRAF_FISI_ID=SF.SARRAF_FISI_ID LEFT JOIN dbo.TODVZ_PARA OP ON OP.PARA_ID=OS.PARA_ID
-     WHERE OS.ISLEME_YERI=0 AND OS.PARA_ID IS NOT NULL${tip("SF.TIP")}`);
+     WHERE OS.ISLEME_YERI=0 AND OS.PARA_ID IS NOT NULL${tip("SF.TIP")}${sarrafIptalsiz(d)}`);
   if (d.perakende) {
     const fTip = `CASE WHEN F.FATURA_TIPI=1 THEN 1 ELSE 0 END`;
     const q = `COALESCE(${d.perakendeStok ? "S.STOK_MIKTAR" : "NULL"}, CASE WHEN S.GRAM > 0 THEN S.GRAM ELSE S.MIKTAR END)`;
@@ -220,12 +232,12 @@ export function vezneHareketleriSql(d: BelgeTablolari, tipFiltresi = false): str
          RTRIM(ISNULL(F.FATURA_NO,'')), RTRIM(ISNULL(F.ALICI_UNVAN,'')), ISNULL(S.TUTAR,0), 0, 0
        FROM dbo.TODVZ_FATURA F JOIN dbo.TODVZ_FATURA_SATIRI S ON S.FATURA_ID=F.FATURA_ID ${PERAKENDE_SATIR_PARASI("S")}
        WHERE ISNULL(F.VEZNE_ID,0)>0 AND ISNULL(S.ALTIN_URUN_ID,0)=0 AND LEN(LTRIM(RTRIM(ISNULL(S.BARKOD,''))))=0 AND ${q}>0
-         AND COALESCE(${d.perakendeStok ? "S.STOK_PARA_ID, " : ""}P1.PARA_ID, P2.PARA_ID) IS NOT NULL${d.ticariSatir ? " AND S.STOK_KART_ID IS NULL" : ""}${tip(fTip)}`,
+         AND COALESCE(${d.perakendeStok ? "S.STOK_PARA_ID, " : ""}P1.PARA_ID, P2.PARA_ID) IS NOT NULL${d.ticariSatir ? " AND S.STOK_KART_ID IS NULL" : ""}${tip(fTip)}${faturaIptalsiz(d)}`,
       `SELECT ${FATURA_BELGE_TIPI(d)}, F.FATURA_ID, O.SATIR_NO, 1, F.VEZNE_ID, ${YEREL_GUN("F.TARIH")}, F.TARIH, O.PARA_ID,
          CASE WHEN F.FATURA_TIPI=1 THEN ${FATURA_ODEME_MIKTARI} ELSE 0 END, CASE WHEN F.FATURA_TIPI=1 THEN 0 ELSE ${FATURA_ODEME_MIKTARI} END, ISNULL(O.KUR,1),
          RTRIM(ISNULL(F.FATURA_NO,'')), NULL, ${fTip}, RTRIM(ISNULL(F.FATURA_NO,'')), RTRIM(ISNULL(F.ALICI_UNVAN,'')), ISNULL(O.TUTAR,0), 0, 0
        FROM dbo.TODVZ_FATURA F JOIN dbo.TODVZ_FATURA_ODEME O ON O.FATURA_ID=F.FATURA_ID JOIN dbo.TODVZ_PARA OP ON OP.PARA_ID=O.PARA_ID
-       WHERE ISNULL(F.VEZNE_ID,0)>0 AND ISNULL(O.ODEME_ARACI_TURU,0)=0 AND ISNULL(O.ISLEME_YERI,0)=0${tip(fTip)}`);
+       WHERE ISNULL(F.VEZNE_ID,0)>0 AND ISNULL(O.ODEME_ARACI_TURU,0)=0 AND ISNULL(O.ISLEME_YERI,0)=0${tip(fTip)}${faturaIptalsiz(d)}`);
   }
   if (!tipFiltresi) {
     parcalar.push(`SELECT 2, CH.CARI_HAREKET_ID, CS.SATIR_NO, 0, CH.VEZNE_ID, CH.TARIH, NULL, CS.PARA_ID, CASE WHEN CH.TIP=1 THEN CS.MEBLAG ELSE 0 END, CASE WHEN CH.TIP=1 THEN 0 ELSE CS.MEBLAG END,
@@ -311,12 +323,12 @@ export function cariHareketleriSql(d: BelgeTablolari): string {
        CASE WHEN SF.TIP=1 THEN 0 ELSE 1 END, ISNULL(NULLIF(OS.MIKTAR, 0), OS.TUTAR), ${sarrafAciklama}, RTRIM(ISNULL(SF.FIS_NO,''))
      FROM dbo.TODVZ_SARRAF_FISI SF JOIN dbo.TODVZ_ODEME_SATIRI OS ON OS.SARRAF_FISI_ID=SF.SARRAF_FISI_ID
      WHERE (OS.ISLEME_YERI=1 OR OS.ODEME_ARACI_TURU=1) AND ISNULL(OS.ODEME_ARACI_TURU,0) NOT IN (2,3) AND ISNULL(OS.ISLEME_YERI,0) NOT IN (2,3)
-       AND OS.PARA_ID IS NOT NULL AND ${d.odemeCari ? "COALESCE(OS.CARI_KART_ID, SF.CARI_KART_ID)" : "SF.CARI_KART_ID"} IS NOT NULL`);
+       AND OS.PARA_ID IS NOT NULL AND ${d.odemeCari ? "COALESCE(OS.CARI_KART_ID, SF.CARI_KART_ID)" : "SF.CARI_KART_ID"} IS NOT NULL${sarrafIptalsiz(d)}`);
   if (d.perakende) parcalar.push(
     `SELECT ${d.fisKaynagi ? "CASE WHEN ISNULL(F.FIS_KAYNAGI,0)=1 THEN 5 ELSE 4 END" : "4"}, F.FATURA_ID, O.SATIR_NO, O.CARI_KART_ID, ${YEREL_GUN("F.TARIH")}, F.EKLEME_ZAMANI, F.VEZNE_ID, O.PARA_ID, 0, CASE WHEN F.FATURA_TIPI=1 THEN 0 ELSE 1 END,
        ${FATURA_ODEME_MIKTARI}, ${faturaAciklama}, RTRIM(ISNULL(F.FATURA_NO,''))
      FROM dbo.TODVZ_FATURA F JOIN dbo.TODVZ_FATURA_ODEME O ON O.FATURA_ID=F.FATURA_ID JOIN dbo.TODVZ_PARA OP ON OP.PARA_ID=O.PARA_ID
-     WHERE O.ODEME_ARACI_TURU=1 AND O.CARI_KART_ID IS NOT NULL`);
+     WHERE O.ODEME_ARACI_TURU=1 AND O.CARI_KART_ID IS NOT NULL${faturaIptalsiz(d)}`);
   return parcalar.join("\n     UNION ALL\n     ");
 }
 export const CARI_HAREKET_KOLONLARI = "evrakTipi, hareketId, satirNo, cariKartId, tarih, eklemeZamani, vezneId, paraId, hareketTipi, tip, meblag, aciklama, belgeNo";
@@ -339,14 +351,14 @@ export function posHareketleriSql(d: BelgeTablolari): string {
   if (d.sarraf) parcalar.push(
     `SELECT OS.POS_CIHAZI_ID, SF.TARIH, OS.MIKTAR, 0, 'Fiş tahsilat', LTRIM(RTRIM(ISNULL(SF.FIS_NO,''))+' '+RTRIM(ISNULL(SF.UNVAN,''))), SF.CARI_KART_ID, SF.VEZNE_ID, ${TL_PARA_SQL},
        RTRIM(ISNULL(SF.FIS_NO,'')), 0
-     FROM dbo.TODVZ_SARRAF_FISI SF JOIN dbo.TODVZ_ODEME_SATIRI OS ON OS.SARRAF_FISI_ID=SF.SARRAF_FISI_ID WHERE OS.ISLEME_YERI=3 AND OS.POS_CIHAZI_ID IS NOT NULL`);
+     FROM dbo.TODVZ_SARRAF_FISI SF JOIN dbo.TODVZ_ODEME_SATIRI OS ON OS.SARRAF_FISI_ID=SF.SARRAF_FISI_ID WHERE OS.ISLEME_YERI=3 AND OS.POS_CIHAZI_ID IS NOT NULL${sarrafIptalsiz(d)}`);
   // Perakende fişi kartlı tahsilatı: satış (FATURA_TIPI 1) POS'tan tahsil edilecek (borç); iade (FATURA_TIPI 2) karta geri ödenir, tahsil edilecek tutarı azaltır
   // (alacak). Önceden iade de borç yazılıyordu; POS cihazı ekranı iadeyi düşüyordu (denetim 24.11.2026 — ekran ile rapor artık bu kaynaktan).
   if (d.perakende) parcalar.push(
     `SELECT O.POS_CIHAZI_ID, ${YEREL_GUN("F.TARIH")}, CASE WHEN F.FATURA_TIPI=2 THEN 0 ELSE ${FATURA_ODEME_MIKTARI} END, CASE WHEN F.FATURA_TIPI=2 THEN ${FATURA_ODEME_MIKTARI} ELSE 0 END,
        CASE WHEN F.FATURA_TIPI=2 THEN 'Fiş iadesi' ELSE 'Fiş tahsilat' END, LTRIM(RTRIM(ISNULL(F.FATURA_NO,''))+' '+RTRIM(ISNULL(F.ALICI_UNVAN,''))),
        F.CARI_KART_ID, F.VEZNE_ID, COALESCE((SELECT PARA_ID FROM dbo.TODVZ_PARA WHERE PARA_ID=O.PARA_ID), ${TL_PARA_SQL}), RTRIM(ISNULL(F.FATURA_NO,'')), 0
-     FROM dbo.TODVZ_FATURA F JOIN dbo.TODVZ_FATURA_ODEME O ON O.FATURA_ID=F.FATURA_ID WHERE O.ODEME_ARACI_TURU=2 AND O.POS_CIHAZI_ID IS NOT NULL`);
+     FROM dbo.TODVZ_FATURA F JOIN dbo.TODVZ_FATURA_ODEME O ON O.FATURA_ID=F.FATURA_ID WHERE O.ODEME_ARACI_TURU=2 AND O.POS_CIHAZI_ID IS NOT NULL${faturaIptalsiz(d)}`);
   return parcalar.join("\n     UNION ALL\n     ");
 }
 export const POS_HAREKET_KOLONLARI = "posCihaziId, tarih, borc, alacak, islem, aciklama, cariKartId, vezneId, paraId, hareketNo, devir";
