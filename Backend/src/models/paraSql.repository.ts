@@ -2,6 +2,7 @@ import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { logger } from "../utils/logger.js";
 import { ApiError } from "../utils/ApiError.js";
+import { paraStokBaglantisiHatasi } from "./paraStokBaglantisi.js";
 
 export interface TodvzParaEntity {
   PARA_ID: number;
@@ -590,7 +591,11 @@ export class ParaSqlRepository {
         if (checkErr instanceof ApiError) throw checkErr;
       }
 
-      // 4. Clean up auxiliary tables like TODVZ_KUR and delete from TODVZ_PARA
+      // 4. Anahtarsız vezne bağlantıları (barkodlu ürün stoğu, perakende stok satırı, bakiye düzeltmesi): silinirse raporda kodsuz satır kalır
+      const stokEngeli = await paraStokBaglantisiHatasi(pool, parsedId);
+      if (stokEngeli) throw ApiError.badRequest(stokEngeli);
+
+      // 5. Clean up auxiliary tables like TODVZ_KUR and delete from TODVZ_PARA
       const transaction = new sql.Transaction(pool);
       await transaction.begin();
       try {

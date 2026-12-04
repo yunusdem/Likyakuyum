@@ -42,10 +42,12 @@ DECLARE @hedef  sysname       = N'LIKYA_SABLON';
 DECLARE @klasor nvarchar(260) = N'C:\LikyaYedek\Sablon\';
 
 -- Verisi KALACAK tablolar. Burada olmayan her tablo şablonda boşaltılır.
+-- TODVZ_ALTIN_URUN KALMAZ (04.12.2026): barkodlu ürün tanım değil, vezneden stok düşmüş fiziksel üründür; şablonda kalınca kaynak
+-- firmanın deneme ürünleri her yeni firmaya eksi vezne bakiyesi olarak geçiyordu (Firma Son Durum "tanımsız -5").
 IF OBJECT_ID('tempdb..#kalir') IS NOT NULL DROP TABLE #kalir;
 CREATE TABLE #kalir (ad sysname COLLATE DATABASE_DEFAULT PRIMARY KEY);
 INSERT #kalir (ad) VALUES
-  (N'TODVZ_ALTIN_URUN'), (N'TODVZ_AYAR'), (N'TODVZ_BANKNOT'), (N'TODVZ_BANKO'),
+  (N'TODVZ_AYAR'), (N'TODVZ_BANKNOT'), (N'TODVZ_BANKO'),
   (N'TODVZ_BELGE_SABLON'), (N'TODVZ_DEVIR_AYARLARI'), (N'TODVZ_EBANKA_BANKA'),
   (N'TODVZ_EBANKA_HAREKET_TIPI'), (N'TODVZ_EBELGE_KOD'), (N'TODVZ_EKRAN_RAPORU'),
   (N'TODVZ_ETIKET_GRUP_NO'), (N'TODVZ_ETIKET_SABLON'), (N'TODVZ_FOREKS_PARA_KODU'),

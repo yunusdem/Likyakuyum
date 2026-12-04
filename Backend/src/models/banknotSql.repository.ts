@@ -3,6 +3,7 @@ import { getDbPool } from "../config/mssql.config.js";
 import { logger } from "../utils/logger.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ParaSqlRepository } from "./paraSql.repository.js";
+import { paraStokBaglantisiHatasi } from "./paraStokBaglantisi.js";
 
 export interface BanknotItem {
   paraId: number;
@@ -546,6 +547,11 @@ export class BanknotSqlRepository {
 
     const isForce = options?.force === true;
     await this.disableSyncTriggers(pool);
+
+    // 0. "Yine de Sil" dahil: anahtarsız vezne bağlantıları (barkodlu ürün stoğu, perakende stok satırı, bakiye düzeltmesi) varken para
+    //    silinirse raporlarda kodsuz ("tanımsız") satır kalır (04.12.2026, Firma Son Durum -5)
+    const stokEngeli = await paraStokBaglantisiHatasi(pool, paraId);
+    if (stokEngeli) throw ApiError.badRequest(stokEngeli);
 
     // 1. If NOT force, check vezne definition assignment
     if (!isForce) {
