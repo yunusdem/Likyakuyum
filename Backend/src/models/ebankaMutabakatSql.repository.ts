@@ -3,6 +3,7 @@ import { logger } from "../utils/logger.js";
 import { AktarimAdayi, TipKurali } from "./ebankaAktarimSql.repository.js";
 import { DbContext, ebankaOzetOnbellegi } from "./ebankaSql.repository.js";
 import { EBankaVeriSqlRepository } from "./ebankaVeriSql.repository.js";
+import { iptalsiz, iptalsizVe, kuyumIptalKolonlari } from "../utils/kuyumIptal.js";
 
 // F- e-Banka > Tahsilat / Ödeme Mutabakatı (docs/TAHSILAT_MUTABAKATI_YOL_HARITASI.md)
 // Banka parası ↔ fiş (döviz / sarraf / perakende) eşleşmesi ve fişin faturalanma durumu.
@@ -349,6 +350,8 @@ export class EBankaMutabakatSqlRepository {
         FROM TODVZ_FIS f ${cariJoin("f.CARI_KART_ID")}
         WHERE ISNULL(f.IPTAL, 0) = 0 AND ${kosul("doviz", "f.FIS_ID", "f.CARI_KART_ID", "f.TARIH")}`);
     }
+    // İptal edilen sarraf / perakende fişi (göç 056) eşleştirme adayı değildir — silinmiş gibi (docs/EBELGE_IPTAL_YOL_HARITASI.md K8)
+    const iptalKolonu = await kuyumIptalKolonlari(pool);
     if ((await this.var(pool, "TODVZ_SARRAF_FISI")) && (await this.var(pool, "TODVZ_ODEME_SATIRI")) && (await this.var(pool, "TODVZ_SARRAF_FISI_SATIRI"))) {
       parcalar.push(`
         SELECT 'sarraf' AS FIS_TURU, f.SARRAF_FISI_ID AS FIS_ID, LTRIM(RTRIM(CAST(f.FIS_NO AS VARCHAR(50)))) AS FIS_NO, f.TARIH, f.CARI_KART_ID, ${cariAd} AS CARI_ADI,
@@ -361,7 +364,7 @@ export class EBankaMutabakatSqlRepository {
         -- Satır toplamı bir kez hesaplanır (TUTAR ve FIS_TOPLAMI ikisi de kullanır)
         OUTER APPLY (SELECT SUM(o.TUTAR) AS TOPLAM FROM TODVZ_ODEME_SATIRI o WHERE o.SARRAF_FISI_ID = f.SARRAF_FISI_ID) os
         OUTER APPLY (SELECT SUM(s.TUTAR) AS TOPLAM FROM TODVZ_SARRAF_FISI_SATIRI s WHERE s.SARRAF_FISI_ID = f.SARRAF_FISI_ID) ss
-        WHERE ${kosul("sarraf", "f.SARRAF_FISI_ID", "f.CARI_KART_ID", "f.TARIH")}`);
+        WHERE ${iptalsiz(iptalKolonu.sarraf, "f")} AND ${kosul("sarraf", "f.SARRAF_FISI_ID", "f.CARI_KART_ID", "f.TARIH")}`);
     }
     if (await this.var(pool, "TODVZ_FATURA")) {
       parcalar.push(`
@@ -371,7 +374,7 @@ export class EBankaMutabakatSqlRepository {
                CAST(ISNULL(f.GENEL_TOPLAM, 0) * CASE WHEN ISNULL(f.PARA_ID, 1) = 1 OR ISNULL(f.KUR, 0) = 0 THEN 1 ELSE f.KUR END AS DECIMAL(18,2)) AS FIS_TOPLAMI,
                CASE WHEN f.E_BELGE_DURUMU IN (1, 2) THEN 1 ELSE 0 END AS FATURALI
         FROM TODVZ_FATURA f ${cariJoin("f.CARI_KART_ID")}
-        WHERE ISNULL(f.E_BELGE_DURUMU, 0) <> 4 AND ${kosul("perakende", "f.FATURA_ID", "f.CARI_KART_ID", "f.TARIH")}`);
+        WHERE ISNULL(f.E_BELGE_DURUMU, 0) <> 4 AND ${iptalsiz(iptalKolonu.fatura, "f")} AND ${kosul("perakende", "f.FATURA_ID", "f.CARI_KART_ID", "f.TARIH")}`);
     }
     if (!parcalar.length) return [];
 
@@ -528,13 +531,14 @@ export class EBankaMutabakatSqlRepository {
     const idler = vomsisIdler ? [...new Set(vomsisIdler.filter((n) => Number.isSafeInteger(n) && n > 0))] : null;
     if (idler && !idler.length) return [];
     const pool = await this.pool(dbContext);
-    // Koşul, banka bakiyesi sorgusundakiyle aynı (bankaSql.repository > listBankalar)
-    const hesapSatiri = (tablo: string, baslik: string, kolon: string) =>
+    // Koşul, banka bakiyesi sorgusundakiyle aynı (bankaSql.repository > listBankalar; iptal edilen kuyum fişi bakiyeye girmez, göç 056)
+    const iptalKolonu = await kuyumIptalKolonlari(pool);
+    const hesapSatiri = (tablo: string, baslik: string, kolon: string, iptalVar: boolean) =>
       `EXISTS (SELECT 1 FROM ${tablo} o JOIN ${baslik} fb ON fb.${kolon} = o.${kolon}
-               WHERE o.${kolon} = m.FIS_ID AND o.ODEME_ARACI_TURU = 3 AND bk.BANKA_ID IN (o.CARI_KART_ID, o.POS_CIHAZI_ID))`;
+               WHERE o.${kolon} = m.FIS_ID AND o.ODEME_ARACI_TURU = 3 AND bk.BANKA_ID IN (o.CARI_KART_ID, o.POS_CIHAZI_ID)${iptalsizVe(iptalVar, "fb")})`;
     const turler: string[] = [];
-    if (await this.var(pool, "ODEME_SATIRI.HESAP")) turler.push(`(m.FIS_TURU = 'sarraf' AND ${hesapSatiri("TODVZ_ODEME_SATIRI", "TODVZ_SARRAF_FISI", "SARRAF_FISI_ID")})`);
-    if (await this.var(pool, "FATURA_ODEME.HESAP")) turler.push(`(m.FIS_TURU = 'perakende' AND ${hesapSatiri("TODVZ_FATURA_ODEME", "TODVZ_FATURA", "FATURA_ID")})`);
+    if (await this.var(pool, "ODEME_SATIRI.HESAP")) turler.push(`(m.FIS_TURU = 'sarraf' AND ${hesapSatiri("TODVZ_ODEME_SATIRI", "TODVZ_SARRAF_FISI", "SARRAF_FISI_ID", iptalKolonu.sarraf)})`);
+    if (await this.var(pool, "FATURA_ODEME.HESAP")) turler.push(`(m.FIS_TURU = 'perakende' AND ${hesapSatiri("TODVZ_FATURA_ODEME", "TODVZ_FATURA", "FATURA_ID", iptalKolonu.fatura)})`);
     const karsilaniyor = turler.length
       ? `CASE WHEN bk.BANKA_ID IS NOT NULL AND EXISTS (SELECT 1 FROM TODVZ_EBANKA_MUTABAKAT m WHERE m.VOMSIS_ID = t.VOMSIS_ID AND m.RED = 0 AND (${turler.join(" OR ")})) THEN 1 ELSE 0 END`
       : "0";

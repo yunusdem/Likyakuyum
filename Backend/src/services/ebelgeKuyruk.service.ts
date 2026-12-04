@@ -262,9 +262,19 @@ export const ADAPTORLER: Record<BelgeTuru, Adaptor> = {
 };
 
 /**
- * İptal çağrıları: {IPTAL | RED | BELIRSIZ}. e-Döviz / e-Müstahsil iptal tarihi Türkiye yerel saatiyle, bölge eki olmadan
- * gider: ICE günü dizeden okur, `toISOString()` Türkiye'de 00:00–03:00 arası önceki günü verip reddediliyordu
- * (docs/EBELGE_IPTAL_YOL_HARITASI.md R1). `tarihIce` verilmişse (çağıranın hesapladığı iptal günü) o gider.
+ * e-Arşiv: iptal edilmiş belgeye ikinci iptal "Belge için daha önce iptal işlemi gönderilmiş." döner (R18): belge iptal
+ * edilmiş demektir (önceki denemede ya da portaldan). Olmayan numara "…iptal edilebilecek böyle bir fatura bulunamadı." gerçek
+ * rettir (R19). Bu yüzden e-Arşiv iptali yeniden göndermek güvenlidir; sonucu sormak için ayrı sorgu gerekmez.
+ */
+export const earsivZatenIptalMi = (m: unknown) => /daha [öo]nce iptal/i.test(String(m ?? ""));
+/** Gönderim retti "Fatura sistemde mevcut olduğundan iptal edildi!" (R20): numara GİB'de iptal edilmiş, belge "zaten var" sayılmaz */
+export const iptalEdilmisNumaraMi = (m: unknown) => /iptal edildi/i.test(String(m ?? "")) && /mevcut/i.test(String(m ?? ""));
+
+/**
+ * İptal çağrıları: {IPTAL | RED | BELIRSIZ}. İptal tarihi Türkiye yerel saatiyle, bölge eki olmadan gider: ICE günü dizeden
+ * okur, `toISOString()` Türkiye'de 00:00–03:00 arası önceki günü verip reddediliyordu (docs/EBELGE_IPTAL_YOL_HARITASI.md R1;
+ * e-Arşiv'de de aynı, R16). `tarihIce` verilmişse (çağıranın hesapladığı iptal günü) o gider.
+ * e-Fatura / e-İrsaliye / e-Gider'in ICE'de (canlıda) iptal işlemi yok (K10, R26): e-Müstahsil iptaline düşmesin diye reddedilir.
  */
 const iptalGonder = async (
   config: IceConnectionConfig,
@@ -273,12 +283,16 @@ const iptalGonder = async (
   tarihIce?: string
 ): Promise<{ durum: "IPTAL" | "RED" | "BELIRSIZ"; mesaj: string }> => {
   try {
+    const iceTarih = tarihIce || iceYerelZaman(tarih);
     if (kayit.belgeTuru === "EArsiv") {
-      const s = await sendEarsivIptal(config, kayit.belgeNo, tarih);
+      const s = await sendEarsivIptal(config, kayit.belgeNo, iceTarih);
       const mesaj = String(s?.response_message || "").trim();
+      if (earsivZatenIptalMi(mesaj)) return { durum: "IPTAL", mesaj: `İptal edildi (${mesaj})` };
       return { durum: dogru(s?.success) ? "IPTAL" : yanlis(s?.success) ? "RED" : "BELIRSIZ", mesaj };
     }
-    const iceTarih = tarihIce || iceYerelZaman(tarih);
+    if (kayit.belgeTuru !== "EDoviz" && kayit.belgeTuru !== "EMustahsil") {
+      return { durum: "RED", mesaj: "Bu belge türünün ICE'de iptal işlemi yok." };
+    }
     const s =
       kayit.belgeTuru === "EDoviz"
         ? await sendEDovizIptal(config, kayit.belgeNo, iceTarih)
@@ -300,8 +314,11 @@ export const KUYRUK_ICE = {
   mail: sendDocumentEmail,
 };
 
-/** Fişten başlatılan iptal (docs/EBELGE_IPTAL_YOL_HARITASI.md K3): iptal kesinleşince fiş tarafı tamamlanır */
-export type FisIptali = { tur: "doviz"; fisId: number; kullaniciId: number };
+/**
+ * Fişten başlatılan iptal (docs/EBELGE_IPTAL_YOL_HARITASI.md K3): iptal kesinleşince fiş tarafı tamamlanır.
+ * doviz → DovizFisIptalService; sarraf / perakende → KuyumFisIptalService (Faz 4.2).
+ */
+export type FisIptali = { tur: "doviz" | "sarraf" | "perakende"; fisId: number; kullaniciId: number };
 /** Gönderimden hemen sonra iptal edilecek belge (gönderilmemiş iptal fiş, K1/K2): IPTAL işinin verisi */
 export type ArdindanIptal = { iptalTarihiIce: string; fisIptal?: FisIptali | null };
 
@@ -483,10 +500,11 @@ export class EbelgeKuyrukService {
       // Gönderilen XML'in kopyası firma klasörüne (docs/FIRMA_OZEL_AYARLAR_YOL_HARITASI.md, K8)
       if (xmlVar(kayit)) void kopyaKaydet(ctx, "eBelge", `${kayit.belgeTuru}_${kayit.belgeNo}_${kayit.uuid}.xml`, String(kayit.XML_ICERIK));
       await EbelgeKuyrukRepository.bekleyenleriOne(kayit.uuid, "MAIL", ctx);
-      // Gönderilmemiş iptal fiş (docs/EBELGE_IPTAL_YOL_HARITASI.md K1/K2): belge gider gitmez iptal edilir. ICE iptali
-      // gönderimden hemen sonra kabul ediyor (R3); iptal aynı akışta işlenir ki kullanıcı ikisinin sonucunu birlikte görsün.
+      // Gönderilmemiş iptal fiş (docs/EBELGE_IPTAL_YOL_HARITASI.md K1/K2; Perakende e-Arşiv K23): belge gider gitmez iptal
+      // edilir. ICE iptali gönderimden hemen sonra kabul ediyor (R3, R15); iptal aynı akışta işlenir ki kullanıcı ikisinin
+      // sonucunu birlikte görsün.
       const ardindan = is.veri?.ardindanIptal as ArdindanIptal | undefined;
-      if (kayit.belgeTuru === "EDoviz" && ardindan?.iptalTarihiIce) await this.ardindanIptalEt(ctx, is, kayit, ardindan);
+      if ((kayit.belgeTuru === "EDoviz" || kayit.belgeTuru === "EArsiv") && ardindan?.iptalTarihiIce) await this.ardindanIptalEt(ctx, is, kayit, ardindan);
     }
   }
 
@@ -508,26 +526,31 @@ export class EbelgeKuyrukService {
   }
 
   /**
-   * İptal kesinleşti (giden IPTAL): e-Döviz'de kaynak kaydına yazılır, fişten başlatılmışsa fiş iptali tamamlanır
-   * (önce ICE sonra fiş, K3). Fiş tarafı ayrı modülde; döngüsel bağımlılık olmasın diye çalışma anında yüklenir.
+   * İptal kesinleşti (giden IPTAL): kaynak kaydına yazılır (e-Arşiv'de de; önceden yalnız e-Döviz'de yazılıyordu, fiş
+   * "Gönderildi" kalıyordu — K6), fişten başlatılmışsa fiş iptali tamamlanır (önce ICE sonra fiş, K3). Fiş tarafı ayrı
+   * modülde; döngüsel bağımlılık olmasın diye çalışma anında yüklenir.
    */
   private static async iptalKesinlesti(ctx: DbContext | undefined, is: KuyrukKaydi, kayit: any, mesaj: string): Promise<void> {
-    if (kayit.belgeTuru !== "EDoviz") return;
     await this.kaynakYaz(ctx, kayit, "IPTAL", mesaj);
     const f = is.veri?.fisIptal as FisIptali | null | undefined;
-    if (f?.tur === "doviz" && f.fisId) {
-      // Beklenmez: fişten başlatılan iptalde ekran isteği fiş kilidini tutarak bu işin bitmesini bekliyor; burada
-      // beklenirse ikisi birbirini BEKLEME_MS kadar bekletir. Ekran yetişirse fişi kendisi iptal eder, bu çağrı boşa döner.
-      void (async () => {
-        try {
+    if (!f?.fisId) return;
+    const fisAdi = f.tur === "doviz" ? "döviz fişi" : f.tur === "sarraf" ? "sarraf fişi" : "perakende fişi";
+    // Beklenmez: fişten başlatılan iptalde ekran isteği fiş kilidini tutarak bu işin bitmesini bekliyor; burada
+    // beklenirse ikisi birbirini BEKLEME_MS kadar bekletir. Ekran yetişirse fişi kendisi iptal eder, bu çağrı boşa döner.
+    void (async () => {
+      try {
+        if (f.tur === "doviz") {
           const { DovizFisIptalService } = await import("./dovizFisIptal.service.js");
           await DovizFisIptalService.kuyrukSonrasi(ctx, f);
-        } catch (e) {
-          logger.warn(`e-Döviz ${kayit.belgeNo} iptal edildi ama döviz fişi ${f.fisId} iptal edilemedi:`, e);
-          DestekOlay.ebelgeHatasi(ctx, kayit, `Belge GİB'de iptal edildi ama döviz fişi programda iptal edilemedi: ${hataMesaji(e)} Fişi açıp yeniden İptal Et'e basın.`);
+        } else {
+          const { KuyumFisIptalService } = await import("./kuyumFisIptal.service.js");
+          await KuyumFisIptalService.kuyrukSonrasi(ctx, f);
         }
-      })();
-    }
+      } catch (e) {
+        logger.warn(`e-Belge ${kayit.belgeNo} iptal edildi ama ${fisAdi} ${f.fisId} iptal edilemedi:`, e);
+        DestekOlay.ebelgeHatasi(ctx, kayit, `Belge GİB'de iptal edildi ama ${fisAdi} programda iptal edilemedi: ${hataMesaji(e)} Fişi açıp yeniden İptal Et'e basın.`);
+      }
+    })();
   }
 
   private static async gonderIsle(ctx: DbContext | undefined, is: KuyrukKaydi): Promise<void> {
@@ -596,8 +619,11 @@ export class EbelgeKuyrukService {
       sonuc = { durum: "BELIRSIZ", mesaj: `ICE cevabı alınamadı: ${hataMesaji(e)}` };
     }
 
-    // Tekrar gönderimde ret, ilk denemenin ulaştığını gösterebilir ("zaten var"): ICE'de ara
-    if (sonuc.durum === "HATA" && deneme > 1) {
+    // Tekrar gönderimde ret, ilk denemenin ulaştığını gösterebilir ("zaten var"): ICE'de ara. "Fatura sistemde mevcut
+    // olduğundan iptal edildi!" (R20) ise numara GİB'de iptal edilmiş belgeye ait: gönderildi de belirsiz de sayılmaz.
+    if (sonuc.durum === "HATA" && iptalEdilmisNumaraMi(sonuc.mesaj)) {
+      sonuc = { ...sonuc, mesaj: `${sonuc.mesaj} Bu numara GİB'de iptal edilmiş bir belgeye ait; yeniden gönderilemez.` };
+    } else if (sonuc.durum === "HATA" && deneme > 1) {
       const varlik = await a.varMi(config, kayit);
       if (varlik === "VAR" || (varlik === "BILINMIYOR" && kayit.belgeTuru === "EMustahsil" && tekrarMi(sonuc.mesaj))) {
         sonuc = { durum: "GONDERILDI", mesaj: "Gönderildi (ICE kaydı doğrulandı)." };
@@ -702,6 +728,7 @@ export class EbelgeKuyrukService {
       return EbelgeKuyrukRepository.bitir(is.id, "TAMAM", `Belge durumu: ${kayit?.gonderimDurumu ?? "yok"}`, ctx);
     }
     const doviz = kayit.belgeTuru === "EDoviz";
+    const earsiv = kayit.belgeTuru === "EArsiv";
     const tarih = new Date(is.veri?.iptalTarihi || Date.now());
     const tarihIce: string | undefined = typeof is.veri?.iptalTarihiIce === "string" ? is.veri.iptalTarihiIce : undefined;
     const config = await EbelgeSqlRepository.getConnectionConfig(ctx);
@@ -711,17 +738,20 @@ export class EbelgeKuyrukService {
     }
     const suresiDoldu = is.deneme >= MAKS_DENEME || Date.now() - is.olusturma.getTime() > SURE_DK * 60_000;
     if (suresiDoldu) {
-      // e-Döviz'de yeniden deneme güvenli: İptal Et önce ICE'deki durumu sorar (R4)
+      // e-Döviz'de yeniden deneme güvenli: İptal Et önce ICE'deki durumu sorar (R4). e-Arşiv'de de: iptal edilmiş belgeye
+      // ikinci iptal "daha önce iptal" döner ve iptal sayılır (R18).
       const mesaj = doviz
         ? "İptal sonucu GİB'den alınamadı; döviz fişini açıp İptal Et ile yeniden deneyin (önce GİB'deki durum sorulur)."
-        : "İptal sonucu alınamadı; entegratör portalından kontrol etmeden tekrar iptal göndermeyiniz.";
+        : earsiv
+          ? "İptal sonucu GİB'den alınamadı; fişi açıp İptal Et ile yeniden deneyin (belge zaten iptal edildiyse GİB bunu bildirir)."
+          : "İptal sonucu alınamadı; entegratör portalından kontrol etmeden tekrar iptal göndermeyiniz.";
       const oldu = await this.gecir(ctx, kayit, "IPTAL_EDILIYOR", "IPTAL_BELIRSIZ", { mesaj });
-      if (oldu && doviz) DestekOlay.ebelgeHatasi(ctx, kayit, mesaj);
+      if (oldu && (doviz || earsiv)) DestekOlay.ebelgeHatasi(ctx, kayit, mesaj);
       return EbelgeKuyrukRepository.bitir(is.id, "BASARISIZ", mesaj, ctx);
     }
     const deneme = await EbelgeKuyrukRepository.denemeYaz(is.id, ctx);
     let s = await KUYRUK_ICE.iptal(config, kayit, tarih, tarihIce);
-    const gun = kayit.belgeTuru === "EArsiv" ? tarih.toISOString().slice(0, 10) : (tarihIce || iceYerelZaman(tarih)).slice(0, 10);
+    const gun = (tarihIce || iceYerelZaman(tarih)).slice(0, 10);
     await EbelgeSqlRepository.writeLog(
       {
         metod: kayit.belgeTuru === "EArsiv" ? "send_earsiv_iptal" : doviz ? "send_edoviz_iptal" : "send_emustahsil_iptal",
@@ -742,13 +772,15 @@ export class EbelgeKuyrukService {
       else if (d === "BILINMIYOR" && s.durum === "RED" && bulunamadiMi(s.mesaj)) s = { durum: "BELIRSIZ", mesaj: s.mesaj };
     }
 
+    // e-Müstahsil: tekrar denemede "zaten iptal" türü ret önceki denemenin iptal ettiğini gösterir. e-Arşiv'in karşılığı (R18)
+    // iptalGonder'de her denemede IPTAL sayılır; e-Arşiv'in öteki retleri (R19 dahil) gerçek ret.
     const iptalOldu =
-      s.durum === "IPTAL" || (!doviz && deneme > 1 && s.durum === "RED" && /iptal/i.test(s.mesaj) && tekrarMi(s.mesaj));
+      s.durum === "IPTAL" || (!doviz && !earsiv && deneme > 1 && s.durum === "RED" && /iptal/i.test(s.mesaj) && tekrarMi(s.mesaj));
     if (iptalOldu) return this.iptalBasarili(ctx, is, kayit, s.mesaj || "İptal edildi.", tarih);
     if (s.durum === "RED") {
       const mesaj = `İptal reddedildi: ${s.mesaj || "GİB iptali kabul etmedi."}`;
       const oldu = await this.gecir(ctx, kayit, "IPTAL_EDILIYOR", "GONDERILDI", { mesaj });
-      if (oldu && doviz) {
+      if (oldu && (doviz || earsiv)) {
         await this.kaynakYaz(ctx, kayit, "GONDERILDI", mesaj);
         DestekOlay.ebelgeHatasi(ctx, kayit, mesaj); // K14: belge açık kaldı, firmanın ziline düşer
       }

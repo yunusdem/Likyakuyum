@@ -5,7 +5,7 @@ import {
   type RaporParametreler, tarihTr, kurCoz, hedefPara, sinirla, TL_PARA_SQL, aralikOzeti, filtreler, paraKumesi, ozetEk, ek,
   vezneBakiyeleri, VEZNE_BAKIYE_DIPNOT,
 } from "../raporOrtak.js";
-import { FIS_BELGELERI, VEZNE_BELGE, VEZNE_HAREKET_KOLONLARI, belgeTablolari, saatTr, sarrafAdetliKurSql, vezneHareketleriSql } from "../kaynak.js";
+import { FIS_BELGELERI, VEZNE_BELGE, VEZNE_HAREKET_KOLONLARI, belgeTablolari, saatTr, sarrafAdetliKurSql, sarrafIptalsiz, vezneHareketleriSql } from "../kaynak.js";
 import { type ParaGrubu, paraBasliklariEkle, paraGrubunaGoreSirala, paraGrupBilgisi } from "../paraGrup.js";
 import { ISCILIK_SEKLI, sarrafIscilikTutari } from "./analiz.js";
 
@@ -318,7 +318,7 @@ export const VEZNE_TEMEL_SORGULARI: Record<string, Sorgu> = {
           LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID
           LEFT JOIN dbo.TODVZ_KULLANICI U ON U.KULLANICI_ID=F.EKLEYEN_ID
         WHERE CAST(F.TARIH AS date) BETWEEN @bas AND @bit
-          AND (@tip IS NULL OR F.TIP=@tip)
+          AND (@tip IS NULL OR F.TIP=@tip)${sarrafIptalsiz(d, "F")}
           ${fSarraf}
         ORDER BY F.TARIH, F.SARRAF_FISI_ID, S.SATIR_NO;`);
       satirlarHam.push(...sres.recordset);
@@ -344,7 +344,7 @@ export const VEZNE_TEMEL_SORGULARI: Record<string, Sorgu> = {
         WHERE OS.ISLEME_YERI=0
           AND CAST(F.TARIH AS date) BETWEEN @bas AND @bit
           AND (@tip IS NULL OR F.TIP=@tip)
-          AND ISNULL(P.HAS_ORANI,0) > 0
+          AND ISNULL(P.HAS_ORANI,0) > 0${sarrafIptalsiz(d, "F")}
           ${fOdeme}
         ORDER BY F.TARIH, F.SARRAF_FISI_ID, OS.SATIR_NO;`);
       satirlarHam.push(...ores.recordset);

@@ -37,6 +37,12 @@ export function kaynakSecim(k: any): { secilebilir: boolean; engel: string | nul
   if (k.kaynak === 'DOVIZ' && k.durum === 'IPTAL') engel = 'Belge GİB\'de iptal edildi.';
   else if (k.kaynak === 'DOVIZ' && k.durum === 'IPTAL_EDILIYOR') engel = 'İptal bildirimi sürüyor; sonuç birkaç dakika içinde kesinleşir.';
   else if (k.kaynak === 'DOVIZ' && k.durum === 'IPTAL_BELIRSIZ') engel = 'İptal sonucu alınamadı; döviz fişini açıp İptal Et ile yeniden deneyin.';
+  // Kuyum (Sarraf / Perakende) iptal durumları (Faz 4.2): iptal yalnız fişten (K14); iptal fiş gönderilmez
+  else if (k.kaynak !== 'DOVIZ' && k.durum === 'IPTAL') engel = 'Belge GİB\'de iptal edildi.';
+  else if (k.kaynak !== 'DOVIZ' && k.durum === 'IPTAL_EDILIYOR') engel = 'İptal bildirimi sürüyor; sonuç birkaç dakika içinde kesinleşir.';
+  else if (k.kaynak !== 'DOVIZ' && k.durum === 'IPTAL_BELIRSIZ') engel = 'İptal sonucu alınamadı; fişi açıp İptal Et ile yeniden deneyin.';
+  else if (k.durum === 'IPTAL_PORTAL') engel = 'Fiş iptal edildi; belge ICE üzerinden iptal edilemiyor, GİB portalından iptal edilmeli (e-Fatura: alıcı onayıyla ya da iade faturasıyla).';
+  else if (k.durum === 'IPTAL_FIS' || (k.kaynak !== 'DOVIZ' && Number(k.fisIptal) === 1)) engel = 'Fiş iptal edildi; e-Belge gönderilmez.';
   else if (k.kaynak === 'DOVIZ' && Number(k.fisIptal) === 1 && k.durum === 'KONTROL_GEREKLI') engel = 'Fiş iptal edildi; belge eski programın gönderim kaydını taşıyor, iptal bildirimi buradan gönderilemez.';
   else if (k.uuid) engel = 'Belge giden kutusunda mevcut. Gönderim durumunu giden kutusundan kontrol edin.';
   // Perakende (P1, P6): iade gönderilmez; VKN'li cariden alışta belgeyi karşı taraf keser; POS onayı bitmeden satış gönderilmez
@@ -70,6 +76,11 @@ export class EbelgeKaynakRepository {
           DURUM varchar(30) NOT NULL, HATA nvarchar(2000) NULL, TARIH datetime2 NOT NULL DEFAULT SYSDATETIME()
         );
       END TRY BEGIN CATCH IF ERROR_NUMBER() <> 2714 THROW; END CATCH;
+      -- Sarraf fişi iptal işareti (göç 056; liste okuyor). Perakende'ninki ensureTablesAndProcedures'ta.
+      IF OBJECT_ID('dbo.TODVZ_SARRAF_FISI','U') IS NOT NULL AND COL_LENGTH('dbo.TODVZ_SARRAF_FISI','IPTAL') IS NULL
+      BEGIN TRY
+        ALTER TABLE dbo.TODVZ_SARRAF_FISI ADD [IPTAL] BIT NOT NULL CONSTRAINT DF_TODVZ_SARRAF_FISI_IPTAL DEFAULT (0);
+      END TRY BEGIN CATCH IF ERROR_NUMBER() NOT IN (2705, 2714) THROW; END CATCH;
       IF OBJECT_ID('dbo.VODVZ_SARRAF_FISI','V') IS NULL
         THROW 50001, 'Sarraf fişi görünümü (VODVZ_SARRAF_FISI) bu veritabanında bulunamadı.', 1;
       IF OBJECT_ID('dbo.VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI','V') IS NULL
@@ -139,15 +150,21 @@ export class EbelgeKaynakRepository {
       -- Fişin kayıtta üretilmiş ETTN'si gönderim sayılmaz (eskiEttn boş); durum yalnız bizim kayıtlarımızdan.
       -- Reddedilen gönderimden sonra yeni numarayla yeniden gönderilebilsin diye HATA'daki giden kaydı seçimi kilitlemez.
       IF ((@kaynak IS NULL AND @gS=1) OR @kaynak IN ('FATURA','IRSALIYE','GIDER'))
-      INSERT INTO #Kaynak (evrakTuru,belgeId,belgeTuru,kaynak,belgeNo,tarih,unvan,tutar,paraBirimi,eskiEttn,eskiDurum,eskiHata,durum,hata,uuid,aliciVkn,posBekliyor)
+      INSERT INTO #Kaynak (evrakTuru,belgeId,belgeTuru,kaynak,belgeNo,tarih,unvan,tutar,paraBirimi,eskiEttn,eskiDurum,eskiHata,durum,hata,uuid,aliciVkn,posBekliyor,fisIptal)
       SELECT 0, S.SARRAF_FISI_ID, S.kaynakTuru, 'SARRAF', COALESCE(NULLIF(RTRIM(R.BELGE_NO),''), NULLIF(RTRIM(S.FIS_NO),''), CAST(S.SARRAF_FISI_ID AS varchar(20))),
         S.TARIH, RTRIM(S.UNVAN), ISNULL(T.TOPLAM,0), 'TRY', NULL, ISNULL(S.E_FATURA_DURUMU,0), NULLIF(RTRIM(S.E_FATURA_HATA_ACIKLAMASI),''),
+        -- İptal edilmiş fiş (docs/EBELGE_IPTAL_YOL_HARITASI.md Faz 4.2): belgenin iptal durumu; e-Fatura / e-Gider ICE'den iptal
+        -- edilemediği için açık kalan belge IPTAL_PORTAL, gönderilmemiş belge IPTAL_FIS (gönderilmez)
+        CASE WHEN ISNULL(S.IPTAL,0)=1 THEN
+          CASE WHEN G.GONDERIM_DURUMU IN ('IPTAL','IPTAL_EDILIYOR','IPTAL_BELIRSIZ') THEN G.GONDERIM_DURUMU
+            WHEN G.GONDERIM_DURUMU='GONDERILDI' THEN 'IPTAL_PORTAL' ELSE 'IPTAL_FIS' END
+        ELSE
         COALESCE(CASE WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN 'GONDERILDI' ELSE G.GONDERIM_DURUMU END, R.DURUM,
-          CASE WHEN NULLIF(RTRIM(S.E_FATURA_HATA_ACIKLAMASI),'') IS NOT NULL THEN 'HATA' WHEN ISNULL(S.E_FATURA_DURUMU,0)=0 THEN 'GONDERILMEDI' ELSE 'KONTROL_GEREKLI' END),
+          CASE WHEN NULLIF(RTRIM(S.E_FATURA_HATA_ACIKLAMASI),'') IS NOT NULL THEN 'HATA' WHEN ISNULL(S.E_FATURA_DURUMU,0)=0 THEN 'GONDERILMEDI' ELSE 'KONTROL_GEREKLI' END) END,
         CASE WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN NULL ELSE COALESCE(G.ICE_RESPONSE_MESAJ,R.HATA,NULLIF(RTRIM(S.E_FATURA_HATA_ACIKLAMASI),'')) END,
         CASE WHEN G.GONDERIM_DURUMU='HATA' THEN NULL ELSE G.UUID END, RTRIM(S.VERGI_KIMLIK_NO),
         CASE WHEN EXISTS (SELECT 1 FROM dbo.TODVZ_POS_ISLEM I WHERE I.BELGE_TURU='sarraf' AND I.BELGE_ID=S.SARRAF_FISI_ID AND I.DURUM IN ('BEKLIYOR','BELIRSIZ'))
-          THEN 1 ELSE 0 END
+          THEN 1 ELSE 0 END, CAST(ISNULL(S.IPTAL,0) AS int)
       FROM (SELECT X.*, CASE WHEN X.TIP=0 THEN 3 WHEN X.BELGE_TURU=2 THEN 2 ELSE 1 END kaynakTuru FROM dbo.TODVZ_SARRAF_FISI X) S
       OUTER APPLY (SELECT TOP 1 R.* FROM dbo.TODVZ_EBELGE_KAYNAK R WHERE R.ANAHTAR=CONCAT('0:',S.SARRAF_FISI_ID,':',S.kaynakTuru)
         ORDER BY R.TARIH DESC) R
@@ -165,17 +182,22 @@ export class EbelgeKaynakRepository {
       -- posBekliyor (P6): fişin POS işlemi varken bekleyen / belirsiz işlem var ya da onaylı tutar POS satır toplamını karşılamıyor.
       -- Ticari satış fişi (FIS_KAYNAGI 1, docs/TICARI_ISLEMLER_YOL_HARITASI.md T16) aynı tablodan, kaynak 'TICARI' ile gelir
       IF ((@kaynak IS NULL AND (@gP=1 OR @gT=1)) OR @kaynak IN ('PERAKENDE_SATIS','PERAKENDE_ALIS','TICARI_SATIS'))
-      INSERT INTO #Kaynak (evrakTuru,belgeId,belgeTuru,kaynak,belgeNo,tarih,unvan,tutar,paraBirimi,eskiEttn,eskiDurum,eskiHata,durum,hata,uuid,aliciVkn,posBekliyor)
+      INSERT INTO #Kaynak (evrakTuru,belgeId,belgeTuru,kaynak,belgeNo,tarih,unvan,tutar,paraBirimi,eskiEttn,eskiDurum,eskiHata,durum,hata,uuid,aliciVkn,posBekliyor,fisIptal)
       SELECT ${PERAKENDE_EVRAK_TURU}, F.FATURA_ID, F.FATURA_TIPI, CASE WHEN ISNULL(F.FIS_KAYNAGI,0)=1 THEN 'TICARI' ELSE 'PERAKENDE' END, RTRIM(F.FATURA_NO), F.TARIH, RTRIM(F.ALICI_UNVAN),
         F.GENEL_TOPLAM, CASE WHEN ISNULL(RTRIM(PB.KOD),'TL') IN ('TL','TRY') THEN 'TRY' ELSE RTRIM(PB.KOD) END, NULL, 0, NULL,
-        COALESCE(CASE WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN 'GONDERILDI' ELSE G.GONDERIM_DURUMU END, R.DURUM, 'GONDERILMEDI'),
+        -- İptal edilmiş fiş: Sarraf'taki gibi (Faz 4.2)
+        CASE WHEN ISNULL(F.IPTAL,0)=1 THEN
+          CASE WHEN G.GONDERIM_DURUMU IN ('IPTAL','IPTAL_EDILIYOR','IPTAL_BELIRSIZ') THEN G.GONDERIM_DURUMU
+            WHEN G.GONDERIM_DURUMU='GONDERILDI' THEN 'IPTAL_PORTAL' ELSE 'IPTAL_FIS' END
+        ELSE
+        COALESCE(CASE WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN 'GONDERILDI' ELSE G.GONDERIM_DURUMU END, R.DURUM, 'GONDERILMEDI') END,
         CASE WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN NULL ELSE COALESCE(G.ICE_RESPONSE_MESAJ,R.HATA) END,
         G.UUID, RTRIM(F.ALICI_VKN_TCKN),
         CASE WHEN EXISTS (SELECT 1 FROM dbo.TODVZ_POS_ISLEM I WHERE I.BELGE_TURU='perakende' AND I.BELGE_ID=F.FATURA_ID)
           AND (EXISTS (SELECT 1 FROM dbo.TODVZ_POS_ISLEM I WHERE I.BELGE_TURU='perakende' AND I.BELGE_ID=F.FATURA_ID AND I.DURUM IN ('BEKLIYOR','BELIRSIZ'))
             OR ISNULL((SELECT SUM(O.TUTAR) FROM dbo.TODVZ_FATURA_ODEME O WHERE O.FATURA_ID=F.FATURA_ID AND O.ODEME_ARACI_TURU=2),0)
              > ISNULL((SELECT SUM(I.TUTAR) FROM dbo.TODVZ_POS_ISLEM I WHERE I.BELGE_TURU='perakende' AND I.BELGE_ID=F.FATURA_ID AND I.DURUM='ONAY' AND I.IADE_DURUMU=0),0) + 0.005)
-          THEN 1 ELSE 0 END
+          THEN 1 ELSE 0 END, CAST(ISNULL(F.IPTAL,0) AS int)
       FROM dbo.TODVZ_FATURA F
       LEFT JOIN dbo.TODVZ_PARA PB ON PB.PARA_ID=F.PARA_ID
       OUTER APPLY (SELECT TOP 1 R.* FROM dbo.TODVZ_EBELGE_KAYNAK R WHERE R.ANAHTAR=CONCAT('${PERAKENDE_EVRAK_TURU}:',F.FATURA_ID,':',F.FATURA_TIPI)
@@ -281,6 +303,16 @@ export class EbelgeKaynakRepository {
     const sets = res.recordsets as any;
     if (sets[0].length !== 1) throw ApiError.notFound("Perakende fişi bulunamadı.");
     return { baslik: sets[0][0], satirlar: sets[1] as any[] };
+  }
+  /** İptal edilmiş Sarraf / Perakende fişinin e-Belgesi hazırlanmaz, gönderilmez (Faz 4.2; ekrandaki engelin sunucu karşılığı) */
+  static async iptalFisEngeli(k: KaynakKimlik, ctx?: DbContext) {
+    if (!sarrafMi(k) && !perakendeMi(k)) return;
+    const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
+    const [tablo, kolon] = sarrafMi(k) ? ["TODVZ_SARRAF_FISI", "SARRAF_FISI_ID"] : ["TODVZ_FATURA", "FATURA_ID"];
+    const r = await pool.request().input("id", sql.Int, k.belgeId).query(`
+      IF COL_LENGTH('dbo.${tablo}', 'IPTAL') IS NULL SELECT CAST(0 AS int) AS IPTAL;
+      ELSE EXEC sp_executesql N'SELECT CAST(ISNULL(IPTAL,0) AS int) AS IPTAL FROM dbo.${tablo} WHERE ${kolon}=@id', N'@id int', @id;`);
+    if (Number(r.recordset?.[0]?.IPTAL) === 1) throw ApiError.badRequest("Fiş iptal edilmiş; e-Belgesi gönderilmez.");
   }
   static async reserve(k: KaynakKimlik, belgeNo: string, ctx?: DbContext) {
     const pool = await this.pool(ctx);

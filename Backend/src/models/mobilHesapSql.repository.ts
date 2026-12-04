@@ -2,6 +2,7 @@ import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { CARI_HAREKET_KOLONLARI, belgeTablolari, cariHareketleriSql } from "../services/rapor/kaynak.js";
 import type { DbBaglam } from "./mobilFirmaSql.repository.js";
+import { iptalsizVe, kuyumIptalKolonlari } from "../utils/kuyumIptal.js";
 
 /**
  * Mobil hesap dökümü (docs/MOBIL_CARI_YOL_HARITASI.md K15, K16): Cari Ekstre raporunun kaynağıyla aynı (cari hareketler +
@@ -103,6 +104,7 @@ export class MobilHesapSqlRepository {
   /** Cariye kesilen fişler (sarraf + döviz), tarih aralığında, yeniden eskiye */
   public static async belgeler(ctx: DbBaglam, cariKartId: number, bas: string, bit: string): Promise<MobilBelgeOzeti[]> {
     const pool = await havuz(ctx);
+    const iptalKolonu = await kuyumIptalKolonlari(pool); // iptal edilen sarraf fişi gösterilmez (göç 056; docs/EBELGE_IPTAL_YOL_HARITASI.md K8)
     const r = await pool.request().input("cari", sql.Int, cariKartId).input("bas", sql.Date, bas).input("bit", sql.Date, bit).query(`
       DECLARE @s bit = CASE WHEN OBJECT_ID('dbo.TODVZ_SARRAF_FISI','U') IS NULL THEN 0 ELSE 1 END;
       DECLARE @ticariVar bit = CASE WHEN OBJECT_ID('dbo.TODVZ_FATURA','U') IS NULL OR COL_LENGTH('dbo.TODVZ_FATURA','FIS_KAYNAGI') IS NULL THEN 0 ELSE 1 END;
@@ -116,7 +118,7 @@ export class MobilHesapSqlRepository {
       UNION ALL
       SELECT 'SARRAF', SF.SARRAF_FISI_ID, NULL, NULL, RTRIM(ISNULL(SF.FIS_NO,'')), SF.TARIH, COALESCE(SF.SAAT, SF.TARIH), SF.TIP,
         ISNULL((SELECT SUM(ISNULL(S.TUTAR,0)) FROM dbo.TODVZ_SARRAF_FISI_SATIRI S WHERE S.SARRAF_FISI_ID=SF.SARRAF_FISI_ID),0)
-      FROM dbo.TODVZ_SARRAF_FISI SF WHERE @s=1 AND SF.CARI_KART_ID=@cari AND CAST(SF.TARIH AS date) BETWEEN @bas AND @bit
+      FROM dbo.TODVZ_SARRAF_FISI SF WHERE @s=1 AND SF.CARI_KART_ID=@cari AND CAST(SF.TARIH AS date) BETWEEN @bas AND @bit${iptalsizVe(iptalKolonu.sarraf, "SF")}
       UNION ALL
       SELECT TUR, ID, SATIR, PARA_KOD, BELGE_NO, TARIH, ZAMAN, TIP, TOPLAM FROM @ticari
       ORDER BY TARIH DESC, ID DESC, SATIR;`);
@@ -136,6 +138,7 @@ export class MobilHesapSqlRepository {
   /** Fiş bu cariye mi kesilmiş */
   public static async belgeSahibiMi(ctx: DbBaglam, cariKartId: number, tur: "SARRAF" | "DOVIZ" | "TICARI", id: number): Promise<boolean> {
     const pool = await havuz(ctx);
+    const iptalKolonu = await kuyumIptalKolonlari(pool);
     const r = await pool
       .request()
       .input("cari", sql.Int, cariKartId)
@@ -145,7 +148,7 @@ export class MobilHesapSqlRepository {
           ? `SELECT COUNT(*) AS N FROM dbo.TODVZ_FATURA WHERE FATURA_ID=@id AND CARI_KART_ID=@cari AND ISNULL(FIS_KAYNAGI,0)=1`
           : tur === "DOVIZ"
           ? `SELECT COUNT(*) AS N FROM dbo.TODVZ_FIS WHERE FIS_ID=@id AND CARI_KART_ID=@cari AND ISNULL(IPTAL,0)=0`
-          : `SELECT COUNT(*) AS N FROM dbo.TODVZ_SARRAF_FISI WHERE SARRAF_FISI_ID=@id AND CARI_KART_ID=@cari`
+          : `SELECT COUNT(*) AS N FROM dbo.TODVZ_SARRAF_FISI SF WHERE SF.SARRAF_FISI_ID=@id AND SF.CARI_KART_ID=@cari${iptalsizVe(iptalKolonu.sarraf, "SF")}`
       );
     return Number(r.recordset[0].N) > 0;
   }

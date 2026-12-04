@@ -41,6 +41,7 @@ import {
   IconBuildingBank,
   IconBuildingStore,
   IconPercentage,
+  IconBan,
 } from "@tabler/icons-react";
 import { BankaTlHesabiModal, BankaTlHesabiApplyPayload } from "./BankaTlHesabiModal";
 import { ERPToolbar } from "../../components/common/ERPToolbar";
@@ -1102,6 +1103,13 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
   } | null>(null);
   const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
   const [deleteTarget, setDeleteTarget] = useState<{ id: number; no: string } | null>(null);
+  // Fiş iptali (docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K13): iptal edilmiş, e-Belge iptali süren ya da GİB'e gönderilmiş fiş değiştirilemez.
+  // Kısayol dinleyicisi eski kapanışla çalışabildiği için denetim ref'lerden okunur.
+  const [fisIptal, setFisIptal] = useState(false);
+  const [ebelgeKilidi, setEbelgeKilidi] = useState<string | null>(null);
+  const fisIptalRef = useRef(false);
+  const fisKilidiRef = useRef<string | null>(null);
+  const [isIptalEdiliyor, setIsIptalEdiliyor] = useState(false);
   const [isPendingDirectPrint, setIsPendingDirectPrint] = useState<boolean>(false);
   const [printedFatura, setPrintedFatura] = useState<PerakendeFaturaModel | null>(null);
 
@@ -1507,6 +1515,7 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
               iskontoTutari: Number(f.iskontoTutari ?? f.ISKONTO_TUTARI) || 0,
               genelToplam: Number(f.genelToplam ?? f.GENEL_TOPLAM) || 0,
               eBelgeDurumu: Number(f.eBelgeDurumu ?? f.E_BELGE_DURUMU) || 0,
+              iptal: Boolean(f.iptal),
               gibStatuKodu: f.gibStatuKodu || f.GIB_STATU_KODU || null,
               ekleyenId: f.ekleyenId ?? f.EKLEYEN_ID ?? null,
               eklemeZamani: f.eklemeZamani || f.EKLEME_ZAMANI || null,
@@ -5222,6 +5231,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
 
   const handleReset = async () => {
     setIsRecordLockedByUser(false);
+    setFisIptal(false);
+    setEbelgeKilidi(null);
+    fisIptalRef.current = false;
+    fisKilidiRef.current = null;
     setCurrentFaturaId(null);
     setCurrentIndex(0);
     setItems([createEmptyRow()]);
@@ -6167,6 +6180,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
   ) => {
     handleCompleteSaleRef.current = handleCompleteSale;
     if (isSubmittingRef.current) return;
+    if (isDuzeltmeMode && fisKilidiRef.current) {
+      showWarning(fisKilidiRef.current);
+      return;
+    }
 
     if (isDuzeltmeMode && isRecordLockedByUser) {
       showError("Bu fiş başka bir kullanıcıya aittir; yalnızca kendi kayıtlarınızı görüntüleyebilir veya düzeltebilirsiniz.");
@@ -6576,6 +6593,7 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
             iskontoTutari: Number(f.iskontoTutari ?? f.ISKONTO_TUTARI) || 0,
             genelToplam: Number(f.genelToplam ?? f.GENEL_TOPLAM) || 0,
             eBelgeDurumu: Number(f.eBelgeDurumu ?? f.E_BELGE_DURUMU) || 0,
+            iptal: Boolean(f.iptal),
             gibStatuKodu: f.gibStatuKodu || f.GIB_STATU_KODU || null,
             ekleyenId: f.ekleyenId ?? f.EKLEYEN_ID ?? null,
             eklemeZamani: f.eklemeZamani || f.EKLEME_ZAMANI || null,
@@ -6677,6 +6695,7 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
         iskontoTutari: Number(f.iskontoTutari ?? f.ISKONTO_TUTARI) || 0,
         genelToplam: Number(f.genelToplam ?? f.GENEL_TOPLAM) || 0,
         eBelgeDurumu: Number(f.eBelgeDurumu ?? f.E_BELGE_DURUMU) || 0,
+        iptal: Boolean(f.iptal),
         gibStatuKodu: f.gibStatuKodu || f.GIB_STATU_KODU || null,
         ekleyenId: f.ekleyenId ?? f.EKLEYEN_ID ?? null,
         eklemeZamani: f.eklemeZamani || f.EKLEME_ZAMANI || null,
@@ -6740,6 +6759,7 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
         iskontoTutari: Number(f.iskontoTutari ?? f.ISKONTO_TUTARI) || 0,
         genelToplam: Number(f.genelToplam ?? f.GENEL_TOPLAM) || 0,
         eBelgeDurumu: Number(f.eBelgeDurumu ?? f.E_BELGE_DURUMU) || 0,
+        iptal: Boolean(f.iptal),
         gibStatuKodu: f.gibStatuKodu || f.GIB_STATU_KODU || null,
         ekleyenId: f.ekleyenId ?? f.EKLEYEN_ID ?? null,
         eklemeZamani: f.eklemeZamani || f.EKLEME_ZAMANI || null,
@@ -6786,6 +6806,14 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
 
       setCurrentFaturaId(inv.faturaId);
       setFaturaNo(inv.faturaNo || "");
+      // İptal işareti ve e-Belge kilidi (sunucu getInvoiceById: iptal, ebelgeKilidi)
+      const iptalMi = Boolean(inv.iptal);
+      const kilit: string | null = iptalMi ? "Bu perakende fişi iptal edilmiş; değiştirilemez." : (inv.ebelgeKilidi || null);
+      setFisIptal(iptalMi);
+      setEbelgeKilidi(kilit);
+      fisIptalRef.current = iptalMi;
+      fisKilidiRef.current = kilit;
+      if (kilit) showWarning(kilit);
 
       // Kendi kayıtları yetkisi denetimi
       // Kendi kayıtları yetkisi denetimi: Sınırsız yetkili olmayan kullanıcılar fiş düzeltme ekranında vezne kayıtlarını pasif olarak görür, düzenleyemez
@@ -7042,10 +7070,14 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
     }
   };
 
-  // Delete invoice (Toolbar onDelete / F2)
+  // İptal (Toolbar onDelete / F2). Perakende fişi silinmez, iptal edilir (docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K23, K26)
   const handleDeleteInvoice = async (id: number, no: string) => {
     if (isRecordLockedByUser) {
-      showError("Bu fiş başka bir kullanıcıya aittir; silinemez.");
+      showError("Bu fiş başka bir kullanıcıya aittir; iptal edilemez.");
+      return;
+    }
+    if (fisIptalRef.current) {
+      showWarning("Bu perakende fişi zaten iptal edilmiş.");
       return;
     }
     setDeleteTarget({ id, no });
@@ -7053,26 +7085,25 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
   };
 
   const confirmExecuteDelete = async () => {
-    if (!deleteTarget) return;
-    const { id, no } = deleteTarget;
-    setShowDeleteModal(false);
-    setDeleteTarget(null);
-
+    if (!deleteTarget || isIptalEdiliyor) return;
+    const { id } = deleteTarget;
+    setIsIptalEdiliyor(true);
     try {
-      await PerakendeService.deleteInvoice(id);
-      setHistoryList((prev) => prev.filter((f) => f.faturaId !== id));
-
-      if (currentFaturaId === id) {
-        const remaining = historyList.filter((f) => f.faturaId !== id);
-        if (remaining.length > 0) {
-          const last = remaining[remaining.length - 1];
-          await handleSelectInvoiceForEdit(last.faturaId);
-        } else {
-          handleReset();
-        }
-      }
+      const sonuc = await PerakendeService.iptalInvoice(id);
+      setShowDeleteModal(false);
+      setDeleteTarget(null);
+      const mesaj = sonuc.ebelgeIptal.mesaj || "Fiş iptal edildi.";
+      if (sonuc.iptal && !sonuc.iadeBekleyenAdet) showSuccess(mesaj);
+      else showWarning(mesaj);
+      // Fiş listede ve ekranda kalır: İPTAL rozeti ya da "iptal ediliyor" kilidi görünsün
+      if (sonuc.iptal) setHistoryList((prev) => prev.map((f) => (f.faturaId === id ? { ...f, iptal: true } : f)));
+      if (currentFaturaId === id) await handleSelectInvoiceForEdit(id);
     } catch (err: any) {
-      showError("Fatura silinirken hata: " + (err.message || ""));
+      setShowDeleteModal(false);
+      setDeleteTarget(null);
+      showError("Fiş iptal edilemedi: " + (err?.message || ""));
+    } finally {
+      setIsIptalEdiliyor(false);
     }
   };
 
@@ -7656,16 +7687,18 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
         pageIcon={<IconBarcode size={20} />}
         onNew={isDuzeltmeMode ? undefined : handleNew}
         hideNew={isDuzeltmeMode}
-        onSave={isRecordLockedByUser ? undefined : () => handleCompleteSale(false)}
-        hideSave={isRecordLockedByUser}
-        onSaveAndPrint={isRecordLockedByUser ? undefined : () => handleCompleteSale(true)}
+        onSave={isRecordLockedByUser || ebelgeKilidi ? undefined : () => handleCompleteSale(false)}
+        hideSave={isRecordLockedByUser || Boolean(ebelgeKilidi)}
+        onSaveAndPrint={isRecordLockedByUser || ebelgeKilidi ? undefined : () => handleCompleteSale(true)}
         onDirectPrint={handleDirectPrintF9}
         onPreview={handleOpenPrintPreview}
         onDetailSearch={openMusteriDetayModal}
         onSearch={isDuzeltmeMode ? handleOpenHistory : undefined}
-        onDelete={isDuzeltmeMode && currentFaturaId && !isRecordLockedByUser ? handleDeleteCurrent : undefined}
+        onDelete={isDuzeltmeMode && currentFaturaId && !isRecordLockedByUser && !fisIptal ? handleDeleteCurrent : undefined}
         hideSearch={!isDuzeltmeMode}
-        hideDelete={!isDuzeltmeMode || !currentFaturaId || isRecordLockedByUser}
+        hideDelete={!isDuzeltmeMode || !currentFaturaId || isRecordLockedByUser || fisIptal}
+        deleteTitle="Fişi İptal Et"
+        deleteIcon={<IconBan size={20} color="#dc2626" stroke={2} />}
         hideNavigation={!isDuzeltmeMode}
         onFirst={isDuzeltmeMode ? handleFirst : undefined}
         onPrev={isDuzeltmeMode ? handlePrev : undefined}
@@ -7695,6 +7728,12 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
             >
               {faturaTipi === 1 ? "SATIŞ" : "ALIŞ"}
             </div>
+            {/* İptal / e-Belge kilidi rozeti (docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K13) */}
+            {Boolean(currentFaturaId) && (fisIptal || Boolean(ebelgeKilidi)) && (
+              <Badge bg={fisIptal ? "danger" : "warning"} text={fisIptal ? undefined : "dark"} className="px-2 py-1" style={{ fontSize: "11px", letterSpacing: "0.5px" }} title={ebelgeKilidi || "İptal edilmiş fiş"}>
+                {fisIptal ? "İPTAL" : /iptal bildirimi sürüyor/i.test(ebelgeKilidi || "") ? "İPTAL EDİLİYOR" : /alınamadı/i.test(ebelgeKilidi || "") ? "İPTAL SONUCU ALINAMADI" : /GİB'de iptal/i.test(ebelgeKilidi || "") ? "e-BELGE İPTAL" : "GİB'E GÖNDERİLDİ"}
+              </Badge>
+            )}
             <Badge bg="primary" className="ms-1 px-2 py-1" style={{ fontSize: "11px" }}>
               {senaryo === "EARSIVFATURA"
                 ? "e-Arşiv"
@@ -9877,7 +9916,7 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
               <span className="text-secondary">•</span>
               <span>
                 <kbd className="bg-danger text-white px-1.5 py-0.5 rounded me-1 fw-bold">F2</kbd>
-                <strong className="text-dark">Sil</strong>
+                <strong className="text-dark">İptal</strong>
               </span>
               <span className="text-secondary">•</span>
               <span>
@@ -10811,7 +10850,9 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                         {(Number(f.genelToplam) || 0).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₺
                       </td>
                       <td className="text-center">
-                        {f.eBelgeDurumu === 2 ? (
+                        {f.iptal ? (
+                          <Badge bg="danger">İPTAL</Badge>
+                        ) : f.eBelgeDurumu === 2 ? (
                           <Badge bg="success">GİB Onaylı</Badge>
                         ) : f.eBelgeDurumu === 1 ? (
                           <Badge bg="info">İletildi</Badge>
@@ -11152,22 +11193,25 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
       <Modal show={showDeleteModal} onHide={() => { setShowDeleteModal(false); setDeleteTarget(null); }} centered size="sm">
         <Modal.Header closeButton className="py-2.5 bg-light">
           <Modal.Title className="fs-6 fw-bold text-danger d-flex align-items-center gap-2">
-            <IconAlertTriangle size={18} />
-            Fatura Silme Onayı
+            <IconBan size={18} />
+            Fişi İptal Et
           </Modal.Title>
         </Modal.Header>
         <Modal.Body className="py-3 text-center">
           <p className="mb-2">
-            <strong>#{deleteTarget?.no || deleteTarget?.id}</strong> numaralı fatura silinecek ve ürünler stoğa iade edilecektir.
+            <strong>#{deleteTarget?.no || deleteTarget?.id}</strong> numaralı perakende fişi <strong>iptal edilecek</strong>; ürünler stoğa döner, vezne ve cari etkileri geri alınır, fiş listede İPTAL olarak kalır.
           </p>
-          <p className="mb-0 fw-semibold text-danger">Yine de silinsin mi?</p>
+          <p className="mb-2 small text-muted">
+            e-Arşiv belgesi GİB'e gönderildiyse önce GİB'e iptal bildirimi gider; gönderilmediyse belge gönderilip hemen iptal edilir (numara seride boş kalmaz).
+          </p>
+          <p className="mb-0 fw-semibold text-danger">Fiş iptal edilsin mi?</p>
         </Modal.Body>
         <Modal.Footer className="py-2 bg-light d-flex justify-content-between">
-          <Button variant="secondary" size="sm" onClick={() => { setShowDeleteModal(false); setDeleteTarget(null); }}>
+          <Button variant="secondary" size="sm" disabled={isIptalEdiliyor} onClick={() => { setShowDeleteModal(false); setDeleteTarget(null); }}>
             Vazgeç
           </Button>
-          <Button variant="danger" size="sm" onClick={confirmExecuteDelete}>
-            Evet, Sil
+          <Button variant="danger" size="sm" disabled={isIptalEdiliyor} onClick={confirmExecuteDelete}>
+            {isIptalEdiliyor ? <Spinner animation="border" size="sm" /> : "Evet, İptal Et"}
           </Button>
         </Modal.Footer>
       </Modal>

@@ -9,7 +9,7 @@ import { PosKarti, usePosTahsilat } from "../../components/pos/PosTahsilat";
 import { Card, Row, Col, Form, Button, Table, Badge, Alert, InputGroup, Modal, Spinner, Dropdown } from "react-bootstrap";
 import {
   IconCheck, IconBinoculars, IconAlertTriangle, IconPlus, IconShieldExclamation, IconShieldCheck, IconPrinter, IconClock, IconCoins, IconUsers, IconBuildingBank, IconBuildingStore,
-  IconRefresh, IconFileText,
+  IconRefresh, IconFileText, IconBan,
 } from "@tabler/icons-react";
 import ERPToolbar from "../../components/common/ERPToolbar";
 import { SayfaCikisUyarisiModal, useSayfaCikisUyarisi } from "../../components/common/SayfaCikisUyarisiModal";
@@ -1708,6 +1708,11 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const activeOdemeRowIdForUrunRef = useRef<string | null>(null);
   const [isUrunLoading, setIsUrunLoading] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  // Fiş iptali (docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K13): iptal edilmiş, e-Belge iptali süren ya da GİB'e gönderilmiş fiş değiştirilemez
+  const [fisIptal, setFisIptal] = useState(false);
+  const [ebelgeKilidi, setEbelgeKilidi] = useState<string | null>(null);
+  const fisKilidiRef = useRef<string | null>(null);
+  const [isIptalEdiliyor, setIsIptalEdiliyor] = useState(false);
   const [showDetayModal, setShowDetayModal] = useState(false);
   const [showBankaTlHesabiModal, setShowBankaTlHesabiModal] = useState(false);
   const [bankaAciklama, setBankaAciklama] = useState<string>("");
@@ -2664,6 +2669,13 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       setIsRecordLockedByUser(!isOwner);
 
       setFisId(data.sarrafFisiId);
+      // İptal işareti ve e-Belge kilidi (sunucu getById: iptal, ebelgeKilidi)
+      const iptalMi = Boolean((data as any).iptal);
+      const kilit: string | null = iptalMi ? "Bu sarraf fişi iptal edilmiş; değiştirilemez." : ((data as any).ebelgeKilidi || null);
+      setFisIptal(iptalMi);
+      setEbelgeKilidi(kilit);
+      fisKilidiRef.current = kilit;
+      if (kilit) showNotif("warning", kilit);
       // e-Banka hareketine eşli fiş (M32): listeden açılsa da e-Banka'dan Düzenle ile açılmış gibi toplam banka tutarında
       const ebBagi = (data as any).ebanka && Number((data as any).ebanka.vomsisId) > 0 ? (data as any).ebanka : null;
       setEbBag(ebBagi ? { ...ebBagi, fisId: data.sarrafFisiId } : null);
@@ -3002,6 +3014,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   // Reset form (keeps cashier's vezne intact, clears all inputs)
   const resetForm = useCallback(() => {
     setIsRecordLockedByUser(false);
+    setFisIptal(false);
+    setEbelgeKilidi(null);
+    fisKilidiRef.current = null;
     setFisId(null);
     setFisNo("");
     setSeriNo("");
@@ -4144,6 +4159,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const kayitKilidiRef = useRef(false);
   const handleSave = useCallback(async (...args: Parameters<typeof handleSaveIc>) => {
     if (kayitKilidiRef.current) return;
+    if (fisKilidiRef.current) { showNotif("warning", fisKilidiRef.current); return; }
     kayitKilidiRef.current = true;
     setIsSaving(true);
     try {
@@ -4400,31 +4416,36 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     void handleSave(true, andPrint, true, undefined, undefined, updatedRows);
   }, [farkTL, altinHasKuru, odemeRows, handleSave]);
 
-  // Delete
+  // İptal (sarraf fişi silinmez, iptal edilir; docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K11, K26): gönderilmiş e-Arşiv'in iptali
+  // önce GİB'e bildirilir; sonuç beklenirse fiş kilitli kalır, kabul edilince kendiliğinden iptal edilir
   const handleDelete = useCallback(async () => {
-    if (!fisId) return;
+    if (!fisId || isIptalEdiliyor) return;
     if (isRecordLockedByUser) {
-      showNotif("danger", "Bu kayıt başka bir kullanıcıya aittir; silinemez.");
+      showNotif("danger", "Bu kayıt başka bir kullanıcıya aittir; iptal edilemez.");
       setShowDeleteConfirm(false);
       return;
     }
-    try {
-      const iade = await SarrafFisService.deleteFis(fisId, Number(user?.id) || 1);
-      // POS ile tahsil edilmiş tutar cihazdan iade edilmeli; kayıt POS'ta "iade bekliyor" oldu (POS K14, ortak alan denetimi 19.11.2026)
-      if (iade.iadeBekleyenAdet > 0) {
-        showNotif("warning", `Fiş silindi. POS ile tahsil edilen ${iade.iadeBekleyenTutar.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL (${iade.iadeBekleyenAdet} işlem) cihazdan iade edilmeli; kayıt POS'ta "iade bekliyor" olarak işaretlendi.`);
-      } else {
-        showNotif("success", "Fiş silindi");
-      }
-      resetForm();
+    if (fisIptal) {
+      showNotif("warning", "Bu sarraf fişi zaten iptal edilmiş.");
       setShowDeleteConfirm(false);
+      return;
+    }
+    setIsIptalEdiliyor(true);
+    try {
+      const sonuc = await SarrafFisService.iptalFis(fisId);
+      setShowDeleteConfirm(false);
+      showNotif(sonuc.iptal && !sonuc.iadeBekleyenAdet ? "success" : "warning", sonuc.ebelgeIptal.mesaj || "Fiş iptal edildi.");
+      // Fiş ekranda kalır: İPTAL rozeti ya da "iptal ediliyor" kilidi görünsün
+      await loadFisById(fisId);
       const fl = await SarrafFisService.getFisList({ limit: 200 }).catch(() => []);
       setFisList(fl);
     } catch (e: any) {
-      showNotif("danger", e?.message || "Silme hatası");
+      showNotif("danger", e?.message || "Fiş iptal edilemedi.");
       setShowDeleteConfirm(false);
+    } finally {
+      setIsIptalEdiliyor(false);
     }
-  }, [fisId, user?.id, resetForm]);
+  }, [fisId, fisIptal, isIptalEdiliyor, isRecordLockedByUser, loadFisById]);
 
   // Customer selection from MusteriSecimModal
   const handleSelectCustomer = useCallback((result: SelectedCustomerResult) => {
@@ -8787,7 +8808,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const fisColumns: LookupColumn<SarrafFisListItem>[] = [
     { header: "Belge No", render: (i) => i.fisNo },
     { header: "Tarih", render: (i) => i.tarih, width: "100px" },
-    { header: "Tip", render: (i) => <Badge bg={i.tip === 0 ? "primary" : "success"}>{i.tipLabel}</Badge>, width: "60px" },
+    { header: "Tip", render: (i) => (i.iptal ? <Badge bg="danger" title="İptal edilmiş fiş">İPTAL</Badge> : <Badge bg={i.tip === 0 ? "primary" : "success"}>{i.tipLabel}</Badge>), width: "60px" },
     { header: "Müşteri", render: (i) => i.unvan },
     { header: "Has Kur", render: (i) => i.altinHasKuru?.toLocaleString("tr-TR"), width: "90px", align: "right" },
   ];
@@ -9077,13 +9098,15 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         pageTitle={displayTitle}
         onNew={isDuzeltmeMode ? undefined : handleNew}
         hideNew={isDuzeltmeMode}
-        onSave={isRecordLockedByUser ? undefined : () => handleSave(false, false)}
-        hideSave={isRecordLockedByUser}
+        onSave={isRecordLockedByUser || ebelgeKilidi ? undefined : () => handleSave(false, false)}
+        hideSave={isRecordLockedByUser || Boolean(ebelgeKilidi)}
         onSearch={isDuzeltmeMode ? handleOpenFisModal : undefined}
         onDetailSearch={openDetayModal}
-        onDelete={isDuzeltmeMode && fisId && !isRecordLockedByUser ? () => setShowDeleteConfirm(true) : undefined}
+        onDelete={isDuzeltmeMode && fisId && !isRecordLockedByUser && !fisIptal ? () => setShowDeleteConfirm(true) : undefined}
         hideSearch={!isDuzeltmeMode}
-        hideDelete={!isDuzeltmeMode || !fisId || isRecordLockedByUser}
+        hideDelete={!isDuzeltmeMode || !fisId || isRecordLockedByUser || fisIptal}
+        deleteTitle="Fişi İptal Et"
+        deleteIcon={<IconBan size={20} color="#dc2626" stroke={2} />}
         hideNavigation={!isDuzeltmeMode}
         onFirst={isDuzeltmeMode ? handleFirst : undefined}
         onPrev={isDuzeltmeMode ? handlePrev : undefined}
@@ -9117,6 +9140,17 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
             >
               {tip === 0 ? "ALIŞ" : "SATIŞ"}
             </div>
+
+            {/* İptal / e-Belge kilidi rozeti (docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K13) */}
+            {Boolean(fisId) && (fisIptal || Boolean(ebelgeKilidi)) && (
+              <span
+                className={`badge ${fisIptal ? "bg-danger" : "bg-warning text-dark"}`}
+                style={{ fontSize: "11px", letterSpacing: "0.5px" }}
+                title={ebelgeKilidi || "İptal edilmiş fiş"}
+              >
+                {fisIptal ? "İPTAL" : /iptal bildirimi sürüyor/i.test(ebelgeKilidi || "") ? "İPTAL EDİLİYOR" : /alınamadı/i.test(ebelgeKilidi || "") ? "İPTAL SONUCU ALINAMADI" : /GİB'de iptal/i.test(ebelgeKilidi || "") ? "e-BELGE İPTAL" : "GİB'E GÖNDERİLDİ"}
+              </span>
+            )}
 
             {/* Vezne: Giriş yapan kullanıcının veznesi */}
             <div
@@ -12675,19 +12709,26 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       <Modal show={showDeleteConfirm} onHide={() => setShowDeleteConfirm(false)} centered size="sm">
         <Modal.Header closeButton className="py-2.5 bg-light">
           <Modal.Title className="fs-6 fw-bold text-danger d-flex align-items-center gap-2">
-            <IconAlertTriangle size={18} />
-            Belgeyi Sil
+            <IconBan size={18} />
+            Fişi İptal Et
           </Modal.Title>
         </Modal.Header>
         <Modal.Body className="py-3 text-center">
           <p className="mb-2">
-            Belge <strong>#{fisNo || fisId}</strong> silinecektir.
+            <strong>#{fisNo || seriNo || fisId}</strong> numaralı sarraf fişi <strong>iptal edilecek</strong>; vezne, cari ve ürün etkileri geri alınır, fiş listede İPTAL olarak kalır.
           </p>
-          <p className="mb-0 fw-semibold text-danger">Yine de silinsin mi?</p>
+          {ebelgeKilidi && (
+            <p className="mb-2 small text-muted">
+              Fişin e-Belgesi GİB'e gönderildiyse önce GİB'e iptal bildirimi gider; kabul edilince fiş iptal edilir.
+            </p>
+          )}
+          <p className="mb-0 fw-semibold text-danger">Fiş iptal edilsin mi?</p>
         </Modal.Body>
         <Modal.Footer className="py-2 bg-light d-flex justify-content-between">
-          <Button size="sm" variant="secondary" onClick={() => setShowDeleteConfirm(false)}>Vazgeç</Button>
-          <Button size="sm" variant="danger" onClick={handleDelete}>Evet, Sil</Button>
+          <Button size="sm" variant="secondary" onClick={() => setShowDeleteConfirm(false)} disabled={isIptalEdiliyor}>Vazgeç</Button>
+          <Button size="sm" variant="danger" onClick={handleDelete} disabled={isIptalEdiliyor}>
+            {isIptalEdiliyor ? <Spinner animation="border" size="sm" /> : "Evet, İptal Et"}
+          </Button>
         </Modal.Footer>
       </Modal>
       )}

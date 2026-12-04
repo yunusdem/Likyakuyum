@@ -81,8 +81,9 @@ import {
   toBase64,
 } from "./ice/ubl/invoiceBuilder.js";
 import { assertAllowedServiceUrl } from "./ice/ice.client.js";
-import { ASKIDAKI_DURUMLAR, EbelgeKuyrukService, type BelgeTuru, type FisIptali } from "./ebelgeKuyruk.service.js";
+import { ASKIDAKI_DURUMLAR, EbelgeKuyrukService, type ArdindanIptal, type BelgeTuru, type FisIptali } from "./ebelgeKuyruk.service.js";
 import { goruntuCoz } from "./ice/ice.earsiv.js";
+import { edovizIptalTarihi, iceYerelZaman } from "./ice/ice.edoviz.js";
 import {
   callWithSession,
   clearSession,
@@ -1414,6 +1415,10 @@ export class EbelgeService {
     dbContext?: DbContext,
     ek: { iptalTarihiIce?: string; fisIptal?: FisIptali | null; beklenen?: "GONDERILDI" | "IPTAL_BELIRSIZ" } = {}
   ): Promise<{ uuid: string; durum: string; mesaj: string; giden: string }> {
+    // e-Fatura / e-İrsaliye / e-Gider'in ICE'de (canlıda) iptal işlemi yok (K10, R26): kuyruğa alınmaz
+    if (!["EArsiv", "EDoviz", "EMustahsil"].includes(String(kayit.belgeTuru))) {
+      throw ApiError.badRequest("Bu belge türü ICE üzerinden iptal edilemez.");
+    }
     await EbelgeSqlRepository.earsivDurumGecir(
       kayit.uuid, ek.beklenen ?? "GONDERILDI", "IPTAL_EDILIYOR", { mesaj: "İptal ediliyor." }, dbContext, kayit.belgeTuru
     );
@@ -1986,11 +1991,16 @@ export class EbelgeService {
   public static async mustahsilGelen(f:any,kullanici:string,dbContext?:DbContext){const x=await getProducerReceipts(await EbelgeSqlRepository.getConnectionConfig(dbContext),f); await EbelgeSqlRepository.writeLog({metod:"GetProducerReceipt",yon:"GELEN",basarili:true,kullanici,cevapOzet:`adet=${x.length}`} as any,dbContext); return x;}
   public static async mustahsilGelenStatu(uuid:string,statu:"Okunmadı"|"Okundu"|"Islendi"|"Islenmedi",kullanici:string,dbContext?:DbContext){const ok=await setProducerReceiptStatus(await EbelgeSqlRepository.getConnectionConfig(dbContext),uuid,statu); if(!ok)throw ApiError.unprocessable("ICE durum değişikliğini kabul etmedi."); await EbelgeSqlRepository.writeLog({metod:"Set_ProducerReceipt_Status",yon:"GELEN",basarili:true,kullanici,ilgiliUuid:uuid,istekOzet:`statu=${statu}`} as any,dbContext); return {uuid,statu};}
 
+  /**
+   * `secenek.ardindanIptal` (docs/EBELGE_IPTAL_YOL_HARITASI.md K23): gönderilmemiş iptal Perakende fişi — belge kabul edilir
+   * edilmez aynı kuyruk akışında iptal edilir. O zaman seri sıra denetimi atlanır: numara fişe kayıtta verilmiş, ICE e-Arşiv'de
+   * sıra zorlamıyor (R21); denetim yalnız yeni numaranın geriye düşmesini önlemek içindi.
+   */
   public static async earsivGonder(
     girdi: UblFaturaGirdi,
     kullanici: string,
     dbContext?: DbContext,
-    secenek: { kaynakFisId?: string } = {}
+    secenek: { kaynakFisId?: string; ardindanIptal?: ArdindanIptal } = {}
   ): Promise<{
     uuid: string;
     belgeNo: string;
@@ -2053,7 +2063,7 @@ export class EbelgeService {
       throw ApiError.unprocessable("Alıcı e-Fatura mükellefi; bu akıştan e-Arşiv gönderilemez.");
     }
     // Serinin son sırası — e-Fatura + e-Arşiv + yerel kayıt ortak (aynı seri iki türde kullanılabilir)
-    const sonSira = await this.seriSonSira(config, belgeNo.slice(0, 3), Number(belgeNo.slice(3, 7)), dbContext, false);
+    const sonSira = secenek.ardindanIptal ? -1 : await this.seriSonSira(config, belgeNo.slice(0, 3), Number(belgeNo.slice(3, 7)), dbContext, false);
     if (Number(belgeNo.slice(7)) <= sonSira) {
       throw ApiError.conflict(
         `Fatura numarası ${belgeNo.slice(0, 3)} serisinde kullanılan son sıradan (${sonSira}) büyük olmalıdır; numarayı yenileyin.`
@@ -2092,7 +2102,10 @@ export class EbelgeService {
       dbContext
     );
 
-    await EbelgeKuyrukService.kuyrugaAl({ uuid, belgeTuru: "EArsiv", islem: "GONDER", kullanici }, dbContext);
+    await EbelgeKuyrukService.kuyrugaAl(
+      { uuid, belgeTuru: "EArsiv", islem: "GONDER", kullanici, ...(secenek.ardindanIptal ? { veri: { ardindanIptal: secenek.ardindanIptal } } : {}) },
+      dbContext
+    );
     const sonuc = await this.kuyrukSonucu(uuid, "e-Arşiv gönderimi reddedildi.", dbContext);
 
     return {
@@ -2131,15 +2144,22 @@ export class EbelgeService {
       );
     }
 
-    const config = await EbelgeSqlRepository.getConnectionConfig(dbContext);
+    // Fişten gönderilmiş belge yalnız fişten iptal edilir (docs/EBELGE_IPTAL_YOL_HARITASI.md K14): fiş tarafı (vezne, stok,
+    // iptal işareti) giden kutusundan yapılmaz, belge iptal edilip fiş açık kalırdı
+    if (/^(0|98|99):\d+:/.test(String(kayit.KAYNAK_FIS_ID || "").trim())) {
+      throw ApiError.badRequest("Bu belge bir fişten gönderilmiş; fişi açıp İptal Et ile iptal edin.");
+    }
+
     const duzenleme = new Date(kayit.DUZENLEME_TARIHI);
-    if (!Number.isFinite(iptalTarihi.getTime()) || !Number.isFinite(duzenleme.getTime()) ||
-        iptalTarihi.toISOString().slice(0, 10) < duzenleme.toISOString().slice(0, 10) ||
-        iptalTarihi.toISOString().slice(0, 10) > new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Istanbul" })) {
+    // Gün Türkiye saatiyle (R16); düzenleme tarihi gün olarak (UTC gece yarısı) saklanıyor
+    const iptalGunu = Number.isFinite(iptalTarihi.getTime()) ? iceYerelZaman(iptalTarihi).slice(0, 10) : "";
+    if (!iptalGunu || !Number.isFinite(duzenleme.getTime()) ||
+        iptalGunu < duzenleme.toISOString().slice(0, 10) ||
+        iptalGunu > new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Istanbul" })) {
       throw ApiError.badRequest("İptal tarihi düzenleme tarihinden önce veya bugünden sonra olamaz.");
     }
     // İptal kuyruktan geçer (Q5)
-    return this.iptalKuyrugu(kayit, iptalTarihi, kullanici, dbContext);
+    return this.iptalKuyrugu(kayit, iptalTarihi, kullanici, dbContext, { iptalTarihiIce: edovizIptalTarihi(iptalGunu) });
   }
 
   /**

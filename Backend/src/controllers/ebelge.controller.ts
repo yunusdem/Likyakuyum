@@ -11,6 +11,7 @@ import { kayitDuzeltmeYetkisi } from "../services/yetki/menuYetkiKatalogu.js";
 import { kayitErisimi, kendiKayitSuzgeci } from "../services/yetki/fisYetkileri.js";
 import { notifyVezneBakiyeDegisti } from "../services/vezneEventService.js";
 import { EbelgeKaynakRepository } from "../models/ebelgeKaynak.repository.js";
+import { KuyumFisIptalService } from "../services/kuyumFisIptal.service.js";
 import { EbelgeKodRepository } from "../models/ebelgeKod.repository.js";
 import { EbelgeTaslakRepository } from "../models/ebelgeTaslak.repository.js";
 import { EbelgeNaceRepository } from "../models/ebelgeNace.repository.js";
@@ -59,12 +60,15 @@ export class EbelgeController {
   public static kaynakHazirla = asyncHandler(async (req: Request, res: Response) => {
     const parsed = ebelgeKaynakKimlikSchema.safeParse(req.body);
     if (!parsed.success) throw ApiError.badRequest("Kaynak belge kimliği geçersiz.");
+    // İptal edilmiş kuyum fişi hazırlanmaz / gönderilmez (docs/EBELGE_IPTAL_YOL_HARITASI.md Faz 4.2)
+    await EbelgeKaynakRepository.iptalFisEngeli(parsed.data, EbelgeController.getDbContext(req));
     return ApiResponse.ok(res,"Kaynak belge doğrulandı; henüz gönderilmedi.",await EbelgeKaynakService.hazirla(parsed.data,EbelgeController.getKullanici(req),EbelgeController.getDbContext(req)));
   });
   public static kaynakGonder = asyncHandler(async (req: Request, res: Response) => {
     const parsed = ebelgeKaynakGonderSchema.safeParse(req.body);
     if (!parsed.success) throw ApiError.badRequest("Kaynak belge gönderim bilgileri geçersiz.");
     const p = parsed.data;
+    await EbelgeKaynakRepository.iptalFisEngeli(p, EbelgeController.getDbContext(req));
     return ApiResponse.ok(res,"Kaynak belge gönderildi.",await EbelgeKaynakService.gonder(p,p.parmakizi,p.senaryo,EbelgeController.getKullanici(req),EbelgeController.getDbContext(req),p.kdvSifir === true));
   });
   /** POST /kaynak/sil — GİB'e gitmemiş kaynak fişi siler (fiş türünün kendi silme / yetki kuralıyla) */
@@ -82,6 +86,13 @@ export class EbelgeController {
       const ebelgeIptal = await EbelgeKaynakService.dovizFisIptal(k, kullaniciId, ctx);
       notifyVezneBakiyeDegisti({ type: "doviz_iptal", id: k.belgeId });
       return ApiResponse.ok(res, ebelgeIptal.mesaj || "Fiş iptal edildi.", { belgeId: k.belgeId, tur, iade: null, iptal: true, ebelgeIptal });
+    }
+    // Sarraf / Perakende fişi de silinmez, iptal edilir (Faz 4.2). Kaynak'tan yalnız ICE işi gerektirmeyen fiş (K14): gönderilmiş
+    // belgesi olan ya da e-Arşiv numarası kayıtta verilmiş Perakende satışı fişin kendi ekranından iptal edilir.
+    if (tur === "sarraf" || tur === "perakende") {
+      const sonuc = await KuyumFisIptalService.iptalEt(tur, k.belgeId, ctx, kullaniciId, { kaynaktan: true });
+      const iade = sonuc.iadeBekleyenAdet ? { iadeBekleyenAdet: sonuc.iadeBekleyenAdet, iadeBekleyenTutar: sonuc.iadeBekleyenTutar } : null;
+      return ApiResponse.ok(res, sonuc.ebelgeIptal.mesaj || "Fiş iptal edildi.", { belgeId: k.belgeId, tur, iade, iptal: true, ebelgeIptal: sonuc.ebelgeIptal });
     }
     const iade = await EbelgeKaynakService.sil(k, tur, kullaniciId, ctx);
     notifyVezneBakiyeDegisti({ type: `${tur}_delete`, id: k.belgeId });
