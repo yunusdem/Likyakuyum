@@ -150,6 +150,8 @@ export interface DovizFisListItem {
   iptal: boolean;
   isArbitraj?: boolean;
   arbitrajId?: number | null;
+  arbitrajRowId?: number;
+  isArbitrajLeg?: boolean | number;
   gelisNedeni?: string;
 }
 

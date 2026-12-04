@@ -143,8 +143,10 @@ const dovizDurbunSirasi = (a: any, b: any): number => {
     return String(b.zaman).localeCompare(String(a.zaman));
   }
 
-  // 3. Fiş ID azalan (En son oluşturulan ID en üstte)
-  return (Number(b.fisId) || 0) - (Number(a.fisId) || 0);
+  // 3. Fiş ID azalan (En son oluşturulan ID en üstte); aynı arbitraj fişinin iki bacağı yan yana
+  const idDiff = (Number(b.fisId) || 0) - (Number(a.fisId) || 0);
+  if (idDiff !== 0) return idDiff;
+  return Number(a.isArbitrajLeg ? 1 : 0) - Number(b.isArbitrajLeg ? 1 : 0);
 };
 
 const DOVIZ_DURBUN_TIPLERI = [
@@ -5963,7 +5965,7 @@ export const DovizFisiPage: React.FC = () => {
         const baseSeriNo = saved.seriNo || "";
 
         // Ana fiş satırları (varsa) ve arbitraj satırları birleştirilir; her biri kendi işlem yönünü taşır
-        const singleArb = arbSatirlar.slice(0, 1);
+        const singleArb = ((saved.arbitrajSatirlar && saved.arbitrajSatirlar.length > 0) ? saved.arbitrajSatirlar : arbSatirlar).slice(0, 1);
         const arbKod = String(singleArb[0]?.paraKodu || (singleArb[0] as any)?.kod || "").toUpperCase();
 
         const mainRows = (saved.satirlar && saved.satirlar.length > 0)

@@ -12,7 +12,7 @@ import { fisKmvKodu, gecerliKmvSekli } from "../utils/kmv.utils.js";
 export const DOVIZ_DURBUN_KOLONLARI = {
     tarih: "F.TARIH",
     vezne: ["F.VEZNE_ID"],
-    urunExists: "EXISTS (SELECT 1 FROM [dbo].[TODVZ_FIS_SATIRI] DS WHERE DS.FIS_ID = F.FIS_ID AND DS.PARA_ID = @DRB_URUN)",
+    urunExists: "((F.IS_ARBITRAJ_LEG = 0 AND EXISTS (SELECT 1 FROM [dbo].[TODVZ_FIS_SATIRI] DS WHERE DS.FIS_ID = F.FIS_ID AND DS.PARA_ID = @DRB_URUN)) OR (F.IS_ARBITRAJ_LEG = 1 AND F.PARA_ID_ARBITRAJ = @DRB_URUN))",
     tipKosullari: {
         "0": "F.TIP = 0",
         "1": "F.TIP = 1",
@@ -638,9 +638,12 @@ export class DovizFisSqlRepository {
                   END;
                 END;
 
-                -- Otomatik üretilen seri no TODVZ_FIS içinde zaten varsa çakışmayan sıradaki numaraya ilerle
+                -- Otomatik üretilen seri no TODVZ_FIS veya TODVZ_FIS_ARBITRAJ içinde zaten varsa çakışmayan sıradaki numaraya ilerle
                 DECLARE @SP_SERI_RETRY INT = 0;
-                WHILE @SP_SERI_RETRY < 200 AND @SERI_NO IS NOT NULL AND EXISTS(SELECT 1 FROM TODVZ_FIS WHERE SERI_NO = @SERI_NO)
+                WHILE @SP_SERI_RETRY < 200 AND @SERI_NO IS NOT NULL AND (
+                  EXISTS(SELECT 1 FROM TODVZ_FIS WHERE SERI_NO = @SERI_NO)
+                  OR (OBJECT_ID('dbo.TODVZ_FIS_ARBITRAJ', 'U') IS NOT NULL AND EXISTS(SELECT 1 FROM TODVZ_FIS_ARBITRAJ WHERE SERI_NO = @SERI_NO))
+                )
                 BEGIN
                   SET @SP_SERI_RETRY = @SP_SERI_RETRY + 1;
                   DECLARE @SP_PREV_SERI VARCHAR(20) = @SERI_NO;
@@ -1099,6 +1102,237 @@ export class DovizFisSqlRepository {
         catch (err) {
             logger.warn("DovizFisSqlRepository.ensureTablesAndProceduresExist warning:", err);
         }
+    }
+    /**
+     * Arbitraj karşı bacağı için kendi işlem yönünün (0=Alış / 1=Satış) numeratöründen
+     * ana fişten farklı ve çakışmayan SERI_NO + BELGE_NO üretir.
+     * Mevcut / kullanıcı tarafından verilen numara boş değilse ve ana fiş veya önceki satırlarla
+     * çakışmıyorsa olduğu gibi korunur.
+     */
+    static async resolveArbitrajDocNumbers(pool, legTip, istatistikId, tarih, requestedSeriNo, requestedBelgeNo, excludeSeriNos, excludeBelgeNos) {
+        const cleanSeri = (requestedSeriNo || "").trim();
+        const cleanBelge = (requestedBelgeNo || "").trim();
+        const needSeri = !cleanSeri || excludeSeriNos.has(cleanSeri.toUpperCase());
+        const needBelge = !cleanBelge || excludeBelgeNos.has(cleanBelge.toUpperCase());
+        if (!needSeri && !needBelge) {
+            return { seriNo: cleanSeri, belgeNo: cleanBelge };
+        }
+        const req = pool.request();
+        const parsedDate = tarih instanceof Date ? tarih : new Date(tarih || Date.now());
+        const safeDate = isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+        req.input("LEG_TIP", sql.TinyInt, legTip);
+        req.input("ISTATISTIK_ID", sql.Int, istatistikId || null);
+        req.input("TARIH", sql.DateTime, safeDate);
+        req.input("NEED_SERI", sql.Bit, needSeri ? 1 : 0);
+        req.input("NEED_BELGE", sql.Bit, needBelge ? 1 : 0);
+        req.input("INIT_SERI", sql.VarChar(30), needSeri ? null : cleanSeri.slice(0, 30));
+        req.input("INIT_BELGE", sql.VarChar(50), needBelge ? null : cleanBelge.slice(0, 50));
+        const res = await req.query(`
+      DECLARE @FIS_DIZAYN_TIPI INT = 0;
+      DECLARE @E_DOVIZ_FIS_BASLANGIC_TARIHI DATETIME = NULL;
+      DECLARE @OUT_SERI VARCHAR(30) = @INIT_SERI;
+      DECLARE @OUT_BELGE VARCHAR(50) = @INIT_BELGE;
+      DECLARE @DONUS_KODU INT = 0;
+      DECLARE @ONEK VARCHAR(30) = NULL;
+      DECLARE @ONUNE_SIFIR_KOY TINYINT = 1;
+
+      IF OBJECT_ID('TODVZ_ISTATISTIK') IS NOT NULL AND @ISTATISTIK_ID IS NOT NULL AND OBJECT_ID('TODVZ_TANIM') IS NOT NULL
+      BEGIN
+        SELECT TOP 1
+          @FIS_DIZAYN_TIPI = ISNULL(IST.FIS_DIZAYN_TIPI, 0),
+          @E_DOVIZ_FIS_BASLANGIC_TARIHI = CASE ISNULL(IST.FIS_DIZAYN_TIPI, 0) + 1
+            WHEN 1 THEN T.E_DOVIZ_FIS_BASLANGIC_TARIHI_1
+            WHEN 2 THEN T.E_DOVIZ_FIS_BASLANGIC_TARIHI_2
+            WHEN 3 THEN T.E_DOVIZ_FIS_BASLANGIC_TARIHI_3
+            WHEN 4 THEN T.E_DOVIZ_FIS_BASLANGIC_TARIHI_4
+          END
+        FROM TODVZ_TANIM T, TODVZ_ISTATISTIK IST
+        WHERE IST.ISTATISTIK_ID = @ISTATISTIK_ID;
+      END;
+
+      -- 1) SERI_NO üretimi (karşı bacak yönünün numeratöründen)
+      IF @NEED_SERI = 1
+      BEGIN
+        DECLARE @SERI_TUR INT = @LEG_TIP * 4 + ISNULL(@FIS_DIZAYN_TIPI, 0);
+        DECLARE @SERI_YAZICI_ID INT = NULL;
+        IF OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL
+        BEGIN
+          SELECT TOP 1 @SERI_YAZICI_ID = YAZICI_ID
+          FROM TODVZ_NUMERATOR
+          WHERE TUR = @SERI_TUR AND YAZICI_ID IS NOT NULL;
+        END;
+
+        IF OBJECT_ID('SODVZ_NUMERATOR_URET') IS NOT NULL
+        BEGIN
+          BEGIN TRY
+            EXEC @DONUS_KODU = SODVZ_NUMERATOR_URET @SERI_TUR, @OUT_SERI OUTPUT, @SERI_YAZICI_ID, 1, @ONEK OUTPUT, @ONUNE_SIFIR_KOY OUTPUT;
+          END TRY
+          BEGIN CATCH
+          END CATCH;
+
+          IF (@OUT_SERI IS NULL OR LEN(LTRIM(RTRIM(@OUT_SERI))) = 0) AND @SERI_YAZICI_ID IS NOT NULL
+          BEGIN
+            BEGIN TRY
+              EXEC @DONUS_KODU = SODVZ_NUMERATOR_URET @SERI_TUR, @OUT_SERI OUTPUT, NULL, 1, @ONEK OUTPUT, @ONUNE_SIFIR_KOY OUTPUT;
+            END TRY
+            BEGIN CATCH
+            END CATCH;
+          END;
+        END;
+
+        IF @OUT_SERI IS NULL OR LEN(LTRIM(RTRIM(@OUT_SERI))) = 0
+        BEGIN
+          DECLARE @LAST_SERI VARCHAR(30) = NULL;
+          SELECT TOP 1 @LAST_SERI = SERI_NO
+          FROM TODVZ_FIS
+          WHERE TIP = @LEG_TIP AND SERI_NO IS NOT NULL AND LEN(LTRIM(RTRIM(SERI_NO))) > 0
+          ORDER BY FIS_ID DESC;
+
+          IF @LAST_SERI IS NOT NULL AND ISNUMERIC(RIGHT(RTRIM(@LAST_SERI), 6)) = 1
+          BEGIN
+            SET @OUT_SERI = LEFT(RTRIM(@LAST_SERI), LEN(RTRIM(@LAST_SERI)) - 6) +
+              RIGHT('000000' + CAST(ISNULL(TRY_CAST(RIGHT(RTRIM(@LAST_SERI), 6) AS INT), 0) + 1 AS VARCHAR(10)), 6);
+          END
+          ELSE
+          BEGIN
+            SET @OUT_SERI = CASE @LEG_TIP WHEN 0 THEN 'A' ELSE 'S' END +
+              RIGHT('000000000' + CAST(ISNULL((SELECT MAX(FIS_ID) FROM TODVZ_FIS), 0) + 1 AS VARCHAR(10)), 9);
+          END;
+        END;
+
+        -- Çakışma kontrolü (TODVZ_FIS ve TODVZ_FIS_ARBITRAJ)
+        DECLARE @S_RETRY INT = 0;
+        WHILE @S_RETRY < 200 AND @OUT_SERI IS NOT NULL AND (
+          EXISTS(SELECT 1 FROM TODVZ_FIS WHERE SERI_NO = @OUT_SERI)
+          OR EXISTS(SELECT 1 FROM TODVZ_FIS_ARBITRAJ WHERE SERI_NO = @OUT_SERI)
+        )
+        BEGIN
+          SET @S_RETRY = @S_RETRY + 1;
+          DECLARE @PREV_S VARCHAR(30) = @OUT_SERI;
+          IF OBJECT_ID('SODVZ_NUMERATOR_URET') IS NOT NULL
+          BEGIN
+            SET @OUT_SERI = NULL;
+            BEGIN TRY
+              EXEC @DONUS_KODU = SODVZ_NUMERATOR_URET @SERI_TUR, @OUT_SERI OUTPUT, @SERI_YAZICI_ID, 1, @ONEK OUTPUT, @ONUNE_SIFIR_KOY OUTPUT;
+            END TRY
+            BEGIN CATCH
+            END CATCH;
+          END;
+          IF @OUT_SERI IS NULL OR LEN(LTRIM(RTRIM(@OUT_SERI))) = 0 OR @OUT_SERI = @PREV_S
+          BEGIN
+            DECLARE @SD VARCHAR(30) = '', @SP VARCHAR(30) = '', @SI INT = 1;
+            WHILE @SI <= LEN(RTRIM(@PREV_S))
+            BEGIN
+              DECLARE @SC CHAR(1) = SUBSTRING(RTRIM(@PREV_S), @SI, 1);
+              IF @SC LIKE '[0-9]' SET @SD = @SD + @SC;
+              ELSE IF LEN(@SD) = 0 SET @SP = @SP + @SC;
+              SET @SI = @SI + 1;
+            END;
+            DECLARE @SDLEN INT = CASE WHEN LEN(@SD) > 0 THEN LEN(@SD) ELSE 6 END;
+            DECLARE @SSTR VARCHAR(30) = CAST(ISNULL(TRY_CAST(@SD AS BIGINT), 0) + 1 AS VARCHAR(30));
+            IF LEN(@SSTR) < @SDLEN SET @SSTR = REPLICATE('0', @SDLEN - LEN(@SSTR)) + @SSTR;
+            SET @OUT_SERI = LEFT(ISNULL(@SP, '') + @SSTR, 30);
+          END;
+        END;
+      END;
+
+      -- 2) BELGE_NO üretimi (karşı bacak yönünün numeratöründen: Alış=DAB / Satış=DSB)
+      IF @NEED_BELGE = 1
+      BEGIN
+        DECLARE @BELGE_TUR INT;
+        DECLARE @BELGE_YAZICI_ID INT = NULL;
+        IF @E_DOVIZ_FIS_BASLANGIC_TARIHI IS NOT NULL AND @TARIH >= @E_DOVIZ_FIS_BASLANGIC_TARIHI
+        BEGIN
+          SET @BELGE_TUR = 14 + @LEG_TIP * 4 + ISNULL(@FIS_DIZAYN_TIPI, 0);
+          SET @BELGE_YAZICI_ID = NULL;
+        END
+        ELSE
+        BEGIN
+          SET @BELGE_TUR = CASE @LEG_TIP WHEN 0 THEN 8 ELSE 9 END;
+        END;
+
+        IF OBJECT_ID('SODVZ_NUMERATOR_URET') IS NOT NULL
+        BEGIN
+          BEGIN TRY
+            EXEC @DONUS_KODU = SODVZ_NUMERATOR_URET @BELGE_TUR, @OUT_BELGE OUTPUT, @BELGE_YAZICI_ID, 1, @ONEK OUTPUT, @ONUNE_SIFIR_KOY OUTPUT;
+          END TRY
+          BEGIN CATCH
+          END CATCH;
+
+          IF (@OUT_BELGE IS NULL OR LEN(LTRIM(RTRIM(@OUT_BELGE))) = 0) AND @BELGE_TUR NOT IN (8, 9)
+          BEGIN
+            DECLARE @STD_BELGE_TUR INT = CASE @LEG_TIP WHEN 0 THEN 8 ELSE 9 END;
+            BEGIN TRY
+              EXEC @DONUS_KODU = SODVZ_NUMERATOR_URET @STD_BELGE_TUR, @OUT_BELGE OUTPUT, @BELGE_YAZICI_ID, 1, @ONEK OUTPUT, @ONUNE_SIFIR_KOY OUTPUT;
+            END TRY
+            BEGIN CATCH
+            END CATCH;
+          END;
+        END;
+
+        IF @OUT_BELGE IS NULL OR LEN(LTRIM(RTRIM(@OUT_BELGE))) = 0
+        BEGIN
+          DECLARE @LAST_BELGE VARCHAR(50) = NULL;
+          SELECT TOP 1 @LAST_BELGE = BELGE_NO
+          FROM TODVZ_FIS
+          WHERE TIP = @LEG_TIP AND BELGE_NO IS NOT NULL AND LEN(LTRIM(RTRIM(BELGE_NO))) > 0
+          ORDER BY FIS_ID DESC;
+
+          IF @LAST_BELGE IS NOT NULL AND ISNUMERIC(RIGHT(RTRIM(@LAST_BELGE), 6)) = 1
+          BEGIN
+            SET @OUT_BELGE = LEFT(RTRIM(@LAST_BELGE), LEN(RTRIM(@LAST_BELGE)) - 6) +
+              RIGHT('000000' + CAST(ISNULL(TRY_CAST(RIGHT(RTRIM(@LAST_BELGE), 6) AS INT), 0) + 1 AS VARCHAR(10)), 6);
+          END
+          ELSE
+          BEGIN
+            SET @OUT_BELGE = CASE @LEG_TIP WHEN 0 THEN 'DAB' ELSE 'DSB' END +
+              RIGHT('0000000' + CAST(ISNULL((SELECT MAX(FIS_ID) FROM TODVZ_FIS), 0) + 1 AS VARCHAR(10)), 7);
+          END;
+        END;
+
+        -- Çakışma kontrolü (TODVZ_FIS ve TODVZ_FIS_ARBITRAJ)
+        DECLARE @B_RETRY INT = 0;
+        WHILE @B_RETRY < 200 AND @OUT_BELGE IS NOT NULL AND (
+          EXISTS(SELECT 1 FROM TODVZ_FIS WHERE BELGE_NO = @OUT_BELGE)
+          OR EXISTS(SELECT 1 FROM TODVZ_FIS_ARBITRAJ WHERE BELGE_NO = @OUT_BELGE)
+        )
+        BEGIN
+          SET @B_RETRY = @B_RETRY + 1;
+          DECLARE @PREV_B VARCHAR(50) = @OUT_BELGE;
+          IF OBJECT_ID('SODVZ_NUMERATOR_URET') IS NOT NULL
+          BEGIN
+            SET @OUT_BELGE = NULL;
+            BEGIN TRY
+              EXEC @DONUS_KODU = SODVZ_NUMERATOR_URET @BELGE_TUR, @OUT_BELGE OUTPUT, @BELGE_YAZICI_ID, 1, @ONEK OUTPUT, @ONUNE_SIFIR_KOY OUTPUT;
+            END TRY
+            BEGIN CATCH
+            END CATCH;
+          END;
+          IF @OUT_BELGE IS NULL OR LEN(LTRIM(RTRIM(@OUT_BELGE))) = 0 OR @OUT_BELGE = @PREV_B
+          BEGIN
+            DECLARE @BD VARCHAR(30) = '', @BP VARCHAR(30) = '', @BI INT = 1;
+            WHILE @BI <= LEN(RTRIM(@PREV_B))
+            BEGIN
+              DECLARE @BC CHAR(1) = SUBSTRING(RTRIM(@PREV_B), @BI, 1);
+              IF @BC LIKE '[0-9]' SET @BD = @BD + @BC;
+              ELSE IF LEN(@BD) = 0 SET @BP = @BP + @BC;
+              SET @BI = @BI + 1;
+            END;
+            DECLARE @BDLEN INT = CASE WHEN LEN(@BD) > 0 THEN LEN(@BD) ELSE 6 END;
+            DECLARE @BSTR VARCHAR(30) = CAST(ISNULL(TRY_CAST(@BD AS BIGINT), 0) + 1 AS VARCHAR(30));
+            IF LEN(@BSTR) < @BDLEN SET @BSTR = REPLICATE('0', @BDLEN - LEN(@BSTR)) + @BSTR;
+            SET @OUT_BELGE = LEFT(ISNULL(@BP, '') + @BSTR, 50);
+          END;
+        END;
+      END;
+
+      SELECT LTRIM(RTRIM(ISNULL(@OUT_SERI, ''))) AS seriNo, LTRIM(RTRIM(ISNULL(@OUT_BELGE, ''))) AS belgeNo;
+    `);
+        const row = res.recordset?.[0] || {};
+        return {
+            seriNo: String(row.seriNo || "").trim(),
+            belgeNo: String(row.belgeNo || "").trim(),
+        };
     }
     /**
      * Save or Update Döviz Fişi via Stored Procedure SODVZ_FIS_KAYDET
@@ -2656,17 +2890,56 @@ export class DovizFisSqlRepository {
                 // Arbitraj Satırları Yönetimi (Müstakil TODVZ_FIS_ARBITRAJ tablosu)
                 if (Array.isArray(dto.arbitrajSatirlar)) {
                     try {
+                        // Ana fişin mevcut SERI_NO, BELGE_NO, ISTATISTIK_ID ve TARIH bilgilerini oku (çakışma önleme + numeratör seçimi için)
+                        const mainDocRes = await pool.request()
+                            .input("MAIN_FIS_ID", sql.Int, savedFisId)
+                            .query(`SELECT TOP 1 SERI_NO, BELGE_NO, ISTATISTIK_ID, TARIH FROM [dbo].[TODVZ_FIS] WHERE FIS_ID = @MAIN_FIS_ID`);
+                        const mainDocRow = mainDocRes.recordset?.[0];
+                        const mainSeriNo = String(mainDocRow?.SERI_NO || "").trim();
+                        const mainBelgeNo = String(mainDocRow?.BELGE_NO || "").trim();
+                        const mainIstatistikId = mainDocRow?.ISTATISTIK_ID ? Number(mainDocRow.ISTATISTIK_ID) : (dto.istatistikId ? Number(dto.istatistikId) : null);
+                        const mainTarih = mainDocRow?.TARIH || dto.tarih || new Date();
+                        // Güncelleme durumunda mevcut arbitraj satırlarının seri/belge numaralarını koru (gereksiz numeratör tüketimini önle)
+                        const existingArbRes = await pool.request()
+                            .input("EX_FIS_ID", sql.Int, savedFisId)
+                            .query(`SELECT SATIR_NO, SERI_NO, BELGE_NO, ETTN FROM [dbo].[TODVZ_FIS_ARBITRAJ] WHERE FIS_ID = @EX_FIS_ID ORDER BY SATIR_NO ASC`);
+                        const existingArbBySatir = new Map();
+                        for (const row of existingArbRes.recordset || []) {
+                            existingArbBySatir.set(Number(row.SATIR_NO) || 1, {
+                                seriNo: String(row.SERI_NO || "").trim(),
+                                belgeNo: String(row.BELGE_NO || "").trim(),
+                                ettn: String(row.ETTN || "").trim(),
+                            });
+                        }
                         // Önce bu fişe ait mevcut arbitraj satırlarını temizle
                         const delArbReq = pool.request();
                         delArbReq.input("DEL_FIS_ID", sql.Int, savedFisId);
                         await delArbReq.query(`DELETE FROM [dbo].[TODVZ_FIS_ARBITRAJ] WHERE FIS_ID = @DEL_FIS_ID`);
                         if (dto.arbitrajSatirlar.length > 0) {
+                            const usedSeriNos = new Set();
+                            const usedBelgeNos = new Set();
+                            if (mainSeriNo)
+                                usedSeriNos.add(mainSeriNo.toUpperCase());
+                            if (mainBelgeNo)
+                                usedBelgeNos.add(mainBelgeNo.toUpperCase());
                             for (let aIdx = 0; aIdx < dto.arbitrajSatirlar.length; aIdx++) {
                                 const a = dto.arbitrajSatirlar[aIdx];
+                                const satirNoVal = Number(a.satirNo) || (aIdx + 1);
+                                const prevArb = existingArbBySatir.get(satirNoVal);
+                                const islemYonuNorm = String(a.islemYonu || (tip === 0 ? "satis" : "alis")).trim().toLowerCase();
+                                const legTip = islemYonuNorm === "satis" ? 1 : islemYonuNorm === "alis" ? 0 : (tip === 0 ? 1 : 0);
+                                const requestedSeri = String(a.seriNo || "").trim() || prevArb?.seriNo || "";
+                                const requestedBelge = String(a.belgeNo || "").trim() || prevArb?.belgeNo || "";
+                                const { seriNo: resolvedSeriNo, belgeNo: resolvedBelgeNo } = await DovizFisSqlRepository.resolveArbitrajDocNumbers(pool, legTip, mainIstatistikId, mainTarih, requestedSeri, requestedBelge, usedSeriNos, usedBelgeNos);
+                                if (resolvedSeriNo)
+                                    usedSeriNos.add(resolvedSeriNo.toUpperCase());
+                                if (resolvedBelgeNo)
+                                    usedBelgeNos.add(resolvedBelgeNo.toUpperCase());
+                                const resolvedEttn = String(a.ettn || "").trim() || prevArb?.ettn || "";
                                 const insArbReq = pool.request();
                                 insArbReq.input("FIS_ID", sql.Int, savedFisId);
-                                insArbReq.input("SATIR_NO", sql.Int, Number(a.satirNo) || (aIdx + 1));
-                                insArbReq.input("ISLEM_YONU", sql.VarChar(10), String(a.islemYonu || (tip === 0 ? "satis" : "alis")).slice(0, 10));
+                                insArbReq.input("SATIR_NO", sql.Int, satirNoVal);
+                                insArbReq.input("ISLEM_YONU", sql.VarChar(10), String(a.islemYonu || (legTip === 1 ? "satis" : "alis")).slice(0, 10));
                                 insArbReq.input("PARA_ID", sql.Int, Number(a.paraId) || 1);
                                 insArbReq.input("PARA_KODU", sql.VarChar(20), (a.kod || a.paraKodu || "").trim().slice(0, 20) || null);
                                 insArbReq.input("PARA_ADI", sql.VarChar(100), (a.ad || a.paraAdi || "").trim().slice(0, 100) || null);
@@ -2681,9 +2954,9 @@ export class DovizFisSqlRepository {
                                 insArbReq.input("KMV", sql.Decimal(18, 2), parseSafeDecimal(a.kmv, 0));
                                 insArbReq.input("IS_MADEN", sql.Bit, a.isMaden ? 1 : 0);
                                 insArbReq.input("MILYEM", sql.Int, Number(a.milyem) || 1000);
-                                insArbReq.input("SERI_NO", sql.VarChar(30), (a.seriNo || "").trim().slice(0, 30) || null);
-                                insArbReq.input("BELGE_NO", sql.VarChar(50), (a.belgeNo || "").trim().slice(0, 50) || null);
-                                insArbReq.input("ETTN", sql.VarChar(50), (a.ettn || "").trim().slice(0, 50) || null);
+                                insArbReq.input("SERI_NO", sql.VarChar(30), resolvedSeriNo ? resolvedSeriNo.slice(0, 30) : null);
+                                insArbReq.input("BELGE_NO", sql.VarChar(50), resolvedBelgeNo ? resolvedBelgeNo.slice(0, 50) : null);
+                                insArbReq.input("ETTN", sql.VarChar(50), resolvedEttn ? resolvedEttn.slice(0, 50) : null);
                                 insArbReq.input("GIRIS_KOD", sql.VarChar(20), (a.girisKod || "").trim().slice(0, 20) || null);
                                 insArbReq.input("GIRIS_MIKTAR", sql.Decimal(18, 4), parseSafeDecimal(a.girisMiktar, 0));
                                 insArbReq.input("CIKIS_KOD", sql.VarChar(20), (a.cikisKod || "").trim().slice(0, 20) || null);
@@ -3068,6 +3341,8 @@ export class DovizFisSqlRepository {
         let query = `
       SELECT TOP (${limit})
         F.FIS_ID AS fisId,
+        F.ARBITRAJ_ROW_ID AS arbitrajRowId,
+        F.IS_ARBITRAJ_LEG AS isArbitrajLeg,
         F.TIP AS tip,
         CASE WHEN F.TIP = 1 THEN 'Satış' ELSE 'Alış' END AS tipLabel,
         F.TARIH AS tarih,
@@ -3080,14 +3355,86 @@ export class DovizFisSqlRepository {
         F.IPTAL AS iptal,
         V.KOD AS vezneKod,
         V.AD AS vezneAd,
+        F.VEZNE_ID AS vezneId,
         F.ARBITRAJ_ID AS arbitrajId,
-        CASE WHEN F.IS_ARBITRAJ = 1 OR F.GELIS_NEDENI LIKE '%Arbitraj%' OR (F.ARBITRAJ_ID IS NOT NULL AND F.ARBITRAJ_ID > 0) OR EXISTS (SELECT 1 FROM [dbo].[TODVZ_FIS_ARBITRAJ] A WHERE A.FIS_ID = F.FIS_ID) THEN 1 ELSE 0 END AS isArbitraj,
+        F.IS_ARBITRAJ AS isArbitraj,
         F.GELIS_NEDENI AS gelisNedeni,
         ISNULL(F.EKLEYEN_ID, 0) AS kullaniciId,
         ISNULL(F.EKLEYEN_ID, 0) AS ekleyenId,
-        (SELECT COUNT(*) FROM [dbo].[TODVZ_FIS_SATIRI] S WHERE S.FIS_ID = F.FIS_ID) AS satirSayisi,
+        F.SATIR_SAYISI AS satirSayisi,
         COALESCE(F.GUNCELLEME_ZAMANI, F.EKLEME_ZAMANI, F.TARIH) AS siralama
-      FROM [dbo].[TODVZ_FIS] F
+      FROM (
+        SELECT
+          B.FIS_ID,
+          0 AS ARBITRAJ_ROW_ID,
+          0 AS IS_ARBITRAJ_LEG,
+          CAST(NULL AS INT) AS PARA_ID_ARBITRAJ,
+          B.TIP,
+          B.TARIH,
+          B.SERI_NO,
+          B.BELGE_NO,
+          B.UNVAN,
+          B.VERGI_KIMLIK_NO,
+          B.PASAPORT_NO,
+          B.CARI_KART_ID,
+          B.TOPLAM_TUTAR,
+          B.ODEME_TUTARI,
+          B.IPTAL,
+          B.VEZNE_ID,
+          B.ARBITRAJ_ID,
+          CASE WHEN B.IS_ARBITRAJ = 1 OR B.GELIS_NEDENI LIKE '%Arbitraj%' OR (B.ARBITRAJ_ID IS NOT NULL AND B.ARBITRAJ_ID > 0) OR EXISTS (SELECT 1 FROM [dbo].[TODVZ_FIS_ARBITRAJ] AX WHERE AX.FIS_ID = B.FIS_ID) THEN 1 ELSE 0 END AS IS_ARBITRAJ,
+          B.GELIS_NEDENI,
+          B.EKLEYEN_ID,
+          B.EKLEME_ZAMANI,
+          B.GUNCELLEME_ZAMANI,
+          (SELECT COUNT(*) FROM [dbo].[TODVZ_FIS_SATIRI] S WHERE S.FIS_ID = B.FIS_ID) AS SATIR_SAYISI
+        FROM [dbo].[TODVZ_FIS] B
+
+        UNION ALL
+
+        SELECT
+          B.FIS_ID,
+          A.ARBITRAJ_ID AS ARBITRAJ_ROW_ID,
+          1 AS IS_ARBITRAJ_LEG,
+          A.PARA_ID AS PARA_ID_ARBITRAJ,
+          CAST(
+            CASE
+              WHEN LOWER(LTRIM(RTRIM(ISNULL(A.ISLEM_YONU, '')))) = 'alis' THEN 0
+              WHEN LOWER(LTRIM(RTRIM(ISNULL(A.ISLEM_YONU, '')))) = 'satis' THEN 1
+              ELSE CASE WHEN B.TIP = 0 THEN 1 ELSE 0 END
+            END AS TINYINT
+          ) AS TIP,
+          B.TARIH,
+          CASE
+            WHEN NULLIF(LTRIM(RTRIM(A.SERI_NO)), '') IS NOT NULL
+              AND LTRIM(RTRIM(A.SERI_NO)) <> LTRIM(RTRIM(ISNULL(B.SERI_NO, '')))
+              THEN LTRIM(RTRIM(A.SERI_NO))
+            ELSE NULL
+          END AS SERI_NO,
+          CASE
+            WHEN NULLIF(LTRIM(RTRIM(A.BELGE_NO)), '') IS NOT NULL
+              AND LTRIM(RTRIM(A.BELGE_NO)) <> LTRIM(RTRIM(ISNULL(B.BELGE_NO, '')))
+              THEN LTRIM(RTRIM(A.BELGE_NO))
+            ELSE NULL
+          END AS BELGE_NO,
+          COALESCE(NULLIF(LTRIM(RTRIM(A.CARI_UNVAN)), ''), B.UNVAN) AS UNVAN,
+          COALESCE(NULLIF(LTRIM(RTRIM(A.VKN_TCKN)), ''), B.VERGI_KIMLIK_NO) AS VERGI_KIMLIK_NO,
+          B.PASAPORT_NO,
+          COALESCE(A.CARI_ID, B.CARI_KART_ID) AS CARI_KART_ID,
+          CASE WHEN ISNULL(A.HEDEF_TL_TUTAR, 0) > 0 THEN A.HEDEF_TL_TUTAR WHEN ISNULL(A.TUTAR, 0) > 0 THEN A.TUTAR ELSE B.TOPLAM_TUTAR END AS TOPLAM_TUTAR,
+          CASE WHEN ISNULL(A.HEDEF_TL_TUTAR, 0) > 0 THEN A.HEDEF_TL_TUTAR WHEN ISNULL(A.TUTAR, 0) > 0 THEN A.TUTAR ELSE B.ODEME_TUTARI END AS ODEME_TUTARI,
+          B.IPTAL,
+          B.VEZNE_ID,
+          B.ARBITRAJ_ID,
+          1 AS IS_ARBITRAJ,
+          B.GELIS_NEDENI,
+          B.EKLEYEN_ID,
+          B.EKLEME_ZAMANI,
+          B.GUNCELLEME_ZAMANI,
+          1 AS SATIR_SAYISI
+        FROM [dbo].[TODVZ_FIS_ARBITRAJ] A
+        INNER JOIN [dbo].[TODVZ_FIS] B ON B.FIS_ID = A.FIS_ID
+      ) F
       LEFT JOIN [dbo].[TODVZ_VEZNE] V ON V.VEZNE_ID = F.VEZNE_ID
       WHERE 1 = 1
     `;
@@ -3129,9 +3476,9 @@ export class DovizFisSqlRepository {
         // En yeni N fiş, ekrandaki ileri/geri sırası için eskiden yeniye (önceden TOP + ASC en ESKİ N fişi getiriyordu;
         // çok fişli firmada son fişler düzeltme listesinde görünmüyordu). Dürbünde sınır fiş tarihine göre kesilir.
         query += durbunVar
-            ? ` ORDER BY F.TARIH DESC, F.FIS_ID DESC`
-            : ` ORDER BY COALESCE(F.GUNCELLEME_ZAMANI, F.EKLEME_ZAMANI, F.TARIH) DESC, F.FIS_ID DESC`;
-        query = `SELECT * FROM (${query}) X ORDER BY X.siralama ASC, X.fisId ASC`;
+            ? ` ORDER BY F.TARIH DESC, F.FIS_ID DESC, F.IS_ARBITRAJ_LEG ASC`
+            : ` ORDER BY COALESCE(F.GUNCELLEME_ZAMANI, F.EKLEME_ZAMANI, F.TARIH) DESC, F.FIS_ID DESC, F.IS_ARBITRAJ_LEG ASC`;
+        query = `SELECT * FROM (${query}) X ORDER BY X.siralama ASC, X.fisId ASC, X.isArbitrajLeg ASC`;
         const result = await req.query(query);
         return result.recordset || [];
     }
