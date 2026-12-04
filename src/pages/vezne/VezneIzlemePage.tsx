@@ -159,10 +159,10 @@ export const VezneIzlemePage: React.FC = () => {
   // F9 Firma Durumu Modal
   const [showFirmaDurumuModal, setShowFirmaDurumuModal] = useState<boolean>(false);
 
-  // Shift+F9 Firma Durumu Kur Modal (2 parametre: Para Birimi + Alış/Satış)
+  // Shift+F9 Firma Durumu Kur Modal (2 parametre: Para Birimi [TL hariç] + Alış/Satış)
   const [showFirmaDurumuKurModal, setShowFirmaDurumuKurModal] = useState<boolean>(false);
-  const [firmaDurumuKurParaKod, setFirmaDurumuKurParaKod] = useState<string>("TL");
-  const [firmaDurumuKurParaInput, setFirmaDurumuKurParaInput] = useState<string>("TL");
+  const [firmaDurumuKurParaKod, setFirmaDurumuKurParaKod] = useState<string>("USD");
+  const [firmaDurumuKurParaInput, setFirmaDurumuKurParaInput] = useState<string>("USD");
   const [showFirmaDurumuKurParaModal, setShowFirmaDurumuKurParaModal] = useState<boolean>(false);
   const [firmaDurumuKurParaSearch, setFirmaDurumuKurParaSearch] = useState<string>("");
   const [firmaDurumuKurParaActiveIdx, setFirmaDurumuKurParaActiveIdx] = useState<number>(0);
@@ -477,9 +477,8 @@ export const VezneIzlemePage: React.FC = () => {
       return Number(k.efektifSatis || k.dovizSatis || 0);
     };
 
-    // Seçilebilecek hedef para birimleri: TL + kur tablosundaki / vezne satırlarındaki geçerli kurlu paralar
+    // Seçilebilecek hedef para birimleri: TL hariç kur tablosundaki / vezne satırlarındaki geçerli kurlu paralar
     const paraSecenekleriMap = new Map<string, { kod: string; ad: string }>();
-    paraSecenekleriMap.set("TL", { kod: "TL", ad: "Türk Lirası" });
     for (const r of rows) {
       const u = String(r.paraKodu || "").trim().toUpperCase();
       if (u && !isTl(u) && getTlRate(u) > 0 && !paraSecenekleriMap.has(u)) {
@@ -494,7 +493,11 @@ export const VezneIzlemePage: React.FC = () => {
     }
     const paraSecenekleri = Array.from(paraSecenekleriMap.values());
 
-    const hedefKod = firmaDurumuKurParaKod.trim().toUpperCase() || "TL";
+    const rawHedef = firmaDurumuKurParaKod.trim().toUpperCase();
+    const hedefKod =
+      rawHedef && !isTl(rawHedef)
+        ? rawHedef
+        : (paraSecenekleri.find((p) => p.kod === "USD")?.kod || paraSecenekleri[0]?.kod || "USD");
     const hedefTlKuru = getTlRate(hedefKod);
 
     const satirlar = rows
@@ -502,16 +505,14 @@ export const VezneIzlemePage: React.FC = () => {
       .map((r) => {
         const kod = String(r.paraKodu || "").trim().toUpperCase();
         const miktar = Number(r.toplam) || 0;
-        const kaynakTlKuru = getTlRate(kod);
-        let birimKur = 0;
-        let karsilik = 0;
+        const tlKuru = getTlRate(kod);
+        const tlKarsilik = tlKuru > 0 ? miktar * tlKuru : 0;
 
-        if (kod === hedefKod || (isTl(kod) && isTl(hedefKod))) {
-          birimKur = 1;
-          karsilik = miktar;
-        } else if (kaynakTlKuru > 0 && hedefTlKuru > 0) {
-          birimKur = kaynakTlKuru / hedefTlKuru;
-          karsilik = miktar * birimKur;
+        let hedefKarsilik = 0;
+        if (kod === hedefKod) {
+          hedefKarsilik = miktar;
+        } else if (tlKuru > 0 && hedefTlKuru > 0) {
+          hedefKarsilik = tlKarsilik / hedefTlKuru;
         }
 
         return {
@@ -519,18 +520,21 @@ export const VezneIzlemePage: React.FC = () => {
           paraKodu: r.paraKodu,
           paraAdi: r.paraAdi,
           miktar,
-          birimKur,
-          karsilik,
+          tlKuru,
+          tlKarsilik,
+          hedefKarsilik,
         };
       });
 
-    const genelToplam = satirlar.reduce((acc, s) => acc + s.karsilik, 0);
+    const genelToplamTl = satirlar.reduce((acc, s) => acc + s.tlKarsilik, 0);
+    const genelToplamHedef = satirlar.reduce((acc, s) => acc + s.hedefKarsilik, 0);
     return {
       paraSecenekleri,
       hedefKod,
       hedefTlKuru,
       satirlar,
-      genelToplam,
+      genelToplamTl,
+      genelToplamHedef,
     };
   }, [rows, kurList, firmaDurumuKurParaKod, firmaDurumuKurTipi]);
 
@@ -960,7 +964,7 @@ export const VezneIzlemePage: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="table-responsive border rounded-bottom">
+                  <div className={`table-responsive border ${hasMoreRows ? "border-bottom-0" : "rounded-bottom"}`}>
                     <Table
                       bordered
                       hover
@@ -1204,37 +1208,44 @@ export const VezneIzlemePage: React.FC = () => {
                         })}
                       </tbody>
                     </Table>
-                    {hasMoreRows && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedChunks((prev) => ({
-                            ...prev,
-                            [chunkIdx]: !prev[chunkIdx],
-                          }))
-                        }
-                        className="w-100 btn btn-light border-0 border-top rounded-0 py-1 d-flex align-items-center justify-content-center gap-1 text-primary fw-semibold"
-                        style={{ fontSize: "11.5px", backgroundColor: "#f8fafc" }}
-                        title={
-                          isChunkExpanded
-                            ? `İlk ${defaultRowLimit} satıra daralt`
-                            : `Tüm satırları göster (${rows.length} satır)`
-                        }
-                      >
-                        {isChunkExpanded ? (
-                          <>
-                            <IconChevronUp size={16} />
-                            <span>Daralt</span>
-                          </>
-                        ) : (
-                          <>
-                            <IconChevronDown size={16} />
-                            <span>+{rows.length - defaultRowLimit} satır daha</span>
-                          </>
-                        )}
-                      </button>
-                    )}
                   </div>
+                  {hasMoreRows && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedChunks((prev) => ({
+                          ...prev,
+                          [chunkIdx]: !prev[chunkIdx],
+                        }))
+                      }
+                      className="w-100 btn btn-light border rounded-0 rounded-bottom py-1.5 d-flex align-items-center justify-content-center gap-1.5 text-primary fw-semibold shadow-2xs"
+                      style={{
+                        fontSize: "12px",
+                        backgroundColor: "#eef6ff",
+                        borderColor: "#cbd5e1",
+                        position: !isMultiChunk ? "sticky" : undefined,
+                        bottom: !isMultiChunk ? 0 : undefined,
+                        zIndex: !isMultiChunk ? 3 : undefined,
+                      }}
+                      title={
+                        isChunkExpanded
+                          ? `İlk ${defaultRowLimit} satıra daralt`
+                          : `Tüm satırları göster (${rows.length} satır)`
+                      }
+                    >
+                      {isChunkExpanded ? (
+                        <>
+                          <IconChevronUp size={16} />
+                          <span>Daralt</span>
+                        </>
+                      ) : (
+                        <>
+                          <IconChevronDown size={16} />
+                          <span>Devamını Gör (+{rows.length - defaultRowLimit} satır)</span>
+                        </>
+                      )}
+                    </button>
+                  )}
                 </div>
               );
             })}
@@ -1935,7 +1946,7 @@ export const VezneIzlemePage: React.FC = () => {
           firmaDurumuKurParaInputRef.current?.focus();
           firmaDurumuKurParaInputRef.current?.select();
         }}
-        size="lg"
+        size="xl"
         centered
       >
         <Modal.Header closeButton className="bg-light py-2 px-3">
@@ -2009,7 +2020,7 @@ export const VezneIzlemePage: React.FC = () => {
                       setShowFirmaDurumuKurParaModal(true);
                     }
                   }}
-                  placeholder="TL, USD..."
+                  placeholder="USD, EUR..."
                   className="fw-bold font-monospace bg-white"
                   title="Para birimi kodu yazıp Enter'a basın veya dürbünden seçin"
                 />
@@ -2091,11 +2102,14 @@ export const VezneIzlemePage: React.FC = () => {
                   <tr>
                     <th style={{ width: "80px" }} className="text-center">Para</th>
                     <th>Para Adı</th>
-                    <th className="text-end" style={{ width: "150px" }}>Vezne Toplamı</th>
-                    <th className="text-end" style={{ width: "130px" }}>
+                    <th className="text-end" style={{ width: "155px" }}>Vezne Toplamı</th>
+                    <th className="text-end" style={{ width: "120px" }}>
                       {firmaDurumuKurTipi === "ALIS" ? "Alış Kuru" : "Satış Kuru"}
                     </th>
-                    <th className="text-end" style={{ width: "175px" }}>
+                    <th className="text-end" style={{ width: "165px" }}>
+                      Karşılığı (TL)
+                    </th>
+                    <th className="text-end text-primary" style={{ width: "175px" }}>
                       Karşılığı ({firmaDurumuKurHesap.hedefKod})
                     </th>
                   </tr>
@@ -2109,20 +2123,25 @@ export const VezneIzlemePage: React.FC = () => {
                         {formatNumber(s.miktar, s.paraKodu)} {s.paraKodu}
                       </td>
                       <td className="text-end font-monospace text-muted">
-                        {s.birimKur > 0
-                          ? s.birimKur.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 })
+                        {s.tlKuru > 0
+                          ? s.tlKuru.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 })
                           : "-"}
                       </td>
                       <td className="text-end font-monospace fw-bold text-dark">
-                        {s.birimKur > 0
-                          ? `${s.karsilik.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${firmaDurumuKurHesap.hedefKod}`
+                        {s.tlKuru > 0
+                          ? `${s.tlKarsilik.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL`
+                          : "-"}
+                      </td>
+                      <td className="text-end font-monospace fw-bold text-primary">
+                        {s.tlKuru > 0 && firmaDurumuKurHesap.hedefTlKuru > 0
+                          ? `${s.hedefKarsilik.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${firmaDurumuKurHesap.hedefKod}`
                           : "-"}
                       </td>
                     </tr>
                   ))}
                   {firmaDurumuKurHesap.satirlar.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="text-center text-muted py-4">
+                      <td colSpan={6} className="text-center text-muted py-4">
                         Bakiyesi bulunan para birimi yok.
                       </td>
                     </tr>
@@ -2131,10 +2150,17 @@ export const VezneIzlemePage: React.FC = () => {
                 <tfoot>
                   <tr className="table-primary">
                     <td colSpan={4} className="text-end fw-bold fs-6">
-                      TOPLAM ({firmaDurumuKurHesap.hedefKod} · {firmaDurumuKurTipi === "ALIS" ? "Alış" : "Satış"}):
+                      TOPLAM ({firmaDurumuKurTipi === "ALIS" ? "Alış" : "Satış"}):
+                    </td>
+                    <td className="text-end font-monospace fw-bold fs-6 text-dark">
+                      {firmaDurumuKurHesap.genelToplamTl.toLocaleString("tr-TR", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}{" "}
+                      TL
                     </td>
                     <td className="text-end font-monospace fw-bold fs-6 text-primary">
-                      {firmaDurumuKurHesap.genelToplam.toLocaleString("tr-TR", {
+                      {firmaDurumuKurHesap.genelToplamHedef.toLocaleString("tr-TR", {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })}{" "}

@@ -182,6 +182,15 @@ export const getPoolKey = (server, database) => {
     const d = (database && database.trim()) || env.DB_NAME || "R2016_dvz";
     return `${host.toLowerCase()}:${port}:${d.toLowerCase()}`;
 };
+/** Kayıtlı (oturumda doğrulanmış) SQL kullanıcı adı ve şifresini döner. */
+export const getStoredDbCredentials = (server, database) => {
+    const { host: targetServer, port: targetPort } = parseServerAndPort(server || env.DB_SERVER, Number(env.DB_PORT) || 1433);
+    const targetDb = (database && database.trim()) || env.DB_NAME || "R2016_dvz";
+    const baseKey = `${targetServer.toLowerCase()}:${targetPort}:${targetDb.toLowerCase()}`;
+    return (dbCredentialsMap.get(baseKey) ||
+        dbCredentialsMap.get(`${targetServer.toLowerCase()}:${targetDb.toLowerCase()}`) ||
+        dbCredentialsMap.get(`localhost:${targetDb.toLowerCase()}`));
+};
 /**
  * Gets or initializes a MSSQL connection pool dynamically for the specified server, database, and credentials.
  */

@@ -1,7 +1,7 @@
 import sql from "mssql";
 import { EVRAK_TURU_DOVIZ, gibeGonderildiMi } from "./ebelgeGonderimKilidi.js";
 import crypto from "crypto";
-import { getDbPool } from "../config/mssql.config.js";
+import { getDbPool, getStoredDbCredentials, setDbCredentials } from "../config/mssql.config.js";
 import { adminYapilandirildiMi, getAdminPool } from "../config/adminDb.config.js";
 import { sifreCoz } from "../utils/kripto.utils.js";
 import { logger } from "../utils/logger.js";
@@ -3757,14 +3757,17 @@ export class DovizFisSqlRepository {
     targetDb: string,
     sourceDbContext?: { dbServer?: string; dbName?: string }
   ): Promise<sql.ConnectionPool> {
+    const srcCreds = getStoredDbCredentials(sourceDbContext?.dbServer, sourceDbContext?.dbName);
+    const cleanTargetDb = String(targetDb || "").trim();
+
     if (adminYapilandirildiMi()) {
       try {
         const adminPool = await getAdminPool();
         const res = await adminPool
           .request()
-          .input("dbName", sql.NVarChar(128), targetDb)
+          .input("dbName", sql.NVarChar(128), cleanTargetDb)
           .query(
-            "SELECT TOP 1 DB_SERVER, DB_PORT, DB_NAME, DB_USER, DB_SIFRE_ENC FROM dbo.ADM_FIRMA WHERE LOWER(DB_NAME) = LOWER(@dbName) AND DURUM IN ('AKTIF', 'DONDURULMUS')"
+            "SELECT TOP 1 DB_SERVER, DB_PORT, DB_NAME, DB_USER, DB_SIFRE_ENC FROM dbo.ADM_FIRMA WHERE LOWER(LTRIM(RTRIM(DB_NAME))) = LOWER(LTRIM(RTRIM(@dbName))) ORDER BY CASE WHEN DURUM = 'AKTIF' THEN 0 WHEN DURUM = 'DONDURULMUS' THEN 1 ELSE 2 END, FIRMA_ID DESC"
           );
         if (res.recordset && res.recordset.length > 0) {
           const f = res.recordset[0];
@@ -3773,15 +3776,27 @@ export class DovizFisSqlRepository {
             f.DB_PORT && !rawServer.includes(",") && !rawServer.includes(":")
               ? `${rawServer},${f.DB_PORT}`
               : rawServer;
-          const dbUser = f.DB_USER ? String(f.DB_USER).trim() : undefined;
-          const dbPass = f.DB_SIFRE_ENC ? (sifreCoz(f.DB_SIFRE_ENC) ?? undefined) : undefined;
-          return await getDbPool(dbServer, String(f.DB_NAME).trim(), dbUser, dbPass);
+          const targetDbName = String(f.DB_NAME || cleanTargetDb).trim();
+          const dbUser = (f.DB_USER ? String(f.DB_USER).trim() : "") || srcCreds?.user || undefined;
+          const dbPass =
+            (f.DB_SIFRE_ENC ? (sifreCoz(f.DB_SIFRE_ENC) ?? undefined) : undefined) ||
+            srcCreds?.password ||
+            undefined;
+          if (dbUser && dbPass) {
+            setDbCredentials(dbServer, targetDbName, dbUser, dbPass);
+          }
+          return await getDbPool(dbServer, targetDbName, dbUser, dbPass);
         }
       } catch (e: any) {
-        logger.warn(`[Fiş Aktarma] Hedef DB (${targetDb}) ADM_FIRMA havuzu açılamadı: ${e?.message}`);
+        logger.warn(`[Fiş Aktarma] Hedef DB (${cleanTargetDb}) ADM_FIRMA havuzu açılamadı: ${e?.message}`);
       }
     }
-    return await getDbPool(sourceDbContext?.dbServer, targetDb);
+
+    // Merkez kaydı bulunamazsa mevcut oturumun kayıtlı SQL bilgileriyle hedef veritabanına bağlan (varsayılan 'sa' şifresine düşme)
+    if (srcCreds?.user && srcCreds?.password) {
+      setDbCredentials(sourceDbContext?.dbServer, cleanTargetDb, srcCreds.user, srcCreds.password);
+    }
+    return await getDbPool(sourceDbContext?.dbServer, cleanTargetDb, srcCreds?.user, srcCreds?.password);
   }
 
   /**
@@ -3882,7 +3897,7 @@ export class DovizFisSqlRepository {
       }
     }
 
-    // 3. Query source receipts
+    // 3. Query source receipts (SARGable date range, NOLOCK, no per-row correlated subquery)
     const req = pool.request();
     req.input("ILK_TARIH", sql.VarChar(10), params.ilkTarih);
     req.input("SON_TARIH", sql.VarChar(10), params.sonTarih);
@@ -3894,8 +3909,8 @@ export class DovizFisSqlRepository {
         CASE WHEN F.TIP = 1 THEN 'Satış' ELSE 'Alış' END AS tipLabel,
         CONVERT(VARCHAR(10), F.TARIH, 120) AS tarih,
         CONVERT(VARCHAR(8), F.ZAMAN, 108) AS zaman,
-        F.SERI_NO AS seriNo,
-        F.BELGE_NO AS belgeNo,
+        RTRIM(ISNULL(F.SERI_NO, '')) AS seriNo,
+        RTRIM(ISNULL(F.BELGE_NO, '')) AS belgeNo,
         F.GELIS_NEDENI AS gelisNedeni,
         F.KUR_TURU AS kurTuru,
         F.CARI_KART_ID AS cariKartId,
@@ -3910,13 +3925,12 @@ export class DovizFisSqlRepository {
         ISNULL(IST.KOD, '') AS istatistikKodu,
         ISNULL(IST.ACIKLAMA, '') AS istatistikAdi,
         ISNULL(IST.FIS_DIZAYN_TIPI, 0) AS dizaynTipi,
-        F.GUID AS guid,
-        (SELECT COUNT(*) FROM [dbo].[TODVZ_FIS_SATIRI] S WHERE S.FIS_ID = F.FIS_ID) AS satirSayisi
-      FROM [dbo].[TODVZ_FIS] F
-      LEFT JOIN [dbo].[TODVZ_ISTATISTIK] IST ON IST.ISTATISTIK_ID = F.ISTATISTIK_ID
+        F.GUID AS guid
+      FROM [dbo].[TODVZ_FIS] F WITH (NOLOCK)
+      LEFT JOIN [dbo].[TODVZ_ISTATISTIK] IST WITH (NOLOCK) ON IST.ISTATISTIK_ID = F.ISTATISTIK_ID
       WHERE ISNULL(F.IPTAL, 0) = 0
-        AND CAST(F.TARIH AS DATE) >= CAST(@ILK_TARIH AS DATE)
-        AND CAST(F.TARIH AS DATE) <= CAST(@SON_TARIH AS DATE)
+        AND F.TARIH >= CAST(@ILK_TARIH AS DATE)
+        AND F.TARIH < DATEADD(DAY, 1, CAST(@SON_TARIH AS DATE))
         AND ISNULL(IST.FIS_DIZAYN_TIPI, 0) <> 1
     `;
 
@@ -3948,10 +3962,45 @@ export class DovizFisSqlRepository {
 
     query += ` ORDER BY F.TARIH ASC, F.FIS_ID ASC`;
 
-    const fisRes = await req.query(query);
+    // 4. Bulk-fetch target DB matches in ONE single query in parallel (replaces N+1 loop of 5000+ queries!)
+    const checkPool = targetPool || pool;
+    const bulkTargetPromise = (async () => {
+      try {
+        const bulkReq = checkPool.request();
+        bulkReq.input("ILK_TARIH", sql.VarChar(10), params.ilkTarih);
+        bulkReq.input("SON_TARIH", sql.VarChar(10), params.sonTarih);
+        const bulkSql = targetPool
+          ? `SELECT FIS_ID, KAYNAK_FIS_ID, RTRIM(ISNULL(SERI_NO, '')) AS SERI_NO, RTRIM(ISNULL(BELGE_NO, '')) AS BELGE_NO, CONVERT(VARCHAR(10), TARIH, 120) AS TARIH
+             FROM [dbo].[TODVZ_FIS] WITH (NOLOCK)
+             WHERE KAYNAK_FIS_ID IS NOT NULL
+                OR (TARIH >= CAST(@ILK_TARIH AS DATE) AND TARIH < DATEADD(DAY, 1, CAST(@SON_TARIH AS DATE)))`
+          : `SELECT FIS_ID, KAYNAK_FIS_ID
+             FROM [dbo].[TODVZ_FIS] WITH (NOLOCK)
+             WHERE KAYNAK_FIS_ID IS NOT NULL`;
+        const bRes = await bulkReq.query(bulkSql);
+        return bRes.recordset || [];
+      } catch {
+        return [];
+      }
+    })();
+
+    const [fisRes, targetRows] = await Promise.all([req.query(query), bulkTargetPromise]);
     const rawFisler = fisRes.recordset || [];
 
-    // 4. For each slip, check if it already exists in target DB or target account
+    const targetByKaynakId = new Map<number, number>();
+    const targetByDocKey = new Map<string, number>();
+    for (const tr of targetRows) {
+      const tFisId = Number(tr.FIS_ID);
+      const kId = tr.KAYNAK_FIS_ID != null ? Number(tr.KAYNAK_FIS_ID) : null;
+      if (kId && Number.isFinite(kId) && (!targetPool ? tFisId !== kId : true)) {
+        if (!targetByKaynakId.has(kId)) targetByKaynakId.set(kId, tFisId);
+      }
+      if (targetPool) {
+        const key = `${String(tr.SERI_NO || "").trim()}|${String(tr.BELGE_NO || "").trim()}|${String(tr.TARIH || "").trim()}`;
+        if (!targetByDocKey.has(key)) targetByDocKey.set(key, tFisId);
+      }
+    }
+
     const kaynakFisler: any[] = [];
     let toplamTutar = 0;
 
@@ -3959,34 +4008,12 @@ export class DovizFisSqlRepository {
       const tutarNum = Number(f.toplamTutar || f.odemeTutari || 0);
       toplamTutar += tutarNum;
 
-      let hedefteVar = false;
-      let targetFisId: number | null = null;
-
-      try {
-        const checkPool = targetPool || pool;
-        const checkReq = checkPool.request();
-        checkReq.input("SOURCE_FIS_ID", sql.Int, f.fisId);
-        checkReq.input("SERI_NO", sql.VarChar(20), f.seriNo || "");
-        checkReq.input("BELGE_NO", sql.VarChar(50), f.belgeNo || "");
-        checkReq.input("TARIH", sql.VarChar(10), f.tarih);
-
-        const targetCheckSql = targetPool
-          ? `SELECT TOP 1 FIS_ID FROM [dbo].[TODVZ_FIS]
-             WHERE (KAYNAK_FIS_ID = @SOURCE_FIS_ID)
-                OR (SERI_NO = @SERI_NO AND BELGE_NO = @BELGE_NO AND CAST(TARIH AS DATE) = CAST(@TARIH AS DATE))`
-          : `SELECT TOP 1 FIS_ID FROM [dbo].[TODVZ_FIS]
-             WHERE (KAYNAK_FIS_ID = @SOURCE_FIS_ID AND FIS_ID <> @SOURCE_FIS_ID)`;
-
-        const cRes = await checkReq.query(targetCheckSql);
-
-        if (cRes.recordset && cRes.recordset.length > 0) {
-          hedefteVar = true;
-          targetFisId = Number(cRes.recordset[0].FIS_ID);
-        }
-      } catch (e) {
-        // Target DB query issue
+      let targetFisId: number | null = targetByKaynakId.get(Number(f.fisId)) ?? null;
+      if (targetFisId === null && targetPool) {
+        const key = `${String(f.seriNo || "").trim()}|${String(f.belgeNo || "").trim()}|${String(f.tarih || "").trim()}`;
+        targetFisId = targetByDocKey.get(key) ?? null;
       }
-
+      const hedefteVar = targetFisId !== null;
       const dahaOnceAktarildi = Boolean(f.aktarildi) || hedefteVar;
 
       kaynakFisler.push({
@@ -4405,12 +4432,13 @@ export class DovizFisSqlRepository {
         }
 
         const safeVezneId = validVezneIds.has(Number(slip.VEZNE_ID)) ? Number(slip.VEZNE_ID) : defaultVezneId;
+        // İstatistik kodunu hedef veritabanında doğrudan KOD üzerinden eşleştir (ID'ler farklı DB'lerde farklı olabilir)
         const srcIstKod = String(slip.ISTATISTIK_KOD || "").trim().toUpperCase();
         let safeIstatistikId: number | null = null;
-        if (validIstatistikIds.has(Number(slip.ISTATISTIK_ID))) {
-          safeIstatistikId = Number(slip.ISTATISTIK_ID);
-        } else if (srcIstKod && targetIstatistikByKod.has(srcIstKod)) {
+        if (srcIstKod && targetIstatistikByKod.has(srcIstKod)) {
           safeIstatistikId = targetIstatistikByKod.get(srcIstKod)!;
+        } else if (!srcIstKod && validIstatistikIds.has(Number(slip.ISTATISTIK_ID))) {
+          safeIstatistikId = Number(slip.ISTATISTIK_ID);
         }
         const safeCariKartId = resolvedTargetCariId ?? safeCariId(slip.CARI_KART_ID);
         const safeBankaHesabiId = resolvedTargetBankaId ?? safeCariId(slip.BANKA_HESABI_ID);
@@ -4447,8 +4475,9 @@ export class DovizFisSqlRepository {
           updateReq.input("ZAMAN", sql.DateTime, safeZaman);
           updateReq.input("SERI_NO", sql.VarChar(20), truncStr(slip.SERI_NO, 20));
           updateReq.input("BELGE_NO", sql.VarChar(50), truncStr(slip.BELGE_NO, 50));
-          updateReq.input("GELIS_NEDENI", sql.VarChar(200), truncStr(slip.GELIS_NEDENI, 200, "Fiş Aktarımı"));
+          updateReq.input("GELIS_NEDENI", sql.VarChar(200), truncStr(slip.GELIS_NEDENI, 200, ""));
           updateReq.input("KUR_TURU", sql.TinyInt, Number(slip.KUR_TURU) || 0);
+          updateReq.input("ISTATISTIK_ID", sql.Int, safeIstatistikId);
           updateReq.input("CARI_KART_ID", sql.Int, safeCariKartId);
           updateReq.input("BANKA_HESABI_ID", sql.Int, safeBankaHesabiId);
           updateReq.input("UNVAN", sql.VarChar(200), truncStr((resolvedTargetCariId ? targetUnvan : null) || slip.UNVAN, 200));
@@ -4470,6 +4499,7 @@ export class DovizFisSqlRepository {
               BELGE_NO = @BELGE_NO,
               GELIS_NEDENI = @GELIS_NEDENI,
               KUR_TURU = @KUR_TURU,
+              ISTATISTIK_ID = @ISTATISTIK_ID,
               CARI_KART_ID = @CARI_KART_ID,
               BANKA_HESABI_ID = @BANKA_HESABI_ID,
               UNVAN = @UNVAN,
@@ -4557,7 +4587,7 @@ export class DovizFisSqlRepository {
           insReq.input("ZAMAN", sql.DateTime, safeZaman);
           insReq.input("SERI_NO", sql.VarChar(20), truncStr(slip.SERI_NO, 20));
           insReq.input("BELGE_NO", sql.VarChar(50), truncStr(slip.BELGE_NO, 50));
-          insReq.input("GELIS_NEDENI", sql.VarChar(200), truncStr(slip.GELIS_NEDENI, 200, "Fiş Aktarımı"));
+          insReq.input("GELIS_NEDENI", sql.VarChar(200), truncStr(slip.GELIS_NEDENI, 200, ""));
           insReq.input("KUR_TURU", sql.TinyInt, Number(slip.KUR_TURU) || 0);
           insReq.input("ISTATISTIK_ID", sql.Int, safeIstatistikId);
           insReq.input("CARI_KART_ID", sql.Int, safeCariKartId);

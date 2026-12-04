@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { Routes, Route, Outlet, Navigate, useLocation } from "react-router-dom";
+import { Routes, Route, Outlet, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Button } from "react-bootstrap";
+import { IconArrowsExchange, IconFilePlus, IconLogout } from "@tabler/icons-react";
 import Header from "layouts/header/Header";
 import Sidebar from "layouts/Sidebar";
 import TopNavbarMenu from "./layouts/TopNavbarMenu";
@@ -186,8 +188,9 @@ const GizliSayfa: React.FC<{ children: React.ReactNode; yonlendir?: string }> = 
 
 const DashboardLayout: React.FC = () => {
   const { collapsed, handleCollapsed } = useMenu();
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const sidebarStyle = useSidebarStyle();
   const brand = getAppBrand(user);
   const isExpanded = collapsed === "expanded" || !collapsed;
@@ -352,19 +355,62 @@ const DashboardLayout: React.FC = () => {
   const isSadeceDovizFisi = Boolean(user?.sadeceDovizFisiGorebilir);
   if (isSadeceDovizFisi) {
     const cleanPath = location.pathname.replace(/\/+$/, "").toLowerCase();
+    const transferPaths = [
+      "/vezne/transfer-kayit",
+      "/vezne/vezne-transferi-kayit",
+      "/vezne/vezne-transferi",
+      "/vezne/transfer",
+    ];
     const allowedDovizPaths = [
       "/vezne/doviz-fisi-kayit",
-      "/vezne/doviz-fisi-duzeltme",
       "/vezne/doviz-fisi",
       "/vezne/doviz-fis",
-      "/vezne/doviz-fis-duzeltme",
+      ...transferPaths,
       ...(user?.merkez?.sifreDegismeli ? ["/sifre-degistir"] : []),
     ];
     if (!allowedDovizPaths.includes(cleanPath)) {
       return <Navigate to={user?.merkez?.sifreDegismeli ? "/sifre-degistir" : "/vezne/doviz-fisi-kayit"} replace />;
     }
+    const isTransferPage = transferPaths.includes(cleanPath);
     return (
       <div className="min-vh-100 w-100 bg-light p-2" data-sayfa-icerik="true">
+        {cleanPath !== "/sifre-degistir" && (
+          <div className="d-flex align-items-center justify-content-between gap-2 mb-1 px-1">
+            <div className="d-flex align-items-center gap-2">
+              {isTransferPage ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  className="d-inline-flex align-items-center gap-1 py-1 px-2.5 fw-semibold"
+                  style={{ fontSize: "12px" }}
+                  onClick={() => navigate("/vezne/doviz-fisi-kayit")}
+                >
+                  <IconFilePlus size={15} /> Döviz Fişi Kayıt
+                </Button>
+              ) : (
+                <Button
+                  variant="outline-primary"
+                  size="sm"
+                  className="d-inline-flex align-items-center gap-1 py-1 px-2.5 fw-semibold bg-white"
+                  style={{ fontSize: "12px" }}
+                  onClick={() => navigate("/vezne/transfer-kayit")}
+                >
+                  <IconArrowsExchange size={15} /> Vezne Transferi
+                </Button>
+              )}
+            </div>
+            <Button
+              variant="outline-danger"
+              size="sm"
+              className="d-inline-flex align-items-center gap-1 py-1 px-2 bg-white"
+              style={{ fontSize: "12px" }}
+              onClick={() => void logout()}
+              title="Oturumu Kapat"
+            >
+              <IconLogout size={14} /> Çıkış
+            </Button>
+          </div>
+        )}
         <LisansUyariBandi />
         <React.Suspense
           fallback={

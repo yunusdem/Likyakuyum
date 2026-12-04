@@ -355,10 +355,11 @@ export class DovizFisService {
     kaynakHesapId?: number | null;
     kaynakHesapUnvan?: string;
   }): Promise<DovizFisAktarmaOnizlemeResult> {
-    const res = await apiClient.get<DovizFisAktarmaOnizlemeResult>("/doviz-fis/aktarma/onizleme", {
+    const res = await apiClient.get<DovizFisAktarmaOnizlemeResult>(
+      "/doviz-fis/aktarma/onizleme",
       params,
-      timeoutMs: 300000,
-    });
+      { timeoutMs: 300000 }
+    );
     return res.data;
   }
 

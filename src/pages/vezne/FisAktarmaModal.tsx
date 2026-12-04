@@ -69,6 +69,7 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
 
   const [loadingPreview, setLoadingPreview] = useState<boolean>(false);
+  const [visibleRowLimit, setVisibleRowLimit] = useState<number>(200);
   const [loadingAktar, setLoadingAktar] = useState<boolean>(false);
   const [aktarProgress, setAktarProgress] = useState<{ done: number; total: number } | null>(null);
   const [aktarResult, setAktarResult] = useState<DovizFisAktarmaCalistirResult | null>(null);
@@ -159,6 +160,7 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
       });
 
       setPreviewResult(res);
+      setVisibleRowLimit(200);
 
       // Kullanıcı talebi: Tümü seçili gelecek varsayılan olarak; kullanıcı istediklerinin tikini kaldırabilecek.
       const allSlips = (res.fisler || (res as any).kaynakFisler || []).filter((f: any) => {
@@ -772,7 +774,7 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
                   </td>
                 </tr>
               ) : (
-                fislerList.map((fis) => {
+                fislerList.slice(0, visibleRowLimit).map((fis) => {
                   const isSelected = selectedIds.has(fis.fisId);
                   const isAktarilmis = Boolean(fis.dahaOnceAktarildi);
                   const tutarVal = Number(fis.tutar) || Number((fis as any).toplamTutar) || 0;
@@ -835,6 +837,35 @@ export const FisAktarmaModal: React.FC<FisAktarmaModalProps> = ({
                     </tr>
                   );
                 })
+              )}
+              {fislerList.length > visibleRowLimit && (
+                <tr>
+                  <td colSpan={9} className="text-center py-2 bg-light">
+                    <div className="d-flex align-items-center justify-content-center gap-2">
+                      <span className="small text-muted">
+                        Gösterilen: <strong>{visibleRowLimit}</strong> / <strong>{fislerList.length}</strong> fiş (Seçim tüm fişleri kapsar)
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="outline-primary"
+                        className="py-0 px-2"
+                        style={{ fontSize: "11.5px" }}
+                        onClick={() => setVisibleRowLimit((prev) => prev + 300)}
+                      >
+                        +300 Daha Göster
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline-secondary"
+                        className="py-0 px-2"
+                        style={{ fontSize: "11.5px" }}
+                        onClick={() => setVisibleRowLimit(fislerList.length)}
+                      >
+                        Tümünü Göster
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
               )}
             </tbody>
           </Table>
