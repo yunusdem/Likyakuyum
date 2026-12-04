@@ -29,8 +29,15 @@ export const kaynakKimlikCoz = (anahtar: string): KaynakKimlik | null => {
 };
 /** İptal edilmiş döviz fişinin satır belgesi: Gönder ile belge + iptal (ya da yalnız iptal) gider (docs/EBELGE_IPTAL_YOL_HARITASI.md K2) */
 export const IPTAL_GONDERILECEK = 'IPTAL_GONDERILECEK';
+/**
+ * Veri aktarımında eski programla hiç e-Döviz gönderilmemiş müşterinin döviz fişleri (docs/VERITABANI_TASIMA_YOL_HARITASI.md §14.6 S2):
+ * fiş başına '99:FIS_ID:TIP' kaydı. Gönderilmez, seçilemez; GİB'e gitmediği için silme / iptal engeli sayılmaz (aktarimCift.ESKI_DONEM_DURUMU).
+ */
+export const ESKI_DONEM = 'ESKI_DONEM';
+const ESKI_DONEM_ENGELI = 'Eski program dönemine ait fiş; e-Döviz gönderilmez (veri aktarımında işaretlendi).';
 export function kaynakSecim(k: any): { secilebilir: boolean; engel: string | null } {
   let engel: string | null = null;
+  if (k.durum === ESKI_DONEM) return { secilebilir: false, engel: k.hata?.trim() || ESKI_DONEM_ENGELI };
   // e-Döviz iptal durumları (Faz 2): iptal fişte gönderilecek ya da sonucu belirsiz kalmış iptal Kaynak'tan gönderilir;
   // iptal edilmemiş fişin iptali yalnız fişten yapılır (K14)
   if (k.kaynak === 'DOVIZ' && (k.durum === IPTAL_GONDERILECEK || (k.durum === 'IPTAL_BELIRSIZ' && Number(k.fisIptal) === 1))) return { secilebilir: true, engel: null };
@@ -111,6 +118,8 @@ export class EbelgeKaynakRepository {
         CAST(COALESCE(
           -- İptal edilmiş fiş (Faz 2)
           CASE WHEN ISNULL(D.IPTAL,0)=0 THEN NULL
+            -- Eski program dönemi (veri aktarımı, §14.6 S2): iptal edilse de gönderilmez
+            WHEN G.GONDERIM_DURUMU IS NULL AND R.DURUM='${ESKI_DONEM}' THEN '${ESKI_DONEM}'
             WHEN G.GONDERIM_DURUMU IN ('IPTAL','IPTAL_EDILIYOR','IPTAL_BELIRSIZ') THEN G.GONDERIM_DURUMU
             WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN 'IPTAL_EDILIYOR'
             WHEN G.GONDERIM_DURUMU='GONDERILDI' THEN '${IPTAL_GONDERILECEK}'
@@ -214,9 +223,9 @@ export class EbelgeKaynakRepository {
       -- Ekranda tek 'Hatalı' filtresi vardır: gönderilmiş ve gönderilmemiş dışındaki her durum
       -- (KONTROL_GEREKLI, BELIRSIZ, GONDERILIYOR…) onun altında listelenir. Bkz. docs/ebelge-revizyon.md K6
       -- 'İptal' süzgeci (docs/EBELGE_IPTAL_YOL_HARITASI.md Faz 2): iptal durumlarının hepsi (gönderilecek, ediliyor, edildi, belirsiz)
-      SELECT COUNT(*) toplam FROM #Kaynak WHERE (@durum IS NULL OR durum=@durum OR (@durum='HATA' AND durum NOT IN('GONDERILDI','GONDERILMEDI') AND durum NOT LIKE 'IPTAL%')
+      SELECT COUNT(*) toplam FROM #Kaynak WHERE (@durum IS NULL OR durum=@durum OR (@durum='HATA' AND durum NOT IN('GONDERILDI','GONDERILMEDI','${ESKI_DONEM}') AND durum NOT LIKE 'IPTAL%')
         OR (@durum='IPTAL' AND durum LIKE 'IPTAL%'));
-      SELECT * FROM #Kaynak WHERE (@durum IS NULL OR durum=@durum OR (@durum='HATA' AND durum NOT IN('GONDERILDI','GONDERILMEDI') AND durum NOT LIKE 'IPTAL%')
+      SELECT * FROM #Kaynak WHERE (@durum IS NULL OR durum=@durum OR (@durum='HATA' AND durum NOT IN('GONDERILDI','GONDERILMEDI','${ESKI_DONEM}') AND durum NOT LIKE 'IPTAL%')
         OR (@durum='IPTAL' AND durum LIKE 'IPTAL%'))
         ORDER BY tarih DESC,evrakTuru,belgeId DESC,belgeTuru,belgeNo OFFSET @atla ROWS FETCH NEXT 50 ROWS ONLY;
     `);
@@ -321,6 +330,9 @@ export class EbelgeKaynakRepository {
         SET XACT_ABORT ON;
         BEGIN TRANSACTION;
         IF @key LIKE '99:%' AND EXISTS(SELECT 1 FROM dbo.TODVZ_EBELGE_KAYNAK WITH(UPDLOCK,HOLDLOCK)
+          WHERE ANAHTAR=LEFT(@key,LEN(@key)-CHARINDEX(':',REVERSE(@key))) AND DURUM='${ESKI_DONEM}')
+        BEGIN ROLLBACK; THROW 50004, N'${ESKI_DONEM_ENGELI}', 1; END;
+        IF @key LIKE '99:%' AND EXISTS(SELECT 1 FROM dbo.TODVZ_EBELGE_KAYNAK WITH(UPDLOCK,HOLDLOCK)
           WHERE ANAHTAR=LEFT(@key,LEN(@key)-CHARINDEX(':',REVERSE(@key))) AND DURUM<>'HATA')
         BEGIN ROLLBACK; THROW 50003, 'Fiş daha önce işleme alınmış; giden kutusunu kontrol edin.', 1; END;
         IF EXISTS(SELECT 1 FROM dbo.TODVZ_EBELGE_KAYNAK WITH(UPDLOCK,HOLDLOCK) WHERE ANAHTAR=@key)
@@ -333,6 +345,7 @@ export class EbelgeKaynakRepository {
       if (r.recordset[0].n !== 1) throw ApiError.conflict("Kaynak belge daha önce işleme alınmış; durumunu kontrol edin.");
     } catch (e: any) {
       if ([2601,2627,1205].includes(e.number)) throw ApiError.conflict("Kaynak belge başka bir işlem tarafından alındı.");
+      if (e.number === 50004) throw ApiError.conflict(ESKI_DONEM_ENGELI);
       throw e;
     }
   }

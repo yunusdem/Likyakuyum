@@ -31,6 +31,7 @@ type BelgeHali =
   | "IPTAL_SURUYOR" // iptal bildirimi kuyrukta
   | "GONDERIM_SURUYOR" // gönderim sonucu bekleniyor
   | "ESKI" // bu programın giden kaydı olmadan gönderilmiş (eski program / veri aktarımı)
+  | "ESKI_DONEM" // veri aktarımında "eski program dönemi" kilidi: GİB'e hiç gitmedi, gönderilmeyecek; fişle birlikte iptal olur, bildirim yok
   | "DOGRULANMALI"; // kaynak kaydı yarım kalmış gönderim gösteriyor
 
 type Belge = {
@@ -88,6 +89,7 @@ export function belgeHali(r: { GONDERIM_DURUMU?: unknown; KAYNAK_DURUM?: unknown
     return "GONDERILMEDI"; // HATA: ICE belgeyi reddetti, geçerli belge yok
   }
   const k = temiz(r.KAYNAK_DURUM);
+  if (k === "ESKI_DONEM") return "ESKI_DONEM";
   if (k === "GONDERILDI" || Number(r.ESKI_DURUM || 0) !== 0) return "ESKI";
   if (k && k !== "GONDERILMEDI" && k !== "HATA") return "DOGRULANMALI";
   return "GONDERILMEDI";

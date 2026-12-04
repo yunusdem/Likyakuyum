@@ -8,6 +8,7 @@ import { ApiError } from "../utils/ApiError.js";
  * ya da kaynak sonuç kaydı gönderilmedi/hata dışında bir durumdaysa fiş gönderilmiş sayılır ve silinemez.
  * Eski satır alanları (E_BELGE_DURUMU, E_FATURA_DURUMU) tek başına gönderildi sayılmaz (ekranda "Kontrol gerekli").
  * İptali bildirilen / iptal edilen belge de GİB'e gitmiştir (docs/EBELGE_IPTAL_YOL_HARITASI.md K8: fiş silinmez, iptal kalır).
+ * ESKI_DONEM (veri aktarımı, eski programla e-Döviz hiç gönderilmemiş: docs/VERITABANI_TASIMA_YOL_HARITASI.md §14.6 S2) gönderilmiş sayılmaz.
  * Sarraf evrakTuru 0, Perakende / Ticari 98, Döviz 99 (ebelgeKaynak.repository ile aynı).
  */
 export async function gibeGonderildiMi(pool: sql.ConnectionPool, evrakTuru: number, belgeId: number): Promise<boolean> {
@@ -25,7 +26,7 @@ export async function gibeGonderildiMi(pool: sql.ConnectionPool, evrakTuru: numb
       IF @G = 0 AND OBJECT_ID('dbo.TODVZ_EBELGE_KAYNAK', 'U') IS NOT NULL
       BEGIN
         EXEC sp_executesql N'SELECT @G = CASE WHEN EXISTS (SELECT 1 FROM [dbo].[TODVZ_EBELGE_KAYNAK]
-          WHERE ANAHTAR LIKE @K AND DURUM NOT IN (''GONDERILMEDI'',''HATA''))
+          WHERE ANAHTAR LIKE @K AND DURUM NOT IN (''GONDERILMEDI'',''HATA'',''ESKI_DONEM''))
           THEN 1 ELSE 0 END', N'@K VARCHAR(60), @G BIT OUTPUT', @K, @G OUTPUT;
       END;
 

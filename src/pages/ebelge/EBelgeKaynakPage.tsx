@@ -39,6 +39,8 @@ const IPTAL_ROZETLERI: Record<string, { bg: string; text: string; etiket: string
   IPTAL_EDILIYOR: { bg: 'info-subtle', text: 'info', etiket: 'İptal ediliyor' },
   IPTAL: { bg: 'secondary-subtle', text: 'secondary', etiket: 'İptal edildi' },
   IPTAL_BELIRSIZ: { bg: 'danger-subtle', text: 'danger', etiket: 'İptal sonucu alınamadı' },
+  // Veri aktarımı (docs/VERITABANI_TASIMA_YOL_HARITASI.md §14.6 S2): eski programla e-Döviz gönderilmemiş müşterinin aktarılan fişleri
+  ESKI_DONEM: { bg: 'secondary-subtle', text: 'secondary', etiket: 'Eski program dönemi' },
 };
 const durumRozet = (durum: string) => IPTAL_ROZETLERI[durum] || ebelgeGidenDurumRozet(['GONDERILDI', 'GONDERILMEDI', 'TASLAK'].includes(durum) ? durum : 'HATA');
 const iptalDurumuMu = (durum: string) => String(durum || '').startsWith('IPTAL');
@@ -169,7 +171,7 @@ export default function EBelgeKaynakPage() {
       <Form.Group controlId="kaynak-ilk"><Form.Label>İlk tarih</Form.Label><Form.Control size="sm" type="date" value={ilk} onChange={e => setIlk(e.target.value)} /></Form.Group>
       <Form.Group controlId="kaynak-son"><Form.Label>Son tarih</Form.Label><Form.Control size="sm" type="date" value={son} onChange={e => setSon(e.target.value)} /></Form.Group>
       <Form.Group controlId="kaynak-tur"><Form.Label>Kaynak</Form.Label><Form.Select size="sm" value={kaynak} onChange={e => setKaynak(e.target.value as Kaynak)}><option value="">Tümü</option>{secenekler.map(s => <option key={s.deger} value={s.deger}>{s.ad}</option>)}</Form.Select></Form.Group>
-      <Form.Group controlId="kaynak-durum"><Form.Label>Durum</Form.Label><Form.Select size="sm" value={durum} onChange={e => setDurum(e.target.value)}><option value="">Tümü</option><option value="GONDERILMEDI">Gönderilmedi</option><option value="GONDERILDI">Gönderildi</option><option value="HATA">Gönderilemedi</option><option value="IPTAL">İptal</option></Form.Select></Form.Group>
+      <Form.Group controlId="kaynak-durum"><Form.Label>Durum</Form.Label><Form.Select size="sm" value={durum} onChange={e => setDurum(e.target.value)}><option value="">Tümü</option><option value="GONDERILMEDI">Gönderilmedi</option><option value="GONDERILDI">Gönderildi</option><option value="HATA">Gönderilemedi</option><option value="IPTAL">İptal</option><option value="ESKI_DONEM">Eski program dönemi</option></Form.Select></Form.Group>
       {kaynak === 'DOVIZ' && <Form.Group controlId="kaynak-doviz-tipi"><Form.Label>Alış / Satış</Form.Label><Form.Select size="sm" value={dovizTipi} onChange={e => setDovizTipi(e.target.value)}><option value="">Tümü</option><option value="0">Alış</option><option value="1">Satış</option></Form.Select></Form.Group>}
       <Button size="sm" type="submit">{busy ? 'Bekleyin…' : 'Listele'}</Button><Link className="text-nowrap pb-1" to="/e-belge/giden">Giden Kutusu</Link>
     </fieldset></Form></Card.Body></Card>

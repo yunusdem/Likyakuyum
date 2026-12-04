@@ -121,10 +121,16 @@ export const ciftSecenekleri = (ozet: IncelemeOzeti, kaynakDb: string, hedefDb: 
 /** Aktarımın ek adımları: e-Döviz işaretleme (her zaman) + çift (verildiyse). Aynı işlemde, kopyadan sonra. */
 export const standartEkAdimlar = async (tx: sql.Transaction, kaynakDb: string, hedefDb: string, cift: CiftSecenekleri | null): Promise<string[]> => {
   const notlar: string[] = [];
-  const e = await eDovizIsaretle(tx, kaynakDb, hedefDb);
+  const e = await eDovizIsaretle(tx, kaynakDb, hedefDb, !cift);
   if (e.beklenen > 0) {
     if (e.isaretlenen !== e.beklenen) throw new Error(`e-Döviz işaretleme eksik: ${e.beklenen} belgeden ${e.isaretlenen} işaretlendi.`);
     notlar.push(`Eski programla gönderilmiş ${e.isaretlenen} e-Döviz belgesi "Gönderildi" işaretlendi (yeniden gönderilmez).`);
+  }
+  if (e.eskiDonemBeklenen > 0) {
+    if (e.eskiDonem !== e.eskiDonemBeklenen) throw new Error(`e-Döviz eski dönem kilidi eksik: ${e.eskiDonemBeklenen} fişten ${e.eskiDonem} kilitlendi.`);
+    notlar.push(
+      `Eski programla e-Döviz gönderilmemiş: aktarılan ${e.eskiDonem} döviz fişi e-Belge › Kaynak'ta "Eski program dönemi" olarak kilitlendi (gönderilmez).`
+    );
   }
   if (cift) notlar.push(...(await ciftAdimlari(tx, cift)));
   return notlar;

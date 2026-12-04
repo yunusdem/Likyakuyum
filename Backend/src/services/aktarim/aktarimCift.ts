@@ -17,6 +17,8 @@ import { n, q, tamAd } from "./aktarimSema.js";
  *  - Firma girişleri verilirse her girişe karşı veritabanında kullanıcı + db_owner (tetikler ve Fiş Aktarma çapraz yazar).
  * e-Döviz: eski programın günlüğünde "başarıyla gönderildi" olan belgeler TODVZ_EBELGE_KAYNAK'a GONDERILDI yazılır;
  * e-Belge listesinde "Gönderildi — Eski programla gönderildi" görünür, yeniden gönderilemez, fiş silinemez.
+ * Eski programla hiç e-Döviz gönderilmemişse (günlük yok / başarılı gönderim yok) aktarılan her döviz fişi ESKI_DONEM ile kilitlenir
+ * (§14.6 S2): Kaynak listesinde "Eski program dönemi", seçilemez, gönderilemez; GİB'e gitmediği için silme / iptal engeli sayılmaz.
  */
 
 export type CiftRolu = "RESMI" | "CALISMA";
@@ -37,6 +39,11 @@ export interface CiftSecenekleri {
 }
 
 export const ESKI_GONDERIM_NOTU = "Eski programla gönderildi";
+/** Eski programla e-Döviz hiç gönderilmemiş müşteride aktarılan döviz fişlerinin Kaynak durumu (§14.6 S2) */
+export const ESKI_DONEM_DURUMU = "ESKI_DONEM";
+export const ESKI_DONEM_NOTU = "Eski program dönemi — e-Döviz gönderilmez (veri aktarımı)";
+/** Günlükte eski programın başarılı gönderim kaydı (belge no + "başarıyla gönderildi") */
+const GONDERIM_KAYDI = `MESAJ LIKE '[A-Z][A-Z][A-Z][0-9][0-9][0-9][0-9][0-9]%' AND MESAJ LIKE N'%başar%gönderildi%'`;
 const KORUMA = "IF TRIGGER_NESTLEVEL() > 1 RETURN; -- LKY aktarım: çift tetik döngüsü (eski sunucuda nested triggers kapalı)";
 
 const kacis = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -119,21 +126,35 @@ export const digerVeritabaniKurali = (cift: CiftSecenekleri | null): DegerKurali
 const istek = (tx: sql.Transaction) => new sql.Request(tx);
 const dbIcinde = (db: string, komut: string) => `EXEC ${q(db)}.sys.sp_executesql ${n(komut)};`;
 
-/** Eski programın günlüğünde gönderilmiş görünen e-Döviz belgelerini hedefte GONDERILDI olarak işaretler. */
-export const eDovizIsaretle = async (tx: sql.Transaction, kaynakDb: string, hedefDb: string): Promise<{ isaretlenen: number; beklenen: number }> => {
+/**
+ * Eski programın günlüğünde gönderilmiş görünen e-Döviz belgelerini hedefte GONDERILDI olarak işaretler. Günlükte hiç başarılı gönderim
+ * yoksa (eski programla e-Döviz kullanılmamış) aktarılan her döviz fişini ESKI_DONEM ile kilitler (§14.6 S2). Çift (R/A) aktarımda
+ * kilit yok (eskiDonemKilidi false): e-Döviz resmî taraftan gönderilir, çalışma tarafının günlüğü hiç olmaz; davranış eskisi gibi.
+ */
+export const eDovizIsaretle = async (
+  tx: sql.Transaction,
+  kaynakDb: string,
+  hedefDb: string,
+  eskiDonemKilidi = true
+): Promise<{ isaretlenen: number; beklenen: number; eskiDonem: number; eskiDonemBeklenen: number }> => {
   const var_ = (await istek(tx).query(`SELECT OBJECT_ID(${n(kaynakDb + ".dbo.TODVZ_E_FATURA_LOG")}) AS L`)).recordset[0].L;
-  if (var_ === null) return { isaretlenen: 0, beklenen: 0 };
+  const sonuc = { isaretlenen: 0, beklenen: 0, eskiDonem: 0, eskiDonemBeklenen: 0 };
   await istek(tx).batch(dbIcinde(hedefDb, `
     IF OBJECT_ID('dbo.TODVZ_EBELGE_KAYNAK','U') IS NULL
       CREATE TABLE dbo.TODVZ_EBELGE_KAYNAK (
         ANAHTAR varchar(80) NOT NULL PRIMARY KEY, BELGE_NO varchar(40) NOT NULL,
         DURUM varchar(30) NOT NULL, HATA nvarchar(2000) NULL, TARIH datetime2 NOT NULL DEFAULT SYSDATETIME());`));
-  const r = await istek(tx).query(`
+  // Yeniden aktarım: önceki aktarımın eski dönem kilitleri silinir (yeni yedekte silinmiş fişin kilidi sahipsiz kalmasın)
+  await istek(tx).batch(`DELETE FROM ${tamAd(hedefDb, "TODVZ_EBELGE_KAYNAK")} WHERE DURUM = ${n(ESKI_DONEM_DURUMU)} AND HATA LIKE ${n(ESKI_DONEM_NOTU + "%")};`);
+  let gonderimVar = false;
+  if (var_ !== null) {
+    gonderimVar = Number((await istek(tx).query(`SELECT COUNT_BIG(*) AS N FROM ${tamAd(kaynakDb, "TODVZ_E_FATURA_LOG")} WHERE ${GONDERIM_KAYDI}`)).recordset[0].N) > 0;
+    const r = await istek(tx).query(`
     SET NOCOUNT ON;
     IF OBJECT_ID('tempdb..#gonderilen') IS NOT NULL DROP TABLE #gonderilen;
     SELECT CAST(LEFT(MESAJ, 16) AS varchar(20)) AS BN, MAX(ZAMAN) AS ZAMAN INTO #gonderilen
     FROM ${tamAd(kaynakDb, "TODVZ_E_FATURA_LOG")}
-    WHERE MESAJ LIKE '[A-Z][A-Z][A-Z][0-9][0-9][0-9][0-9][0-9]%' AND MESAJ LIKE N'%başar%gönderildi%'
+    WHERE ${GONDERIM_KAYDI}
     GROUP BY CAST(LEFT(MESAJ, 16) AS varchar(20));
     CREATE UNIQUE CLUSTERED INDEX IX ON #gonderilen (BN);
     IF OBJECT_ID('tempdb..#beklenen') IS NOT NULL DROP TABLE #beklenen;
@@ -160,8 +181,30 @@ export const eDovizIsaretle = async (tx: sql.Transaction, kaynakDb: string, hede
       (SELECT COUNT(*) FROM #beklenen) AS BEKLENEN;
     DROP TABLE #gonderilen; DROP TABLE #beklenen;
     SET NOCOUNT OFF;`);
-  const x = r.recordsets && (r.recordsets as any[]).length ? (r.recordsets as any[])[(r.recordsets as any[]).length - 1][0] : r.recordset[0];
-  return { isaretlenen: Number(x.ISARETLENEN) || 0, beklenen: Number(x.BEKLENEN) || 0 };
+    const x = r.recordsets && (r.recordsets as any[]).length ? (r.recordsets as any[])[(r.recordsets as any[]).length - 1][0] : r.recordset[0];
+    sonuc.isaretlenen = Number(x.ISARETLENEN) || 0;
+    sonuc.beklenen = Number(x.BEKLENEN) || 0;
+  }
+  if (!gonderimVar && eskiDonemKilidi) {
+    // Fiş başına anahtar '99:FIS_ID:TIP' (Kaynak listesi ve gönderim kilidi bu önekle bütün satır belgelerini eşler)
+    const r = await istek(tx).batch(`
+      SET NOCOUNT ON;
+      INSERT INTO ${tamAd(hedefDb, "TODVZ_EBELGE_KAYNAK")} (ANAHTAR, BELGE_NO, DURUM, HATA)
+      SELECT X.ANAHTAR, '', ${n(ESKI_DONEM_DURUMU)}, ${n(ESKI_DONEM_NOTU)}
+      FROM (SELECT DISTINCT CAST(CONCAT('99:', F.FIS_ID, ':', F.TIP) AS varchar(80)) AS ANAHTAR FROM ${tamAd(hedefDb, "TODVZ_FIS")} F) X
+      WHERE NOT EXISTS (SELECT 1 FROM ${tamAd(hedefDb, "TODVZ_EBELGE_KAYNAK")} R WHERE R.ANAHTAR COLLATE DATABASE_DEFAULT = X.ANAHTAR COLLATE DATABASE_DEFAULT);
+      SELECT
+        (SELECT COUNT(*) FROM (SELECT DISTINCT F.FIS_ID, F.TIP FROM ${tamAd(hedefDb, "TODVZ_FIS")} F) Z) AS BEKLENEN,
+        (SELECT COUNT(*) FROM (SELECT DISTINCT F.FIS_ID, F.TIP FROM ${tamAd(hedefDb, "TODVZ_FIS")} F) Z
+           WHERE EXISTS (SELECT 1 FROM ${tamAd(hedefDb, "TODVZ_EBELGE_KAYNAK")} R
+             WHERE R.ANAHTAR COLLATE DATABASE_DEFAULT = CAST(CONCAT('99:', Z.FIS_ID, ':', Z.TIP) AS varchar(80)) COLLATE DATABASE_DEFAULT
+               AND R.DURUM = ${n(ESKI_DONEM_DURUMU)})) AS KILITLI;
+      SET NOCOUNT OFF;`);
+    const x = r.recordset[0];
+    sonuc.eskiDonemBeklenen = Number(x.BEKLENEN) || 0;
+    sonuc.eskiDonem = Number(x.KILITLI) || 0;
+  }
+  return sonuc;
 };
 
 /** Çalışma tarafında resmî tarafta bulunan fişleri AKTARILDI yapar, resmî tarafta KAYNAK_FIS_ID'yi bağlar. */
@@ -303,6 +346,28 @@ export const ciftKontrolleri = async (
            AND NOT EXISTS (SELECT 1 FROM G WHERE G.BN = R.BELGE_NO COLLATE DATABASE_DEFAULT)) AS YANLIS`);
     k.push({ grup: "EK", tablo: "TODVZ_EBELGE_KAYNAK", ad: "Eski programla gönderilen e-Döviz belgeleri 'Gönderildi'", durum: Number(x.ISARETLI) === Number(x.BEKLENEN) ? "TAMAM" : "FARK", kaynak: Number(x.BEKLENEN), hedef: Number(x.ISARETLI) });
     k.push({ grup: "EK", tablo: "TODVZ_EBELGE_KAYNAK", ad: "Gönderilmemiş belge 'Gönderildi' işaretlenmemiş", durum: Number(x.YANLIS) === 0 ? "TAMAM" : "FARK", hedef: Number(x.YANLIS) });
+  }
+  // Eski dönem kilidi (§14.6 S2): firma bu kuralla aktarıldıysa (kilit kaydı var) yedekteki her döviz fişi kilitli. Yalnız yedekteki
+  // fişlere bakılır (sonradan bizim sistemde kesilen fiş kilitlenmez); kuraldan önce aktarılmış firmada kontrol yapılmaz.
+  if (kaynakTablosu) {
+    const [x] = await sorgu(`
+      SELECT
+        (SELECT COUNT(*) FROM ${tamAd(g.hedefDb, "TODVZ_EBELGE_KAYNAK")} R WHERE R.DURUM = ${n(ESKI_DONEM_DURUMU)}) AS KAYIT,
+        (SELECT COUNT(*) FROM (SELECT DISTINCT F.FIS_ID, F.TIP FROM ${tamAd(g.kaynakDb, "TODVZ_FIS")} F) Z) AS BEKLENEN,
+        (SELECT COUNT(*) FROM (SELECT DISTINCT F.FIS_ID, F.TIP FROM ${tamAd(g.kaynakDb, "TODVZ_FIS")} F) Z
+           WHERE EXISTS (SELECT 1 FROM ${tamAd(g.hedefDb, "TODVZ_EBELGE_KAYNAK")} R
+             WHERE R.ANAHTAR COLLATE DATABASE_DEFAULT = CAST(CONCAT('99:', Z.FIS_ID, ':', Z.TIP) AS varchar(80)) COLLATE DATABASE_DEFAULT
+               AND R.DURUM = ${n(ESKI_DONEM_DURUMU)})) AS KILITLI`);
+    if (Number(x.KAYIT) > 0) {
+      k.push({
+        grup: "EK",
+        tablo: "TODVZ_EBELGE_KAYNAK",
+        ad: "Eski program dönemi döviz fişleri e-Döviz gönderimine kilitli",
+        durum: Number(x.KILITLI) === Number(x.BEKLENEN) ? "TAMAM" : "FARK",
+        kaynak: Number(x.BEKLENEN),
+        hedef: Number(x.KILITLI),
+      });
+    }
   }
 
   if (g.cift) {

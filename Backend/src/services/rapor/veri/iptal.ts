@@ -64,6 +64,8 @@ export function iptalEbelgeMetni(o: { bolum: number; belgeNo?: unknown; giden?: 
     if (g === "HATA") return "Hatalı";
     // Giden kaydı yok: eski programın gönderdiği belge kontrol ister (Kaynak KONTROL_GEREKLI → "Hatalı" rozeti)
     const k = String(o.kaynak ?? "").trim();
+    // Veri aktarımının "eski program dönemi" kilidi (Kaynak ESKI_DONEM): GİB'e gitmez, iptal de gönderilmez
+    if (k === "ESKI_DONEM") return "Eski program dönemi";
     if (["GONDERILDI", "GONDERILIYOR", "KONTROL_GEREKLI"].includes(k) || (Number(o.eskiDurum) || 0) !== 0) return "Hatalı";
     if (String(o.eskiHata ?? "").trim()) return "Hatalı";
     // Gönderilmemiş: numara Kaynak'ta "İptal — gönderilecek" kalır, Gönder ile ICE'ye gidip iptal edilir (K1, K2)
