@@ -3,6 +3,7 @@ import { CariService, CariLookups } from "../services/cariService";
 
 export interface CerceveSozlesmeMusteriInput {
   cariKartId?: number | null;
+  cariKodu?: string | null;
   unvan?: string | null;
   adres?: string | null;
   ilce?: string | null;
@@ -27,6 +28,7 @@ export interface CerceveSozlesmeVerisi {
   firmaMersis: string;
   firmaTicaretSicilNo: string;
   mahkemeIli: string;
+  musteriCariKodu: string;
   musteriUnvan: string;
   musteriAdres: string;
   musteriTelefon: string;
@@ -129,6 +131,7 @@ export async function resolveCerceveSozlesmeVerisi(
       : cariAdresRaw
     : cariIlceIl;
 
+  const musteriCariKodu = clean(cariDetail?.kod) || clean(input.cariKodu);
   const musteriUnvan = clean(cariDetail?.ad) || clean(input.unvan);
   const musteriTelefon = clean(cariDetail?.telefonNo) || clean(cariDetail?.telefon) || clean(input.telefon);
   const musteriVergiDairesi =
@@ -150,6 +153,7 @@ export async function resolveCerceveSozlesmeVerisi(
     firmaMersis: clean(compDef?.MERSIS_NO),
     firmaTicaretSicilNo: clean(compDef?.TICARET_SICIL_NO),
     mahkemeIli: firmaIl ? `${firmaIl} Mahkemeleri ve İcra Dairelerinin` : "İstanbul Çağlayan Mahkemeleri ve İcra Dairelerinin",
+    musteriCariKodu,
     musteriUnvan,
     musteriAdres,
     musteriTelefon,
@@ -421,6 +425,7 @@ export function buildCerceveSozlesmeHtml(v: CerceveSozlesmeVerisi): string {
         <tr>
           <td>
             <div class="sig-hdr">MÜŞTERİ</div>
+            <div class="sig-line"><strong>Cari Kodu:</strong> ${escapeHtml(v.musteriCariKodu)}</div>
             <div class="sig-line"><strong>Ad/Soyad (Unvan):</strong> ${escapeHtml(v.musteriUnvan)}</div>
             <div class="sig-line">Adres : ${escapeHtml(v.musteriAdres)}</div>
             <div class="sig-line" style="margin-top:10px;">Vergi Dairesi : ${escapeHtml(v.musteriVergiDairesi)}</div>
@@ -441,6 +446,284 @@ export function buildCerceveSozlesmeHtml(v: CerceveSozlesmeVerisi): string {
         <div><strong>Sözleşme Eki :</strong></div>
         <div>${F} KYC (MÜŞTERİNİ TANI) FORMU</div>
       </div>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+/**
+ * 6698 Sayılı KVKK Kapsamında Müşteri Aydınlatma Metni (A4 HTML).
+ * Veri sorumlusu (firma) bilgileri Firma Tanımları'ndan, müşteri bilgileri Cari Kart'tan gelir.
+ */
+export function buildKvkkSozlesmeHtml(v: CerceveSozlesmeVerisi): string {
+  const F = escapeHtml(v.firmaAdi);
+  const titleClean = v.firmaAdi.replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 40) || "KVKK_Aydinlatma_Metni";
+  const kvkkWeb = "likyakuyum.com";
+  const kvkkEmail = "info@likyakuyum.com";
+  const emailDisplay = `<strong>${kvkkEmail}</strong> e-posta adresine`;
+
+  return `<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(titleClean)}_KVKK_Aydinlatma_Metni_${escapeHtml(v.tarihStr)}</title>
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 18mm 18mm 18mm 18mm;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      background: #ffffff;
+      color: #000000;
+      font-family: "Calibri", "Segoe UI", Arial, Helvetica, sans-serif;
+      font-size: 10pt;
+      line-height: 1.4;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    .doc-wrap {
+      width: 210mm;
+      max-width: 100%;
+      margin: 0 auto;
+      padding: 18mm;
+    }
+    @media print {
+      html, body {
+        width: 100%;
+        margin: 0;
+        padding: 0;
+      }
+      .doc-wrap {
+        width: 100%;
+        max-width: none;
+        margin: 0;
+        padding: 0;
+      }
+    }
+    .doc-subtitle {
+      text-align: center;
+      font-size: 10pt;
+      font-weight: 600;
+      margin-bottom: 4px;
+      color: #334155;
+    }
+    .doc-title {
+      text-align: center;
+      font-size: 11.5pt;
+      font-weight: 700;
+      line-height: 1.38;
+      margin-bottom: 12px;
+      text-transform: uppercase;
+      page-break-after: avoid;
+      break-after: avoid;
+    }
+    h3 {
+      font-size: 10.2pt;
+      font-weight: 700;
+      margin: 11px 0 4px 0;
+      page-break-after: avoid;
+      break-after: avoid;
+    }
+    p {
+      margin: 0 0 7px 0;
+      text-align: justify;
+      orphans: 3;
+      widows: 3;
+      overflow-wrap: break-word;
+      word-wrap: break-word;
+    }
+    ul.kvkk-list {
+      margin: 3px 0 8px 0;
+      padding-left: 18px;
+    }
+    ul.kvkk-list li {
+      margin-bottom: 3.5px;
+      text-align: justify;
+    }
+    .info-box {
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      padding: 8px 12px;
+      margin: 6px 0 10px 0;
+      border-radius: 3px;
+      font-size: 9.8pt;
+      line-height: 1.5;
+    }
+    .sig-section {
+      margin-top: 16px;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    .sig-ack {
+      font-size: 9.5pt;
+      font-style: italic;
+      margin-bottom: 10px;
+    }
+    .sig-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+    .sig-table td {
+      width: 50%;
+      vertical-align: top;
+      padding: 8px 10px;
+      border: 1px solid #cbd5e1;
+      font-size: 9.5pt;
+      line-height: 1.48;
+    }
+    .sig-hdr {
+      font-weight: 700;
+      text-align: center;
+      margin-bottom: 6px;
+      text-transform: uppercase;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 4px;
+    }
+    .sig-line {
+      margin-bottom: 3px;
+      word-wrap: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div class="doc-wrap">
+    <div class="doc-subtitle">Müşteri Aydınlatma Metni</div>
+    <div class="doc-title">KİŞİSEL VERİLERİN KORUNMASI KANUNU KAPSAMINDA<br/>MÜŞTERİ AYDINLATMA METNİ</div>
+
+    <p>
+      Bu aydınlatma metni, <strong>${F}</strong> (bundan böyle “Şirket” olarak anılacaktır) tarafından 6698 sayılı Kişisel Verilerin Korunması Kanunu’nun (“KVKK”) 10. maddesi ile Aydınlatma Yükümlülüğünün Yerine Getirilmesinde Uyulacak Usul ve Esaslar Hakkında Tebliğ, ilgili ikincil düzenlemeler ile Kişisel Verileri Koruma Kurulu’nun yürürlükteki karar ve ilke kararları çerçevesinde, döviz ve benzeri finansal işlem hizmetlerimizden yararlanan müşterilerimizin kişisel verilerinin işlenmesine ilişkin bilgi sunmak amacıyla hazırlanmıştır.
+    </p>
+
+    <h3>1. Veri Sorumlusunun Kimliği</h3>
+    <p>Kişisel verileriniz aşağıda kimlik ve iletişim bilgileri yer alan veri sorumlusu sıfatıyla Şirketimiz tarafından işlenmektedir:</p>
+    <div class="info-box">
+      <div><strong>Unvan:</strong> ${F}</div>
+      ${v.firmaAdres ? `<div><strong>Adres:</strong> ${escapeHtml(v.firmaAdres)}</div>` : ""}
+      ${v.firmaTelefon ? `<div><strong>Telefon:</strong> ${escapeHtml(v.firmaTelefon)}</div>` : ""}
+      <div><strong>E-posta:</strong> ${kvkkEmail}</div>
+      <div><strong>Web sitesi:</strong> ${kvkkWeb}</div>
+    </div>
+
+    <h3>2. İşlenen Kişisel Veri Kategorileri</h3>
+    <p>Şirketimizle döviz veya diğer finansal işlem ilişkisi kurmanız halinde, aşağıda belirtilen kişisel veri kategorileri işlenmektedir:</p>
+    <p><strong>a) Kimlik Verileri:</strong> Ad ve soyad, doğum tarihi, doğum yeri, T.C. kimlik numarası (yabancı uyruklu müşteriler için pasaport numarası veya yabancı kimlik numarası), nüfus kayıt bilgileri, imza.</p>
+    <p><strong>b) İletişim Verileri:</strong> Telefon numarası, e-posta adresi, adres (ikametgah) bilgisi.</p>
+    <p><strong>c) Müşteri İşlem Verileri:</strong> Döviz alım-satım işlem bilgileri, işlem tutarı ve döviz cinsi, işlem tarihi ve saati, müşteri hesap bilgileri, düzenlenen sözleşme bilgileri.</p>
+    <p><strong>d) Hukuki Uyum Verileri:</strong> Kurumsal müşteriler adına ibraz edilen şirket evrakları (imza sirküleri, ticaret sicili gazetesi, vergi levhası, yetki belgesi vb.), nihai yararlanan sahibi beyanı ve kimlik belgeleri, MASAK mevzuatı kapsamında PEP (siyasi nüfuz sahibi kişi) sorgusuna ilişkin bilgiler.</p>
+    <p><strong>e) Görüntü Verisi:</strong> Şubemizde kurulan kapalı devre kamera kayıt sistemi aracılığıyla elde edilen görüntü kayıtları.</p>
+
+    <h3>3. Kişisel Verilerin İşlenme Amaçları</h3>
+    <p>Müşterilerimize ait kişisel veriler aşağıdaki amaçlarla işlenmektedir:</p>
+    <ul class="kvkk-list">
+      <li>Döviz alım-satım ve ilgili finansal hizmetlere ilişkin sözleşme süreçlerinin yürütülmesi,</li>
+      <li>Müşteri kimliğinin tespiti, müşteri tanıma yükümlülüklerinin yerine getirilmesi,</li>
+      <li>5549 sayılı Suç Gelirlerinin Aklanmasının Önlenmesi Hakkında Kanun, Mali Suçları Araştırma Kurulu (MASAK) Yönetmelikleri ve ilgili ikincil mevzuat kapsamındaki şüpheli işlem bildirimi, kimlik tespiti ve süregelen izleme yükümlülüklerinin karşılanması,</li>
+      <li>T.C. Merkez Bankası düzenlemeleri ve kambiyo mevzuatından doğan yükümlülüklerin yerine getirilmesi,</li>
+      <li>Vergi Usul Kanunu, Türk Ticaret Kanunu ve sair mali mevzuat kapsamındaki belge düzenleme ve arşivleme yükümlülüklerinin ifası,</li>
+      <li>Olası hukuki uyuşmazlıklarda ispat yükümlülüğünün yerine getirilmesi ve Şirketin meşru menfaatlerinin korunması,</li>
+      <li>Yetkili kamu kurum ve kuruluşları ile denetim merciilerinin taleplerinin karşılanması,</li>
+      <li>Kurumsal müşterilere ait yetki belgelerinin ve şirket evraklarının doğrulanması.</li>
+    </ul>
+
+    <h3>4. Kişisel Verilerin İşlenmesinin Hukuki Dayanakları</h3>
+    <p>Müşteri kişisel verileri, KVKK kapsamında aşağıdaki hukuki dayanaklara göre işlenmektedir:</p>
+    <ul class="kvkk-list">
+      <li><strong>KVKK Madde 5/2-a:</strong> Kanunlarda açıkça öngörülmesi – 5549 sayılı Kanun, TCMB Yönetmelikleri, VUK, TTK ve ilgili MASAK düzenlemelerinden doğan müşteri kimlik tespiti, kayıt tutma ve saklama yükümlülükleri.</li>
+      <li><strong>KVKK Madde 5/2-c:</strong> Sözleşmenin kurulması veya ifasıyla doğrudan ilgili olması – döviz alım-satım sözleşmelerinin kurulması ve ifası kapsamında zorunlu olan kişisel veri işleme faaliyetleri.</li>
+      <li><strong>KVKK Madde 5/2-ç:</strong> Veri sorumlusunun hukuki yükümlülüğünü yerine getirebilmesi – kambiyo mevzuatı, vergi mevzuatı ve MASAK bildirimleri.</li>
+      <li><strong>KVKK Madde 5/2-f:</strong> Veri sorumlusunun meşru menfaatleri – temel hak ve özgürlüklere zarar vermemek kaydıyla hukuki uyuşmazlıklara karşı korunma ve Şirket güvenliğinin sağlanması.</li>
+    </ul>
+
+    <h3>5. Kişisel Verilerin Aktarılması</h3>
+    <p>Müşteri kişisel verileri aşağıda belirtilen alıcı gruplarıyla ilgili hukuki dayanak çerçevesinde paylaşılabilmektedir:</p>
+    <ul class="kvkk-list">
+      <li><strong>MASAK, BDDK, TCMB, Hazine ve Maliye Bakanlığı, vergi daireleri ve sair yetkili kamu kurum ve kuruluşları:</strong> Yasal bildirim yükümlülükleri çerçevesinde,</li>
+      <li><strong>Yargı mercileri ve kolluk kuvvetleri:</strong> Mahkeme kararı veya yasal zorunluluk kapsamında,</li>
+      <li><strong>Bağımsız denetçiler ve mali müşavirler:</strong> Denetim faaliyetleri kapsamında ve yalnızca gerekli ölçüde,</li>
+      <li><strong>Grup şirketleri ve iş ortakları:</strong> KVKK’nın 8 ve 9. maddeleri kapsamındaki şartların sağlanması koşuluyla ve bu aydınlatma metninin güncellenmiş versiyonlarında belirtilmek suretiyle.</li>
+    </ul>
+
+    <h3>6. Kişisel Verilerin Saklanma Süresi</h3>
+    <p>Müşteri kişisel verileri, yasal saklama sürelerine uygun olarak aşağıdaki süreler boyunca muhafaza edilmektedir:</p>
+    <ul class="kvkk-list">
+      <li><strong>5549 sayılı Kanun ve MASAK düzenlemeleri kapsamında:</strong> İşlem tarihinden itibaren en az 8 (sekiz) yıl,</li>
+      <li><strong>VUK kapsamındaki mali kayıtlar:</strong> 5 (beş) yıl,</li>
+      <li><strong>TTK kapsamındaki ticari belgeler:</strong> 10 (on) yıl,</li>
+      <li><strong>Sözleşme belgeleri ve ikametgah kayıtları:</strong> Sözleşmenin sona ermesinden itibaren 10 (on) yıl (Borçlar Kanunu genel zamanaşımı).</li>
+    </ul>
+    <p>Saklama sürelerinin sona ermesi veya işlenme amacının ortadan kalkması halinde kişisel verileriniz silinmekte, yok edilmekte ya da anonim hale getirilmektedir.</p>
+
+    <h3>7. Özel Nitelikli Kişisel Veriler</h3>
+    <p>
+      5549 sayılı Kanun kapsamındaki PEP (Politically Exposed Person) sorgulaması ya da benzer risk değerlendirme süreçleri kapsamında, KVKK Madde 6 anlamında özel nitelikli kişisel veri sayılabilecek bilgiler yalnızca kanunen öngörülen ölçüde ve zorunlu hallerde işlenmekte; bu verilerin güvenliği KVKK Madde 12 ve Kişisel Verileri Koruma Kurulunun belirlediği yeterli önlemler alınmak suretiyle sağlanmaktadır.
+    </p>
+
+    <h3>8. Veri Güvenliği</h3>
+    <p>
+      Şirketimiz, KVKK’nın 12. maddesi uyarınca kişisel verilerinizin hukuka aykırı olarak işlenmesini önlemeye, verilerinize hukuka aykırı olarak erişilmesini engellemeye ve verilerinizin muhafazasını sağlamaya yönelik uygun teknik ve idari tedbirleri almaktadır. Bu kapsamda müşteri bilgileri yalnızca yetkili personel tarafından ve yetkili sistemler üzerinden erişilebilir kılınmakta; veri işleme faaliyetleri Şirketin iç politikaları ve Kişisel Verilerin İşlenmesi ve Korunması Politikası çerçevesinde yürütülmektedir.
+    </p>
+
+    <h3>9. Veri Sahiplerinin Hakları</h3>
+    <p>KVKK’nın 11. maddesi uyarınca, müşterilerimiz aşağıdaki haklara sahiptir:</p>
+    <ul class="kvkk-list">
+      <li>Kişisel verilerinin işlenip işlenmediğini öğrenme,</li>
+      <li>İşlenmişse buna ilişkin bilgi talep etme,</li>
+      <li>İşlenme amacını ve amacına uygun kullanılıp kullanılmadığını öğrenme,</li>
+      <li>Yurt içinde veya yurt dışında aktarıldığı üçüncü kişileri öğrenme,</li>
+      <li>Eksik veya yanlış işlenmiş verilerin düzeltilmesini isteme,</li>
+      <li>KVKK’nın 7. maddesinde öngörülen şartlar çerçevesinde silinmesini veya yok edilmesini isteme,</li>
+      <li>Aktarıldığı üçüncü kişilere yukarıdaki işlemlerin bildirilmesini isteme,</li>
+      <li>İşlenen verilerin münhasıran otomatik sistemler vasıtasıyla analiz edilmesi suretiyle aleyhine bir sonuç ortaya çıkmasına itiraz etme,</li>
+      <li>Kanuna aykırı işlenmesi sebebiyle zarara uğranılması halinde zararın giderilmesini talep etme.</li>
+    </ul>
+    <p>
+      Belirtmek gerekir ki, 5549 sayılı Kanun kapsamında zorunlu tutulan müşteri kimlik tespiti ve işlem kayıtlarına ilişkin veriler bakımından yasal saklama süreleri dolmadan silinme veya yok edilme talebi karşılanamaz; bu husus KVKK’nın 7. maddesi kapsamında yasal bir istisna teşkil etmektedir.
+    </p>
+
+    <h3>10. Başvuru Yöntemi</h3>
+    <p>Yukarıda belirtilen haklarınızı kullanmaya yönelik başvurularınızı, kimliğinizi ispatlayıcı belgelerle birlikte:</p>
+    <ul class="kvkk-list">
+      <li>Şirket adresine şahsen elden teslim ederek,</li>
+      <li>Islak imzalı dilekçeyle iadeli taahhütlü posta yoluyla göndererek,</li>
+      <li>Kayıtlı elektronik posta (KEP) adresimiz aracılığıyla, ya da</li>
+      <li>${emailDisplay}, güvenli elektronik imzalı ya da kimlik doğrulamasına olanak tanıyan bir yöntemle ileterek</li>
+    </ul>
+    <p>
+      tarafımıza iletebilirsiniz. Başvurularınız, talebin niteliğine göre en geç otuz (30) gün içinde yanıtlanacaktır. Bu aydınlatma metni, yasal mevzuattaki değişiklikler veya Şirketin iş süreçlerindeki güncellemeler doğrultusunda revize edilebilir. Güncel versiyona şirket internet sitesi aracılığıyla ulaşabilirsiniz.
+    </p>
+
+    <div class="sig-section">
+      <div class="sig-ack">İşbu KVKK Müşteri Aydınlatma Metni’ni okudum, anladım ve bir nüshasını teslim aldım.</div>
+      <table class="sig-table">
+        <tr>
+          <td>
+            <div class="sig-hdr">MÜŞTERİ / VERİ SAHİBİ</div>
+            <div class="sig-line"><strong>Cari Kodu:</strong> ${escapeHtml(v.musteriCariKodu)}</div>
+            <div class="sig-line"><strong>Ad/Soyad (Unvan):</strong> ${escapeHtml(v.musteriUnvan)}</div>
+            <div class="sig-line"><strong>Adres:</strong> ${escapeHtml(v.musteriAdres)}</div>
+            ${v.musteriTelefon ? `<div class="sig-line"><strong>Telefon:</strong> ${escapeHtml(v.musteriTelefon)}</div>` : ""}
+            <div class="sig-line"><strong>Vergi Dairesi:</strong> ${escapeHtml(v.musteriVergiDairesi)}</div>
+            <div class="sig-line"><strong>T.C. Kimlik / Vergi No:</strong> ${escapeHtml(v.musteriVkn)}</div>
+            <div class="sig-line"><strong>Tarih:</strong> ${escapeHtml(v.tarihStr)}</div>
+            <div class="sig-line" style="margin-top:8px;"><strong>Kaşe / İmza:</strong></div>
+          </td>
+          <td style="text-align:center;">
+            <div class="sig-hdr">${F}</div>
+            ${v.firmaAdres ? `<div class="sig-line" style="font-size:9pt;">${escapeHtml(v.firmaAdres)}</div>` : ""}
+            ${v.firmaTelefon ? `<div class="sig-line" style="font-size:9pt;">Tel: ${escapeHtml(v.firmaTelefon)}</div>` : ""}
+            <div class="sig-line" style="font-size:9pt;">E-posta: ${kvkkEmail}</div>
+            <div class="sig-line" style="font-size:9pt;">Web: ${kvkkWeb}</div>
+            ${v.firmaVergiDairesi || v.firmaVkn ? `<div class="sig-line" style="font-size:9pt;">${escapeHtml([v.firmaVergiDairesi, v.firmaVkn].filter(Boolean).join(" / "))}</div>` : ""}
+            <div class="sig-line" style="margin-top:10px;">Kaşe / İmza</div>
+          </td>
+        </tr>
+      </table>
     </div>
   </div>
 </body>

@@ -6,6 +6,7 @@ import {
   CerceveSozlesmeVerisi,
   resolveCerceveSozlesmeVerisi,
   buildCerceveSozlesmeHtml,
+  buildKvkkSozlesmeHtml,
 } from "../../utils/cerceveSozlesme";
 import { PrinterService, YaziciItem } from "../../services/printerService";
 import { triggerSilentPrint } from "../../services/silentPrintService";
@@ -15,13 +16,16 @@ export interface CerceveSozlesmeModalProps {
   show: boolean;
   onHide: () => void;
   musteri?: CerceveSozlesmeMusteriInput;
+  documentType?: "cerceve" | "kvkk";
 }
 
 export const CerceveSozlesmeModal: React.FC<CerceveSozlesmeModalProps> = ({
   show,
   onHide,
   musteri,
+  documentType = "cerceve",
 }) => {
+  const isKvkk = documentType === "kvkk";
   const { user } = useAuth();
   const [veri, setVeri] = useState<CerceveSozlesmeVerisi | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
@@ -50,6 +54,7 @@ export const CerceveSozlesmeModal: React.FC<CerceveSozlesmeModalProps> = ({
   }, [
     show,
     musteri?.cariKartId,
+    musteri?.cariKodu,
     musteri?.unvan,
     musteri?.adres,
     musteri?.ilce,
@@ -101,7 +106,10 @@ export const CerceveSozlesmeModal: React.FC<CerceveSozlesmeModalProps> = ({
     return list;
   }, [systemPrinters, printers]);
 
-  const html = useMemo(() => (veri ? buildCerceveSozlesmeHtml(veri) : ""), [veri]);
+  const html = useMemo(
+    () => (veri ? (isKvkk ? buildKvkkSozlesmeHtml(veri) : buildCerceveSozlesmeHtml(veri)) : ""),
+    [veri, isKvkk]
+  );
 
   const printViaHiddenIframe = (contentHtml: string) => {
     let iframe = document.getElementById("cerceve-sozlesme-print-iframe") as HTMLIFrameElement;
@@ -141,11 +149,13 @@ export const CerceveSozlesmeModal: React.FC<CerceveSozlesmeModalProps> = ({
         printerName: selectedPrinterName || null,
         copies: 1,
         isPos: false,
-        title: "Cerceve_Sozlesmesi",
+        title: isKvkk ? "KVKK_Aydinlatma_Metni" : "Cerceve_Sozlesmesi",
         allowBrowserFallback: false,
       });
       if (res.success) {
-        setStatusMsg(`✅ Çerçeve Sözleşme doğrudan "${selectedPrinterName || "Varsayılan Yazıcı"}" cihazına gönderildi.`);
+        setStatusMsg(
+          `✅ ${isKvkk ? "KVKK Aydınlatma Metni" : "Çerçeve Sözleşme"} doğrudan "${selectedPrinterName || "Varsayılan Yazıcı"}" cihazına gönderildi.`
+        );
         setTimeout(() => setStatusMsg(null), 4000);
       } else {
         printViaHiddenIframe(html);
@@ -190,8 +200,11 @@ export const CerceveSozlesmeModal: React.FC<CerceveSozlesmeModalProps> = ({
       : "";
     const msgLines = [
       `*${veri.firmaAdi}*`,
-      "YABANCI PARA ALIM – SATIM ÇERÇEVE SÖZLEŞMESİ",
+      isKvkk
+        ? "KİŞİSEL VERİLERİN KORUNMASI KANUNU (KVKK) MÜŞTERİ AYDINLATMA METNİ"
+        : "YABANCI PARA ALIM – SATIM ÇERÇEVE SÖZLEŞMESİ",
       "",
+      veri.musteriCariKodu ? `Cari Kodu: ${veri.musteriCariKodu}` : null,
       veri.musteriUnvan ? `Müşteri: ${veri.musteriUnvan}` : null,
       veri.firmaAdres ? `Adres: ${veri.firmaAdres}` : null,
       veri.firmaTelefon ? `Tel: ${veri.firmaTelefon}` : null,
@@ -210,7 +223,11 @@ export const CerceveSozlesmeModal: React.FC<CerceveSozlesmeModalProps> = ({
         <div className="d-flex align-items-center justify-content-between w-100 me-2 flex-wrap gap-2">
           <div className="d-flex align-items-center gap-2">
             <IconFileText size={20} className="text-primary" />
-            <span className="fw-bold fs-6">Yabancı Para Alım – Satım Çerçeve Sözleşmesi (A4)</span>
+            <span className="fw-bold fs-6">
+              {isKvkk
+                ? "KVKK Müşteri Aydınlatma Metni (A4)"
+                : "Yabancı Para Alım – Satım Çerçeve Sözleşmesi (A4)"}
+            </span>
           </div>
 
           <div className="d-flex align-items-center gap-2 flex-wrap">

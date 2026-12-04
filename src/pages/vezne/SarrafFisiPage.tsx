@@ -13101,6 +13101,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           onHide={() => setShowCerceveSozlesmeModal(false)}
           musteri={{
             cariKartId,
+            cariKodu: cariKod || (cariKartId ? (cariList.find((c) => c.id === cariKartId)?.kod || "") : ""),
             unvan: unvan || detayUnvan,
             adres: detayAdres,
             telefon: detayTelefonNo,

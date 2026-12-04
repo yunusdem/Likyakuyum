@@ -43,6 +43,13 @@ export const TlHesabiModal: React.FC<TlHesabiModalProps> = ({
   const [selectedParaKod, setSelectedParaKod] = useState<string>("USD");
   const [kurStr, setKurStr] = useState<string>("1.000000");
   const [showParaLookup, setShowParaLookup] = useState<boolean>(false);
+  const [paraSearchTerm, setParaSearchTerm] = useState<string>("");
+  const hasEditedParaRef = useRef<boolean>(false);
+
+  const selectableParalar = paralar.filter((p) => {
+    const k = (p.kod || "").toUpperCase().trim();
+    return k !== "TL" && k !== "TRY" && k !== "TRL";
+  });
 
   const tlInputRef = useRef<HTMLInputElement | null>(null);
   const dovizKodInputRef = useRef<HTMLInputElement | null>(null);
@@ -53,6 +60,8 @@ export const TlHesabiModal: React.FC<TlHesabiModalProps> = ({
   useEffect(() => {
     if (show) {
       setTlMiktariStr("0");
+      setParaSearchTerm("");
+      hasEditedParaRef.current = false;
       const rowPara = (initialParaKod && initialParaKod.trim())
         ? paralar.find((p) => p.kod.toUpperCase() === initialParaKod.trim().toUpperCase())
         : null;
@@ -88,16 +97,17 @@ export const TlHesabiModal: React.FC<TlHesabiModalProps> = ({
     (p) => p.kod.toUpperCase() === selectedParaKod.toUpperCase().trim()
   );
 
-  // Para cinsi değiştiğinde kuru güncelle
+  // Para cinsi değiştiğinde kuru güncelle ve sonraki inputa (Kur) geç
   const handleParaSelect = (para: ParaItem) => {
     setSelectedParaKod(para.kod);
+    hasEditedParaRef.current = false;
     const rate = resolveCurrencyRate(para, tip, kurTuru);
     setKurStr(rate > 0 ? rate.toFixed(kurKurusSayisi) : "1.000000");
     setShowParaLookup(false);
     setTimeout(() => {
       kurInputRef.current?.focus();
       kurInputRef.current?.select();
-    }, 100);
+    }, 60);
   };
 
   const tlMiktariNum = parseDecimal(tlMiktariStr);
@@ -142,7 +152,9 @@ export const TlHesabiModal: React.FC<TlHesabiModalProps> = ({
         e.stopPropagation();
         handleTamam();
       } else if (/^F([2-9]|1[0-2])$/.test(e.key)) {
-        onClose();
+        // F1 ve ESC dışındaki F tuşları hiçbir şey yapmasın
+        e.preventDefault();
+        e.stopPropagation();
       }
     };
 
@@ -295,8 +307,9 @@ export const TlHesabiModal: React.FC<TlHesabiModalProps> = ({
                     value={selectedParaKod}
                     onChange={(e) => {
                       const val = e.target.value.toUpperCase();
+                      hasEditedParaRef.current = true;
                       setSelectedParaKod(val);
-                      const matched = paralar.find((p) => p.kod.toUpperCase() === val.trim());
+                      const matched = selectableParalar.find((p) => p.kod.toUpperCase() === val.trim());
                       if (matched) {
                         const rate = resolveCurrencyRate(matched, tip, kurTuru);
                         if (rate > 0) setKurStr(rate.toFixed(kurKurusSayisi));
@@ -306,19 +319,43 @@ export const TlHesabiModal: React.FC<TlHesabiModalProps> = ({
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
-                        kurInputRef.current?.focus();
-                        kurInputRef.current?.select();
-                      } else if (e.key === "F4") {
-                        e.preventDefault();
-                        setShowParaLookup(true);
+                        const term = selectedParaKod.trim();
+                        if (!term) {
+                          setParaSearchTerm("");
+                          setShowParaLookup(true);
+                          return;
+                        }
+                        const lowerTerm = term.toLowerCase();
+                        const exactMatch = selectableParalar.find(
+                          (p) => p.kod.toLowerCase().trim() === lowerTerm
+                        );
+                        if (!hasEditedParaRef.current && exactMatch) {
+                          kurInputRef.current?.focus();
+                          kurInputRef.current?.select();
+                          return;
+                        }
+                        const matches = selectableParalar.filter(
+                          (p) =>
+                            p.kod.toLowerCase().includes(lowerTerm) ||
+                            p.ad.toLowerCase().includes(lowerTerm)
+                        );
+                        if (matches.length === 1) {
+                          handleParaSelect(matches[0]);
+                        } else {
+                          setParaSearchTerm(term);
+                          setShowParaLookup(true);
+                        }
                       }
                     }}
                   />
                   <Button
                     variant="outline-secondary"
                     className="px-2.5"
-                    onClick={() => setShowParaLookup(true)}
-                    title="Para Seç (Dürbün - F4)"
+                    onClick={() => {
+                      setParaSearchTerm("");
+                      setShowParaLookup(true);
+                    }}
+                    title="Para Seç (Dürbün)"
                   >
                     <IconBinoculars size={14} />
                   </Button>
@@ -407,7 +444,8 @@ export const TlHesabiModal: React.FC<TlHesabiModalProps> = ({
         show={showParaLookup}
         onHide={() => setShowParaLookup(false)}
         title="Para Seçimi"
-        items={paralar}
+        items={selectableParalar}
+        initialSearchTerm={paraSearchTerm}
         columns={paraLookupColumns}
         filterFn={(p, term) =>
           p.kod.toLowerCase().includes(term.toLowerCase()) ||

@@ -562,12 +562,21 @@ export const DovizFisiPage: React.FC = () => {
   }, [companyDefinitions]);
 
   const isCokluSatirIzinli = useMemo(() => {
-    return (
-      companyDefinitions?.FISTE_COKLU_SATIR === true ||
-      (companyDefinitions?.FISTE_COKLU_SATIR as any) === 1 ||
-      (companyDefinitions?.FISTE_COKLU_SATIR as any) === "1" ||
-      (companyDefinitions?.FISTE_COKLU_SATIR as any) === "true"
-    );
+    const raw =
+      companyDefinitions?.FISTE_COKLU_SATIR ??
+      CompanyService.cachedDefinitions?.FISTE_COKLU_SATIR;
+    if (raw !== undefined && raw !== null) {
+      return (
+        raw === true ||
+        (raw as any) === 1 ||
+        (raw as any) === "1" ||
+        (raw as any) === "true" ||
+        (raw as any) === "True"
+      );
+    }
+    const fromStorage =
+      typeof window !== "undefined" ? localStorage.getItem("kuyumcu_erp_fiste_coklu_satir") : null;
+    return fromStorage === "1" || fromStorage === "true";
   }, [companyDefinitions]);
 
   const [showCariModal, setShowCariModal] = useState<boolean>(false);
@@ -2553,7 +2562,14 @@ export const DovizFisiPage: React.FC = () => {
 
   const handleAddRow = () => {
     if (isLocked) return;
-    if ((!isCokluSatirIzinli || isArbitrajActive) && lines.length >= 1) {
+    const cokluSatirAcik = isCokluSatirIzinli || (isDuzeltmeMode && lines.length > 1);
+    if ((!cokluSatirAcik || isArbitrajActive) && lines.length >= 1) {
+      if (!cokluSatirAcik && !isArbitrajActive) {
+        setNotification({
+          type: "warning",
+          message: "Fişte çoklu satır girişi kapalıdır. Firma Tanımları > Sistem sekmesinden 'Fişte Çoklu Satır Girişine İzin Ver' seçeneğini açabilirsiniz.",
+        });
+      }
       focusGelisNedeni();
       return;
     }
@@ -3538,34 +3554,26 @@ export const DovizFisiPage: React.FC = () => {
     const gridMatch = activeEl?.id ? activeEl.id.match(/^grid-input-(\d+)-(\w+)$/) : null;
 
     if (gridMatch) {
+      // Kullanıcı herhangi bir grid satırına odaklıyken F6'ya bastı:
+      // Doluysa mevcut satırı günceller, boş yeni satırsa o satıra ekler.
       const rowIdx = parseInt(gridMatch[1], 10);
-      const field = gridMatch[2];
-      const row = lines[rowIdx];
-      const elVal = (activeEl as HTMLInputElement)?.value ?? "";
-
-      const isRowMiktarEmpty = !row?.miktar || String(row.miktar).trim() === "" || String(row.miktar).trim() === "0";
-      const isInputValEmpty = !elVal || elVal.trim() === "" || elVal.trim() === "0";
-
-      // Eğer miktar doluysa veya miktar alanı dışında olup satır miktarı doluysa -> "dolu bir yer" -> yeni satır
-      const isDolu = !isRowMiktarEmpty || (field === "miktar" && !isInputValEmpty);
-
-      if (!isDolu) {
+      if (rowIdx >= 0 && rowIdx < lines.length) {
         tlHesabiTargetRowRef.current = rowIdx;
         setActiveRowIndex(rowIdx);
       } else {
         tlHesabiTargetRowRef.current = "new";
       }
     } else {
-      // Doğrudan sayfada F6'ya basıldı: eğer sayfadaki tek satır henüz tamamen boşsa onu doldur, aksi halde yeni satır aç
-      const firstRow = lines[0];
-      const isFirstRowEmpty =
-        lines.length === 1 &&
-        (!firstRow?.paraKodu || firstRow.paraKodu.trim() === "") &&
-        (!firstRow?.miktar || String(firstRow.miktar).trim() === "");
+      // Grid dışından F6'ya basıldı: boş satır varsa onu doldur, yoksa yeni satır aç
+      const emptyIdx = lines.findIndex((r) => {
+        const hasCode = Boolean(r?.paraKodu && r.paraKodu.trim() !== "");
+        const hasMiktar = Boolean(r?.miktar && String(r.miktar).trim() !== "" && String(r.miktar).trim() !== "0");
+        return !hasCode && !hasMiktar;
+      });
 
-      if (isFirstRowEmpty) {
-        tlHesabiTargetRowRef.current = 0;
-        setActiveRowIndex(0);
+      if (emptyIdx >= 0) {
+        tlHesabiTargetRowRef.current = emptyIdx;
+        setActiveRowIndex(emptyIdx);
       } else {
         tlHesabiTargetRowRef.current = "new";
       }
@@ -3608,103 +3616,59 @@ export const DovizFisiPage: React.FC = () => {
       komisyonOrani: komOrani,
     });
 
+    const firstEmptyRowIdx = lines.findIndex((r) => {
+      const hasCode = Boolean(r.paraKodu && r.paraKodu.trim() !== "");
+      const hasMiktar = Boolean(r.miktar && String(r.miktar).trim() !== "" && String(r.miktar).trim() !== "0");
+      return !hasCode && !hasMiktar;
+    });
+
+    const formattedMiktarVal = formatMiktar(data.miktar);
+    const applyValuesToRow = (r: GridLineItem): GridLineItem => ({
+      ...r,
+      paraId: data.para.id,
+      paraKodu: data.para.kod,
+      paraAdi: data.para.ad,
+      urunTipi: data.para.urunTipi ?? r.urunTipi,
+      adet: formattedMiktarVal,
+      miktar: formattedMiktarVal,
+      kur: data.kur.toFixed(kurKurusSayisi),
+      tutar: calculated.tutar,
+      bmvOrani,
+      bmv: calculated.bmv,
+      kmvOrani: calculated.kmvOrani,
+      kmv: calculated.kmv,
+      komisyonOrani: komOrani,
+      komisyon: calculated.komisyon,
+    });
+
+    const cokluSatirAcik = isCokluSatirIzinli || (isDuzeltmeMode && lines.length > 1);
+
     if (typeof targetMode === "number" && targetMode >= 0 && targetMode < lines.length) {
-      // Boş inputta hesap yapıldı: o boş inputu/satırı doldur
+      // Odaklanılan satırı (doluysa doğrudan günceller, yeni boş satırsa doldurur)
       targetIdx = targetMode;
-      setLines((prev) =>
-        prev.map((r, i) =>
-          i === targetIdx
-            ? {
-              ...r,
-              paraId: data.para.id,
-              paraKodu: data.para.kod,
-              paraAdi: data.para.ad,
-              miktar: formatMiktar(data.miktar),
-              kur: data.kur.toFixed(kurKurusSayisi),
-              tutar: calculated.tutar,
-              bmvOrani,
-              bmv: calculated.bmv,
-              kmvOrani: calculated.kmvOrani,
-              kmv: calculated.kmv,
-              komisyonOrani: komOrani,
-              komisyon: calculated.komisyon,
-            }
-            : r
-        )
-      );
-    } else if (!isCokluSatirIzinli && lines.length >= 1) {
+      setLines((prev) => prev.map((r, i) => (i === targetIdx ? applyValuesToRow(r) : r)));
+    } else if (firstEmptyRowIdx >= 0) {
+      // Tabloda boş satır varsa o boş satırı doldur
+      targetIdx = firstEmptyRowIdx;
+      setLines((prev) => prev.map((r, i) => (i === targetIdx ? applyValuesToRow(r) : r)));
+    } else if ((!cokluSatirAcik || isArbitrajActive) && lines.length >= 1) {
       targetIdx = 0;
-      setLines((prev) =>
-        prev.map((r, i) =>
-          i === 0
-            ? {
-              ...r,
-              paraId: data.para.id,
-              paraKodu: data.para.kod,
-              paraAdi: data.para.ad,
-              miktar: formatMiktar(data.miktar),
-              kur: data.kur.toFixed(kurKurusSayisi),
-              tutar: calculated.tutar,
-              bmvOrani,
-              bmv: calculated.bmv,
-              kmvOrani: calculated.kmvOrani,
-              kmv: calculated.kmv,
-              komisyonOrani: komOrani,
-              komisyon: calculated.komisyon,
-            }
-            : r
-        )
-      );
-    } else if ((!isCokluSatirIzinli || isArbitrajActive) && lines.length >= 1) {
-      setLines((prev) =>
-        prev.map((r, i) =>
-          i === 0
-            ? {
-                ...r,
-                paraId: data.para.id,
-                paraKodu: data.para.kod,
-                paraAdi: data.para.ad,
-                adet: formatMiktar(data.miktar),
-                miktar: formatMiktar(data.miktar),
-                kur: data.kur.toFixed(kurKurusSayisi),
-                tutar: calculated.tutar,
-                bmvOrani,
-                bmv: calculated.bmv,
-                kmvOrani: calculated.kmvOrani,
-                kmv: calculated.kmv,
-                komisyonOrani: komOrani,
-                komisyon: calculated.komisyon,
-              }
-            : r
-        )
-      );
-      targetIdx = 0;
+      setLines((prev) => prev.map((r, i) => (i === 0 ? applyValuesToRow(r) : r)));
     } else {
-      const newRow: GridLineItem = {
-        ...createEmptyRow(lines.length + 1),
-        paraId: data.para.id,
-        paraKodu: data.para.kod,
-        paraAdi: data.para.ad,
-        miktar: formatMiktar(data.miktar),
-        kur: data.kur.toFixed(kurKurusSayisi),
-        tutar: calculated.tutar,
-        bmvOrani,
-        bmv: calculated.bmv,
-        kmvOrani: calculated.kmvOrani,
-        kmv: calculated.kmv,
-        komisyonOrani: komOrani,
-        komisyon: calculated.komisyon,
-      };
+      const newRow: GridLineItem = applyValuesToRow(createEmptyRow(lines.length + 1));
       setLines((prev) => [...prev, newRow]);
       targetIdx = lines.length;
     }
 
     setActiveRowIndex(targetIdx);
+    const isAppliedPZ = isDovizOrZiynetItem(data.para.kod, data.para.ad, data.para.urunTipi);
+    const targetQtyField = isAppliedPZ && userDovizZiynetGirisSekli === 0 ? "adet" : "miktar";
     requestAnimationFrame(() => {
-      const miktarEl = document.getElementById(`grid-input-${targetIdx}-miktar`) as HTMLInputElement | null;
-      if (miktarEl) {
-        miktarEl.focus();
-        miktarEl.select();
+      const qtyEl = (document.getElementById(`grid-input-${targetIdx}-${targetQtyField}`) ||
+        document.getElementById(`grid-input-${targetIdx}-miktar`)) as HTMLInputElement | null;
+      if (qtyEl) {
+        qtyEl.focus();
+        qtyEl.select();
       }
     });
   };
@@ -4488,7 +4452,14 @@ export const DovizFisiPage: React.FC = () => {
       if (isLastVisibleCol) {
         // Satırın son alanında Enter'a basıldı:
         if (rowIndex >= lines.length - 1) {
-          if (!isCokluSatirIzinli || isArbitrajActive) {
+          const cokluSatirAcik = isCokluSatirIzinli || (isDuzeltmeMode && lines.length > 1);
+          if (!cokluSatirAcik || isArbitrajActive) {
+            if (!cokluSatirAcik && !isArbitrajActive) {
+              setNotification({
+                type: "warning",
+                message: "Fişte çoklu satır girişi kapalıdır. Firma Tanımları > Sistem sekmesinden 'Fişte Çoklu Satır Girişine İzin Ver' seçeneğini açabilirsiniz.",
+              });
+            }
             focusGelisNedeni();
             return;
           }
@@ -4599,7 +4570,14 @@ export const DovizFisiPage: React.FC = () => {
       if (isLastVisibleCol) {
         e.preventDefault();
         if (rowIndex >= lines.length - 1) {
-          if (!isCokluSatirIzinli || isArbitrajActive) {
+          const cokluSatirAcik = isCokluSatirIzinli || (isDuzeltmeMode && lines.length > 1);
+          if (!cokluSatirAcik || isArbitrajActive) {
+            if (!cokluSatirAcik && !isArbitrajActive) {
+              setNotification({
+                type: "warning",
+                message: "Fişte çoklu satır girişi kapalıdır. Firma Tanımları > Sistem sekmesinden 'Fişte Çoklu Satır Girişine İzin Ver' seçeneğini açabilirsiniz.",
+              });
+            }
             focusGelisNedeni();
             return;
           }
@@ -7008,6 +6986,11 @@ export const DovizFisiPage: React.FC = () => {
         return;
       }
 
+      // F6 TL Hesabı modalı açıkken ana sayfa kısayolları (F1-F12, Ctrl+N vb.) devre dışı kalır; yalnızca modalın kendi F1/ESC tuşları çalışır
+      if (showTlHesabiModal) {
+        return;
+      }
+
       const isCtrlN = isCtrlNEvent(e);
       if (isCtrlN) {
         if (!isDuzeltmeMode) {
@@ -7020,7 +7003,7 @@ export const DovizFisiPage: React.FC = () => {
       }
 
       if (isF1) {
-        if (showArbitrajModal) {
+        if (showArbitrajModal || showTlHesabiModal || showBankaTlHesabiModal) {
           return;
         }
         e.preventDefault();
@@ -7044,6 +7027,9 @@ export const DovizFisiPage: React.FC = () => {
         const searchTerm = (hasUserTypedIstatistikRef.current && val.toLowerCase() !== currentConfirmed.toLowerCase()) ? val : "";
         openIstatistikModalWithTerm(searchTerm);
       } else if (isF4) {
+        if (showTlHesabiModal || showBankaTlHesabiModal) {
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         closeAllModals();
@@ -7104,6 +7090,8 @@ export const DovizFisiPage: React.FC = () => {
     showKurListesiModal,
     showVezneBakiyeModal,
     showTlHesabiModal,
+    showBankaTlHesabiModal,
+    handleOpenTlHesabi,
     showParaSaymaModal,
     showIstatistikModal,
     showArbitrajModal,
@@ -9220,7 +9208,7 @@ export const DovizFisiPage: React.FC = () => {
                 <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold text-nowrap flex-shrink-0" style={{ fontSize: "11.5px" }} onClick={() => setShowBankaTlHesabiModal(true)} title="Banka TL Hesabı (Shift+F5)">
                   Shift+F5) Banka TL Hesabı
                 </Button>
-                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold text-nowrap flex-shrink-0" style={{ fontSize: "11.5px" }} onClick={handleOpenTlHesabi}>
+                <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold text-nowrap flex-shrink-0" style={{ fontSize: "11.5px" }} onMouseDown={(e) => e.preventDefault()} onClick={handleOpenTlHesabi}>
                   F6) TL Hesabı
                 </Button>
                 <Button size="sm" variant="light" className="px-2 py-0.5 border text-dark fw-bold text-nowrap flex-shrink-0" style={{ fontSize: "11.5px" }} onClick={() => setShowArbitrajModal(true)}>
@@ -10815,6 +10803,7 @@ export const DovizFisiPage: React.FC = () => {
           onHide={() => setShowCerceveSozlesmeModal(false)}
           musteri={{
             cariKartId,
+            cariKodu: cariKod || (cariKartId ? (cariList.find((c) => c.id === cariKartId)?.kod || "") : ""),
             unvan,
             adres: detayAdres,
             ilce: detayIlce,

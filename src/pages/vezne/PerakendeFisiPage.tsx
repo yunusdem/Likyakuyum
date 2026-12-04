@@ -11132,6 +11132,7 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
           onHide={() => setShowCerceveSozlesmeModal(false)}
           musteri={{
             cariKartId,
+            cariKodu: cariKod,
             unvan: aliciUnvan,
             adres,
             ilce,

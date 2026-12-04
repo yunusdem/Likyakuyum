@@ -2583,6 +2583,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
           onHide={() => setShowCerceveSozlesmeModal(false)}
           musteri={{
             cariKartId: loadedFis?.cariKartId ?? null,
+            cariKodu: (loadedFis as any)?.cariKod || "",
             unvan: loadedFis?.unvan || "",
             vergiKimlikNo: loadedFis?.vergiKimlikNo || "",
             companyDefinitions: tanim,

@@ -36,6 +36,7 @@ import {
   IconSearch,
   IconDownload,
   IconFileText,
+  IconShieldCheck,
 } from "@tabler/icons-react";
 import ERPToolbar from "../../components/common/ERPToolbar";
 import CodeLookupInput from "../../components/common/CodeLookupInput";
@@ -223,6 +224,7 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
   const [alertError, setAlertError] = useState<string | null>(null);
   const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
   const [showCerceveSozlesmeModal, setShowCerceveSozlesmeModal] = useState<boolean>(false);
+  const [showKvkkSozlesmeModal, setShowKvkkSozlesmeModal] = useState<boolean>(false);
   const [showLookupModal, setShowLookupModal] = useState<boolean>(false);
   const [isGibSorgulaniyor, setIsGibSorgulaniyor] = useState<boolean>(false);
   // GİB'de kayıtlı olmadığı görülen numara: bu numarayla kayıt engellenir
@@ -1460,19 +1462,6 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
             })}
           </div>
         }
-        rightContent={
-          <Button
-            variant="outline-primary"
-            size="sm"
-            className="d-inline-flex align-items-center gap-1 fw-semibold py-0.5 px-2 text-nowrap"
-            style={{ fontSize: "11.5px", height: "28px" }}
-            onClick={() => setShowCerceveSozlesmeModal(true)}
-            title="Yabancı Para Alım – Satım Çerçeve Sözleşmesi (A4 / PDF / WhatsApp)"
-          >
-            <IconFileText size={14} />
-            <span>Çerçeve Sözleşme</span>
-          </Button>
-        }
       />
 
       {/* Bildirimler: sayfa dışı, sağ altta sabit konumlu, yer kaplamaz; çarpıya basınca veya bir süre sonra kapanır */}
@@ -2470,6 +2459,30 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
               )}
             </Tab.Container>
         </Card.Body>
+        <Card.Footer className="bg-light border-top py-1.5 px-3 d-flex align-items-center justify-content-end gap-2 flex-wrap">
+          <Button
+            variant="light"
+            size="sm"
+            className="px-2.5 py-0.5 border text-primary fw-bold text-nowrap d-inline-flex align-items-center gap-1"
+            style={{ fontSize: "11.5px" }}
+            onClick={() => setShowCerceveSozlesmeModal(true)}
+            title="Yabancı Para Alım – Satım Çerçeve Sözleşmesi (A4 / PDF / WhatsApp)"
+          >
+            <IconFileText size={14} />
+            <span>Çerçeve Sözleşmesi</span>
+          </Button>
+          <Button
+            variant="light"
+            size="sm"
+            className="px-2.5 py-0.5 border text-success fw-bold text-nowrap d-inline-flex align-items-center gap-1"
+            style={{ fontSize: "11.5px" }}
+            onClick={() => setShowKvkkSozlesmeModal(true)}
+            title="KVKK Müşteri Aydınlatma Metni (A4 / PDF / WhatsApp)"
+          >
+            <IconShieldCheck size={14} />
+            <span>KVKK Sözleşmesi</span>
+          </Button>
+        </Card.Footer>
       </Card>
 
       {/* Oklu Dürbün - Arama & Seçim Modalı */}
@@ -2574,8 +2587,27 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
       <CerceveSozlesmeModal
         show={showCerceveSozlesmeModal}
         onHide={() => setShowCerceveSozlesmeModal(false)}
+        documentType="cerceve"
         musteri={{
           cariKartId: !isNewRecord && selectedCari?.id ? Number(selectedCari.id) : null,
+          cariKodu: formData.kod || selectedCari?.kod || "",
+          unvan: formData.ad || "",
+          adres: formData.adres || "",
+          ilce: lookups.ilceList.find((x) => Number(x.id) === Number(formData.ilceId))?.ad || "",
+          il: lookups.ilList.find((x) => Number(x.id) === Number(formData.ilId))?.ad || "",
+          telefon: formData.telefon || "",
+          vergiDairesi: lookups.vergiDairesiList.find((x) => Number(x.id) === Number(formData.vergiDairesiId))?.ad || "",
+          vergiKimlikNo: formData.vergiKimlikNo || "",
+        }}
+      />
+
+      <CerceveSozlesmeModal
+        show={showKvkkSozlesmeModal}
+        onHide={() => setShowKvkkSozlesmeModal(false)}
+        documentType="kvkk"
+        musteri={{
+          cariKartId: !isNewRecord && selectedCari?.id ? Number(selectedCari.id) : null,
+          cariKodu: formData.kod || selectedCari?.kod || "",
           unvan: formData.ad || "",
           adres: formData.adres || "",
           ilce: lookups.ilceList.find((x) => Number(x.id) === Number(formData.ilceId))?.ad || "",
