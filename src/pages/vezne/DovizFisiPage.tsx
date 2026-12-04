@@ -363,6 +363,19 @@ const findTurkiyeItem = (list?: { id: number; kod?: string; ad: string }[]) => {
   return null;
 };
 
+// F8 ülke/uyruk kutusuna yazılan ad / kod / numara. "TR" yazılınca Türkiye: kodu TR olan ilk satır ada göre sıralı listede
+// "Ahl Serbest Bölge"dir (serbest bölgeler de TR kodlu), e-Döviz belgesine o yazılıyordu.
+const findUlkeByText = <T extends { id: number; kod?: string; ad: string }>(list: T[], text: string): T | undefined => {
+  const t = text.trim();
+  if (t === "TR") {
+    const tr = findTurkiyeItem(list);
+    if (tr) return tr as T;
+  }
+  return list.find(
+    (u) => u.ad.toLowerCase().trim() === t.toLowerCase() || String(u.kod || "").trim() === t || String(u.id) === t
+  );
+};
+
 // 11 Grid Nav Columns in sequential order
 const GRID_COLUMNS = [
   "kod",
@@ -3044,8 +3057,10 @@ export const DovizFisiPage: React.FC = () => {
       }
 
       if (raw.ilId) {
-        setDetayIlId(Number(raw.ilId));
         const mIl = lookupData.ilList.find((l) => l.id === Number(raw.ilId));
+        // Yalnız il listesindeki kimlik taşınır: hatalı eski cari kaydında IL_ID plaka (34 = TAVAS vergi dairesi) olabilir;
+        // ekranda firmanın ili yazarken belgeye o satır gidiyordu.
+        if (mIl || !lookupData.ilList.length) setDetayIlId(Number(raw.ilId));
         if (mIl) setDetayIl(mIl.ad);
       }
       if (raw.il) setDetayIl(raw.il);
@@ -5097,21 +5112,13 @@ export const DovizFisiPage: React.FC = () => {
 
       let finalUlkeId = (detayUlkeId && Number(detayUlkeId) > 0) ? Number(detayUlkeId) : undefined;
       if (!finalUlkeId && detayUlke.trim()) {
-        const matchU = lookupData.ulkeList.find(
-          (u) => u.ad.toLowerCase().trim() === detayUlke.toLowerCase().trim() ||
-            String(u.kod || "").trim() === detayUlke.trim() ||
-            String(u.id) === detayUlke.trim()
-        );
+        const matchU = findUlkeByText(lookupData.ulkeList, detayUlke);
         if (matchU) finalUlkeId = Number(matchU.id);
       }
 
       let finalUyrukId = (detayUyrukId && Number(detayUyrukId) > 0) ? Number(detayUyrukId) : undefined;
       if (!finalUyrukId && detayUyruk.trim()) {
-        const matchUy = lookupData.uyrukList.find(
-          (u) => u.ad.toLowerCase().trim() === detayUyruk.toLowerCase().trim() ||
-            String(u.kod || "").trim() === detayUyruk.trim() ||
-            String(u.id) === detayUyruk.trim()
-        );
+        const matchUy = findUlkeByText(lookupData.uyrukList, detayUyruk);
         if (matchUy) finalUyrukId = Number(matchUy.id);
       }
 
@@ -9363,11 +9370,7 @@ export const DovizFisiPage: React.FC = () => {
                       if (!val.trim()) {
                         setDetayUlkeId(undefined);
                       } else {
-                        const found = lookupData.ulkeList.find(
-                          (u) => u.ad.toLowerCase().trim() === val.toLowerCase().trim() ||
-                            String(u.kod || "").trim() === val.trim() ||
-                            String(u.id) === val.trim()
-                        );
+                        const found = findUlkeByText(lookupData.ulkeList, val);
                         setDetayUlkeId(found ? Number(found.id) : undefined);
                       }
                     }}
@@ -9396,11 +9399,7 @@ export const DovizFisiPage: React.FC = () => {
                       if (!val.trim()) {
                         setDetayUyrukId(undefined);
                       } else {
-                        const found = lookupData.uyrukList.find(
-                          (u) => u.ad.toLowerCase().trim() === val.toLowerCase().trim() ||
-                            String(u.kod || "").trim() === val.trim() ||
-                            String(u.id) === val.trim()
-                        );
+                        const found = findUlkeByText(lookupData.uyrukList, val);
                         setDetayUyrukId(found ? Number(found.id) : undefined);
                       }
                     }}
