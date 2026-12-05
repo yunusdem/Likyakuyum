@@ -47,7 +47,21 @@ export class BelgeSqlRepository {
     return pool;
   }
 
+  private static readonly ensuredPools = new WeakMap<sql.ConnectionPool, Promise<void>>();
+
   public static async ensureTablesExist(pool: sql.ConnectionPool): Promise<void> {
+    let pending = BelgeSqlRepository.ensuredPools.get(pool);
+    if (!pending) {
+      pending = BelgeSqlRepository.ensureTablesExistOnce(pool).catch((err) => {
+        BelgeSqlRepository.ensuredPools.delete(pool);
+        throw err;
+      });
+      BelgeSqlRepository.ensuredPools.set(pool, pending);
+    }
+    return pending;
+  }
+
+  private static async ensureTablesExistOnce(pool: sql.ConnectionPool): Promise<void> {
     try {
       await pool.request().query(`
         IF OBJECT_ID('dbo.TODVZ_BELGE_SABLON','U') IS NULL

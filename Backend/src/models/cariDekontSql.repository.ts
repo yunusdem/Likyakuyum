@@ -150,10 +150,24 @@ export interface SaveCariDekontDto {
 }
 
 export class CariDekontSqlRepository {
+  private static readonly ensuredPools = new WeakMap<sql.ConnectionPool, Promise<void>>();
+
   /**
    * Ensures necessary tables and stored procedures exist in the current database
    */
   public static async ensureTablesAndProceduresExist(pool: sql.ConnectionPool): Promise<void> {
+    let pending = CariDekontSqlRepository.ensuredPools.get(pool);
+    if (!pending) {
+      pending = CariDekontSqlRepository.ensureTablesAndProceduresExistOnce(pool).catch((err) => {
+        CariDekontSqlRepository.ensuredPools.delete(pool);
+        throw err;
+      });
+      CariDekontSqlRepository.ensuredPools.set(pool, pending);
+    }
+    return pending;
+  }
+
+  private static async ensureTablesAndProceduresExistOnce(pool: sql.ConnectionPool): Promise<void> {
     try {
       // 1. TODVZ_CARI_DEKONT table
       await pool.request().query(`

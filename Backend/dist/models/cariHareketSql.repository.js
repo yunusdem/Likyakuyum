@@ -16,10 +16,22 @@ const HAREKET_TIPI_LABELS = {
     7: "Tedarikçiye İade",
 };
 export class CariHareketSqlRepository {
+    static ensuredPools = new WeakMap();
     /**
      * Automatically ensure tables TODVZ_CARI_HAREKET and TODVZ_CARI_HAREKET_SATIRI exist in the database.
      */
     static async ensureTablesExist(pool) {
+        let pending = CariHareketSqlRepository.ensuredPools.get(pool);
+        if (!pending) {
+            pending = CariHareketSqlRepository.ensureTablesExistOnce(pool).catch((err) => {
+                CariHareketSqlRepository.ensuredPools.delete(pool);
+                throw err;
+            });
+            CariHareketSqlRepository.ensuredPools.set(pool, pending);
+        }
+        return pending;
+    }
+    static async ensureTablesExistOnce(pool) {
         const checkQuery = `
       IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'TODVZ_CARI_HAREKET')
       BEGIN

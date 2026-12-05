@@ -157,11 +157,26 @@ export interface SavePanoDto {
 }
 
 export class PanoSqlRepository {
+  private static readonly ensuredPools = new WeakMap<sql.ConnectionPool, Promise<void>>();
+
   /**
    * Ensure TODVZ_PANO, TODVZ_PANO_SATIRI tables and procedures SODVZ_PANO_TANIMI_KAYDET & SODVZ_PANO_TANIMI_SIL exist.
    * Dynamically alters existing tables if columns like SIRA_NO, GORUNUR, CARPAN are missing.
+   * Cached per ConnectionPool so DDL / CREATE OR ALTER PROCEDURE runs only once per DB pool instead of on every 5s poll.
    */
   public static async ensureTablesAndProceduresExist(pool: sql.ConnectionPool): Promise<void> {
+    let pending = PanoSqlRepository.ensuredPools.get(pool);
+    if (!pending) {
+      pending = PanoSqlRepository.ensureTablesAndProceduresExistOnce(pool).catch((err) => {
+        PanoSqlRepository.ensuredPools.delete(pool);
+        throw err;
+      });
+      PanoSqlRepository.ensuredPools.set(pool, pending);
+    }
+    return pending;
+  }
+
+  private static async ensureTablesAndProceduresExistOnce(pool: sql.ConnectionPool): Promise<void> {
     const script = `
       -- 1. Ensure TODVZ_PANO table and columns exist
       IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'TODVZ_PANO')

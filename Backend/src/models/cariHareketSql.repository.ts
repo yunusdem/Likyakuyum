@@ -120,10 +120,24 @@ const HAREKET_TIPI_LABELS: Record<number, string> = {
 };
 
 export class CariHareketSqlRepository {
+  private static readonly ensuredPools = new WeakMap<sql.ConnectionPool, Promise<void>>();
+
   /**
    * Automatically ensure tables TODVZ_CARI_HAREKET and TODVZ_CARI_HAREKET_SATIRI exist in the database.
    */
   public static async ensureTablesExist(pool: sql.ConnectionPool): Promise<void> {
+    let pending = CariHareketSqlRepository.ensuredPools.get(pool);
+    if (!pending) {
+      pending = CariHareketSqlRepository.ensureTablesExistOnce(pool).catch((err) => {
+        CariHareketSqlRepository.ensuredPools.delete(pool);
+        throw err;
+      });
+      CariHareketSqlRepository.ensuredPools.set(pool, pending);
+    }
+    return pending;
+  }
+
+  private static async ensureTablesExistOnce(pool: sql.ConnectionPool): Promise<void> {
     const checkQuery = `
       IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'TODVZ_CARI_HAREKET')
       BEGIN

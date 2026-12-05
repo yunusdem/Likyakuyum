@@ -56,11 +56,24 @@ export function panoKurSec(efektifKur, k) {
         : { alis: sec(k.dovizAlis, k.efektifAlis), satis: sec(k.dovizSatis, k.efektifSatis) };
 }
 export class PanoSqlRepository {
+    static ensuredPools = new WeakMap();
     /**
      * Ensure TODVZ_PANO, TODVZ_PANO_SATIRI tables and procedures SODVZ_PANO_TANIMI_KAYDET & SODVZ_PANO_TANIMI_SIL exist.
      * Dynamically alters existing tables if columns like SIRA_NO, GORUNUR, CARPAN are missing.
+     * Cached per ConnectionPool so DDL / CREATE OR ALTER PROCEDURE runs only once per DB pool instead of on every 5s poll.
      */
     static async ensureTablesAndProceduresExist(pool) {
+        let pending = PanoSqlRepository.ensuredPools.get(pool);
+        if (!pending) {
+            pending = PanoSqlRepository.ensureTablesAndProceduresExistOnce(pool).catch((err) => {
+                PanoSqlRepository.ensuredPools.delete(pool);
+                throw err;
+            });
+            PanoSqlRepository.ensuredPools.set(pool, pending);
+        }
+        return pending;
+    }
+    static async ensureTablesAndProceduresExistOnce(pool) {
         const script = `
       -- 1. Ensure TODVZ_PANO table and columns exist
       IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'TODVZ_PANO')

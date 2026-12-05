@@ -22,7 +22,19 @@ export class BelgeSqlRepository {
         }
         return pool;
     }
+    static ensuredPools = new WeakMap();
     static async ensureTablesExist(pool) {
+        let pending = BelgeSqlRepository.ensuredPools.get(pool);
+        if (!pending) {
+            pending = BelgeSqlRepository.ensureTablesExistOnce(pool).catch((err) => {
+                BelgeSqlRepository.ensuredPools.delete(pool);
+                throw err;
+            });
+            BelgeSqlRepository.ensuredPools.set(pool, pending);
+        }
+        return pending;
+    }
+    static async ensureTablesExistOnce(pool) {
         try {
             await pool.request().query(`
         IF OBJECT_ID('dbo.TODVZ_BELGE_SABLON','U') IS NULL

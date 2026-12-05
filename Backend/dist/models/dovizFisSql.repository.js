@@ -28,7 +28,19 @@ export const DOVIZ_DURBUN_KOLONLARI = {
     belgeNo: ["F.SERI_NO", "F.BELGE_NO", "RTRIM(ISNULL(F.SERI_NO, '')) + RTRIM(ISNULL(F.BELGE_NO, ''))"],
 };
 export class DovizFisSqlRepository {
+    static ensuredPools = new WeakMap();
     static async ensureTablesAndProceduresExist(pool) {
+        let pending = DovizFisSqlRepository.ensuredPools.get(pool);
+        if (!pending) {
+            pending = DovizFisSqlRepository.ensureTablesAndProceduresExistOnce(pool).catch((err) => {
+                DovizFisSqlRepository.ensuredPools.delete(pool);
+                throw err;
+            });
+            DovizFisSqlRepository.ensuredPools.set(pool, pending);
+        }
+        return pending;
+    }
+    static async ensureTablesAndProceduresExistOnce(pool) {
         try {
             // 1. Table: TODVZ_FIS
             await pool.request().query(`

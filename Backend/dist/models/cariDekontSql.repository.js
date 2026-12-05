@@ -21,10 +21,22 @@ export const dekontNoKimligi = (s) => {
     return m ? m[1] : s.trim();
 };
 export class CariDekontSqlRepository {
+    static ensuredPools = new WeakMap();
     /**
      * Ensures necessary tables and stored procedures exist in the current database
      */
     static async ensureTablesAndProceduresExist(pool) {
+        let pending = CariDekontSqlRepository.ensuredPools.get(pool);
+        if (!pending) {
+            pending = CariDekontSqlRepository.ensureTablesAndProceduresExistOnce(pool).catch((err) => {
+                CariDekontSqlRepository.ensuredPools.delete(pool);
+                throw err;
+            });
+            CariDekontSqlRepository.ensuredPools.set(pool, pending);
+        }
+        return pending;
+    }
+    static async ensureTablesAndProceduresExistOnce(pool) {
         try {
             // 1. TODVZ_CARI_DEKONT table
             await pool.request().query(`

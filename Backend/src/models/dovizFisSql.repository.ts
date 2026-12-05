@@ -267,7 +267,21 @@ export interface SaveDovizFisDto {
 }
 
 export class DovizFisSqlRepository {
+  private static readonly ensuredPools = new WeakMap<sql.ConnectionPool, Promise<void>>();
+
   private static async ensureTablesAndProceduresExist(pool: sql.ConnectionPool): Promise<void> {
+    let pending = DovizFisSqlRepository.ensuredPools.get(pool);
+    if (!pending) {
+      pending = DovizFisSqlRepository.ensureTablesAndProceduresExistOnce(pool).catch((err) => {
+        DovizFisSqlRepository.ensuredPools.delete(pool);
+        throw err;
+      });
+      DovizFisSqlRepository.ensuredPools.set(pool, pending);
+    }
+    return pending;
+  }
+
+  private static async ensureTablesAndProceduresExistOnce(pool: sql.ConnectionPool): Promise<void> {
     try {
       // 1. Table: TODVZ_FIS
       await pool.request().query(`

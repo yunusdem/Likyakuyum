@@ -106,8 +106,8 @@ export const createMssqlConfig = (server, database, user, password) => {
             enableArithAbort: true,
         },
         pool: {
-            max: 50,
-            min: 2,
+            max: 15,
+            min: 0,
             idleTimeoutMillis: 30000,
         },
         connectionTimeout: 15000,
