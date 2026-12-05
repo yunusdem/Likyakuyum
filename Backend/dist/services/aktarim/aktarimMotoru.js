@@ -44,6 +44,20 @@ satirKaynagiDb = null) => {
             mesaj: `${t.SEMA}.${t.TABLO} tablosu (${t.SATIR} satır) dbo şemasında değil; aktarım yalnız dbo tablolarını taşır, veri kaybolur. Bu tablo için kural eklenmeli.`,
         });
     }
+    // Eklenti tablosu (§14.6 S1) hedefte aynı adlı başka bir nesneyle (görünüm, yordam …) çakışmasın: tablo kurulamaz
+    const kurulacak = plan.tablolar.filter((t) => t.olustur).map((t) => t.tablo);
+    if (kurulacak.length) {
+        const cakisan = (await new sql.Request(pool).query(`
+      SELECT o.name AS AD, o.type_desc AS TUR FROM ${q(hedefDb)}.sys.objects o
+      WHERE o.name IN (${kurulacak.map(n).join(", ")})`)).recordset;
+        for (const c of cakisan) {
+            engeller.push({
+                kod: "KAYIP_TABLO",
+                seviye: "ENGEL",
+                mesaj: `${c.AD} eklenti tablosu firmaya kurulamıyor: firmada aynı adlı ${c.TUR} nesnesi var. Bu tablo için kural eklenmeli.`,
+            });
+        }
+    }
     for (const d of plan.denetimler) {
         const nSatir = Number((await new sql.Request(pool).query(d.sorgu)).recordset[0]?.N) || 0;
         if (nSatir > 0)
@@ -114,7 +128,15 @@ export const aktar = async (s) => {
         if (kullaniciKopyalaniyor) {
             await r().batch(`IF OBJECT_ID('tempdb..#yerelKullanici') IS NOT NULL DROP TABLE #yerelKullanici; SELECT * INTO #yerelKullanici FROM ${tamAd(s.hedefDb, "TODVZ_KULLANICI")};`);
         }
-        // 5) Sil + kopyala
+        // 5) Eklenti tabloları (§14.6 S1): aynı işlemde, kaynağın yapısıyla kurulur (tetik / kısıt yok); aşağıda KOPYALA ile dolar
+        const kurulacak = plan.tablolar.filter((t) => t.olustur);
+        if (kurulacak.length) {
+            adim = "OLUSTUR";
+            ilerle(adim, 14, `${kurulacak.length} eklenti tablosu oluşturuluyor`);
+            for (const t of kurulacak)
+                await r().batch(t.olustur);
+        }
+        // 5a) Sil + kopyala
         adim = "SIL";
         ilerle(adim, 15, "Şablon satırları siliniyor");
         const silinen = new Map();

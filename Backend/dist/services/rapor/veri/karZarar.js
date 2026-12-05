@@ -1,7 +1,7 @@
 import sql from "mssql";
 import { ApiError } from "../../../utils/ApiError.js";
 import { TL_PARA_SQL, aralikOzeti, filtreler, gunOnce, kurTarihlerde, kurTarihte, ozetEk, paraKumesi, sinirla, vezneBakiyeleri } from "../raporOrtak.js";
-import { CARI_HAREKET_KOLONLARI, PERAKENDE_SATIR_PARASI, YEREL_GUN, belgeTablolari, cariHareketleriSql, sarrafAdetliKurSql } from "../kaynak.js";
+import { CARI_HAREKET_KOLONLARI, PERAKENDE_SATIR_PARASI, YEREL_GUN, belgeTablolari, cariHareketleriSql, faturaIptalsiz, sarrafAdetliKurSql, sarrafIptalsiz } from "../kaynak.js";
 import { BOLUM_ADI, acikBolumler } from "../fisKaynak.js";
 import { kuyumParasiMi } from "../paraGrup.js";
 export { BOLUM_ADI, acikBolumler, kuyumParasiMi };
@@ -229,7 +229,7 @@ export const KARZAR_SORGULARI = {
                WHEN ISNULL(SS.ISCILIK_MIKTARI,0)>0 THEN SS.ISCILIK_MIKTARI ELSE 0 END iscilik
         FROM dbo.TODVZ_SARRAF_FISI SF JOIN dbo.TODVZ_SARRAF_FISI_SATIRI SS ON SS.SARRAF_FISI_ID=SF.SARRAF_FISI_ID JOIN dbo.TODVZ_PARA P ON P.PARA_ID=SS.URUN_ID
           LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=SF.VEZNE_ID
-        WHERE SS.URUN_ID IS NOT NULL AND CAST(SF.TARIH AS date)<=@bit AND ${tlDegil} ${f}
+        WHERE SS.URUN_ID IS NOT NULL AND CAST(SF.TARIH AS date)<=@bit AND ${tlDegil}${sarrafIptalsiz(d)} ${f}
         ORDER BY SF.TARIH, SF.SARRAF_FISI_ID, SS.SATIR_NO;`);
             for (const x of r.recordset) {
                 const tip = Number(x.tip) === 0 ? 0 : 1, isc = Number(x.iscilik) || 0;
@@ -239,12 +239,13 @@ export const KARZAR_SORGULARI = {
                     tip, miktar: Number(x.miktar), tutar: Number(x.tutar), kur: Number(x.kur), komisyon: 0, vergiler: 0, iscilik: tip === 1 ? isc : -isc });
             }
         }
-        // 3) Perakende fişi (FIS_KAYNAGI 0) ve 4) Ticari fiş (FIS_KAYNAGI 1); fatura parası TL değilse tutarlar fatura kuruyla TL'ye; iptal (E_BELGE_DURUMU 4) hariç
+        // 3) Perakende fişi (FIS_KAYNAGI 0) ve 4) Ticari fiş (FIS_KAYNAGI 1); fatura parası TL değilse tutarlar fatura kuruyla TL'ye; iptal (IPTAL kolonu, göç 056;
+        //    eski işaret E_BELGE_DURUMU 4) hariç
         if (d.perakende) {
             const kaynak = kolon.fisKaynagi ? "ISNULL(F.FIS_KAYNAGI,0)" : "0";
             const faturaKur = `CASE WHEN F.PARA_ID IS NULL OR F.PARA_ID=${TL_PARA_SQL} OR ISNULL(F.KUR,0)=0 THEN 1 ELSE F.KUR END`;
             const ortak = `CONVERT(char(10), ${YEREL_GUN("F.TARIH")}, 23) gun, F.TARIH zaman, CASE WHEN F.FATURA_TIPI=1 THEN 1 ELSE 0 END tip, ISNULL(S.TUTAR,0)*${faturaKur} tutar, ISNULL(S.BIRIM_FIYAT,0) kur`;
-            const fWhere = `ISNULL(F.E_BELGE_DURUMU,0)<>4 AND ${YEREL_GUN("F.TARIH")}<=@bit`;
+            const fWhere = `ISNULL(F.E_BELGE_DURUMU,0)<>4${faturaIptalsiz(d)} AND ${YEREL_GUN("F.TARIH")}<=@bit`;
             // 3a) Barkodsuz gram / adet satırı: stok parası ve miktarı (01.10.2026 öncesi satırlarda kaydetmedeki eşleştirme) — havuza girer
             {
                 const req = pool.request().input("bit", sql.Date, p.bitis);

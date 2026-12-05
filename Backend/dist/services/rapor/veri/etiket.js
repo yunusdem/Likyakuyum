@@ -3,21 +3,24 @@ import { aralikOzeti, filtreler, kurCoz, kurTarihlerde, ozetEk, sinirla, tarihTr
 import { YEREL_GUN, saatTr } from "../kaynak.js";
 /** Fatura satırı (S) ↔ altın ürün (U) eşleşmesi */
 const SATIR_URUN = `(S.ALTIN_URUN_ID=U.ALTIN_URUN_ID OR (ISNULL(S.ALTIN_URUN_ID,0)=0 AND LEN(LTRIM(RTRIM(ISNULL(S.BARKOD,''))))>0 AND S.BARKOD=U.BARKOD))`;
+/** İptal edilmemiş fatura (F): IPTAL kolonu (göç 056) varsa o da, yoksa yalnız eski işaret */
+const iptalsiz = (iptalKolonu) => `ISNULL(F.E_BELGE_DURUMU,0)<>4${iptalKolonu ? " AND ISNULL(F.IPTAL,0)=0" : ""}`;
 /** Ürünün fiş hareketleri (satış FATURA_TIPI=1; alış / iade stoğa geri alır) — iptal hariç */
-const URUN_FISLERI = `dbo.TODVZ_FATURA_SATIRI S JOIN dbo.TODVZ_FATURA F ON F.FATURA_ID=S.FATURA_ID WHERE ${SATIR_URUN} AND ISNULL(F.E_BELGE_DURUMU,0)<>4`;
+const urunFisleri = (iptalKolonu) => `dbo.TODVZ_FATURA_SATIRI S JOIN dbo.TODVZ_FATURA F ON F.FATURA_ID=S.FATURA_ID WHERE ${SATIR_URUN} AND ${iptalsiz(iptalKolonu)}`;
 /**
  * Ürün @gun sonunda satılmış mı: o güne kadarki son fiş satırı satışsa evet; o güne kadar fiş satırı yoksa hayır —
  * yalnız hiç fiş satırı olmayan ve SATILDI=1 işaretli ürün (kaydı olmayan satış) satılmış sayılır. @gun NULL → bugünkü durum.
  */
-const SATILMIS = `(ISNULL((SELECT TOP 1 CASE WHEN F.FATURA_TIPI=1 THEN 1 ELSE 0 END FROM ${URUN_FISLERI} AND (@gun IS NULL OR ${YEREL_GUN("F.TARIH")}<=@gun) ORDER BY F.TARIH DESC, S.FATURA_SATIR_ID DESC),
-  CASE WHEN ISNULL(U.SATILDI,0)=1 AND NOT EXISTS (SELECT 1 FROM ${URUN_FISLERI}) THEN 1 ELSE 0 END)=1)`;
+const satilmis = (iptalKolonu) => `(ISNULL((SELECT TOP 1 CASE WHEN F.FATURA_TIPI=1 THEN 1 ELSE 0 END FROM ${urunFisleri(iptalKolonu)} AND (@gun IS NULL OR ${YEREL_GUN("F.TARIH")}<=@gun) ORDER BY F.TARIH DESC, S.FATURA_SATIR_ID DESC),
+  CASE WHEN ISNULL(U.SATILDI,0)=1 AND NOT EXISTS (SELECT 1 FROM ${urunFisleri(iptalKolonu)}) THEN 1 ELSE 0 END)=1)`;
 async function tablolar(pool) {
     const r = (await pool.request().query(`SELECT
     CASE WHEN OBJECT_ID('dbo.TODVZ_ALTIN_URUN','U') IS NULL THEN 0 ELSE 1 END urun,
     CASE WHEN OBJECT_ID('dbo.TODVZ_FATURA_SATIRI','U') IS NULL OR OBJECT_ID('dbo.TODVZ_FATURA','U') IS NULL THEN 0 ELSE 1 END fatura,
     CASE WHEN OBJECT_ID('dbo.TODVZ_FATURA_ODEME','U') IS NULL THEN 0 ELSE 1 END odeme,
+    CASE WHEN COL_LENGTH('dbo.TODVZ_FATURA','IPTAL') IS NULL THEN 0 ELSE 1 END iptal,
     (SELECT TOP 1 PARA_ID FROM dbo.TODVZ_PARA WHERE RTRIM(UPPER(KOD))='HAS' ORDER BY PARA_ID) hasId`)).recordset[0];
-    return { urun: !!r.urun, fatura: !!r.fatura, odeme: !!r.odeme, hasId: Number(r.hasId) || 0 };
+    return { urun: !!r.urun, fatura: !!r.fatura, odeme: !!r.odeme, iptal: !!r.fatura && !!r.iptal, hasId: Number(r.hasId) || 0 };
 }
 /** Ürün kartı süzgeçleri: ayar, grup kodu, üretici firma, banko, serbest arama (barkod / model / orijinal kod / grup-no) */
 function urunSuzgeci(req, p) {
@@ -110,7 +113,7 @@ export const ETIKET_SORGULARI = {
         const req = pool.request().input("bas", sql.Date, p.baslangic).input("bit", sql.Date, p.bitis).input("gun", sql.Date, null);
         const f = filtreler(req, p, { vezne: "V" }) + urunSuzgeci(req, p);
         const ham = (await req.query(`
-      SELECT ${URUN_KOLONLARI}, CASE WHEN ${d.fatura ? SATILMIS : "ISNULL(U.SATILDI,0)=1"} THEN 1 ELSE 0 END satildi
+      SELECT ${URUN_KOLONLARI}, CASE WHEN ${d.fatura ? satilmis(d.iptal) : "ISNULL(U.SATILDI,0)=1"} THEN 1 ELSE 0 END satildi
       FROM ${URUN_KAYNAGI}
       WHERE ${YEREL_GUN("U.TARIH")} BETWEEN @bas AND @bit${f}`)).recordset;
         const kur = await hasKurlari(pool, p, d.hasId);
@@ -152,7 +155,7 @@ export const ETIKET_SORGULARI = {
         LEFT JOIN dbo.TODVZ_CARI_KART C ON C.CARI_KART_ID=F.CARI_KART_ID
         LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID
         LEFT JOIN dbo.TODVZ_PARA FP ON FP.PARA_ID=F.PARA_ID
-      WHERE ISNULL(F.E_BELGE_DURUMU,0)<>4 AND ${YEREL_GUN("F.TARIH")} BETWEEN @bas AND @bit${f}
+      WHERE ${iptalsiz(d.iptal)} AND ${YEREL_GUN("F.TARIH")} BETWEEN @bas AND @bit${f}
       ORDER BY F.TARIH, F.FATURA_ID, S.SATIR_NO, S.FATURA_SATIR_ID`)).recordset;
         // Tahsilat: faturaların ödeme satırları (kendi parasında)
         const tahsilat = new Map();
@@ -218,7 +221,7 @@ export const ETIKET_SORGULARI = {
         const ham = (await req.query(`
       SELECT ${URUN_KOLONLARI}, DATEDIFF(day, ${YEREL_GUN("U.TARIH")}, @gun) bekleme
       FROM ${URUN_KAYNAGI}
-      WHERE ${YEREL_GUN("U.TARIH")}<=@gun AND NOT ${d.fatura ? SATILMIS : "(ISNULL(U.SATILDI,0)=1)"}${f}`)).recordset;
+      WHERE ${YEREL_GUN("U.TARIH")}<=@gun AND NOT ${d.fatura ? satilmis(d.iptal) : "(ISNULL(U.SATILDI,0)=1)"}${f}`)).recordset;
         const kur = await hasKurlari(pool, { ...p, kurTarihi: p.kurTarihi || gun }, d.hasId);
         const kip = p.siralama || "ayar";
         const satirlar = ham.map((r) => ({

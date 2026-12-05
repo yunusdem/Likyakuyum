@@ -41,6 +41,8 @@ export function belgeHali(r) {
         return "GONDERILMEDI"; // HATA: ICE belgeyi reddetti, geçerli belge yok
     }
     const k = temiz(r.KAYNAK_DURUM);
+    if (k === "ESKI_DONEM")
+        return "ESKI_DONEM";
     if (k === "GONDERILDI" || Number(r.ESKI_DURUM || 0) !== 0)
         return "ESKI";
     if (k && k !== "GONDERILMEDI" && k !== "HATA")

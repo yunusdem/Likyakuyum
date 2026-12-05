@@ -12,6 +12,7 @@ import { baglantiSina, firmaDbAnahtari } from "./firmaBaglanti.service.js";
 import { FirmaService } from "./firma.service.js";
 import { KullaniciService } from "./kullanici.service.js";
 import { semaGocUygula } from "../semaGoc.service.js";
+import { sablonUrunleriniTemizle, urunTemizligiMetni } from "./sablonTemizligi.js";
 /**
  * Bulut firma: sunucumuzda şablon yedeğinden (LIKYA_SABLON) yeni, boş bir firma veritabanı açar.
  * docs/BULUT_VE_EXE_LISANS_YOL_HARITASI.md, 6.1 · Kararlar K1-K4.
@@ -208,11 +209,15 @@ export class KlonService {
             });
             yeniDbHavuzu.close().catch(() => undefined);
             let goc = { onceki: 0, sonraki: 0, uygulanan: [] };
+            let urunTemizligi = [];
             await klonIle(dbName, async (pool) => {
                 // Şablon yedeği yalnız canlı sürüm yayınında yenilenir; arada eklenen göçler (ör. kullanıcı kartı kolonları) yedekte yoktur.
                 // Firma, çalışan kodun beklediği şemayla açılsın: ilk kullanıcı kaydı eksik kolonda düşmesin (30.11.2026, OZKAN001).
                 // Veritabanının sahibi klon hesabı olduğundan DDL yetkisi vardır; bir göç hata verirse oluşturma tamamen geri alınır.
                 goc = await semaGocUygula(pool);
+                // Şablonda kalmış kaynak firma ürünleri yeni firmaya geçmesin: hiç fişi yokken vezne eksi başlıyordu (04.12.2026, sablonTemizligi.ts).
+                // Şablon yedeği eski olsa da (yayından önce açılan firma, eski exe paketi) firma temiz açılır.
+                urunTemizligi = await sablonUrunleriniTemizle(pool);
                 await pool.request().batch(`CREATE USER ${kd(dbUser)} FOR LOGIN ${kd(dbUser)}; ALTER ROLE [db_owner] ADD MEMBER ${kd(dbUser)};`);
                 await pool
                     .request()
@@ -278,6 +283,7 @@ export class KlonService {
                     semaSurumu: goc.sonraki,
                     sablonSemaSurumu: goc.onceki,
                     uygulananGocler: goc.uygulanan,
+                    ...(urunTemizligi.length ? { sablondanSilinenUrun: urunTemizligiMetni(urunTemizligi) } : {}),
                     ilkKullanici: kullanici.kullaniciAdi,
                     lisansBitis: girdi.lisansBitis,
                     kullaniciLimiti: girdi.kullaniciLimiti,

@@ -363,11 +363,17 @@ export class CariSqlRepository {
             return null;
         const cleanAd = ad.trim().toLocaleUpperCase("tr-TR");
         try {
+            // Türkçe harf ve boşluk farkı yok sayılır: country-state-city "Istanbul" (→ "ISTANBUL") listedeki "İSTANBUL"u,
+            // "Afyonkarahisar" "Afyon karahisar"ı bulur; yoksa aynı il ikinci kez eklenirdi. Birebir aynı yazılan önce gelir.
             const findRes = await pool
                 .request()
                 .input("tur", sql.Int, tur)
                 .input("ad", sql.VarChar(100), cleanAd)
-                .query(`SELECT TOP 1 TABLO_MADDESI_ID FROM [dbo].[TODVZ_TABLO_MADDESI] WHERE TUR = @tur AND UPPER(LTRIM(RTRIM(AD))) = @ad`);
+                .input("adKatli", sql.NVarChar(200), cleanAd.replace(/\s+/g, ""))
+                .query(`SELECT TOP 1 TABLO_MADDESI_ID FROM [dbo].[TODVZ_TABLO_MADDESI]
+                WHERE TUR = @tur
+                  AND REPLACE(CAST(LTRIM(RTRIM(AD)) AS nvarchar(200)), N' ', N'') COLLATE Latin1_General_CI_AI = @adKatli COLLATE Latin1_General_CI_AI
+                ORDER BY CASE WHEN UPPER(LTRIM(RTRIM(AD))) = @ad THEN 0 ELSE 1 END, TABLO_MADDESI_ID`);
             if (findRes.recordset.length > 0) {
                 return findRes.recordset[0].TABLO_MADDESI_ID;
             }
@@ -390,6 +396,20 @@ export class CariSqlRepository {
     }
     static async sanitizeFkIds(data, pool) {
         const copy = { ...data };
+        // İl kimliği il (TUR=3), ilçe kimliği ilçe (TUR=2) satırı olmalı. Cari Kart il listesinde bulamadığı ilde plakayı (34)
+        // kayıt numarası diye gönderiyordu; şablon veritabanlarında 34 = TAVAS vergi dairesi → e-Döviz belgesinde il "TAVAS".
+        // Türü tutmayan kimlik bırakılır; il / ilçe adı geldiyse aşağıda adla bulunur ya da eklenir.
+        const ilIlceIds = [copy.ilId, copy.ilceId].map(Number).filter((n) => Number.isInteger(n) && n > 0);
+        if (ilIlceIds.length > 0) {
+            const turRes = await pool.request().query(`
+        SELECT [TABLO_MADDESI_ID] AS ID, CAST([TUR] AS int) AS TUR FROM [dbo].[TODVZ_TABLO_MADDESI] WHERE [TABLO_MADDESI_ID] IN (${ilIlceIds.join(",")})
+      `);
+            const turu = new Map(turRes.recordset.map((r) => [Number(r.ID), Number(r.TUR)]));
+            if (copy.ilId && turu.get(Number(copy.ilId)) !== 3)
+                copy.ilId = null;
+            if (copy.ilceId && turu.get(Number(copy.ilceId)) !== 2)
+                copy.ilceId = null;
+        }
         // 0. Auto-resolve or create İl and İlçe if provided by name
         if (copy.ilAdi && (!copy.ilId || isNaN(Number(copy.ilId)))) {
             const resolvedIlId = await this.ensureTabloMaddesi(3, copy.ilAdi, null, pool);

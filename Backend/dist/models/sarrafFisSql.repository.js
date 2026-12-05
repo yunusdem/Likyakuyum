@@ -96,9 +96,10 @@ export class SarrafFisSqlRepository {
     static async getFisList(filters, dbContext) {
         try {
             const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+            await this.ensureSchema(pool); // IPTAL kolonu (göç 056)
             let query = `
         SELECT TOP (@limit)
-          SF.SARRAF_FISI_ID AS sarrafFisiId, ISNULL(RTRIM(SF.FIS_NO),'') AS fisNo,
+          SF.SARRAF_FISI_ID AS sarrafFisiId, ISNULL(RTRIM(SF.FIS_NO),'') AS fisNo, CAST(ISNULL(SF.IPTAL,0) AS int) AS iptal,
           CONVERT(varchar(10),SF.TARIH,120) AS tarih, SF.TIP AS tip,
           CASE SF.TIP WHEN 0 THEN N'Alış' ELSE N'Satış' END AS tipLabel,
           ISNULL(SF.UNVAN,N'İsim beyan edilmemiştir') AS unvan,
@@ -147,6 +148,7 @@ export class SarrafFisSqlRepository {
                 vezneKod: (r.vezneKod || "").trim(), eklemeZamani: r.eklemeZamani ? String(r.eklemeZamani) : undefined,
                 kullaniciId: Number(r.kullaniciId) || 0,
                 ekleyenId: Number(r.ekleyenId) || 0,
+                iptal: Number(r.iptal) === 1,
             }));
         }
         catch (err) {
@@ -171,6 +173,10 @@ export class SarrafFisSqlRepository {
         IF COL_LENGTH('dbo.TODVZ_ODEME_SATIRI', 'ADET') IS NULL ALTER TABLE dbo.TODVZ_ODEME_SATIRI ADD [ADET] FLOAT NULL;
         IF COL_LENGTH('dbo.TODVZ_ODEME_SATIRI', 'BANKA_ID') IS NULL ALTER TABLE dbo.TODVZ_ODEME_SATIRI ADD [BANKA_ID] INT NULL;
         IF COL_LENGTH('dbo.TODVZ_ODEME_SATIRI', 'CARI_KART_ID') IS NULL ALTER TABLE dbo.TODVZ_ODEME_SATIRI ADD [CARI_KART_ID] INT NULL;
+        -- Fiş iptali (göç 056; docs/EBELGE_IPTAL_YOL_HARITASI.md K8): fiş silinmez, iptal işaretli kalır
+        IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'IPTAL') IS NULL ALTER TABLE dbo.TODVZ_SARRAF_FISI ADD [IPTAL] BIT NOT NULL CONSTRAINT DF_TODVZ_SARRAF_FISI_IPTAL DEFAULT (0);
+        IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'IPTAL_TARIHI') IS NULL ALTER TABLE dbo.TODVZ_SARRAF_FISI ADD [IPTAL_TARIHI] DATETIME NULL;
+        IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'IPTAL_EDEN_ID') IS NULL ALTER TABLE dbo.TODVZ_SARRAF_FISI ADD [IPTAL_EDEN_ID] INT NULL;
       `).catch(() => { });
             await ensureSarrafStoredProcedures(pool).catch(() => { });
         }
@@ -1334,32 +1340,116 @@ export class SarrafFisSqlRepository {
             // POS kayıtları silinmez (ortak alan denetimi 19.11.2026, #9): fişin tahsil edilmiş ve iade işareti olmayan çekimleri
             // "iade bekliyor" olur (K14; IADE_DURUMU 1, POS modülünün iadeIsaretle'siyle aynı alanlar). Bekleyen / belirsiz işlemlere dokunulmaz.
             // Ekran uyarısı için işaretlenen çekimlerin adedi ve tutarı OUTPUT ile alınır (ortak alan denetimi 19.11.2026)
-            const iade = { iadeBekleyenAdet: 0, iadeBekleyenTutar: 0 };
-            await pool.request()
-                .input("FID", sql.Int, sarrafFisiId)
-                .input("KID", sql.Int, kullaniciId || null)
-                .query(`
-          DECLARE @IADE TABLE (TUTAR FLOAT);
-          IF OBJECT_ID('dbo.TODVZ_POS_ISLEM','U') IS NOT NULL
-            UPDATE [dbo].[TODVZ_POS_ISLEM]
-            SET IADE_DURUMU = 1, IADE_KULLANICI_ID = @KID, IADE_ZAMANI = GETDATE()
-            OUTPUT inserted.TUTAR INTO @IADE (TUTAR)
-            WHERE BELGE_TURU = 'sarraf' AND BELGE_ID = @FID AND DURUM = 'ONAY' AND IADE_DURUMU = 0;
-          SELECT COUNT(*) AS ADET, ISNULL(SUM(TUTAR), 0) AS TUTAR FROM @IADE;`)
-                .then((r) => {
-                const s = r.recordset?.[0] || {};
-                iade.iadeBekleyenAdet = Number(s.ADET) || 0;
-                iade.iadeBekleyenTutar = Math.round((Number(s.TUTAR) || 0) * 100) / 100;
-                if (iade.iadeBekleyenAdet > 0)
-                    logger.info(`Sarraf fişi #${sarrafFisiId} silindi; ${iade.iadeBekleyenAdet} POS çekimi (${iade.iadeBekleyenTutar} TL) "iade bekliyor" işaretlendi.`);
-            })
-                .catch((e) => logger.warn("Sarraf fişinin POS çekimleri iade bekliyor işaretlenemedi:", e?.message));
-            return iade;
+            return await SarrafFisSqlRepository.posIadeBekliyor(pool, sarrafFisiId, kullaniciId, "silindi");
         }
         catch (err) {
             logger.error("deleteFis error:", err);
             throw ApiError.internal("Sarraf fişi silinemedi: " + (err?.message || ""));
         }
+    }
+    /**
+     * Fiş iptali (docs/EBELGE_IPTAL_YOL_HARITASI.md K8, 4.2b): `SODVZ_SARRAF_FISI_SIL` (göç 034) + `deleteFis`'in etkileri, fiş ve
+     * satırları silinmeden, tek işlemde: kalem ve vezneye işlenen ödeme satırlarının vezne etkisi geri alınır, barkodlu ürün
+     * işlemleri (URUN_OGESI_ISLEMI) ve işçilik / hesap ödemesi kasa kayıtları silinir, fiş IPTAL=1 olur. Sonra (silmedeki gibi,
+     * hatası iptali geri almaz) POS çekimleri "iade bekliyor" işaretlenir. ICE tarafı KuyumFisIptalService'te; bu yalnız fiş.
+     */
+    static async iptalEt(sarrafFisiId, kullaniciId, dbContext) {
+        const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+        await SarrafFisSqlRepository.ensureSchema(pool);
+        // Kasa kaydı açıklamaları deleteFis'teki gibi parametreyle (sabit metin veritabanı kod sayfasına farklı çevrilebilir)
+        const fisNo = String((await pool.request().input("ID", sql.Int, sarrafFisiId).query(`SELECT RTRIM(ISNULL(FIS_NO,'')) f FROM [dbo].[TODVZ_SARRAF_FISI] WHERE SARRAF_FISI_ID = @ID`)).recordset[0]?.f || "");
+        try {
+            await pool.request()
+                .input("ID", sql.Int, sarrafFisiId)
+                .input("K", sql.Int, kullaniciId || null)
+                .input("FIS_NO", sql.VarChar(50), fisNo)
+                .input("A_ISC", sql.VarChar(200), `Sarraf Fişi İşçilik - Fiş No: ${fisNo}`)
+                .input("A_ODE", sql.VarChar(200), `%Sarraf Fişi Ödeme - Fiş No: ${fisNo}%`)
+                .query(`
+          SET XACT_ABORT ON;
+          BEGIN TRAN;
+          DECLARE @IPTAL BIT;
+          SELECT @IPTAL = ISNULL(IPTAL, 0) FROM dbo.TODVZ_SARRAF_FISI WITH (UPDLOCK, HOLDLOCK) WHERE SARRAF_FISI_ID = @ID;
+          IF @IPTAL IS NULL BEGIN ROLLBACK; THROW 50404, 'Sarraf fişi bulunamadı.', 1; END;
+          IF @IPTAL = 1 BEGIN ROLLBACK; THROW 50409, 'Bu sarraf fişi zaten iptal edilmiş.', 1; END;
+
+          -- 1. Kalemlerin vezne etkisi (silme yordamı adım 1, birebir)
+          UPDATE B SET B.MIKTAR = B.MIKTAR - SX.MIKTAR
+          FROM (SELECT SFS.URUN_ID, SF.VEZNE_ID, SUM(CASE WHEN SF.TIP = 0 THEN 1.0 ELSE -1.0 END *
+                  CASE WHEN ISNULL(SFS.URUN_TIPI, PR.URUN_TIPI) IN (1, 2) THEN SFS.MIKTAR
+                       WHEN ISNULL(SFS.URUN_TIPI, PR.URUN_TIPI) IN (0, 3)
+                         THEN CASE WHEN ISNULL(SFS.ADET, 0) > 0 THEN SFS.ADET ELSE (CASE WHEN ISNULL(SFS.MIKTAR, 0) > 0 THEN SFS.MIKTAR ELSE 1 END) END
+                       ELSE SFS.MIKTAR END) AS MIKTAR
+                FROM dbo.TODVZ_SARRAF_FISI SF
+                  INNER JOIN dbo.TODVZ_SARRAF_FISI_SATIRI SFS ON SF.SARRAF_FISI_ID = SFS.SARRAF_FISI_ID
+                  INNER JOIN dbo.TODVZ_PARA PR ON PR.PARA_ID = SFS.URUN_ID
+                WHERE SF.SARRAF_FISI_ID = @ID
+                GROUP BY SFS.URUN_ID, SF.VEZNE_ID) AS SX
+            INNER JOIN dbo.TODVZ_VEZNE_BAKIYE B ON B.VEZNE_ID = SX.VEZNE_ID AND B.PARA_ID = SX.URUN_ID;
+
+          -- 2. Vezneye işlenen ödeme satırları (adım 2, birebir)
+          UPDATE B SET B.MIKTAR = B.MIKTAR - SX.MIKTAR
+          FROM (SELECT COALESCE(SFS.PARA_ID, 1) AS PARA_ID, SF.VEZNE_ID, SUM(CASE WHEN SF.TIP = 1 THEN 1.0 ELSE -1.0 END * SFS.MIKTAR) AS MIKTAR
+                FROM dbo.TODVZ_SARRAF_FISI SF
+                  INNER JOIN dbo.TODVZ_ODEME_SATIRI SFS ON SF.SARRAF_FISI_ID = SFS.SARRAF_FISI_ID
+                WHERE SF.SARRAF_FISI_ID = @ID AND ISNULL(SFS.ODEME_ARACI_TURU, 0) = 0 AND SFS.ISLEME_YERI = 0
+                GROUP BY COALESCE(SFS.PARA_ID, 1), SF.VEZNE_ID) AS SX
+            INNER JOIN dbo.TODVZ_VEZNE_BAKIYE B ON B.VEZNE_ID = SX.VEZNE_ID AND B.PARA_ID = SX.PARA_ID;
+
+          -- 3. Barkodlu ürün işlemleri (adım 3): ürün yeniden stokta görünür
+          IF OBJECT_ID('dbo.TODVZ_URUN_OGESI_ISLEMI', 'U') IS NOT NULL
+            DELETE OG FROM dbo.TODVZ_SARRAF_FISI_SATIRI S
+              INNER JOIN dbo.TODVZ_URUN_OGESI_ISLEMI OG ON OG.SARRAF_FISI_SATIRI_ID = S.SARRAF_FISI_SATIRI_ID
+            WHERE S.SARRAF_FISI_ID = @ID;
+
+          -- 4. İşçilik ve hesap ödemesi kasa kayıtları (deleteFis ile aynı açıklamalar)
+          IF @FIS_NO <> '' AND OBJECT_ID('dbo.TODVZ_HESAP_HAREKETI', 'U') IS NOT NULL
+            DELETE FROM dbo.TODVZ_HESAP_HAREKETI WHERE ACIKLAMA = @A_ISC OR ACIKLAMA LIKE @A_ODE;
+
+          UPDATE dbo.TODVZ_SARRAF_FISI SET IPTAL = 1, IPTAL_TARIHI = GETDATE(), IPTAL_EDEN_ID = @K WHERE SARRAF_FISI_ID = @ID;
+          COMMIT;`);
+        }
+        catch (err) {
+            const no = Number(err?.number ?? err?.originalError?.info?.number);
+            if (no === 50404)
+                throw ApiError.notFound("Sarraf fişi bulunamadı.");
+            if (no === 50409)
+                throw ApiError.badRequest("Bu sarraf fişi zaten iptal edilmiş.");
+            logger.error("iptalEt (sarraf) error:", err);
+            throw ApiError.internal("Sarraf fişi iptal edilemedi: " + (err?.message || ""));
+        }
+        return SarrafFisSqlRepository.posIadeBekliyor(pool, sarrafFisiId, kullaniciId, "iptal edildi");
+    }
+    /** Fişin tahsil edilmiş, iade işareti olmayan POS çekimleri "iade bekliyor" olur (POS K14); hata fişi geri almaz, yalnız uyarı */
+    static async posIadeBekliyor(pool, sarrafFisiId, kullaniciId, olay) {
+        const iade = { iadeBekleyenAdet: 0, iadeBekleyenTutar: 0 };
+        await pool.request()
+            .input("FID", sql.Int, sarrafFisiId)
+            .input("KID", sql.Int, kullaniciId || null)
+            .query(`
+        DECLARE @IADE TABLE (TUTAR FLOAT);
+        IF OBJECT_ID('dbo.TODVZ_POS_ISLEM','U') IS NOT NULL
+          UPDATE [dbo].[TODVZ_POS_ISLEM]
+          SET IADE_DURUMU = 1, IADE_KULLANICI_ID = @KID, IADE_ZAMANI = GETDATE()
+          OUTPUT inserted.TUTAR INTO @IADE (TUTAR)
+          WHERE BELGE_TURU = 'sarraf' AND BELGE_ID = @FID AND DURUM = 'ONAY' AND IADE_DURUMU = 0;
+        SELECT COUNT(*) AS ADET, ISNULL(SUM(TUTAR), 0) AS TUTAR FROM @IADE;`)
+            .then((r) => {
+            const s = r.recordset?.[0] || {};
+            iade.iadeBekleyenAdet = Number(s.ADET) || 0;
+            iade.iadeBekleyenTutar = Math.round((Number(s.TUTAR) || 0) * 100) / 100;
+            if (iade.iadeBekleyenAdet > 0)
+                logger.info(`Sarraf fişi #${sarrafFisiId} ${olay}; ${iade.iadeBekleyenAdet} POS çekimi (${iade.iadeBekleyenTutar} TL) "iade bekliyor" işaretlendi.`);
+        })
+            .catch((e) => logger.warn("Sarraf fişinin POS çekimleri iade bekliyor işaretlenemedi:", e?.message));
+        return iade;
+    }
+    /** Fişin iptal işareti; fiş yoksa null (kolon yoksa 0: göç 056 öncesi) */
+    static async iptalMi(pool, sarrafFisiId) {
+        const r = await pool.request().input("ID", sql.Int, sarrafFisiId).query(`
+      IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'IPTAL') IS NULL SELECT CAST(0 AS INT) AS IPTAL FROM dbo.TODVZ_SARRAF_FISI WHERE SARRAF_FISI_ID = @ID;
+      ELSE EXEC sp_executesql N'SELECT CAST(ISNULL(IPTAL, 0) AS INT) AS IPTAL FROM dbo.TODVZ_SARRAF_FISI WHERE SARRAF_FISI_ID = @ID', N'@ID INT', @ID;`);
+        return r.recordset.length ? Number(r.recordset[0].IPTAL) === 1 : null;
     }
     static async saveDetay(dto, dbContext) {
         try {

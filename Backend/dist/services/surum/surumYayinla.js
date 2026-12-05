@@ -11,6 +11,7 @@ import { ZipYazici, klasorEkle } from "../../utils/zip.js";
 import { klasorKopyala } from "../../utils/dosya.utils.js";
 import { enYuksekGoc, gocDosyalari, gocKlasoru, semaGocUygula } from "../semaGoc.service.js";
 import { kd, klonIle, klonYapilandirildiMi } from "../admin/klon.service.js";
+import { sablonUrunleriniTemizle, urunTemizligiMetni } from "../admin/sablonTemizligi.js";
 import { butunlukListesiUret, paketImzala, sha256Dosya } from "./paketImza.js";
 import { DestekService } from "../destek/destek.service.js";
 /** 1.0.0+20261006.153012 (Türkiye saati; aynı dakikada iki yayın çakışmasın diye saniyeli) */
@@ -107,6 +108,23 @@ export const surumYayinla = async (s) => {
         fs.rmSync(hazirlik, { recursive: true, force: true });
     }
 };
+/**
+ * Şablonu (LIKYA_SABLON) günceller: göçler + şablonda kalmış barkodlu ürünlerin silinmesi (sablonTemizligi.ts; şablon R2016_dvz'den
+ * kurulurken ürünler "tanım" sayılıp bırakılmıştı). Biri bir şey değiştirdiyse şablon yedeği (yeni firmalar ve kurulum paketi ondan açılır)
+ * yenilenir. Dönen metin dağıtım günlüğüne yazılır.
+ */
+export const sablonuGuncelle = async (dosyalar = gocDosyalari()) => {
+    const r = await klonIle("LIKYA_SABLON", async (pool) => ({ goc: await semaGocUygula(pool, dosyalar), urun: await sablonUrunleriniTemizle(pool) }));
+    const degisti = [
+        ...(r.goc.uygulanan.length ? [r.goc.uygulanan.join(", ")] : []),
+        ...(r.urun.length ? [`şablondan barkodlu ürün silindi: ${urunTemizligiMetni(r.urun)}`] : []),
+    ];
+    if (!degisti.length)
+        return "güncel";
+    const yedek = await AyarSqlRepository.oku("SABLON_YEDEK_DOSYASI");
+    await klonIle("master", (pool) => pool.request().input("yol", sql.NVarChar(400), yedek).query(`BACKUP DATABASE ${kd("LIKYA_SABLON")} TO DISK = @yol WITH INIT, FORMAT, CHECKSUM`));
+    return `güncellendi (${degisti.join("; ")}), yedek yenilendi`;
+};
 /** Göçleri şablona ve bulut firmalarına uygular, şablon yedeğini yeniler. Bir firmadaki hata diğerlerini durdurmaz. */
 export const semaYay = async (log = () => undefined) => {
     const dosyalar = gocDosyalari();
@@ -122,12 +140,7 @@ export const semaYay = async (log = () => undefined) => {
     }
     else
         try {
-            const r = await klonIle("LIKYA_SABLON", (pool) => semaGocUygula(pool, dosyalar));
-            if (r.uygulanan.length) {
-                const yedek = await AyarSqlRepository.oku("SABLON_YEDEK_DOSYASI");
-                await klonIle("master", (pool) => pool.request().input("yol", sql.NVarChar(400), yedek).query(`BACKUP DATABASE ${kd("LIKYA_SABLON")} TO DISK = @yol WITH INIT, FORMAT, CHECKSUM`));
-            }
-            sonuc.sablon = r.uygulanan.length ? `güncellendi (${r.uygulanan.join(", ")}), yedek yenilendi` : "güncel";
+            sonuc.sablon = await sablonuGuncelle(dosyalar);
         }
         catch (err) {
             sonuc.sablon = `HATA: ${err?.message}`;

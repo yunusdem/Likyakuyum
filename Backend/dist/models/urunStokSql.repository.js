@@ -1,5 +1,6 @@
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
+import { iptalsizVe, kuyumIptalKolonlari } from "../utils/kuyumIptal.js";
 export class UrunStokSqlRepository {
     static async pool(dbContext) {
         return getDbPool(dbContext?.dbServer, dbContext?.dbName);
@@ -75,6 +76,8 @@ export class UrunStokSqlRepository {
         }
         const cariVar = (await pool.request().query("SELECT OBJECT_ID('dbo.TODVZ_CARI_KART') id")).recordset[0]?.id != null;
         const faturaVar = (await pool.request().query("SELECT OBJECT_ID('dbo.TODVZ_FATURA_SATIRI') id")).recordset[0]?.id != null;
+        // İptal edilen perakende fişi (göç 056) son satış sayılmaz — silinmiş gibi (docs/EBELGE_IPTAL_YOL_HARITASI.md K8)
+        const faturaIptal = faturaVar && (await kuyumIptalKolonlari(pool)).fatura;
         // KONSINYE / KATALOG eski şemada ve göçsüz (yeni / aktarılan) firmada olmayabilir; yoksa 0 okunur, rapor hata vermez
         // (ortak alan denetimi 19.11.2026, #26)
         const ekKolonlar = (await pool.request().query(`SELECT CASE WHEN COL_LENGTH('dbo.${tablo}','KONSINYE') IS NULL THEN 0 ELSE 1 END konsinye,
@@ -89,7 +92,7 @@ export class UrunStokSqlRepository {
           FROM dbo.TODVZ_FATURA_SATIRI S
           JOIN dbo.TODVZ_FATURA F ON F.FATURA_ID = S.FATURA_ID
           ${cariVar ? "LEFT JOIN dbo.TODVZ_CARI_KART C ON C.CARI_KART_ID = F.CARI_KART_ID" : ""}
-          WHERE ${eslesme} AND ISNULL(F.FATURA_TIPI,1) = 1 AND ISNULL(F.E_BELGE_DURUMU,0) <> 4
+          WHERE ${eslesme} AND ISNULL(F.FATURA_TIPI,1) = 1 AND ISNULL(F.E_BELGE_DURUMU,0) <> 4${iptalsizVe(faturaIptal, "F")}
           ORDER BY F.TARIH DESC, S.FATURA_SATIR_ID DESC
         ) SAT`
             : `OUTER APPLY (SELECT CAST(NULL AS int) FATURA_ID, CAST(NULL AS varchar(50)) FATURA_NO, CAST(NULL AS datetime) SATIS_TARIHI, CAST(NULL AS int) CARI_KART_ID,

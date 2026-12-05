@@ -1,4 +1,4 @@
-import { IKILI_TIPLER, METIN_TIPLERI, SAYI_TIPLERI, karakterUzunlugu, kolonBul, q, tabloBul, tamAd, tipTanimi, } from "./aktarimSema.js";
+import { IKILI_TIPLER, METIN_TIPLERI, SAYI_TIPLERI, karakterUzunlugu, kolonBul, q, tabloBul, tabloOlusturmaKomutu, tamAd, tipTanimi, } from "./aktarimSema.js";
 /**
  * Ortama göre bilerek yeniden yazılan yapılandırma kolonları: aktarımda DegerKurali ile yazılır; bağımsız doğrulamada
  * (aktarım bilgisi olmadan) karşılaştırılmaz.
@@ -13,6 +13,19 @@ export const BIRAKILABILIR_KOLONLAR = [
     // Muhasebe fiş satırındaki "servis oluşturdu" işareti bizim sürümde yok; yalnız hayır (0) iken bırakılır, evet olan satır varsa aktarım durur
     { tablo: "TODVZ_MUH_FIS_SATIRI", kolon: "SERVIS_OLUSTURDU", izinli: (k) => `ISNULL(${k}, 0) = 0`, aciklama: "Eski SERVIS_OLUSTURDU yalnız hayır (0) iken bırakılır" },
 ];
+/**
+ * Eski sürümde dolu olabilen, bizim programda karşılığı olmayan (ekran tercihi gibi) kolonlar: aktarılmaz, dolu satır sayısı rapora
+ * UYARI olarak yazılır, aktarımı durdurmaz (§14.6 S3, SEBAT 2023.07.14 sürümü).
+ */
+export const RAPORLA_BIRAKILAN_KOLONLAR = [
+    { tablo: "TODVZ_KULLANICI", kolon: "ARKA_RENK", aciklama: "kullanıcının ekran arka plan rengi" },
+    { tablo: "TODVZ_KULLANICI", kolon: "MENU_TIP", aciklama: "kullanıcının menü görünüm tipi" },
+];
+/**
+ * Bizim şemada olmayan tablo eklenti tablosu mu (§14.6 S1): eski programın kendi adı (TODVZ…) ya da bizim adımız (LKY…) değilse.
+ * Eklenti tablosu hedefte aynı yapıyla kurulup birebir kopyalanır; TODVZ… eksik tablo sürüm farkıdır, kural ister (KAYIP_TABLO).
+ */
+export const eklentiTablosuMu = (ad) => !/^(TODVZ|LKY)/i.test(ad);
 /**
  * Eski sürümde boş bırakılabilen, bizim şemada zorunlu (NOT NULL) kolonlar için boş değerin karşılığı (19.11.2026 denetimi).
  * Burada yoksa: hedef kolonun şemadaki sabit varsayılanı yazılır; o da yoksa boş satır varken aktarım incelemede durur
@@ -100,6 +113,20 @@ export const KOLON_KURALLARI = [
         tuketilen: ["NOTER_MUSAVIR_KIMLIK_NO"],
         aciklama: "Eski NOTER_MUSAVIR_KIMLIK_NO → VERGI_SORGULAYAN_TC_NO",
     },
+    // SEBAT (2023.07.14 + YWS eklentisi, §14.6 S3): PARA.TIP eklentinin ürün sınıfı (YWS_KURLAR_PARA: TIP 1 = kur ekranındaki dövizler);
+    // 0 / 2 kuyum ürünleri. KUYUM işaretsiz GLD Has Altın TIP 0: bizde altın. Kuyum = KUYUM işaretli ya da TIP 0 / 2.
+    {
+        tablo: "TODVZ_PARA",
+        hedef: "URUN_TIPI",
+        gereken: ["KUYUM", "TIP"],
+        ifade: (k) => `CASE WHEN ISNULL(${k("KUYUM")}, 0) = 1 OR ISNULL(${k("TIP")}, -1) IN (0, 2) THEN CASE WHEN UPPER(ISNULL(${k("AD")}, N'')) LIKE N'%GÜMÜŞ%' OR UPPER(ISNULL(${k("AD")}, N'')) LIKE N'%GUMUS%' THEN 2 ELSE 1 END ELSE 0 END`,
+        tuketilen: ["KUYUM", "TIP"],
+        aciklama: "Eski KUYUM işareti ya da eklentinin TIP sınıfı (0 / 2 kuyum, 1 döviz) → URUN_TIPI (0 döviz, 1 altın, adında GÜMÜŞ geçen 2 gümüş)",
+        bilgi: {
+            kosul: (k) => `ISNULL(${k("KUYUM")}, 0) = 0 AND ISNULL(${k("TIP")}, -1) IN (0, 2)`,
+            mesaj: "TODVZ_PARA: KUYUM işaretsiz ama eklentide kuyum sınıfında (TIP 0 / 2) olan ürün altın sayıldı (GLD Has Altın gibi)",
+        },
+    },
     {
         tablo: "TODVZ_PARA",
         hedef: "URUN_TIPI",
@@ -112,11 +139,33 @@ export const KOLON_KURALLARI = [
     {
         tablo: "TODVZ_PARA",
         hedef: "BIRIM",
+        gereken: ["KUYUM", "TIP"],
+        ifade: (k) => `CASE WHEN ISNULL(${k("KUYUM")}, 0) = 1 OR ISNULL(${k("TIP")}, -1) IN (0, 2) THEN 0 ELSE NULL END`,
+        aciklama: "Kuyum ürününde (KUYUM ya da eklenti TIP 0 / 2) BIRIM 0 (CKODVZ_PARA kuralı: döviz → BIRIM boş)",
+    },
+    {
+        tablo: "TODVZ_PARA",
+        hedef: "BIRIM",
         gereken: ["KUYUM"],
         ifade: (k) => `CASE WHEN ISNULL(${k("KUYUM")}, 0) = 1 THEN 0 ELSE NULL END`,
         aciklama: "Kuyum ürününde BIRIM 0 (CKODVZ_PARA kuralı: döviz → BIRIM boş)",
     },
     { tablo: "TODVZ_FIS", hedef: "BELGE_TURU", gereken: [], ifade: () => "0", aciklama: "BELGE_TURU 0 (yeni fiş kaydıyla aynı)" },
+    // SEBAT (2023.07.14, §14.6 S3): kullanıcı kartındaki eski YONETICI işareti. Bizde tam yetki kartın Sistem Yöneticisi işaretinden
+    // (İçe Aktar kartı merkeze alır); YONETICI = 1 olan kullanıcı Sistem Yöneticisi işaretli gelir.
+    {
+        tablo: "TODVZ_KULLANICI",
+        hedef: "SISTEM_YONETICISI",
+        gereken: ["SISTEM_YONETICISI", "YONETICI"],
+        kaynaktaVarsaDa: true,
+        ifade: (k) => `CASE WHEN TRY_CONVERT(int, ${k("YONETICI")}) = 1 THEN CAST(1 AS bit) ELSE CAST(${k("SISTEM_YONETICISI")} AS bit) END`,
+        tuketilen: ["YONETICI"],
+        aciklama: "Eski (2023) kullanıcı YONETICI = 1 → SISTEM_YONETICISI işaretli (tam yetki)",
+        bilgi: {
+            kosul: (k) => `TRY_CONVERT(int, ${k("YONETICI")}) = 1 AND ISNULL(CAST(${k("SISTEM_YONETICISI")} AS int), 0) = 0`,
+            mesaj: "TODVZ_KULLANICI: eski programda YONETICI = 1 olan kullanıcı Sistem Yöneticisi işaretlendi",
+        },
+    },
     {
         tablo: "TODVZ_FIS",
         hedef: "E_FATURA_ETTN",
@@ -285,9 +334,30 @@ const anahtarHaritasi = (hedef, kopyalananlar) => {
 export const planOlustur = (kaynakDb, hedefDb, kaynak, hedef, secenek = {}) => {
     const plan = { kaynakDb, hedefDb, tablolar: [], engeller: [], denetimler: [], kurallar: [], bosBirakilan: [] };
     const kopyalananlar = new Set();
+    const eklentiler = [];
     // 1) Kaynaktaki her tablo
     for (const kt of [...kaynak.values()].sort((a, b) => a.ad.localeCompare(b.ad))) {
         const ht = tabloBul(hedef, kt.ad);
+        if (!ht && eklentiTablosuMu(kt.ad)) {
+            // Eklenti tablosu (§14.6 S1): hedefte aynı yapıyla kurulur, birebir kopyalanır (boşsa da kurulur: "aynen")
+            const k = tabloOlusturmaKomutu(hedefDb, kt);
+            if ("hata" in k) {
+                if (kt.satir > 0) {
+                    plan.engeller.push({ kod: "KAYIP_TABLO", seviye: "ENGEL", mesaj: `${kt.ad} tablosu (${kt.satir} satır) bizim şemada yok ve aynı yapıyla kurulamıyor (${k.hata}); veri kaybolur. Bu tablo için kural eklenmeli.` });
+                }
+                else {
+                    plan.tablolar.push({ tablo: kt.ad, islem: "ATLA", kaynakSatir: 0, hedefSatir: 0, kolonlar: [], kimlikEkle: false, anahtar: [], notlar: [`Boş tablo, bizim şemada yok ve kurulamıyor (${k.hata}); atlandı.`] });
+                }
+                continue;
+            }
+            const yapi = { ...kt, kolonlar: kt.kolonlar.map((x) => ({ ...x })), birincilAnahtar: [...kt.birincilAnahtar], satir: 0, bagliOlduguTablolar: [], tetikler: [] };
+            const tp = tabloPlani(plan, kt, yapi, secenek);
+            tp.olustur = k.komut;
+            tp.notlar.push("Bizim şemada yok (eklenti tablosu): aynı yapıyla oluşturulur, birebir kopyalanır.");
+            plan.tablolar.push(tp);
+            eklentiler.push(`${kt.ad} (${kt.satir} satır)`);
+            continue;
+        }
         if (!ht) {
             if (kt.satir > 0) {
                 plan.engeller.push({ kod: "KAYIP_TABLO", seviye: "ENGEL", mesaj: `${kt.ad} tablosu (${kt.satir} satır) bizim şemada yok; veri kaybolur. Bu tablo için kural eklenmeli.` });
@@ -301,6 +371,14 @@ export const planOlustur = (kaynakDb, hedefDb, kaynak, hedef, secenek = {}) => {
             continue;
         kopyalananlar.add(ht.ad.toUpperCase());
         plan.tablolar.push(tabloPlani(plan, kt, ht, secenek));
+    }
+    if (eklentiler.length) {
+        plan.engeller.push({
+            kod: "EKLENTI_TABLO",
+            seviye: "UYARI",
+            mesaj: `Bizim şemada olmayan ${eklentiler.length} eklenti tablosu firmaya aynı yapıyla oluşturulup birebir taşınır: ${eklentiler.join(", ")}. ` +
+                "Veri firmada saklanır; programda bu tabloların ekranı yok, eklentinin yordam ve görünümleri taşınmaz.",
+        });
     }
     // 2) Yalnız hedefte (şablonda) olan tablolar
     const harita = anahtarHaritasi(hedef, kopyalananlar);
@@ -357,8 +435,8 @@ const tabloPlani = (plan, kt, ht, secenek = {}) => {
             tp.kolonlar.push({ hedef: hk.ad, ifade: `K.${q(kk.ad)}`, deterministik: true, kaynak: kk.ad, kural: "Yapılandırma (ortama göre yeniden yazılır)", karsilastirmaDisi: true });
             continue;
         }
-        if (r && !kk) {
-            // Kural yalnız kaynakta aynı adlı kolon yoksa (eski sürüm farkı); kolon varsa kaynağın kendi değeri yazılır
+        if (r && (!kk || r.kaynaktaVarsaDa)) {
+            // Kural yalnız kaynakta aynı adlı kolon yoksa (eski sürüm farkı); kolon varsa kaynağın kendi değeri yazılır (kaynaktaVarsaDa hariç)
             tp.kolonlar.push({ hedef: hk.ad, ifade: r.ifade(kAd, (t) => tamAd(plan.kaynakDb, t)), deterministik: r.deterministik !== false, kaynak: r.gereken[0] ?? null, kural: r.aciklama });
             for (const t of r.tuketilen ?? [])
                 tuketilen.add(t.toUpperCase());
@@ -366,6 +444,16 @@ const tabloPlani = (plan, kt, ht, secenek = {}) => {
                 plan.kurallar.push({ tablo: ht.ad, kolon: hk.ad, aciklama: r.aciklama + (r.taslak ? " (taslak)" : "") });
             if (r.taslak && kt.satir > 0)
                 taslaklar.add(r.aciklama);
+            if (r.bilgi && kt.satir > 0) {
+                plan.denetimler.push({
+                    kod: "KURAL_BILGI",
+                    tablo: ht.ad,
+                    kolon: hk.ad,
+                    sorgu: `SELECT COUNT(*) AS N FROM ${tamAd(plan.kaynakDb, kt.ad)} K WHERE ${r.bilgi.kosul(kAd)}`,
+                    seviye: "UYARI",
+                    mesaj: r.bilgi.mesaj,
+                });
+            }
             continue;
         }
         if (kk) {
@@ -443,6 +531,18 @@ const tabloPlani = (plan, kt, ht, secenek = {}) => {
         if (kolonBul(ht, kk.ad) || tuketilen.has(kk.ad.toUpperCase()))
             continue;
         if (kt.satir > 0) {
+            const rapor = RAPORLA_BIRAKILAN_KOLONLAR.find((b) => ayni(b.tablo, ht.ad) && ayni(b.kolon, kk.ad));
+            if (rapor) {
+                plan.denetimler.push({
+                    kod: "BIRAKILAN_KOLON",
+                    tablo: ht.ad,
+                    kolon: kk.ad,
+                    sorgu: `SELECT COUNT(*) AS N FROM ${tamAd(plan.kaynakDb, kt.ad)} K WHERE ${doluKosulu(kk)}`,
+                    seviye: "UYARI",
+                    mesaj: `${ht.ad}.${kk.ad} (${rapor.aciklama}) eski sürümde dolu; bizim programda karşılığı yok, aktarılmadı`,
+                });
+                continue;
+            }
             const birak = BIRAKILABILIR_KOLONLAR.find((b) => ayni(b.tablo, ht.ad) && ayni(b.kolon, kk.ad));
             plan.denetimler.push({
                 kod: "KAYIP_KOLON",

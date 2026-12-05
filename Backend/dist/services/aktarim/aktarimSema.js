@@ -13,7 +13,8 @@ export const semaOku = async (pool, db, secenek = {}) => {
       SELECT t.name AS TABLO, c.name AS KOLON, COALESCE(st.name, ut.name, N'?') AS TIP, COALESCE(ut.name, st.name, N'?') AS KTIP,
              c.max_length AS UZUNLUK, c.precision AS HASSASIYET,
              c.scale AS OLCEK, c.is_nullable AS BOS, c.is_identity AS KIMLIK, c.is_computed AS HESAP, c.column_id AS SIRA,
-             dc.definition AS VARSAYILAN
+             dc.definition AS VARSAYILAN, c.collation_name AS HARF_DUZENI,
+             CAST(ic.seed_value AS bigint) AS TOHUM, CAST(ic.increment_value AS bigint) AS ARTIS
       FROM ${D}.sys.tables t
       JOIN ${D}.sys.schemas s ON s.schema_id = t.schema_id AND s.name = 'dbo'
       JOIN ${D}.sys.columns c ON c.object_id = t.object_id
@@ -22,6 +23,7 @@ export const semaOku = async (pool, db, secenek = {}) => {
       LEFT JOIN ${D}.sys.types ut ON ut.user_type_id = c.user_type_id
       LEFT JOIN ${D}.sys.types st ON st.user_type_id = c.system_type_id
       LEFT JOIN ${D}.sys.default_constraints dc ON dc.object_id = c.default_object_id
+      LEFT JOIN ${D}.sys.identity_columns ic ON ic.object_id = c.object_id AND ic.column_id = c.column_id
       WHERE t.is_ms_shipped = 0
       ORDER BY t.name, c.column_id`)).recordset;
     const pk = (await istek().query(`
@@ -72,6 +74,9 @@ export const semaOku = async (pool, db, secenek = {}) => {
             hesaplanan: !!k.HESAP,
             varsayilan: k.VARSAYILAN ?? null,
             sira: Number(k.SIRA),
+            harfDuzeni: k.HARF_DUZENI ?? null,
+            kimlikTohum: k.TOHUM === null || k.TOHUM === undefined ? null : Number(k.TOHUM),
+            kimlikArtis: k.ARTIS === null || k.ARTIS === undefined ? null : Number(k.ARTIS),
         };
         t.kolonlar.push(kolon);
         if (kolon.kimlik)
@@ -118,6 +123,39 @@ export const karakterUzunlugu = (k) => {
     if (["varchar", "char", "varbinary", "binary"].includes(k.tip))
         return k.uzunluk;
     return null;
+};
+/** Eklenti tablosunun kolonlarında izin verilen sistem tipleri (aynı yapıyla kurulabilenler) */
+const KURULABILIR_TIPLER = [
+    "varchar", "char", "nvarchar", "nchar", "text", "ntext", "tinyint", "smallint", "int", "bigint", "bit", "decimal", "numeric", "money", "smallmoney",
+    "float", "real", "varbinary", "binary", "image", "date", "datetime", "datetime2", "smalldatetime", "datetimeoffset", "time", "uniqueidentifier",
+];
+/**
+ * Bizim şemada olmayan (eklenti) tablonun hedefte aynı yapıyla kurulması için CREATE TABLE (docs/VERITABANI_TASIMA_YOL_HARITASI.md §14.6 S1).
+ * Taban tipler kullanılır (kullanıcı tanımlı tipin hedefteki tanımı farklı olabilir); harf düzeni, boş olabilirlik, kimlik tohumu / artışı,
+ * varsayılan ve birincil anahtar kaynaktan. Kurulamayan yapı (hesaplanan kolon, rowversion, desteklenmeyen tip): { hata }.
+ */
+export const tabloOlusturmaKomutu = (db, t) => {
+    const satirlar = [];
+    for (const k of [...t.kolonlar].sort((a, b) => a.sira - b.sira)) {
+        if (k.hesaplanan)
+            return { hata: `${k.ad} hesaplanan kolon` };
+        if (!KURULABILIR_TIPLER.includes(k.tip))
+            return { hata: `${k.ad} kolonunun tipi (${k.tip}) desteklenmiyor` };
+        let s = `${q(k.ad)} ${tipTanimi(k)}`;
+        if (k.harfDuzeni && METIN_TIPLERI.includes(k.tip))
+            s += ` COLLATE ${k.harfDuzeni}`;
+        if (k.kimlik)
+            s += ` IDENTITY(${k.kimlikTohum ?? 1}, ${k.kimlikArtis ?? 1})`;
+        s += k.bosOlabilir ? " NULL" : " NOT NULL";
+        if (k.varsayilan)
+            s += ` DEFAULT ${k.varsayilan}`;
+        satirlar.push(s);
+    }
+    if (!satirlar.length)
+        return { hata: "kolon yok" };
+    if (t.birincilAnahtar.length)
+        satirlar.push(`PRIMARY KEY (${t.birincilAnahtar.map(q).join(", ")})`);
+    return { komut: `CREATE TABLE ${tamAd(db, t.ad)} (\n  ${satirlar.join(",\n  ")}\n);` };
 };
 export const METIN_TIPLERI = ["varchar", "char", "nvarchar", "nchar", "text", "ntext"];
 export const SAYI_TIPLERI = ["tinyint", "smallint", "int", "bigint", "bit", "decimal", "numeric", "money", "smallmoney", "float", "real"];

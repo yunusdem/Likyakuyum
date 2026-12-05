@@ -69,6 +69,8 @@ export const sendEarsiv = async (config, invoicesBase64) => {
  * `send_earsiv_iptal` — e-Arşiv faturası için GİB'e **iptal bildirimi** gönderir.
  *
  * ⚠️ Belgeyi silmez; iptal edildiği bilgisini raporlar. Geri alınamaz.
+ * `iptalTarihi` dize ise olduğu gibi gider (Türkiye yerel saati, bölge eki yok: ICE günü dizeden okur; UTC biçim TR 00:00–03:00
+ * arası önceki güne düşüp aynı gün kesilen belgede reddediliyordu — docs/EBELGE_IPTAL_YOL_HARITASI.md R16).
  */
 export const sendEarsivIptal = async (config, faturaNo, iptalTarihi) => {
     const { data } = await callWithSession(config, {
@@ -76,7 +78,7 @@ export const sendEarsivIptal = async (config, faturaNo, iptalTarihi) => {
         buildInnerXml: (loginHeaderXml) => `<sendEArsivRequest>` +
             loginHeaderXml +
             `<faturaNo>${escapeXml(faturaNo)}</faturaNo>` +
-            `<iptalTarihi>${toIceDateTime(iptalTarihi)}</iptalTarihi>` +
+            `<iptalTarihi>${typeof iptalTarihi === "string" ? escapeXml(iptalTarihi) : toIceDateTime(iptalTarihi)}</iptalTarihi>` +
             `</sendEArsivRequest>`,
         authHatasindaTekrarla: false,
         timeoutMs: 60_000,

@@ -6,6 +6,7 @@ import { kullaniciYetkisi } from "../services/yetki/kullaniciYetkisi.js";
 import { bankaHesabiDenetle } from "../services/yetki/fisIcerikYetkisi.js";
 import { notifyVezneBakiyeDegisti } from "../services/vezneEventService.js";
 import { fisDurbunFiltresiOku } from "../utils/fisDurbunFiltre.js";
+import { KuyumFisIptalService } from "../services/kuyumFisIptal.service.js";
 export const PerakendeController = {
     getDbContext(req) {
         return {
@@ -24,6 +25,8 @@ export const PerakendeController = {
             const dbContext = PerakendeController.getDbContext(req);
             const user = req.user;
             const userId = user?.userId || user?.id || req.body?.KULLANICI_ID;
+            // Düzeltmede: iptal edilmiş, e-Belge iptali süren ya da GİB'e gönderilmiş fiş değiştirilemez (K13)
+            await KuyumFisIptalService.kayitEngeli("perakende", Number(req.body?.faturaId) || null, dbContext);
             // Gün sınırı, tarih ve fatura numarası yetkisi: numara yetkisi yoksa yenide numaratör, düzeltmede kaydın numarası
             const { nolar, yetki } = await fisKayitYetkisi(req, "fatura", req.body?.faturaId, req.body?.tarih);
             // Sınırsız yetkili yönetici istediği vezneyi seçebilir; değilse kart/kayıt veznesi kullanılır
@@ -93,7 +96,9 @@ export const PerakendeController = {
             if (!data) {
                 return res.status(404).json({ success: false, message: "Fatura bulunamadı" });
             }
-            res.json({ success: true, data });
+            // İptal işareti ve e-Belge kilidi (docs/EBELGE_IPTAL_YOL_HARITASI.md K13, K22): ekran rozeti ve düzenleme kilidi
+            const durum = await KuyumFisIptalService.ekranDurumu("perakende", id, dbContext);
+            res.json({ success: true, data: { ...data, iptal: durum.iptal, ebelgeKilidi: durum.ebelgeKilidi } });
         }
         catch (err) {
             next(err);
@@ -107,16 +112,19 @@ export const PerakendeController = {
                 return res.status(400).json({ success: false, message: "Geçersiz fatura ID" });
             }
             await kayitErisimi(req, "fatura", id, { isDelete: true });
-            await PerakendeService.deleteInvoice(id, dbContext);
-            res.json({
-                success: true,
-                message: "Fatura başarıyla silindi ve ürünler stoğa iade edildi",
-            });
+            // Fiş silinmez, iptal edilir (docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K22, K23, K26): gönderilmiş e-Arşiv'in iptali GİB'e
+            // bildirilir; gönderilmemiş e-Arşiv gönderilip hemen iptal edilir
+            const user = req.user;
+            const kullaniciId = Number(user?.userId || user?.id) || 0;
+            const sonuc = await KuyumFisIptalService.iptalEt("perakende", id, dbContext, kullaniciId);
+            res.json({ success: true, message: sonuc.ebelgeIptal.mesaj, data: sonuc });
         }
         catch (err) {
             logger.error("PerakendeController.deleteInvoice error", { error: err.message });
-            const errorMessage = err.originalError?.info?.message || err.message || "Fatura silinemedi";
-            res.status(400).json({
+            const errorMessage = err.originalError?.info?.message || err.message || "Fatura iptal edilemedi";
+            // Kilit / sürüyor durumları 409, ICE sorgulanamadı 422; diğerleri eskisi gibi 400
+            const durum = [409, 422, 404].includes(Number(err?.statusCode)) ? Number(err.statusCode) : 400;
+            res.status(durum).json({
                 success: false,
                 message: errorMessage,
             });

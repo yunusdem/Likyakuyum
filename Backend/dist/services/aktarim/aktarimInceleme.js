@@ -286,6 +286,37 @@ export const incele = async (pool, geciciDb, yedek) => {
         Object.assign(seri(String(r.SERI)), { gonderilmeyen: Number(r.N), ilkGonderilmeyenTarih: tarihMetni(r.ILK), sonGonderilmeyenTarih: tarihMetni(r.SON) });
     }
     ozet.eDoviz.seriler = [...seriler.values()].filter((s) => s.belgeSayisi > 0 || s.numaratorSiradaki !== null).sort((a, b) => a.seri.localeCompare(b.seri));
+    // e-Döviz numaratörü (tür 14–17 alış, 18–21 satış) kullanılmış ama seri öneki boş (§14.6 S2): numara 0000000000029881 biçiminde çıkar,
+    // gönderim 3 harf + 13 rakam ister. Numaratör aktarımda değişmez; kullanıcı ilk gönderimden önce müşterinin ICE önekini girer.
+    if (varMi("TODVZ_NUMERATOR")) {
+        const [onekBos] = await sorgu(`
+      SELECT TUR, MAX(BASLANGIC) AS SIRADAKI FROM ${D}.dbo.TODVZ_NUMERATOR
+      WHERE TUR BETWEEN 14 AND 21 AND LEN(LTRIM(RTRIM(ISNULL(ONEK, '')))) = 0 AND BASLANGIC > 1
+      GROUP BY TUR ORDER BY TUR`);
+        if (onekBos?.length) {
+            engeller.push({
+                kod: "EDOVIZ_ONEK_BOS",
+                seviye: "UYARI",
+                mesaj: `e-Döviz numaratöründe seri öneki boş (${onekBos.map((r) => `tür ${r.TUR} sıradaki ${r.SIRADAKI}`).join(", ")}): belge numarası ` +
+                    `${String(onekBos[0].SIRADAKI).padStart(16, "0")} biçiminde çıkar, ICE'ye gönderilemez (3 harf + yıl + 9 hane gerekir). ` +
+                    "Numaratör aktarımda değişmez; ilk e-Döviz gönderiminden önce Numaratör'de müşterinin ICE'de kullandığı öneki (ör. ABC2026) girin.",
+            });
+        }
+    }
+    // Eski programla hiç e-Döviz gönderilmemiş (günlükte başarılı gönderim yok): aktarılan döviz fişleri "Eski program dönemi" kilitlenir
+    // (aktarimCift.eDovizIsaretle ile aynı koşul)
+    const gonderimKaydi = ozet.eDoviz.logVar
+        ? Number((await sorgu(`SELECT COUNT_BIG(*) AS N FROM ${D}.dbo.TODVZ_E_FATURA_LOG
+        WHERE MESAJ LIKE '[A-Z][A-Z][A-Z][0-9][0-9][0-9][0-9][0-9]%' AND MESAJ LIKE N'%başar%gönderildi%'`))[0]?.[0]?.N) || 0
+        : 0;
+    if (ozet.fis.doviz.adet > 0 && gonderimKaydi === 0 && !ozet.bagliVeritabanlari.length) {
+        engeller.push({
+            kod: "EDOVIZ_ESKI_DONEM",
+            seviye: "UYARI",
+            mesaj: `Eski programla e-Döviz gönderim kaydı yok: aktarılan ${ozet.fis.doviz.adet} döviz fişi e-Belge › Kaynak'ta "Eski program dönemi" ` +
+                "olarak kilitlenir, e-Döviz gönderilmez (çift olarak aktarılırsa kilit uygulanmaz). Aktarımdan sonra kesilen fişler normal gönderilir.",
+        });
+    }
     if (ozet.fis.sarraf.adet > 0) {
         engeller.push({
             kod: "SARRAF_FISI_VAR",

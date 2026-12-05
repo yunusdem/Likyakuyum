@@ -50,6 +50,9 @@ const PERAKENDE_VEZNE_GERI_AL = `
       INSERT INTO @GA (PARA_ID, M)
         SELECT O.PARA_ID, CASE WHEN @GA_TIPI = 1 THEN -1 ELSE 1 END * ISNULL(NULLIF(O.MIKTAR, 0), O.TUTAR / NULLIF(O.KUR, 0))
         FROM dbo.TODVZ_FATURA_ODEME O WHERE O.FATURA_ID = @FID AND ISNULL(O.VEZNE_ISLENDI, 0) = 1;
+    -- Fişten sonra silinmiş para (döviz/banknot "Yine de Sil" vezne bakiyesini de siler): geri alınacak bakiye yok; eklemek
+    -- FK 547 verip silmeyi / düzeltmeyi / iptali durduruyordu (sunucu doğrulaması 04.12.2026, docs/EBELGE_IPTAL_YOL_HARITASI.md §10.3)
+    DELETE G FROM @GA G WHERE NOT EXISTS (SELECT 1 FROM dbo.TODVZ_PARA P WHERE P.PARA_ID = G.PARA_ID);
     UPDATE B SET MIKTAR = B.MIKTAR + G.M
       FROM dbo.TODVZ_VEZNE_BAKIYE B JOIN (SELECT PARA_ID, SUM(M) M FROM @GA WHERE PARA_ID IS NOT NULL GROUP BY PARA_ID) G ON G.PARA_ID = B.PARA_ID
       WHERE B.VEZNE_ID = @GA_VEZNE;
@@ -118,6 +121,10 @@ export class PerakendeSqlRepository {
         IF COL_LENGTH('dbo.TODVZ_FATURA', 'ISTATISTIK_KODU') IS NULL ALTER TABLE dbo.TODVZ_FATURA ADD [ISTATISTIK_KODU] VARCHAR(50) NULL;
         -- 0 Perakende fişi · 1 Ticari satış fişi (docs/TICARI_ISLEMLER_YOL_HARITASI.md, T14); Perakende ekranları yalnız 0'ı görür
         IF COL_LENGTH('dbo.TODVZ_FATURA', 'FIS_KAYNAGI') IS NULL ALTER TABLE dbo.TODVZ_FATURA ADD [FIS_KAYNAGI] TINYINT NOT NULL CONSTRAINT DF_TODVZ_FATURA_FIS_KAYNAGI DEFAULT 0;
+        -- Fiş iptali (göç 056; docs/EBELGE_IPTAL_YOL_HARITASI.md K22): E_BELGE_DURUMU kuyrukta yeniden yazıldığı için ayrı kolon
+        IF COL_LENGTH('dbo.TODVZ_FATURA', 'IPTAL') IS NULL ALTER TABLE dbo.TODVZ_FATURA ADD [IPTAL] BIT NOT NULL CONSTRAINT DF_TODVZ_FATURA_IPTAL DEFAULT (0);
+        IF COL_LENGTH('dbo.TODVZ_FATURA', 'IPTAL_TARIHI') IS NULL ALTER TABLE dbo.TODVZ_FATURA ADD [IPTAL_TARIHI] DATETIME NULL;
+        IF COL_LENGTH('dbo.TODVZ_FATURA', 'IPTAL_EDEN_ID') IS NULL ALTER TABLE dbo.TODVZ_FATURA ADD [IPTAL_EDEN_ID] INT NULL;
       `);
             // 2. TODVZ_FATURA_SATIRI Detail Table
             await pool.request().batch(`
@@ -1648,6 +1655,7 @@ export class PerakendeSqlRepository {
         f.[GIB_STATU_KODU],
         f.[EKLEYEN_ID],
         f.[EKLEME_ZAMANI],
+        CAST(ISNULL(f.[IPTAL], 0) AS int) AS [IPTAL],
         ISNULL(v.[KOD], '') AS [VEZNE_KOD],
         ISNULL(v.[AD], '') AS [VEZNE_AD],
         ISNULL(p.[KOD], 'TL') AS [PARA_KODU],
@@ -1727,6 +1735,7 @@ export class PerakendeSqlRepository {
             istatistikKodu: row.ISTATISTIK_KODU || null,
             eBelgeDurumu: Number(row.E_BELGE_DURUMU) || 0,
             gibStatuKodu: row.GIB_STATU_KODU,
+            iptal: Number(row.IPTAL) === 1,
             kullaniciId: Number(row.EKLEYEN_ID || 0),
             ekleyenId: row.EKLEYEN_ID,
             eklemeZamani: row.EKLEME_ZAMANI ? new Date(row.EKLEME_ZAMANI).toISOString() : null,
@@ -1762,5 +1771,87 @@ export class PerakendeSqlRepository {
             });
             throw ApiError.badRequest(`Fatura Silme Hatası: ${detailedMessage}`);
         }
+    }
+    /**
+     * Fiş iptali (docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K22, 4.2b): `SODVZ_FATURA_SIL`'in etkileri, satırlar ve başlık silinmeden, tek
+     * işlemde: barkodlu ürün yeniden satılmamış olur (SATILDI=0), vezne etkisi `PERAKENDE_VEZNE_GERI_AL` ile geri alınır, işçilik kasa
+     * kaydı silinir, fiş IPTAL=1 olur. Sonra POS çekimleri "iade bekliyor" (K24; silmede yoktu, KB3). ICE tarafı KuyumFisIptalService'te.
+     * Ticari satış fişi (FIS_KAYNAGI 1) Faz 5'te; burada reddedilir.
+     */
+    static async iptalEt(faturaId, kullaniciId, dbContext) {
+        const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+        await this.ensureTablesAndProcedures(pool);
+        await PerakendeSqlRepository.ticariFisiDegil(pool, faturaId);
+        try {
+            await pool.request()
+                .input("FATURA_ID", sql.Int, faturaId)
+                .input("K", sql.Int, kullaniciId || null)
+                .query(`
+          SET XACT_ABORT ON;
+          BEGIN TRAN;
+          DECLARE @IPTAL BIT;
+          SELECT @IPTAL = ISNULL(IPTAL, 0) FROM dbo.TODVZ_FATURA WITH (UPDLOCK, HOLDLOCK) WHERE FATURA_ID = @FATURA_ID;
+          IF @IPTAL IS NULL BEGIN ROLLBACK; THROW 50404, 'Perakende fisi bulunamadi.', 1; END;
+          IF @IPTAL = 1 BEGIN ROLLBACK; THROW 50409, 'Perakende fisi zaten iptal.', 1; END;
+
+          -- 1. Satılan altın ve özel ürünler yeniden stokta (silme yordamı adım 1, birebir)
+          IF OBJECT_ID('dbo.TODVZ_ALTIN_URUN') IS NOT NULL
+            UPDATE u SET u.SATILDI = 0, u.GUNCELLEME_ZAMANI = GETDATE()
+            FROM dbo.TODVZ_ALTIN_URUN u
+            INNER JOIN dbo.TODVZ_FATURA_SATIRI s ON u.ALTIN_URUN_ID = s.ALTIN_URUN_ID OR (s.BARKOD IS NOT NULL AND u.BARKOD = s.BARKOD)
+            WHERE s.FATURA_ID = @FATURA_ID;
+          IF OBJECT_ID('dbo.TODVZ_OZEL_URUN') IS NOT NULL
+            UPDATE u SET u.SATILDI = 0, u.GUNCELLEME_ZAMANI = GETDATE()
+            FROM dbo.TODVZ_OZEL_URUN u
+            INNER JOIN dbo.TODVZ_FATURA_SATIRI s ON (s.BARKOD IS NOT NULL AND u.BARKOD = s.BARKOD)
+            WHERE s.FATURA_ID = @FATURA_ID;
+
+          -- 2. Barkodsuz ürünlerin ve vezneden tahsilatın vezne etkisi (adım 2)
+          DECLARE @FID INT = @FATURA_ID;
+          ${PERAKENDE_VEZNE_GERI_AL}
+
+          -- 3. İşçilik kasa kaydı (adım 2.b)
+          IF OBJECT_ID('dbo.TODVZ_HESAP_HAREKETI', 'U') IS NOT NULL
+            DELETE H FROM dbo.TODVZ_HESAP_HAREKETI H JOIN dbo.TODVZ_FATURA F ON H.ACIKLAMA = 'Perakende Fişi İşçilik - Fatura No: ' + LTRIM(RTRIM(F.FATURA_NO))
+            WHERE F.FATURA_ID = @FATURA_ID;
+
+          UPDATE dbo.TODVZ_FATURA SET IPTAL = 1, IPTAL_TARIHI = GETDATE(), IPTAL_EDEN_ID = @K WHERE FATURA_ID = @FATURA_ID;
+          COMMIT;`);
+        }
+        catch (err) {
+            const no = Number(err?.number ?? err?.originalError?.info?.number);
+            if (no === 50404)
+                throw ApiError.notFound("Perakende fişi bulunamadı.");
+            if (no === 50409)
+                throw ApiError.badRequest("Bu perakende fişi zaten iptal edilmiş.");
+            logger.error("PerakendeSqlRepository.iptalEt error:", { message: err?.message, faturaId });
+            throw ApiError.internal("Perakende fişi iptal edilemedi: " + (err?.originalError?.info?.message || err?.message || ""));
+        }
+        const iade = { iadeBekleyenAdet: 0, iadeBekleyenTutar: 0 };
+        await pool.request()
+            .input("FID", sql.Int, faturaId)
+            .input("KID", sql.Int, kullaniciId || null)
+            .query(`
+        DECLARE @IADE TABLE (TUTAR FLOAT);
+        IF OBJECT_ID('dbo.TODVZ_POS_ISLEM','U') IS NOT NULL
+          UPDATE [dbo].[TODVZ_POS_ISLEM]
+          SET IADE_DURUMU = 1, IADE_KULLANICI_ID = @KID, IADE_ZAMANI = GETDATE()
+          OUTPUT inserted.TUTAR INTO @IADE (TUTAR)
+          WHERE BELGE_TURU = 'perakende' AND BELGE_ID = @FID AND DURUM = 'ONAY' AND IADE_DURUMU = 0;
+        SELECT COUNT(*) AS ADET, ISNULL(SUM(TUTAR), 0) AS TUTAR FROM @IADE;`)
+            .then((r) => {
+            const s = r.recordset?.[0] || {};
+            iade.iadeBekleyenAdet = Number(s.ADET) || 0;
+            iade.iadeBekleyenTutar = Math.round((Number(s.TUTAR) || 0) * 100) / 100;
+        })
+            .catch((e) => logger.warn("Perakende fişinin POS çekimleri iade bekliyor işaretlenemedi:", e?.message));
+        return iade;
+    }
+    /** Fişin iptal işareti; fiş yoksa null (kolon yoksa 0: göç 056 öncesi) */
+    static async iptalMi(pool, faturaId) {
+        const r = await pool.request().input("ID", sql.Int, faturaId).query(`
+      IF COL_LENGTH('dbo.TODVZ_FATURA', 'IPTAL') IS NULL SELECT CAST(0 AS INT) AS IPTAL FROM dbo.TODVZ_FATURA WHERE FATURA_ID = @ID;
+      ELSE EXEC sp_executesql N'SELECT CAST(ISNULL(IPTAL, 0) AS INT) AS IPTAL FROM dbo.TODVZ_FATURA WHERE FATURA_ID = @ID', N'@ID INT', @ID;`);
+        return r.recordset.length ? Number(r.recordset[0].IPTAL) === 1 : null;
     }
 }

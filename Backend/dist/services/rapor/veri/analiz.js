@@ -249,6 +249,8 @@ export const ANALIZ_SORGULARI = {
         const bolumler = acikBolumler(p.acikModuller, { sarraf: !!var_, perakende: false, ticariSatir: false });
         // ISCILIK_TUTARI uygulamaya özgü; her veritabanında yok
         const itVar = !!var_ && !!(await pool.request().query(`SELECT CASE WHEN COL_LENGTH('dbo.TODVZ_SARRAF_FISI_SATIRI','ISCILIK_TUTARI') IS NULL THEN 0 ELSE 1 END v`)).recordset[0]?.v;
+        // İptal edilen sarraf fişi (göç 056) düşer; iptaller raporun altındaki "İptal edilen fişler" bölümünde (docs/EBELGE_IPTAL_YOL_HARITASI.md K8)
+        const iptalVar = !!var_ && !!(await pool.request().query(`SELECT CASE WHEN COL_LENGTH('dbo.TODVZ_SARRAF_FISI','IPTAL') IS NULL THEN 0 ELSE 1 END v`)).recordset[0]?.v;
         const req = pool.request().input("bas", sql.Date, p.baslangic).input("bit", sql.Date, p.bitis).input("tip", sql.Int, p.fisTipi === 0 || p.fisTipi === 1 ? p.fisTipi : null);
         const f = filtreler(req, p, { vezne: "V", para: "S.URUN_ID" });
         const res = !bolumler.has(2) ? { recordset: [] } : await req.query(`
@@ -257,7 +259,7 @@ export const ANALIZ_SORGULARI = {
         ISNULL(S.HAS_GRAM,0) hasGram, ISNULL(S.ISCILIK_HESAPLAMA_SEKLI,0) sekilKod, ISNULL(S.ISCILIK_MIKTARI,0) iscilikMiktari, ISNULL(S.ISCILIK_HAS_GRAM,0) iscilikHasGram, ${itVar ? "ISNULL(S.ISCILIK_TUTARI,0)" : "0"} iscilikTutariKayit, ISNULL(S.TUTAR,0) tutar
       FROM dbo.TODVZ_SARRAF_FISI F JOIN dbo.TODVZ_SARRAF_FISI_SATIRI S ON S.SARRAF_FISI_ID=F.SARRAF_FISI_ID
         LEFT JOIN dbo.TODVZ_PARA P ON P.PARA_ID=S.URUN_ID LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID
-      WHERE CAST(F.TARIH AS date) BETWEEN @bas AND @bit AND (@tip IS NULL OR F.TIP=@tip) AND (ISNULL(S.ISCILIK_HAS_GRAM,0)<>0 OR ISNULL(S.ISCILIK_MIKTARI,0)<>0${itVar ? " OR ISNULL(S.ISCILIK_TUTARI,0)<>0" : ""}) ${f}
+      WHERE CAST(F.TARIH AS date) BETWEEN @bas AND @bit AND (@tip IS NULL OR F.TIP=@tip) AND (ISNULL(S.ISCILIK_HAS_GRAM,0)<>0 OR ISNULL(S.ISCILIK_MIKTARI,0)<>0${itVar ? " OR ISNULL(S.ISCILIK_TUTARI,0)<>0" : ""})${iptalVar ? " AND ISNULL(F.IPTAL,0)=0" : ""} ${f}
       ORDER BY ISNULL(P.SIRA_NO,99), P.KOD, F.TARIH, F.SARRAF_FISI_ID, S.SATIR_NO;`);
         // KDV sarraf fişinde fiş düzeyinde tutulur: fişin listelenen ilk satırında gösterilir (toplamlar iki kez sayılmasın)
         const kdvGorulen = new Set();

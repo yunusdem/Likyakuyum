@@ -60,12 +60,12 @@ export async function fisKaynagi(pool: sql.ConnectionPool, p: RaporParametreler,
   if (secenek?.yalniz) bolumler = new Set([...bolumler].filter(b => secenek.yalniz!.includes(b)));
   const bolumAd = (b: any) => BOLUM_ADI[Number(b)] || "";
   const dovizF = `(SELECT F0.*, CAST(1 AS int) BOLUM FROM dbo.TODVZ_FIS F0) F`, dovizS = `(SELECT S0.*, CAST(1 AS int) BOLUM FROM dbo.TODVZ_FIS_SATIRI S0) S`;
-  if (!bolumler.size || (bolumler.size === 1 && bolumler.has(1))) {
+  if (!bolumler.size) {
     // Hiç bölüm açık değilse boş sonuç dönsün diye döviz kaynağı 1=0 ile kısılır
-    return bolumler.size ? { F: dovizF, S: dovizS, bolumler, d, bolumAd }
-      : { F: `(SELECT F0.*, CAST(1 AS int) BOLUM FROM dbo.TODVZ_FIS F0 WHERE 1=0) F`, S: dovizS, bolumler, d, bolumAd };
+    return { F: `(SELECT F0.*, CAST(1 AS int) BOLUM FROM dbo.TODVZ_FIS F0 WHERE 1=0) F`, S: dovizS, bolumler, d, bolumAd };
   }
   const k = (await pool.request().query(`SELECT
+    CASE WHEN OBJECT_ID('dbo.TODVZ_FIS_ARBITRAJ','U') IS NULL THEN 0 ELSE 1 END arbitrajTablo,
     CASE WHEN COL_LENGTH('dbo.TODVZ_FATURA','FIS_KAYNAGI') IS NULL THEN 0 ELSE 1 END fisKaynagi,
     CASE WHEN COL_LENGTH('dbo.TODVZ_FATURA','ISTATISTIK_ID') IS NULL THEN 0 ELSE 1 END faturaIstatistik,
     CASE WHEN COL_LENGTH('dbo.TODVZ_SARRAF_FISI','ISTATISTIK_ID') IS NULL THEN 0 ELSE 1 END sarrafIstatistik,
@@ -77,6 +77,9 @@ export async function fisKaynagi(pool: sql.ConnectionPool, p: RaporParametreler,
     CASE WHEN COL_LENGTH('dbo.TODVZ_SARRAF_FISI','IPTAL') IS NULL OR COL_LENGTH('dbo.TODVZ_SARRAF_FISI','IPTAL_TARIHI') IS NULL THEN 0 ELSE 1 END sarrafIptal,
     CASE WHEN COL_LENGTH('dbo.TODVZ_FATURA','IPTAL') IS NULL OR COL_LENGTH('dbo.TODVZ_FATURA','IPTAL_TARIHI') IS NULL THEN 0 ELSE 1 END faturaIptal,
     ${TL_PARA_SQL} tlId, (SELECT TOP 1 PARA_ID FROM dbo.TODVZ_PARA WHERE RTRIM(UPPER(KOD))='HAS' ORDER BY PARA_ID) hasId`)).recordset[0] || {};
+  if (bolumler.size === 1 && bolumler.has(1) && !k.arbitrajTablo) {
+    return { F: dovizF, S: dovizS, bolumler, d, bolumAd };
+  }
   const tlId = Number(k.tlId) || 1, hasId = Number(k.hasId) || tlId;
   const fParcalar: string[] = [], sParcalar: string[] = [];
 
@@ -88,6 +91,33 @@ export async function fisKaynagi(pool: sql.ConnectionPool, p: RaporParametreler,
       FROM dbo.TODVZ_FIS F0`);
     sParcalar.push(`SELECT S0.FIS_ID, CAST(1 AS int), S0.SATIR_NO, S0.PARA_ID, S0.MIKTAR, S0.KUR, S0.GISE_KURU, S0.TUTAR, S0.KOMISYON_ORANI, S0.KOMISYON, S0.BMV_ORANI, S0.BMV, S0.ISCILIK,
       S0.KDV_ORANI, S0.KDV, S0.KMV_ORANI, S0.KMV, ${k.satirSeri ? "CAST(RTRIM(S0.SERI_NO) AS varchar(50))" : "CAST(NULL AS varchar(50))"} FROM dbo.TODVZ_FIS_SATIRI S0`);
+
+    // Arbitraj karşı bacakları (TODVZ_FIS_ARBITRAJ): Fiş Listeleme / Günlük Fiş Detay vb. raporlarda her iki bacak da kendi seri/belge nosu ve yönüyle görünsün
+    if (k.arbitrajTablo) {
+      fParcalar.push(`SELECT 250000000 + A.ARBITRAJ_ID, CAST(1 AS int), F0.VEZNE_ID,
+        CAST(CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(A.ISLEM_YONU,''))))='alis' THEN 0 WHEN LOWER(LTRIM(RTRIM(ISNULL(A.ISLEM_YONU,''))))='satis' THEN 1 ELSE CASE WHEN F0.TIP=0 THEN 1 ELSE 0 END END AS int),
+        F0.TARIH, F0.ZAMAN,
+        CASE WHEN NULLIF(LTRIM(RTRIM(A.SERI_NO)),'') IS NOT NULL AND LTRIM(RTRIM(A.SERI_NO))<>LTRIM(RTRIM(ISNULL(F0.SERI_NO,''))) THEN CAST(LTRIM(RTRIM(A.SERI_NO)) AS varchar(30)) ELSE CAST('' AS varchar(30)) END,
+        CASE WHEN NULLIF(LTRIM(RTRIM(A.BELGE_NO)),'') IS NOT NULL AND LTRIM(RTRIM(A.BELGE_NO))<>LTRIM(RTRIM(ISNULL(F0.BELGE_NO,''))) THEN LTRIM(RTRIM(A.BELGE_NO)) ELSE '' END,
+        COALESCE((SELECT TOP 1 IST.ISTATISTIK_ID FROM dbo.TODVZ_ISTATISTIK IST WHERE NULLIF(LTRIM(RTRIM(A.ISTATISTIK_KODU)),'') IS NOT NULL AND LTRIM(RTRIM(IST.KOD))=LTRIM(RTRIM(A.ISTATISTIK_KODU))), F0.ISTATISTIK_ID),
+        COALESCE(A.CARI_ID, F0.CARI_KART_ID),
+        COALESCE(NULLIF(LTRIM(RTRIM(A.CARI_UNVAN)),''), F0.UNVAN),
+        F0.KISILIK_TIPI, F0.UYRUK_ID, F0.ULKE_ID, F0.VERGI_DAIRESI_ID,
+        COALESCE(NULLIF(LTRIM(RTRIM(A.VKN_TCKN)),''), F0.VERGI_KIMLIK_NO),
+        F0.BABA_ADI, F0.ADRES, F0.PASAPORT_NO,
+        CASE WHEN ISNULL(A.TUTAR,0)>0 THEN A.TUTAR WHEN ISNULL(A.HEDEF_TL_TUTAR,0)>0 THEN A.HEDEF_TL_TUTAR ELSE F0.TOPLAM_TUTAR END,
+        CASE WHEN ISNULL(A.TUTAR,0)>0 THEN A.TUTAR WHEN ISNULL(A.HEDEF_TL_TUTAR,0)>0 THEN A.HEDEF_TL_TUTAR ELSE F0.ODEME_TUTARI END,
+        F0.EKLEYEN_ID, F0.EKLEME_ZAMANI, F0.GISE_USD_KURU, F0.IPTAL, F0.IPTAL_TARIHI, F0.DOGUM_TARIHI, F0.DOGUM_YERI, F0.KIMLIK_SERI_NO, F0.ANNE_ADI,
+        F0.MASAK_LISTESINDE_VAR, F0.MESLEK_ID, F0.SUPHELI_ISLEMLER_YETKILI_ID, F0.BELGE_TURU, F0.TELEFON_NO
+        FROM dbo.TODVZ_FIS_ARBITRAJ A
+        INNER JOIN dbo.TODVZ_FIS F0 ON F0.FIS_ID = A.FIS_ID`);
+      sParcalar.push(`SELECT 250000000 + A.ARBITRAJ_ID, CAST(1 AS int), ISNULL(A.SATIR_NO, 1), A.PARA_ID, ISNULL(A.MIKTAR,0), ISNULL(A.KUR,0), ISNULL(A.KUR,0),
+        ISNULL(A.TUTAR,0), ISNULL(A.KOMISYON_ORANI,0), ISNULL(A.KOMISYON,0), ISNULL(A.BMV_ORANI,0), ISNULL(A.BMV,0), CAST(0 AS float),
+        CAST(0 AS float), CAST(0 AS float), ISNULL(A.KMV_ORANI,0), ISNULL(A.KMV,0),
+        CASE WHEN NULLIF(LTRIM(RTRIM(A.SERI_NO)),'') IS NOT NULL AND LTRIM(RTRIM(A.SERI_NO))<>LTRIM(RTRIM(ISNULL(F0.SERI_NO,''))) THEN CAST(LTRIM(RTRIM(A.SERI_NO)) AS varchar(50)) ELSE CAST(NULL AS varchar(50)) END
+        FROM dbo.TODVZ_FIS_ARBITRAJ A
+        INNER JOIN dbo.TODVZ_FIS F0 ON F0.FIS_ID = A.FIS_ID`);
+    }
   }
 
   if (bolumler.has(2)) {

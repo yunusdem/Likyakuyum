@@ -397,15 +397,18 @@ export class HizliSatisSqlRepository {
         const g = Math.min(366, Math.max(1, Math.floor(Number(gun) || 1)));
         const pool = await this.havuz(ctx);
         const kul = `(SELECT TOP 1 RTRIM(U.AD) FROM dbo.TODVZ_KULLANICI U WHERE U.KULLANICI_ID = H.KULLANICI_ID)`;
+        // İptal edilmiş fiş listelenmez (döviz gibi; kuyum / ticari iptal kolonu göç 056 — yoksa süzgeç yok)
+        const iptalKolonu = async (tablo) => (await pool.request().query(`SELECT COL_LENGTH('dbo.${tablo}', 'IPTAL') AS L`)).recordset[0]?.L != null;
+        const iptalsiz = m === "doviz" ? "" : (await iptalKolonu(m === "sarraf" ? "TODVZ_SARRAF_FISI" : "TODVZ_FATURA")) ? " AND ISNULL(F.IPTAL, 0) = 0" : "";
         const sorgu = m === "perakende" || m === "ticari"
             ? `SELECT TOP 500 H.FIS_ID, RTRIM(F.FATURA_NO) AS NO, F.TARIH, RTRIM(F.ALICI_UNVAN) AS UNVAN, F.GENEL_TOPLAM AS TUTAR, CAST(1 AS int) AS TIP, ${kul} AS KULLANICI, H.EKLEME_ZAMANI
            FROM dbo.TODVZ_HIZLI_SATIS_FIS H JOIN dbo.TODVZ_FATURA F ON F.FATURA_ID = H.FIS_ID
-           WHERE H.MODUL = @M AND H.EKLEME_ZAMANI >= DATEADD(day, -(@G - 1), CAST(GETDATE() AS date)) ORDER BY H.EKLEME_ZAMANI DESC`
+           WHERE H.MODUL = @M${iptalsiz} AND H.EKLEME_ZAMANI >= DATEADD(day, -(@G - 1), CAST(GETDATE() AS date)) ORDER BY H.EKLEME_ZAMANI DESC`
             : m === "sarraf"
                 ? `SELECT TOP 500 H.FIS_ID, RTRIM(F.FIS_NO) AS NO, F.TARIH, RTRIM(F.UNVAN) AS UNVAN,
                (SELECT SUM(S.TUTAR) FROM dbo.TODVZ_SARRAF_FISI_SATIRI S WHERE S.SARRAF_FISI_ID = F.SARRAF_FISI_ID) AS TUTAR, CAST(F.TIP AS int) AS TIP, ${kul} AS KULLANICI, H.EKLEME_ZAMANI
              FROM dbo.TODVZ_HIZLI_SATIS_FIS H JOIN dbo.TODVZ_SARRAF_FISI F ON F.SARRAF_FISI_ID = H.FIS_ID
-             WHERE H.MODUL = @M AND H.EKLEME_ZAMANI >= DATEADD(day, -(@G - 1), CAST(GETDATE() AS date)) ORDER BY H.EKLEME_ZAMANI DESC`
+             WHERE H.MODUL = @M${iptalsiz} AND H.EKLEME_ZAMANI >= DATEADD(day, -(@G - 1), CAST(GETDATE() AS date)) ORDER BY H.EKLEME_ZAMANI DESC`
                 : `SELECT TOP 500 H.FIS_ID, RTRIM(COALESCE(NULLIF(RTRIM(F.BELGE_NO), ''), F.SERI_NO)) AS NO, F.TARIH, RTRIM(F.UNVAN) AS UNVAN, F.ODEME_TUTARI AS TUTAR, CAST(F.TIP AS int) AS TIP, ${kul} AS KULLANICI, H.EKLEME_ZAMANI
              FROM dbo.TODVZ_HIZLI_SATIS_FIS H JOIN dbo.TODVZ_FIS F ON F.FIS_ID = H.FIS_ID
              WHERE H.MODUL = @M AND ISNULL(F.IPTAL, 0) = 0 AND H.EKLEME_ZAMANI >= DATEADD(day, -(@G - 1), CAST(GETDATE() AS date)) ORDER BY H.EKLEME_ZAMANI DESC`;

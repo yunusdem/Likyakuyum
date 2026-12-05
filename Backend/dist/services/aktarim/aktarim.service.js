@@ -16,7 +16,7 @@ import { AktarimDogrulamaHatasi, AktarimEngeli, aktar, planHazirla } from "./akt
 import { DOKUNULMAZ_TABLOLAR, SABLON_KALIR_TABLOLARI } from "./aktarimPlani.js";
 import { n, q } from "./aktarimSema.js";
 import { dogrula } from "./aktarimDogrulama.js";
-import { ciftKontrolleri, digerVeritabaniKurali } from "./aktarimCift.js";
+import { ESKI_DONEM_DURUMU, ESKI_DONEM_NOTU, ESKI_GONDERIM_NOTU, ciftKontrolleri, digerVeritabaniKurali } from "./aktarimCift.js";
 import { aktarimBildirimi, sonKontrol, sonKontrolOzeti } from "./aktarimSonKontrol.js";
 import { firmaDbIleCalistir } from "../admin/firmaBaglanti.service.js";
 import { ciftSecenekleri, standartEkAdimlar } from "./aktarimCli.js";
@@ -254,9 +254,10 @@ export const firmaKullanimi = async (pool, firmaDb, plan) => {
         const kayitlar = plan.tablolar
             .filter((t) => t.islem === "SABLON_KORU" && t.hedefSatir > 0 && !haric.has(t.tablo.toUpperCase()) && !/^(LKY_DESTEK_|YWS_)/i.test(t.tablo))
             .map((t) => ({ tablo: t.tablo, satir: t.hedefSatir }));
-        // e-Belge kaynak işaretleri: önceki aktarımın "eski programla gönderildi" kayıtları sayılmaz (onları aktarım kendisi yazar)
+        // e-Belge kaynak işaretleri: önceki aktarımın "eski programla gönderildi" ve "eski program dönemi" kayıtları sayılmaz (onları aktarım kendisi yazar)
         if (await var_("TODVZ_EBELGE_KAYNAK")) {
-            const bizim = await say(`SELECT COUNT_BIG(*) AS N FROM ${tam("TODVZ_EBELGE_KAYNAK")} WHERE NOT (DURUM = 'GONDERILDI' AND HATA LIKE N'Eski programla gönderildi%')`);
+            const bizim = await say(`SELECT COUNT_BIG(*) AS N FROM ${tam("TODVZ_EBELGE_KAYNAK")} WHERE NOT (DURUM = 'GONDERILDI' AND HATA LIKE ${n(ESKI_GONDERIM_NOTU + "%")})` +
+                ` AND NOT (DURUM = ${n(ESKI_DONEM_DURUMU)} AND HATA LIKE ${n(ESKI_DONEM_NOTU + "%")})`);
             if (bizim > 0)
                 kayitlar.push({ tablo: "TODVZ_EBELGE_KAYNAK", satir: bizim });
         }

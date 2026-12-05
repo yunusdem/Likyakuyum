@@ -63,6 +63,9 @@ export function iptalEbelgeMetni(o) {
             return "Hatalı";
         // Giden kaydı yok: eski programın gönderdiği belge kontrol ister (Kaynak KONTROL_GEREKLI → "Hatalı" rozeti)
         const k = String(o.kaynak ?? "").trim();
+        // Veri aktarımının "eski program dönemi" kilidi (Kaynak ESKI_DONEM): GİB'e gitmez, iptal de gönderilmez
+        if (k === "ESKI_DONEM")
+            return "Eski program dönemi";
         if (["GONDERILDI", "GONDERILIYOR", "KONTROL_GEREKLI"].includes(k) || (Number(o.eskiDurum) || 0) !== 0)
             return "Hatalı";
         if (String(o.eskiHata ?? "").trim())
@@ -72,8 +75,9 @@ export function iptalEbelgeMetni(o) {
     }
     if (g === "IPTAL_EDILIYOR")
         return "İptal ediliyor";
+    // Kuyum (Sarraf / Perakende): fiş programda iptal edildi, e-Fatura / e-İrsaliye GİB'de duruyor (K10, K24) — Kaynak listesindeki IPTAL_PORTAL rozeti
     if (g === "GONDERILDI")
-        return "Gönderildi, iptal edilmedi";
+        return o.bolum === 2 || o.bolum === 3 ? "Portaldan iptal edilmeli" : "Gönderildi, iptal edilmedi";
     if (ASKIDA.includes(g))
         return "Gönderim sürüyor";
     if (g === "HATA")
@@ -101,6 +105,9 @@ export async function iptalSatirlari(pool, p, o = {}) {
     CASE WHEN OBJECT_ID('dbo.TODVZ_EBELGE_GIDEN','U') IS NULL THEN 0 ELSE 1 END giden,
     CASE WHEN OBJECT_ID('dbo.TODVZ_EBELGE_KAYNAK','U') IS NULL THEN 0 ELSE 1 END kaynak,
     CASE WHEN OBJECT_ID('dbo.TODVZ_LOG_FIS','U') IS NULL THEN 0 ELSE 1 END logFis,
+    CASE WHEN COL_LENGTH('dbo.TODVZ_SARRAF_FISI','IPTAL_EDEN_ID') IS NULL THEN 0 ELSE 1 END sarrafEden,
+    CASE WHEN COL_LENGTH('dbo.TODVZ_FATURA','IPTAL_EDEN_ID') IS NULL THEN 0 ELSE 1 END faturaEden,
+    CASE WHEN COL_LENGTH('dbo.TODVZ_EBELGE_GIDEN','KAYNAK_FIS_ID') IS NULL THEN 0 ELSE 1 END gidenKaynak,
     CASE WHEN OBJECT_ID('dbo.VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI','V') IS NULL THEN 0 ELSE 1 END gorunum`)).recordset[0] || {};
     const tarih = iptalTarihTuru(p) === "fis" ? "F.TARIH" : "ISNULL(F.IPTAL_TARIHI, F.TARIH)";
     const req = pool.request().input("bas", sql.Date, p.baslangic).input("bit", sql.Date, p.bitis)
@@ -112,13 +119,26 @@ export async function iptalSatirlari(pool, p, o = {}) {
     const belgeNo = v.satirBelge ? "CASE WHEN F.BOLUM=1 THEN NULLIF(RTRIM(DS.BELGE_NO),'') END" : "CAST(NULL AS varchar(30))";
     const eski = v.satirBelge && v.satirEski;
     const ettn = eski ? "CASE WHEN F.BOLUM=1 THEN NULLIF(RTRIM(DS.ETTN),'') END" : "CAST(NULL AS varchar(40))";
+    // Kuyum fişi: belgenin giden kaydı fişin kaynak anahtarıyla da bulunur (sarraf '0:<id>:<tür>', perakende '98:<id>:<tip>'; KuyumFisIptalService ile aynı)
+    const kuyumAnahtar = v.gidenKaynak
+        ? ` OR (F.BOLUM=2 AND G.KAYNAK_FIS_ID LIKE CONCAT('0:', F.FIS_ID-${FIS_ID_KAYMASI[2]}, ':%'))
+            OR (F.BOLUM=3 AND G.KAYNAK_FIS_ID LIKE CONCAT('98:', F.FIS_ID-${FIS_ID_KAYMASI[3]}, ':%'))`
+        : "";
+    // Kuyum fişini iptal eden fişin kendisinde (IPTAL_EDEN_ID, göç 056); döviz TODVZ_LOG_FIS ISLEM=3
+    const kuyumEden = v.sarrafEden || v.faturaEden
+        ? `OUTER APPLY (SELECT TOP 1 RTRIM(U.AD) AD FROM dbo.TODVZ_KULLANICI U WHERE U.KULLANICI_ID = CASE
+          ${v.sarrafEden ? `WHEN F.BOLUM=2 THEN (SELECT X.IPTAL_EDEN_ID FROM dbo.TODVZ_SARRAF_FISI X WHERE X.SARRAF_FISI_ID=F.FIS_ID-${FIS_ID_KAYMASI[2]})` : ""}
+          ${v.faturaEden ? `WHEN F.BOLUM=3 THEN (SELECT X.IPTAL_EDEN_ID FROM dbo.TODVZ_FATURA X WHERE X.FATURA_ID=F.FIS_ID-${FIS_ID_KAYMASI[3]})` : ""}
+          END) KE`
+        : "";
     const res = await req.query(`
     SELECT F.BOLUM bolum, F.FIS_ID fisId, S.SATIR_NO satirNo, CAST(F.TARIH AS date) fisTarihi, F.TIP tipKod,
       CONVERT(char(10), F.IPTAL_TARIHI, 23) iptalGun, CONVERT(char(5), F.IPTAL_TARIHI, 108) iptalSaati,
       COALESCE(${belgeNo}, NULLIF(RTRIM(F.BELGE_NO),''), '') belgeNo, RTRIM(ISNULL(F.UNVAN,'')) unvan, RTRIM(ISNULL(C.AD,'')) cariAd,
       RTRIM(ISNULL(V.KOD,'')) vezneKod, RTRIM(P.KOD) paraKod, ISNULL(P.SIRA_NO,99) siraNo,
       ISNULL(S.MIKTAR,0) miktar, ISNULL(S.KUR,0) kur, ISNULL(S.TUTAR,0) tutar,
-      ${v.giden ? "G.GONDERIM_DURUMU" : "CAST(NULL AS varchar(30))"} gidenDurum, ${v.logFis ? "LE.AD" : "CAST(NULL AS varchar(60))"} iptalEden,
+      ${v.giden ? "G.GONDERIM_DURUMU" : "CAST(NULL AS varchar(30))"} gidenDurum,
+      COALESCE(${v.logFis ? "LE.AD" : "NULL"}, ${kuyumEden ? "KE.AD" : "NULL"}) iptalEden,
       ${v.kaynak ? "R.DURUM" : "CAST(NULL AS varchar(30))"} kaynakDurum,
       ${eski ? "CASE WHEN F.BOLUM=1 THEN DS.E_BELGE_DURUMU END" : "CAST(NULL AS int)"} eskiDurum,
       ${eski ? "CASE WHEN F.BOLUM=1 THEN DS.E_BELGE_HATA_ACIKLAMASI END" : "CAST(NULL AS nvarchar(10))"} eskiHata,
@@ -131,7 +151,7 @@ export async function iptalSatirlari(pool, p, o = {}) {
       ${cariSecili ? "JOIN" : "LEFT JOIN"} dbo.TODVZ_CARI_KART C ON C.CARI_KART_ID=F.CARI_KART_ID
       ${v.satirBelge ? "LEFT JOIN dbo.TODVZ_FIS_SATIRI DS ON F.BOLUM=1 AND DS.FIS_ID=F.FIS_ID AND DS.SATIR_NO=S.SATIR_NO" : ""}
       ${v.giden ? `OUTER APPLY (SELECT TOP 1 G.GONDERIM_DURUMU FROM dbo.TODVZ_EBELGE_GIDEN G
-          WHERE (G.BELGE_NO=COALESCE(${belgeNo}, NULLIF(RTRIM(F.BELGE_NO),'')) OR G.UUID=${ettn})
+          WHERE (G.BELGE_NO=COALESCE(${belgeNo}, NULLIF(RTRIM(F.BELGE_NO),'')) OR G.UUID=${ettn}${kuyumAnahtar})
             AND (CASE WHEN F.BOLUM=1 THEN 1 ELSE 0 END)=(CASE WHEN G.BELGE_TURU='EDoviz' THEN 1 ELSE 0 END)
           ORDER BY G.OLUSTURMA_TARIHI DESC) G` : ""}
       ${v.kaynak ? `OUTER APPLY (SELECT TOP 1 R.DURUM FROM dbo.TODVZ_EBELGE_KAYNAK R
@@ -141,6 +161,7 @@ export async function iptalSatirlari(pool, p, o = {}) {
           ORDER BY CASE WHEN R.DURUM='HATA' THEN 1 ELSE 0 END, R.TARIH DESC) R` : ""}
       ${v.logFis ? `OUTER APPLY (SELECT TOP 1 RTRIM(U.AD) AD FROM dbo.TODVZ_LOG_FIS L LEFT JOIN dbo.TODVZ_KULLANICI U ON U.KULLANICI_ID=L.KULLANICI_ID
           WHERE F.BOLUM=1 AND L.FIS_ID=F.FIS_ID AND L.ISLEM=3 ORDER BY L.ZAMAN) LE` : ""}
+      ${kuyumEden}
     WHERE ISNULL(F.IPTAL,0)=1 AND CAST(${tarih} AS date) BETWEEN @bas AND @bit AND (@tip IS NULL OR F.TIP=@tip) ${f}
     ORDER BY CAST(${tarih} AS date), F.FIS_ID, S.SATIR_NO;`);
     const satirlar = res.recordset.map((r) => {
