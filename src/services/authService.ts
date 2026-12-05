@@ -31,10 +31,20 @@ export interface AlanBilgisi {
   bulunulan: boolean;
 }
 
-/** gecebilir: kullanıcı başka alana geçebilir (yetkili ve birden çok alan var); değilse liste yalnız bulunulan alandır */
+/**
+ * gecebilir: kullanıcı başka alana geçebilir (yetkili ve birden çok alan var); değilse liste yalnız bulunulan alandır.
+ * yedekIndirebilir: alan rozetinden bulunulan alanın yedeği indirilebilir (Sistem Yöneticisi + bulut firma; docs/ALAN_YEDEK_INDIRME.md)
+ */
 export interface AlanListesi {
   gecebilir: boolean;
+  yedekIndirebilir?: boolean;
   alanlar: AlanBilgisi[];
+}
+
+/** Alan rozeti penceresi: bulunulan alanın son yedeği (tarih SQL'den saat dilimsiz gelir) */
+export interface AlanYedekBilgisi {
+  yedekTarihi: string | null;
+  yedekBoyut: number | null;
 }
 
 export interface AuthTokens {
@@ -133,6 +143,24 @@ export const AuthService = {
   async alanlar(): Promise<AlanListesi> {
     const res = await apiClient.get<AlanListesi>("/auth/alanlar");
     return res.data || { gecebilir: false, alanlar: [] };
+  },
+
+  /** Alan rozeti penceresi: bulunulan alanın son yedeği (yalnız Sistem Yöneticisi) */
+  async alanYedekBilgisi(): Promise<AlanYedekBilgisi> {
+    const res = await apiClient.get<AlanYedekBilgisi>("/auth/alan/yedek");
+    return res.data || { yedekTarihi: null, yedekBoyut: null };
+  },
+
+  /**
+   * Alan rozetinden "Yedeği İndir" (docs/ALAN_YEDEK_INDIRME.md): sunucu bulunulan alanın veritabanını o an yedekler ve
+   * 15 dakikalık indirme yolu döner (API köküne göre). Büyük veritabanında yedek uzun sürebilir: bekleme 10 dakika.
+   */
+  async alanYedegi(): Promise<AlanYedekBilgisi & { yol: string; sonGecerlilik: string }> {
+    const res = await apiClient.post<AlanYedekBilgisi & { yol: string; sonGecerlilik: string }>("/auth/alan/yedek", undefined, {
+      timeoutMs: 10 * 60 * 1000,
+    });
+    if (!res.data?.yol) throw new Error("Yedek hazırlanamadı.");
+    return res.data;
   },
 
   /**

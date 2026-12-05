@@ -137,9 +137,30 @@ export class AuthService {
    */
   public static async alanlar(
     oturum: { firmaId?: number; dbName?: string; username: string },
+    yetkili: boolean,
+    yonetici = false
+  ): Promise<{
+    gecebilir: boolean;
+    yedekIndirebilir: boolean;
+    alanlar: { firmaId: number; unvan: string; dbName: string; alanKodu: string; bulunulan: boolean }[];
+  }> {
+    const firmaId = Number(oturum.firmaId || 0);
+    const liste = await this.alanListesi(oturum, firmaId, yetkili);
+    // Alan rozetinden yedek indirme (docs/ALAN_YEDEK_INDIRME.md AY2): yalnız Sistem Yöneticisi, bulut firma, yedekleme açık
+    // (klon hesabı tanımlı; admin/klon.service klonYapilandirildiMi ile aynı koşul — o modülün geniş bağımlılığı buraya çekilmesin)
+    let yedekIndirebilir = false;
+    if (yonetici && firmaId && !env.KURULUM_MODU && !!env.KLON_DB_USER && !!env.KLON_DB_PASSWORD) {
+      const f = await FirmaSqlRepository.idIleBul(firmaId).catch(() => null);
+      yedekIndirebilir = !!f && f.baglantiModu === "cloud";
+    }
+    return { ...liste, yedekIndirebilir };
+  }
+
+  private static async alanListesi(
+    oturum: { firmaId?: number; dbName?: string; username: string },
+    firmaId: number,
     yetkili: boolean
   ): Promise<{ gecebilir: boolean; alanlar: { firmaId: number; unvan: string; dbName: string; alanKodu: string; bulunulan: boolean }[] }> {
-    const firmaId = Number(oturum.firmaId || 0);
     const yaz = (x: { firmaId: number; unvan: string; dbName: string }) => ({
       firmaId: x.firmaId,
       unvan: String(x.unvan || "").trim(),

@@ -142,7 +142,7 @@ export class BulutSqlRepository {
     firmaId: number;
     tur: "KURULUM" | "YEDEK";
     dakika: number;
-    adminId: number;
+    adminId: number | null;
   }): Promise<Date> {
     const pool = await getAdminPool();
     const res = await pool
