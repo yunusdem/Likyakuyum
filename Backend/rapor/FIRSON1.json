@@ -144,6 +144,14 @@
       "kosul": "kurIkisi"
     }
   ],
+  "gruplar": [
+    {
+      "anahtar": "paraGrupAd",
+      "baslik": "{{paraGrupAd}}",
+      "altToplam": true,
+      "toplamEtiketi": "{{paraGrupAd}} Toplamı"
+    }
+  ],
   "ozet": {
     "baslik": "Son durum — seçilen para cinsinden",
     "kolonlar": [

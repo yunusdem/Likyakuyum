@@ -500,9 +500,66 @@ export const VezneIzlemePage: React.FC = () => {
         : (paraSecenekleri.find((p) => p.kod === "USD")?.kod || paraSecenekleri[0]?.kod || "USD");
     const hedefTlKuru = getTlRate(hedefKod);
 
+    // Gümüş kodlarını ön-tespit et (URUN_TIPI === 2 veya kod/ad eşleşmesi; bağlı para kodu gümüş olanlar da dahil)
+    const isDirectGumus = (kod?: string, ad?: string, ut?: number | null): boolean => {
+      if (ut != null && Number(ut) === 2) return true;
+      const uKod = String(kod || "").trim().toLocaleUpperCase("tr");
+      const uAd = String(ad || "").trim().toLocaleUpperCase("tr");
+      const metin = `${uKod} ${uAd}`;
+      return (
+        uKod === "XAG" ||
+        uKod === "AG" ||
+        uKod === "GMS" ||
+        uKod === "GUMUS" ||
+        uKod === "GÜMÜŞ" ||
+        uKod === "HGM" ||
+        uKod === "HGMS" ||
+        uKod === "HASGUMUS" ||
+        /G[ÜU]M[ÜU][ŞS]|SILVER/.test(metin)
+      );
+    };
+
+    const gumusKodlar = new Set<string>();
+    for (const k of kurList) {
+      const u = String(k.kod || "").trim().toLocaleUpperCase("tr");
+      if (u && isDirectGumus(k.kod, k.ad, k.urunTipi)) gumusKodlar.add(u);
+    }
+    for (const r of rows) {
+      const u = String(r.paraKodu || "").trim().toLocaleUpperCase("tr");
+      const k = kurMap.get(String(r.paraKodu || "").trim().toUpperCase());
+      const ut = r.urunTipi ?? k?.urunTipi ?? null;
+      if (u && isDirectGumus(r.paraKodu, r.paraAdi, ut)) gumusKodlar.add(u);
+    }
+
+    const getGrup = (r: VezneIzlemeRow): { sira: number; ad: "Döviz" | "Kuyum" | "Gümüş" } => {
+      const kod = String(r.paraKodu || "").trim();
+      const k = kurMap.get(kod.toUpperCase());
+      const ut = r.urunTipi ?? k?.urunTipi ?? 0;
+      const hasOrani = Number(r.hasOrani ?? k?.hasOrani ?? 0) || 0;
+      const bagli = String(r.bagliParaKodu || k?.bagliParaKodu || "").trim().toLocaleUpperCase("tr");
+      const uKod = kod.toLocaleUpperCase("tr");
+      const uAd = String(r.paraAdi || "").trim().toLocaleUpperCase("tr");
+      const metin = `${uKod} ${uAd}`;
+
+      if (isDirectGumus(kod, r.paraAdi, ut) || (bagli && gumusKodlar.has(bagli))) {
+        return { sira: 2, ad: "Gümüş" };
+      }
+      const isKuyum =
+        Number(ut) === 1 ||
+        Number(ut) === 3 ||
+        hasOrani > 0 ||
+        uKod === "HAS" ||
+        uKod === "XAU" ||
+        /ALTIN|AYAR|[ÇC]EYREK|YARIM|Z[İI]YNET|CUMHUR|RE[ŞS]AT|B[İI]LEZ[İI]K|GREMSE|HAM[İI]T/.test(metin);
+      if (isKuyum) {
+        return { sira: 1, ad: "Kuyum" };
+      }
+      return { sira: 0, ad: "Döviz" };
+    };
+
     const satirlar = rows
       .filter((r) => Math.abs(Number(r.toplam) || 0) > 0.000001)
-      .map((r) => {
+      .map((r, idx) => {
         const kod = String(r.paraKodu || "").trim().toUpperCase();
         const miktar = Number(r.toplam) || 0;
         const tlKuru = getTlRate(kod);
@@ -515,6 +572,8 @@ export const VezneIzlemePage: React.FC = () => {
           hedefKarsilik = tlKarsilik / hedefTlKuru;
         }
 
+        const grup = getGrup(r);
+
         return {
           paraId: r.paraId,
           paraKodu: r.paraKodu,
@@ -523,8 +582,25 @@ export const VezneIzlemePage: React.FC = () => {
           tlKuru,
           tlKarsilik,
           hedefKarsilik,
+          grupAd: grup.ad,
+          grupSira: grup.sira,
+          _idx: idx,
         };
-      });
+      })
+      .sort((a, b) => a.grupSira - b.grupSira || a._idx - b._idx);
+
+    const grupSirasi: Array<"Döviz" | "Kuyum" | "Gümüş"> = ["Döviz", "Kuyum", "Gümüş"];
+    const gruplar = satirlar.length > 0
+      ? grupSirasi.map((grupAd) => {
+          const grupSatirlar = satirlar.filter((s) => s.grupAd === grupAd);
+          return {
+            ad: grupAd,
+            satirlar: grupSatirlar,
+            toplamTl: grupSatirlar.reduce((acc, s) => acc + s.tlKarsilik, 0),
+            toplamHedef: grupSatirlar.reduce((acc, s) => acc + s.hedefKarsilik, 0),
+          };
+        })
+      : [];
 
     const genelToplamTl = satirlar.reduce((acc, s) => acc + s.tlKarsilik, 0);
     const genelToplamHedef = satirlar.reduce((acc, s) => acc + s.hedefKarsilik, 0);
@@ -533,6 +609,7 @@ export const VezneIzlemePage: React.FC = () => {
       hedefKod,
       hedefTlKuru,
       satirlar,
+      gruplar,
       genelToplamTl,
       genelToplamHedef,
     };
@@ -2115,29 +2192,70 @@ export const VezneIzlemePage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {firmaDurumuKurHesap.satirlar.map((s) => (
-                    <tr key={s.paraId}>
-                      <td className="text-center fw-bold font-monospace">{s.paraKodu}</td>
-                      <td>{s.paraAdi}</td>
-                      <td className="text-end font-monospace fw-semibold">
-                        {formatNumber(s.miktar, s.paraKodu)} {s.paraKodu}
-                      </td>
-                      <td className="text-end font-monospace text-muted">
-                        {s.tlKuru > 0
-                          ? s.tlKuru.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 })
-                          : "-"}
-                      </td>
-                      <td className="text-end font-monospace fw-bold text-dark">
-                        {s.tlKuru > 0
-                          ? `${s.tlKarsilik.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL`
-                          : "-"}
-                      </td>
-                      <td className="text-end font-monospace fw-bold text-primary">
-                        {s.tlKuru > 0 && firmaDurumuKurHesap.hedefTlKuru > 0
-                          ? `${s.hedefKarsilik.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${firmaDurumuKurHesap.hedefKod}`
-                          : "-"}
-                      </td>
-                    </tr>
+                  {firmaDurumuKurHesap.gruplar.map((grup) => (
+                    <React.Fragment key={grup.ad}>
+                      <tr className="table-secondary">
+                        <td
+                          colSpan={6}
+                          className="fw-bold text-uppercase py-1 px-2"
+                          style={{ fontSize: "11.5px", letterSpacing: "0.04em" }}
+                        >
+                          {grup.ad}
+                        </td>
+                      </tr>
+                      {grup.satirlar.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="text-center text-muted py-2 fst-italic">
+                            {grup.ad} bakiyesi yok
+                          </td>
+                        </tr>
+                      ) : (
+                        grup.satirlar.map((s) => (
+                          <tr key={s.paraId}>
+                            <td className="text-center fw-bold font-monospace">{s.paraKodu}</td>
+                            <td>{s.paraAdi}</td>
+                            <td className="text-end font-monospace fw-semibold">
+                              {formatNumber(s.miktar, s.paraKodu)} {s.paraKodu}
+                            </td>
+                            <td className="text-end font-monospace text-muted">
+                              {s.tlKuru > 0
+                                ? s.tlKuru.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 })
+                                : "-"}
+                            </td>
+                            <td className="text-end font-monospace fw-bold text-dark">
+                              {s.tlKuru > 0
+                                ? `${s.tlKarsilik.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL`
+                                : "-"}
+                            </td>
+                            <td className="text-end font-monospace fw-bold text-primary">
+                              {s.tlKuru > 0 && firmaDurumuKurHesap.hedefTlKuru > 0
+                                ? `${s.hedefKarsilik.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${firmaDurumuKurHesap.hedefKod}`
+                                : "-"}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                      <tr className="table-light" style={{ borderBottom: "2px solid #cbd5e1" }}>
+                        <td colSpan={4} className="text-end fw-bold text-secondary">
+                          {grup.ad} Toplamı:
+                        </td>
+                        <td className="text-end font-monospace fw-bold text-dark">
+                          {grup.toplamTl.toLocaleString("tr-TR", {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}{" "}
+                          TL
+                        </td>
+                        <td className="text-end font-monospace fw-bold text-primary">
+                          {firmaDurumuKurHesap.hedefTlKuru > 0
+                            ? `${grup.toplamHedef.toLocaleString("tr-TR", {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })} ${firmaDurumuKurHesap.hedefKod}`
+                            : "-"}
+                        </td>
+                      </tr>
+                    </React.Fragment>
                   ))}
                   {firmaDurumuKurHesap.satirlar.length === 0 && (
                     <tr>
@@ -2150,7 +2268,7 @@ export const VezneIzlemePage: React.FC = () => {
                 <tfoot>
                   <tr className="table-primary">
                     <td colSpan={4} className="text-end fw-bold fs-6">
-                      TOPLAM ({firmaDurumuKurTipi === "ALIS" ? "Alış" : "Satış"}):
+                      GENEL TOPLAM ({firmaDurumuKurTipi === "ALIS" ? "Alış" : "Satış"}):
                     </td>
                     <td className="text-end font-monospace fw-bold fs-6 text-dark">
                       {firmaDurumuKurHesap.genelToplamTl.toLocaleString("tr-TR", {

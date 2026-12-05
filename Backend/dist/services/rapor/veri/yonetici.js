@@ -201,9 +201,36 @@ export const YONETICI_SORGULARI = {
         const sonuc = sinirla(satirlar, t, `${tarihTr(p.tarih)} itibarıyla${ozetEk(p)} · ${kur.aciklama} · ${hedef.aciklama}${cevrimOzeti("TL → Döviz", tlDoviz)}${cevrimOzeti("Döviz → Döviz", dovizDoviz)}`, FIRSON1_BOS_NOT, sonDurum);
         if (sonuc.sinirAsildi)
             return sonuc;
-        // Para ayrımı (K11): para satırları Döviz / Kuyum başlıkları altında; sıra grup içinde korunur, toplamlar ve kayıt sayısı değişmez
+        // Para grupları: Döviz → Kuyum → Gümüş; her grubun altında kendi grup toplamı, en altta GENEL TOPLAM (FIRSON1.json gruplar)
         const pg = await paraGrupBilgisi(pool);
-        return { ...sonuc, satirlar: paraBasliklariEkle(satirlar, { grupla: s => pg.grup(s), alan: "paraKod" }) };
+        const grupSira = (s) => {
+            if (pg.gumusMu(s))
+                return { sira: 2, ad: "Gümüş" };
+            if (pg.grup(s) === "kuyum")
+                return { sira: 1, ad: "Kuyum" };
+            return { sira: 0, ad: "Döviz" };
+        };
+        const grupluSatirlar = satirlar
+            .map((s, idx) => ({ s, idx, g: grupSira(s) }))
+            .sort((a, b) => a.g.sira - b.g.sira || a.idx - b.idx)
+            .map(({ s, g }) => ({ ...s, paraGrupAd: g.ad }));
+        if (grupluSatirlar.length > 0) {
+            const tumGruplar = ["Döviz", "Kuyum", "Gümüş"];
+            const siraMap = { "Döviz": 0, "Kuyum": 1, "Gümüş": 2 };
+            for (const gAd of tumGruplar) {
+                if (!grupluSatirlar.some((r) => r.paraGrupAd === gAd)) {
+                    grupluSatirlar.push({
+                        _stil: "baslik",
+                        _baslik: `${gAd} bakiyesi yok`,
+                        paraGrupAd: gAd,
+                        tlKarsiligi: 0,
+                        tlSatis: 0,
+                    });
+                }
+            }
+            grupluSatirlar.sort((a, b) => (siraMap[a.paraGrupAd] ?? 9) - (siraMap[b.paraGrupAd] ?? 9));
+        }
+        return { ...sonuc, satirlar: grupluSatirlar };
     },
     /** Long / short denge analizi — TL, döviz ve kıymetli maden pozisyonu (TL eski rapordaki gibi tabloda ve rapor altı toplamlarında; denetim 24.11.2026); vadeli dekontlar ayrı kolon; ortalama maliyete göre değerleme farkı */
     async LONSHO1(pool, p, t) {

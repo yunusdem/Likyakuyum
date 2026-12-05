@@ -134,12 +134,21 @@ export class VezneIzlemeSqlRepository {
                 };
             });
             // 3. Paralar from TODVZ_PARA (SQL Tablosundaki sıraya göre PARA_ID ASC)
+            const colMeta = (await pool.request().query(`
+        SELECT
+          CASE WHEN COL_LENGTH('dbo.TODVZ_PARA','URUN_TIPI') IS NULL THEN 0 ELSE 1 END AS hasUrunTipi,
+          CASE WHEN COL_LENGTH('dbo.TODVZ_PARA','HAS_ORANI') IS NULL THEN 0 ELSE 1 END AS hasHasOrani,
+          CASE WHEN COL_LENGTH('dbo.TODVZ_PARA','BAGLI_PARA_KODU') IS NULL THEN 0 ELSE 1 END AS hasBagliPara
+      `)).recordset?.[0] || {};
             const paralarResult = await pool.request().query(`
         SELECT
           PARA_ID AS paraId,
           LTRIM(RTRIM(ISNULL(KOD, ''))) AS paraKodu,
           LTRIM(RTRIM(ISNULL(AD, ''))) AS paraAdi,
-          ISNULL(SIRA_NO, 0) AS siraNo
+          ISNULL(SIRA_NO, 0) AS siraNo,
+          ${colMeta.hasUrunTipi ? "URUN_TIPI" : "NULL"} AS urunTipi,
+          ${colMeta.hasHasOrani ? "HAS_ORANI" : "NULL"} AS hasOrani,
+          ${colMeta.hasBagliPara ? "LTRIM(RTRIM(ISNULL(BAGLI_PARA_KODU, '')))" : "''"} AS bagliParaKodu
         FROM [dbo].[TODVZ_PARA] WITH (NOLOCK)
         ORDER BY PARA_ID ASC
       `);
@@ -148,6 +157,9 @@ export class VezneIzlemeSqlRepository {
                 paraKodu: (p.paraKodu || "").trim(),
                 paraAdi: (p.paraAdi || "").trim(),
                 siraNo: Number(p.siraNo),
+                urunTipi: p.urunTipi === null || p.urunTipi === undefined ? null : Number(p.urunTipi),
+                hasOrani: p.hasOrani === null || p.hasOrani === undefined ? null : Number(p.hasOrani),
+                bagliParaKodu: (p.bagliParaKodu || "").trim() || null,
             }));
             // 4. Bakiyeler from TODVZ_VEZNE_BAKIYE
             let bakiyeMap = new Map(); // `${paraId}_${vezneId}` -> miktar
@@ -183,6 +195,9 @@ export class VezneIzlemeSqlRepository {
                     paraKodu: p.paraKodu,
                     paraAdi: p.paraAdi,
                     siraNo: p.siraNo,
+                    urunTipi: p.urunTipi,
+                    hasOrani: p.hasOrani,
+                    bagliParaKodu: p.bagliParaKodu,
                     bakiyeler: rowBakiyeler,
                     toplam: rowToplam,
                 };

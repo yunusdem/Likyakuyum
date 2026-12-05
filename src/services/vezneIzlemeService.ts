@@ -20,6 +20,9 @@ export interface VezneIzlemeRow {
   paraKodu: string;
   paraAdi: string;
   siraNo: number;
+  urunTipi?: number | null;
+  hasOrani?: number | null;
+  bagliParaKodu?: string | null;
   bakiyeler: Record<number, number>; // vezneId -> miktar
   toplam: number;
 }

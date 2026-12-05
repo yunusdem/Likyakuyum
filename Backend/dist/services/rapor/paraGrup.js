@@ -10,6 +10,22 @@ export function kuyumParasiMi(x) {
     return ut === 1 || ut === 2 || ut === 3 || (Number(x.hasOrani) || 0) > 0 || kod === "HAS"
         || /ALTIN|AYAR|G[ÜU]M[ÜU][ŞS]|[ÇC]EYREK|YARIM|Z[İI]YNET|CUMHUR|RE[ŞS]AT|B[İI]LEZ[İI]K/.test(metin);
 }
+export function gumusParasiMi(x) {
+    const ut = x.urunTipi == null ? 0 : Number(x.urunTipi);
+    if (ut === 2)
+        return true;
+    const kod = String(x.kod || "").trim().toLocaleUpperCase("tr");
+    const metin = `${kod} ${String(x.ad || "").trim().toLocaleUpperCase("tr")}`;
+    return (kod === "XAG" ||
+        kod === "AG" ||
+        kod === "GMS" ||
+        kod === "GUMUS" ||
+        kod === "GÜMÜŞ" ||
+        kod === "HGM" ||
+        kod === "HGMS" ||
+        kod === "HASGUMUS" ||
+        /G[ÜU]M[ÜU][ŞS]|SILVER/.test(metin));
+}
 /**
  * Kuyum paraları: para kartından (has oranı / ürün tipi / kod / ad) ve sarraf fişinde altın / gümüş / ziynet olarak işlem görmüş olanlar.
  * Yalnızca SELECT; eksik kolon / tablo (eski şema) sorun olmaz.
@@ -18,34 +34,85 @@ export async function paraGrupBilgisi(pool) {
     const k = (await pool.request().query(`SELECT
     CASE WHEN COL_LENGTH('dbo.TODVZ_PARA','HAS_ORANI') IS NULL THEN 0 ELSE 1 END hasOrani,
     CASE WHEN COL_LENGTH('dbo.TODVZ_PARA','URUN_TIPI') IS NULL THEN 0 ELSE 1 END urunTipi,
+    CASE WHEN COL_LENGTH('dbo.TODVZ_PARA','BAGLI_PARA_KODU') IS NULL THEN 0 ELSE 1 END bagliPara,
+    CASE WHEN COL_LENGTH('dbo.TODVZ_FIRMA_TANIM','HAS_GUMUS_PARA_ID') IS NULL THEN 0 ELSE 1 END hasGumus,
     CASE WHEN COL_LENGTH('dbo.TODVZ_SARRAF_FISI_SATIRI','URUN_TIPI') IS NULL OR COL_LENGTH('dbo.TODVZ_SARRAF_FISI_SATIRI','URUN_ID') IS NULL THEN 0 ELSE 1 END sarraf`)).recordset[0] || {};
     const kuyumIdler = new Set(), kuyumKodlar = new Set();
+    const gumusIdler = new Set(), gumusKodlar = new Set();
     const kodlar = new Map();
     const r = await pool.request().query(`SELECT PARA_ID id, RTRIM(ISNULL(KOD,'')) kod, RTRIM(ISNULL(AD,'')) ad,
-    ${k.hasOrani ? "ISNULL(HAS_ORANI,0)" : "0"} hasOrani, ${k.urunTipi ? "URUN_TIPI" : "NULL"} urunTipi FROM dbo.TODVZ_PARA`);
-    for (const x of r.recordset) {
+    ${k.hasOrani ? "ISNULL(HAS_ORANI,0)" : "0"} hasOrani, ${k.urunTipi ? "URUN_TIPI" : "NULL"} urunTipi,
+    ${k.bagliPara ? "RTRIM(ISNULL(BAGLI_PARA_KODU,''))" : "''"} bagliPara FROM dbo.TODVZ_PARA`);
+    const satirlar = r.recordset || [];
+    for (const x of satirlar) {
+        const id = Number(x.id);
         const kod = String(x.kod).trim().toLocaleUpperCase("tr");
-        kodlar.set(Number(x.id), kod);
+        kodlar.set(id, kod);
         if (kuyumParasiMi({ kod: String(x.kod), ad: String(x.ad), hasOrani: Number(x.hasOrani) || 0, urunTipi: x.urunTipi })) {
-            kuyumIdler.add(Number(x.id));
+            kuyumIdler.add(id);
             kuyumKodlar.add(kod);
+        }
+        if (gumusParasiMi({ kod: String(x.kod), ad: String(x.ad), urunTipi: x.urunTipi })) {
+            gumusIdler.add(id);
+            gumusKodlar.add(kod);
+        }
+    }
+    if (k.hasGumus) {
+        const g = await pool.request().query(`SELECT TOP 1 HAS_GUMUS_PARA_ID id FROM dbo.TODVZ_FIRMA_TANIM WHERE HAS_GUMUS_PARA_ID IS NOT NULL`);
+        const gid = Number(g.recordset?.[0]?.id || 0);
+        if (gid > 0) {
+            gumusIdler.add(gid);
+            kuyumIdler.add(gid);
+            const kod = kodlar.get(gid);
+            if (kod) {
+                gumusKodlar.add(kod);
+                kuyumKodlar.add(kod);
+            }
         }
     }
     if (k.sarraf) {
-        const s = await pool.request().query(`SELECT DISTINCT URUN_ID id FROM dbo.TODVZ_SARRAF_FISI_SATIRI WHERE URUN_TIPI IN (1,2,3) AND URUN_ID IS NOT NULL`);
+        const s = await pool.request().query(`SELECT DISTINCT URUN_ID id, URUN_TIPI tip FROM dbo.TODVZ_SARRAF_FISI_SATIRI WHERE URUN_TIPI IN (1,2,3) AND URUN_ID IS NOT NULL`);
         for (const x of s.recordset) {
-            kuyumIdler.add(Number(x.id));
-            const kod = kodlar.get(Number(x.id));
+            const id = Number(x.id);
+            kuyumIdler.add(id);
+            const kod = kodlar.get(id);
+            if (kod)
+                kuyumKodlar.add(kod);
+            if (Number(x.tip) === 2) {
+                gumusIdler.add(id);
+                if (kod)
+                    gumusKodlar.add(kod);
+            }
+        }
+    }
+    // Bağlı para kodu gümüş olan paralar da gümüş grubuna girer
+    for (const x of satirlar) {
+        const bagli = String(x.bagliPara || "").trim().toLocaleUpperCase("tr");
+        if (bagli && gumusKodlar.has(bagli)) {
+            const id = Number(x.id);
+            const kod = String(x.kod).trim().toLocaleUpperCase("tr");
+            gumusIdler.add(id);
+            if (kod)
+                gumusKodlar.add(kod);
+            kuyumIdler.add(id);
             if (kod)
                 kuyumKodlar.add(kod);
         }
     }
-    return paraGrupKur(kuyumIdler, kuyumKodlar);
+    return paraGrupKur(kuyumIdler, kuyumKodlar, gumusIdler, gumusKodlar);
 }
 /** Hazır kümelerden bilgi nesnesi (test ve sorgu içi kullanım) */
-export function paraGrupKur(kuyumIdler, kuyumKodlar = new Set()) {
-    return { kuyumIdler, kuyumKodlar,
-        grup: x => (x.paraId != null && kuyumIdler.has(Number(x.paraId))) || (x.paraKod != null && kuyumKodlar.has(String(x.paraKod).trim().toLocaleUpperCase("tr"))) ? "kuyum" : "doviz" };
+export function paraGrupKur(kuyumIdler, kuyumKodlar = new Set(), gumusIdler = new Set(), gumusKodlar = new Set()) {
+    return {
+        kuyumIdler,
+        kuyumKodlar,
+        gumusIdler,
+        gumusKodlar,
+        grup: x => (x.paraId != null && kuyumIdler.has(Number(x.paraId))) || (x.paraKod != null && kuyumKodlar.has(String(x.paraKod).trim().toLocaleUpperCase("tr"))) ? "kuyum" : "doviz",
+        gumusMu: x => (x.paraId != null && gumusIdler.has(Number(x.paraId))) ||
+            (x.paraKod != null && gumusKodlar.has(String(x.paraKod).trim().toLocaleUpperCase("tr"))) ||
+            gumusParasiMi({ kod: x.paraKod != null ? String(x.paraKod) : "", ad: x.paraAd != null ? String(x.paraAd) : "" }),
+    };
 }
 /**
  * Satırları para grubuna göre dizer ve her grubun başına başlık satırı koyar (`_stil: "baslik"`; motor kalın / bantlı basar, toplamlara katmaz).
