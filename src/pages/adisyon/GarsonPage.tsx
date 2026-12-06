@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Dropdown, Form, Spinner } from "react-bootstrap";
 import { IconDeviceMobileDown, IconLock, IconLogout, IconToolsKitchen2, IconWifi, IconWifiOff } from "@tabler/icons-react";
-import { AdisyonOlayi, MasaDurumu, MasaOzeti, OlayBaglantisi, adisyonOlaylarinaBaglan, mutfakFisUyarisi } from "../../services/adisyonService";
+import { AdisyonOlayi, MasaDurumu, MasaOzeti, OlayBaglantisi, PaketBilgisi, PaketListesi, adisyonOlaylarinaBaglan, mutfakFisUyarisi } from "../../services/adisyonService";
 import { GARSON_OTURUM_DUSTU, GarsonBilgisi, GarsonGirisYaniti, GarsonService, eskiCihazKaydiniSil, garsonJeton } from "../../services/garsonService";
 import { MasaIzgarasi, alanSec, sonAlanOku, sonAlanYaz, useTelefonEkrani } from "./MasaIzgarasi";
 import { MasaPlani } from "./MasaPlani";
 
 import { AdisyonSiparis, SiparisApi } from "./AdisyonSiparis";
-import { bekleyenMasalar } from "./adisyonBekleyen";
+import { PaketMusteriModal, PaketPaneli } from "./AdisyonPaket";
+import { bekleyenMasalar, bekleyenYaz, bekleyenYeniPaket } from "./adisyonBekleyen";
 import { TelefonaYukleKarti, useTelefonaYukle } from "./TelefonaYukle";
 import { adrestekiMusteriNo, kilitDoldu, uygulamaKimligiKur } from "./uygulamaKurulum";
 
@@ -33,6 +34,12 @@ const GARSON_API: SiparisApi = {
   hesap: GarsonService.hesap, hesapIste: GarsonService.hesapIste, odemeEkle: GarsonService.odemeEkle, odemeSil: GarsonService.odemeSil, kapat: GarsonService.kapat, urunleOde: GarsonService.urunleOde,
   indirim: GarsonService.indirim, fiyatDegistir: GarsonService.fiyatDegistir, misafirPin: GarsonService.misafirPin,
 };
+/** Paket / gel-al ekranı (§16 PK1–PK8): masa uçları yok, paket durumu / müşteri / kurye fişi var */
+const GARSON_PAKET_API: SiparisApi = {
+  ...GARSON_API, misafirPin: undefined, masaAc: undefined, masaKapat: undefined, masaTasi: undefined, birlestir: undefined, hesapIste: undefined,
+  paketDurum: GarsonService.paketDurum, paketGuncelle: GarsonService.paketGuncelle, paketMusteri: GarsonService.paketMusteri, kuryeFisi: GarsonService.kuryeFisi,
+};
+const BOS_SEPET = { istekId: null, belirsiz: false, kalemler: [] };
 type Ekran = "yukleniyor" | "musteri" | "giris" | "masalar";
 
 /**
@@ -64,41 +71,70 @@ export const GarsonPage: React.FC = () => {
   garsonRef.current = garson;
   const acikRef = useRef<MasaOzeti | null>(null);
   acikRef.current = acik;
+  // Paket / gel-al (§16): alan sekmelerinin sonunda sekme; paket ekranı (adisyonId null = henüz açılmamış yeni paket, müşterisi "yeni")
+  const [paketSekme, setPaketSekme] = useState(false);
+  const [paketler, setPaketler] = useState<PaketListesi | null>(null);
+  const [paketEkran, setPaketEkran] = useState<{ adisyonId: number | null; yeni: PaketBilgisi | null } | null>(null);
+  const [paketSorusu, setPaketSorusu] = useState<{ tur: 2 | 3; devam: boolean } | null>(null);
+  const paketEkranRef = useRef(paketEkran);
+  paketEkranRef.current = paketEkran;
   // Telefonun geri tuşu (§12 PC10): masa ekranı açıkken geçmişe bir kayıt konur; geri tuşu sayfadan çıkmaz, "← Masalar" gibi davranır
   // (gönderilmemiş sipariş varsa sorar)
   const [geriSinyali, setGeriSinyali] = useState(0);
   const kendiGeri = useRef(false);
   const saklamaOnEki = `garson_${String(musteriNo || "").replace(/[^A-Za-z0-9]/g, "")}_${garson?.garsonId ?? 0}`;
+  // Paket siparişleri ayrı anahtarla saklanır (§16 PK10): adisyon kimliği masa kimliğiyle karışmasın
+  const paketOnEki = `${saklamaOnEki}_paket`;
+  // Açık ekran (masa ya da paket): geri tuşu kaydı bununla konur
+  const ekranAnahtari = acik ? `m${acik.masaId}` : paketEkran ? `p${paketEkran.adisyonId ?? 0}` : null;
+  const ekranRef = useRef<string | null>(null);
+  ekranRef.current = ekranAnahtari;
   useEffect(() => {
-    if (!acik) return;
+    if (!ekranAnahtari) return;
     kendiGeri.current = false;
-    if (history.state?.garsonMasa) history.replaceState({ garsonMasa: acik.masaId }, "");
-    else history.pushState({ garsonMasa: acik.masaId }, "");
+    if (history.state?.garsonMasa) history.replaceState({ garsonMasa: ekranAnahtari }, "");
+    else history.pushState({ garsonMasa: ekranAnahtari }, "");
     const f = () => {
       // Masadan çıkarken kendi kaydımızı geri almamız (masadanCik) da bu olayı doğurur: o sayılmaz
-      if (kendiGeri.current || !acikRef.current) { kendiGeri.current = false; return; }
-      history.pushState({ garsonMasa: acikRef.current.masaId }, ""); // karar verilene kadar masada kal
+      if (kendiGeri.current || !ekranRef.current) { kendiGeri.current = false; return; }
+      history.pushState({ garsonMasa: ekranRef.current }, ""); // karar verilene kadar masada / pakette kal
       setGeriSinyali((x) => x + 1);
     };
     window.addEventListener("popstate", f);
     return () => window.removeEventListener("popstate", f);
-  }, [acik?.masaId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ekranAnahtari]);
   const masadanCik = () => {
     acikRef.current = null;
+    ekranRef.current = null;
+    paketEkranRef.current = null;
     setAcik(null);
+    setPaketEkran(null);
     void oku();
     // Masaya girerken konan geçmiş kaydı kalkar (sonraki geri tuşu boşa gitmesin)
     if (history.state?.garsonMasa) { kendiGeri.current = true; history.back(); }
   };
   // Bu telefonda saklı gönderilmemiş siparişler (masa kutusunda işaret, çıkış / kilit uyarısı); masa ekranından dönünce yeniden okunur
-  const bekleyenler = ekran === "masalar" && !acik ? bekleyenMasalar(saklamaOnEki) : new Map<number, { kalem: number; tutar: number; belirsiz: boolean }>();
+  const listede = ekran === "masalar" && !acik && !paketEkran;
+  const bekleyenler = listede ? bekleyenMasalar(saklamaOnEki) : new Map<number, { kalem: number; tutar: number; belirsiz: boolean }>();
+  const bekleyenPaketler = listede ? bekleyenMasalar(paketOnEki) : new Map<number, { kalem: number; tutar: number; belirsiz: boolean }>();
+  const yeniPaketBekleyen = listede ? bekleyenYeniPaket(paketOnEki) : null;
   const bekleyenMasaAdlari = (m: Map<number, unknown>) => [...m.keys()].map((id) => {
     for (const b of durum?.bolgeler || []) { const x = b.masalar.find((y) => y.masaId === id); if (x) return `Masa ${x.ad}`; }
     return `#${id}`;
   });
+  const paketAdi = (id: number) => {
+    const p = paketler?.aktif.find((x) => x.adisyonId === id);
+    return p ? `${p.tur === 3 ? "Gel-al" : "Paket"} · ${p.musteriAd || ""}` : `Paket #${id}`;
+  };
+  /** Gönderilmemiş siparişlerin adları ve kalem sayıları (uyarı + çıkış sorusu): masalar, süren paketler, açılmamış yeni paket */
+  const bekleyenYazilari = (masalar: Map<number, { kalem: number }>, paketl: Map<number, { kalem: number }>, yeni: { kalem: number; paket: PaketBilgisi | null } | null) => [
+    ...bekleyenMasaAdlari(masalar).map((ad, i) => `${ad} (${[...masalar.values()][i].kalem} kalem)`),
+    ...[...paketl.entries()].map(([id, b]) => `${paketAdi(id)} (${b.kalem} kalem)`),
+    ...(yeni ? [`Yeni ${yeni.paket?.tur === 3 ? "gel-al" : "paket"}${yeni.paket ? ` · ${yeni.paket.ad}` : ""} (${yeni.kalem} kalem)`] : []),
+  ];
 
   const girisEkrani = useCallback((mesaj?: string) => {
-    garsonJeton.sil(); sonHareketSil(); setGarson(null); setSifre(""); setAcik(null);
+    garsonJeton.sil(); sonHareketSil(); setGarson(null); setSifre(""); setAcik(null); setPaketEkran(null); setPaketSorusu(null);
     setEkran(musteriNo ? "giris" : "musteri");
     if (mesaj) setHata(mesaj);
   }, [musteriNo]);
@@ -162,13 +198,18 @@ export const GarsonPage: React.FC = () => {
 
   /** Kilitle / Çıkış (§12 PC10): gönderilmemiş sipariş varsa sorulur; çıkılırsa sipariş bu telefonda kalır (aynı garson girince görünür) */
   const cikisDene = (mesaj?: string) => {
-    const b = bekleyenMasalar(saklamaOnEki);
-    if (b.size && !window.confirm(`Mutfağa gönderilmemiş sipariş var: ${bekleyenMasaAdlari(b).join(", ")}.\n\nÇıkarsanız sipariş bu telefonda kayıtlı kalır; yeniden girince masaya girip "Gönder"e basmanız gerekir.\n\nYine de çıkılsın mı?`)) return;
+    const l = bekleyenYazilari(bekleyenMasalar(saklamaOnEki), bekleyenMasalar(paketOnEki), bekleyenYeniPaket(paketOnEki));
+    if (l.length && !window.confirm(`Mutfağa gönderilmemiş sipariş var: ${l.join(", ")}.\n\nÇıkarsanız sipariş bu telefonda kayıtlı kalır; yeniden girince masaya / pakete girip "Gönder"e basmanız gerekir.\n\nYine de çıkılsın mı?`)) return;
     void cikis(mesaj);
   };
 
   // Masalar + canlı olaylar (yalnız oturum açıkken)
-  const oku = useCallback(async () => { try { setDurum(await GarsonService.masalar()); } catch { /* 401 olayı ekranı değiştirir */ } }, []);
+  const oku = useCallback(async () => {
+    // Masalar ve süren paketler birlikte (paket sekmesindeki sayı da güncel kalsın); 401 olayı ekranı değiştirir
+    const [m, p] = await Promise.all([GarsonService.masalar().catch(() => null), GarsonService.paketler().catch(() => null)]);
+    if (m) setDurum(m);
+    if (p) setPaketler(p);
+  }, []);
   useEffect(() => {
     if (ekran !== "masalar") return;
     void oku();
@@ -186,11 +227,14 @@ export const GarsonPage: React.FC = () => {
         for (const o of l) if (o.tur === "hazir") {
           const v: any = o.veri || {};
           const benim = !!garsonRef.current && v.garsonId === garsonRef.current.garsonId;
-          setBildirim({ metin: `${v.masa ? `Masa ${v.masa}` : "Paket"}: ${(v.urunler || []).join(", ")} hazır`, benim });
+          // §16 PK11: pakette müşteri adıyla ("Paket · Ayşe")
+          setBildirim({ metin: `${v.musteri ? `${v.tur === 3 ? "Gel-al" : "Paket"} · ${v.musteri}` : v.masa ? `Masa ${v.masa}` : "Paket"}: ${(v.urunler || []).join(", ")} hazır`, benim });
           if (benim) { try { navigator.vibrate?.([200, 100, 200]); } catch { /* titreşim yok */ } }
         }
         const a = acikRef.current;
-        if (!l.length || (a && l.some((o) => o.masaId === a.masaId || (a.adisyon && o.adisyonId === a.adisyon.adisyonId)))) setYenile((x) => x + 1);
+        const pe = paketEkranRef.current;
+        if (!l.length || (a && l.some((o) => o.masaId === a.masaId || (a.adisyon && o.adisyonId === a.adisyon.adisyonId)))
+          || (pe?.adisyonId && l.some((o) => o.adisyonId === pe.adisyonId))) setYenile((x) => x + 1);
       },
       durum: setBaglanti,
     }, "/garson/olaylar", () => ({ Accept: "text/event-stream", Authorization: `Bearer ${garsonJeton.oku() || ""}` }));
@@ -290,6 +334,21 @@ export const GarsonPage: React.FC = () => {
       {bildirim.benim ? "🔔 Sizin masanız — " : ""}{bildirim.metin}
     </div>
   );
+  if (paketEkran) {
+    const pe = paketEkran;
+    return (
+      <div style={{ minHeight: "100dvh", background: "#f8fafc" }}>
+        {ust}
+        <div className="p-2">
+          <AdisyonSiparis key={pe.adisyonId ? `paket-${pe.adisyonId}` : "paket-yeni"} masa={{ masaId: pe.adisyonId ?? 0, ad: "", bolgeId: 0, bolgeAd: "" }} adisyonId={pe.adisyonId}
+            paket={pe.adisyonId ? null : pe.yeni} yenile={yenile} onGeri={masadanCik} onDegisti={() => void oku()} api={GARSON_PAKET_API} yerlesim="telefon" carpanSor cikisUyarisi
+            geriSinyali={geriSinyali} saklamaOnEki={paketOnEki} yukseklik="calc(100dvh - 64px)"
+            onAdisyonAcildi={(id) => { setPaketEkran({ adisyonId: id, yeni: null }); void oku(); }} />
+        </div>
+        {bildirimKutusu}
+      </div>
+    );
+  }
   if (acik && durum) {
     const b = durum.bolgeler.find((x) => x.bolgeId === acik.bolgeId);
     return (
@@ -309,31 +368,80 @@ export const GarsonPage: React.FC = () => {
       {ust}
       {baglanti === "kopuk" && <Alert variant="danger" className="py-1 px-2 small m-2">Sunucuyla bağlantı yok.</Alert>}
       {mutfakFisUyarisi(durum?.mutfakFis) && <Alert variant="warning" className="py-1 px-2 small m-2" role="alert" aria-label="Mutfak fişi uyarısı">{mutfakFisUyarisi(durum?.mutfakFis)}</Alert>}
-      {bekleyenler.size > 0 && (
+      {(bekleyenler.size > 0 || bekleyenPaketler.size > 0 || !!yeniPaketBekleyen) && (
         <Alert className="py-2 px-2 small m-2 fw-semibold" role="alert" aria-label="Gönderilmemiş sipariş uyarısı" style={{ background: "#fef3c7", borderColor: "#f59e0b", color: "#78350f" }}>
-          Mutfağa gönderilmemiş sipariş: {bekleyenMasaAdlari(bekleyenler).map((ad, i) => `${ad} (${[...bekleyenler.values()][i].kalem} kalem)`).join(", ")}. Masaya girip "Gönder"e basın.
+          Mutfağa gönderilmemiş sipariş: {bekleyenYazilari(bekleyenler, bekleyenPaketler, yeniPaketBekleyen).join(", ")}. {bekleyenPaketler.size || yeniPaketBekleyen ? "Masaya / pakete" : "Masaya"} girip "Gönder"e basın.
         </Alert>
       )}
       <div className="p-2">
         <div className="d-flex gap-2 overflow-auto pb-2" role="tablist" aria-label="Bölgeler">
           {(durum?.bolgeler || []).map((x) => {
-            const s = bolge === x.bolgeId;
+            const s = !paketSekme && bolge === x.bolgeId;
             // Bu alanda bu telefonda gönderilmemiş sipariş varsa sekmede sarı nokta (öbür alandaki masa da gözden kaçmasın)
             const bekleyenVar = x.masalar.some((m) => bekleyenler.has(m.masaId));
             return (
               <button key={x.bolgeId} type="button" role="tab" aria-selected={s} aria-label={`${x.ad}${bekleyenVar ? " (gönderilmemiş sipariş var)" : ""}`}
-                onClick={() => { setBolgeSecimi(x.bolgeId); sonAlanYaz(GARSON_SON_ALAN, x.bolgeId); }}
+                onClick={() => { setPaketSekme(false); setBolgeSecimi(x.bolgeId); sonAlanYaz(GARSON_SON_ALAN, x.bolgeId); }}
                 style={{ whiteSpace: "nowrap", borderRadius: 20, padding: "8px 16px", border: `1px solid ${s ? "#1e293b" : "#cbd5e1"}`, background: s ? "#1e293b" : "#fff", color: s ? "#fff" : "#1e293b", fontWeight: 600 }}>
                 {x.ad}{bekleyenVar && <span aria-hidden style={{ display: "inline-block", width: 10, height: 10, borderRadius: 5, background: "#f59e0b", marginLeft: 6, verticalAlign: "middle" }} />}
               </button>
             );
           })}
+          {/* Paket / gel-al (§16 PK1): alan sekmelerinin sonunda, süren sipariş sayısıyla */}
+          {(() => {
+            const bekleyenVar = bekleyenPaketler.size > 0 || !!yeniPaketBekleyen;
+            return (
+              <button type="button" role="tab" aria-selected={paketSekme} aria-label={`Paket / Gel-al${bekleyenVar ? " (gönderilmemiş sipariş var)" : ""}`} onClick={() => setPaketSekme(true)}
+                style={{ whiteSpace: "nowrap", borderRadius: 20, padding: "8px 14px", border: `1px solid ${paketSekme ? "#0f766e" : "#99f6e4"}`, background: paketSekme ? "#0f766e" : "#f0fdfa", color: paketSekme ? "#fff" : "#0f766e", fontWeight: 700 }}>
+                Paket / Gel-al <span style={{ marginLeft: 4, borderRadius: 10, padding: "0 7px", fontSize: 12, background: paketSekme ? "#fff" : "#ccfbf1", color: "#0f766e" }}>{paketler?.aktif.length ?? 0}</span>
+                {bekleyenVar && <span aria-hidden style={{ display: "inline-block", width: 10, height: 10, borderRadius: 5, background: "#f59e0b", marginLeft: 6, verticalAlign: "middle" }} />}
+              </button>
+            );
+          })()}
         </div>
-        {!durum ? <Spinner size="sm" />
+        {paketSekme ? (
+          <>
+            <PaketPaneli liste={paketler} buyuk bekleyen={bekleyenPaketler} yeniBekleyen={yeniPaketBekleyen}
+              yeniYetkisi={!!garson?.yetkiler.includes("paket")} yetkisizYazi="Yeni paket / gel-al açma yetkiniz yok (yöneticiniz Tanımlar › Garsonlar'dan verir). Süren siparişlere girebilirsiniz."
+              onAc={(p) => setPaketEkran({ adisyonId: p.adisyonId, yeni: null })}
+              onYeni={(tur) => {
+                const y = bekleyenYeniPaket(paketOnEki);
+                if (y?.belirsiz) { window.alert("Önceki yeni paketin gönderimi sonuçlanmadı. Önce onu açıp gönderin."); return; }
+                if (y && !window.confirm(`Gönderilmemiş yeni ${y.paket?.tur === 3 ? "gel-al" : "paket"}${y.paket ? ` (${y.paket.ad})` : ""} var: ${y.kalem} kalem.\n\nSilinip yeni sipariş açılsın mı? Silinen ürünler mutfağa gitmez.`)) return;
+                setPaketSorusu({ tur, devam: false });
+              }}
+              onYeniBekleyen={() => {
+                const y = bekleyenYeniPaket(paketOnEki);
+                if (!y) return;
+                if (y.paket) setPaketEkran({ adisyonId: null, yeni: y.paket });
+                else setPaketSorusu({ tur: 2, devam: true }); // müşterisi saklanmamış (eski kayıt): yeniden sorulur, ürünler kalır
+              }}
+              onDurum={async (p, d) => {
+                try { await GarsonService.paketDurum(p.adisyonId, d); } catch (e: any) { window.alert(e?.message || "Durum değiştirilemedi."); }
+                void oku();
+              }} />
+            {/* Listeden düşmüş (kapanmış / teslim edilmiş) pakette kalan gönderilmemiş sipariş: açılıp gönderilir ya da silinir */}
+            {paketler && [...bekleyenPaketler.entries()].filter(([id]) => !paketler.aktif.some((p) => p.adisyonId === id)).map(([id, b]) => (
+              <div key={id} role="button" tabIndex={0} onClick={() => setPaketEkran({ adisyonId: id, yeni: null })} onKeyDown={(e) => { if (e.key === "Enter") setPaketEkran({ adisyonId: id, yeni: null }); }}
+                style={{ border: "2px dashed #f59e0b", background: "#fffbeb", borderRadius: 10, padding: "8px 10px", marginTop: 8, cursor: "pointer", color: "#78350f" }}>
+                <div className="fw-bold">Paket #{id} — listede yok (kapanmış olabilir)</div>
+                <div className="small">Bu telefonda gönderilmemiş {b.kalem} kalem. Açıp gönderin ya da "← Paketler"den silin.</div>
+              </div>
+            ))}
+          </>
+        ) : !durum ? <Spinner size="sm" />
           : !durum.bolgeler.length ? <div className="small text-muted">Henüz masa yok.</div>
           : telefon ? <MasaIzgarasi durum={durum} bolge={bolge} onSec={setAcik} buyuk bekleyen={bekleyenler} />
           : <MasaPlani key={bolge ?? 0} masalar={durum.bolgeler.find((x) => x.bolgeId === bolge)?.masalar || []} onSec={setAcik} bekleyen={bekleyenler} />}
       </div>
+      <PaketMusteriModal acik={!!paketSorusu} tur={paketSorusu?.tur || 2} baslik={paketSorusu?.tur === 3 ? "Yeni gel-al siparişi" : "Yeni paket servis"} musteriBul={GarsonService.paketMusteri}
+        onOnay={async (b) => {
+          // Yeni sipariş: bu telefondaki eski açılmamış paket sepeti temizlenir (kullanıcı onayladı); "devam"da ürünler kalır
+          if (!paketSorusu?.devam) bekleyenYaz(0, BOS_SEPET, paketOnEki);
+          setPaketSorusu(null);
+          setPaketEkran({ adisyonId: null, yeni: b });
+        }}
+        kapat={() => setPaketSorusu(null)} />
       {bildirimKutusu}
     </div>
   );

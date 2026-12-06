@@ -271,11 +271,13 @@ export class AdisyonMutfakSqlRepository {
       const degisen = r.recordset as any[];
       const adisyonlar = [...new Set(degisen.map((x) => Number(x.ADISYON_ID)))];
       for (const a of adisyonlar) {
-        const bilgi = (await new sql.Request(tx).input("A", sql.Int, a).query(`SELECT A.MASA_ID, RTRIM(M.AD) AS MASA, A.GARSON_ID FROM dbo.TODVZ_ADISYON A LEFT JOIN dbo.TODVZ_ADISYON_MASA M ON M.MASA_ID = A.MASA_ID WHERE A.ADISYON_ID = @A`)).recordset[0];
+        const bilgi = (await new sql.Request(tx).input("A", sql.Int, a).query(`SELECT A.MASA_ID, RTRIM(M.AD) AS MASA, A.GARSON_ID, A.TUR, RTRIM(A.MUSTERI_AD) AS MUSTERI FROM dbo.TODVZ_ADISYON A LEFT JOIN dbo.TODVZ_ADISYON_MASA M ON M.MASA_ID = A.MASA_ID WHERE A.ADISYON_ID = @A`)).recordset[0];
         const urunler = degisen.filter((x) => Number(x.ADISYON_ID) === a).map((x) => temiz(x.AD));
         await new sql.Request(tx).input("A", sql.Int, a).query(`UPDATE dbo.TODVZ_ADISYON SET SURUM = SURUM + 1 WHERE ADISYON_ID = @A`);
         await olayYaz(tx, hazir ? "hazir" : "hazir-geri", { adisyonId: a, masaId: bilgi?.MASA_ID ?? null, yerId: Number(degisen.find((x) => Number(x.ADISYON_ID) === a).YER_ID),
-          veri: { masa: bilgi?.MASA ? temiz(bilgi.MASA) : null, garsonId: bilgi?.GARSON_ID ?? null, urunler: urunler.slice(0, 10), adet: urunler.length } });
+          // Paket / gel-al (§16 PK11): bildirimde "Paket · Ad" / "Gel-al · Ad"
+          veri: { masa: bilgi?.MASA ? temiz(bilgi.MASA) : null, garsonId: bilgi?.GARSON_ID ?? null, urunler: urunler.slice(0, 10), adet: urunler.length,
+            ...(bilgi && Number(bilgi.TUR) !== 1 ? { tur: Number(bilgi.TUR), musteri: bilgi.MUSTERI ? temiz(bilgi.MUSTERI).slice(0, 60) : null } : {}) } });
       }
       return { degisen: degisen.length, istenen: idler.length };
     });

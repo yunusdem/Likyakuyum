@@ -54,6 +54,9 @@ export const AdisyonMasalarPage: React.FC = () => {
   const [paketler, setPaketler] = useState<PaketListesi | null>(null);
   const [yeniPaket, setYeniPaket] = useState<PaketBilgisi | null>(null);
   const [paketSorusu, setPaketSorusu] = useState<2 | 3 | null>(null);
+  // §16 PK6: yeni paket / gel-al yalnız "paket" yetkisiyle (Sistem Yöneticisi + Ayarlar listesindekiler); okunamazsa düğmeler görünür, sunucu denetler
+  const [yetkiler, setYetkiler] = useState<string[] | null>(null);
+  useEffect(() => { AdisyonService.yetkilerim().then(setYetkiler).catch(() => setYetkiler(null)); }, []);
   const acikRef = useRef<{ masaId: number | null; adisyonId: number | null }>({ masaId: null, adisyonId: null });
   const zamanlayici = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -73,7 +76,7 @@ export const AdisyonMasalarPage: React.FC = () => {
       // Mutfak fişi yazıldı: bu bilgisayar fiş basıyorsa istasyon beklemeden uyanır (boşta seyrek yoklar)
       if (l.some((o) => o.tur === "mutfak-fis" || o.tur === "siparis" || o.tur === "iptal" || o.tur === "hesap")) mutfakIstasyonunuUyandir();
       // Mutfaktan "hazır" bildirimi (D5)
-      for (const o of l) if (o.tur === "hazir") { const v: any = o.veri || {}; showInfo(`${v.masa ? `Masa ${v.masa}` : v.musteri ? `Paket ${v.musteri}` : "Paket"}: ${(v.urunler || []).join(", ")} hazır`, 6000); }
+      for (const o of l) if (o.tur === "hazir") { const v: any = o.veri || {}; showInfo(`${v.masa ? `Masa ${v.masa}` : v.musteri ? `${v.tur === 3 ? "Gel-al" : "Paket"} · ${v.musteri}` : "Paket"}: ${(v.urunler || []).join(", ")} hazır`, 6000); }
       // Garsondan "hesap istendi" (D7): kasaya bildirim
       // Masadaki misafir garson çağırdı (§11 M7)
       for (const o of l) if (o.tur === "cagri") showWarning(`${(o.veri as any)?.masa || "Bir masa"} garson çağırıyor.`, 8000);
@@ -164,7 +167,8 @@ export const AdisyonMasalarPage: React.FC = () => {
                 </button>
               </div>
               {paketGorunumu
-                ? <PaketPaneli liste={paketler} onAc={paketAc} onYeni={(t) => setPaketSorusu(t)} onDurum={paketDurum} />
+                ? <PaketPaneli liste={paketler} onAc={paketAc} onYeni={(t) => setPaketSorusu(t)} onDurum={paketDurum} yeniYetkisi={!yetkiler || yetkiler.includes("paket")}
+                    yetkisizYazi={"Yeni paket / gel-al açma yetkiniz yok. Sistem Yöneticisi Restorant › Ayarlar › \"Kasada paket / gel-al açabilecek kullanıcılar\" listesinden verir. Süren siparişleri açabilirsiniz."} />
                 : !seciliAlan ? null
                 : telefon ? <MasaIzgarasi durum={durum} bolge={bolge} onSec={sec} />
                 : <MasaPlani key={seciliAlan.bolgeId} masalar={seciliAlan.masalar} onSec={sec} duzenleme={duzenle} onBitti={() => setDuzenle(false)}

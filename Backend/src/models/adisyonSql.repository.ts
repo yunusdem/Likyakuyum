@@ -292,8 +292,9 @@ export class AdisyonSqlRepository {
           // §15 RD24: bölgeye bağlı fiyat listesi kullanılmaz (masa fiyatı karttan)
           bolgeListesi = null;
         } else if (paket && !("hata" in paket)) {
-          // Paket / gel-al (D8): masa yok, ana fiyat, servis ücreti yok; müşteri bilgisi adisyonda
-          if (!kim.yetkiler?.includes("masa-ac")) throw ApiError.forbidden("Paket / gel-al açma yetkiniz yok.");
+          // Paket / gel-al (D8): masa yok, ana fiyat, servis ücreti yok; müşteri bilgisi adisyonda. Açma ayrı yetki (§16 PK4): garsonda
+          // kartın ek yetkisi, kasada Ayarlar'daki kullanıcı listesi; süren pakete ekleme yalnız sipariş yetkisi ister
+          if (!kim.yetkiler?.includes("paket")) throw ApiError.forbidden("Paket / gel-al açma yetkiniz yok.");
           adisyonId = await this.yeniAdisyon(tx, { tur: paket.tur, masaId: null, kisi: null, servisOrani: null, birimKodu: ayar.birimKodu,
             musteri: { ad: paket.ad, tel: paket.tel, adres: paket.adres, not: paket.not } }, kim);
         } else {

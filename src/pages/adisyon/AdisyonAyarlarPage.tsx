@@ -8,6 +8,7 @@ import { AdisyonAyarlari, AdisyonService } from "../../services/adisyonService";
 import { adisyonNo } from "../../../Backend/src/services/adisyon/adisyonHesap";
 import { MutfakIstasyonKarti } from "./MutfakIstasyonKarti";
 import { QrMenuAyarKarti } from "./QrMenuAyarKarti";
+import { PaketKullaniciKarti } from "./PaketKullaniciKarti";
 import { CashDeskService, VezneItem } from "../../services/cashDeskService";
 import { YaziciSecici, useYaziciTanimlari } from "./YaziciSecici";
 import { buBilgisayarFisBasar } from "../../components/adisyon/MutfakYaziciIstasyonu";
@@ -145,6 +146,10 @@ export const AdisyonAyarlarPage: React.FC = () => {
           </Col>
           <Col xs={12} className="d-flex justify-content-end">
             <Button variant="success" disabled={kaydediliyor} onClick={() => void kaydet()}><IconDeviceFloppy size={16} className="me-1" />Kaydet</Button>
+          </Col>
+          {/* §16 PK6: kasada paket / gel-al açabilecek kullanıcılar — kendi Kaydet'i olan ayrı kart */}
+          <Col xs={12}>
+            <PaketKullaniciKarti />
           </Col>
           {/* Genel QR menü (§13): kendi Kaydet'i olan ayrı kart */}
           <Col xs={12}>

@@ -1,5 +1,5 @@
 import { noTemizle, noTuru } from "../utils/vknKontrol.js";
-import { AdisyonMutfakSqlRepository } from "./adisyonMutfakSql.repository.js";
+import { AdisyonMutfakSqlRepository, FIS_ESKIME_DK } from "./adisyonMutfakSql.repository.js";
 import { istekOku, istekYaz as istekKaydet } from "../services/adisyon/adisyonIstek.js";
 import { stokIslemKilidi } from "./ticariStokSql.repository.js";
 import sql from "mssql";
@@ -116,12 +116,12 @@ const istekYaz = (tx: sql.Transaction, istekId: string, adisyonId: number, tur: 
 
 /** Açık adisyonu kilitler; durum, servis oranı, masa */
 async function kilitle(tx: sql.Transaction, adisyonId: number) {
-  const r = await new sql.Request(tx).input("A", sql.Int, adisyonId).query(`SELECT A.ADISYON_ID, RTRIM(A.ADISYON_NO) AS NO, A.DURUM, A.MASA_ID, A.SERVIS_ORANI, RTRIM(M.AD) AS MASA
+  const r = await new sql.Request(tx).input("A", sql.Int, adisyonId).query(`SELECT A.ADISYON_ID, RTRIM(A.ADISYON_NO) AS NO, A.TUR, A.DURUM, A.MASA_ID, A.SERVIS_ORANI, RTRIM(M.AD) AS MASA
     FROM dbo.TODVZ_ADISYON A WITH (UPDLOCK, ROWLOCK) LEFT JOIN dbo.TODVZ_ADISYON_MASA M ON M.MASA_ID = A.MASA_ID WHERE A.ADISYON_ID = @A`);
   const a = r.recordset[0];
   if (!a) throw ApiError.notFound("Adisyon bulunamadı.");
   if (![ADISYON_DURUM.ACIK, ADISYON_DURUM.HESAP_ISTENDI].includes(a.DURUM)) throw ApiError.conflict(`Adisyon ${temiz(a.NO)} kapanmış (ekranı yenileyin).`);
-  return { adisyonId: Number(a.ADISYON_ID), no: temiz(a.NO), durum: Number(a.DURUM), masaId: a.MASA_ID ?? null, masa: a.MASA ? temiz(a.MASA) : null, servisOrani: a.SERVIS_ORANI === null ? null : Number(a.SERVIS_ORANI) };
+  return { adisyonId: Number(a.ADISYON_ID), no: temiz(a.NO), tur: Number(a.TUR), durum: Number(a.DURUM), masaId: a.MASA_ID ?? null, masa: a.MASA ? temiz(a.MASA) : null, servisOrani: a.SERVIS_ORANI === null ? null : Number(a.SERVIS_ORANI) };
 }
 
 /** Servis satırının KDV'si: Adisyon ayarındaki masa KDV varsayılanı (geçerliyse), yoksa %10 */
@@ -414,6 +414,8 @@ export class AdisyonHesapSqlRepository {
     let kuyrukta = false;
     await islem(ctx, async (tx) => {
       const a = await kilitle(tx, adisyonId);
+      // U38 / §16 PK8: paket / gel-al "hesap istendi" olmaz; pakette Adisyon Al kurye fişidir (kuryeFisi)
+      if (a.tur !== 1) throw ApiError.badRequest("Paket / gel-al siparişinde hesap istenmez; Adisyon Al kurye fişini basar.");
       await new sql.Request(tx).input("A", sql.Int, adisyonId).query(`UPDATE dbo.TODVZ_ADISYON SET DURUM = 1, HESAP_ISTEME_ZAMANI = ISNULL(HESAP_ISTEME_ZAMANI, GETDATE()), SURUM = SURUM + 1 WHERE ADISYON_ID = @A`);
       // Hesap fişi kasadaki yazıcıdan kendiliğinden çıkar (TA34): fiş basan bilgisayar etkinse kuyruğa yazılır
       const fisKuyrukta = s.kuyruk === false ? false : await AdisyonMutfakSqlRepository.hesapFisiKuyrugu(tx, { adisyonId, no: a.no, masa: a.masa }, temiz(kim.ad));
@@ -422,6 +424,34 @@ export class AdisyonHesapSqlRepository {
     });
     // fisKuyrukta: fiş basan bilgisayarın kuyruğuna yazıldı mı (garson ekranı "kasadan çıkacak" / "kasada Adisyon Al'a basın" der)
     return { ...(await AdisyonSqlRepository.getir(ctx, adisyonId)), hesap: await this.hesap(ctx, adisyonId), fisKuyrukta: kuyrukta };
+  }
+
+  /**
+   * Kurye fişi (§16 PK8): paket / gel-alda garson telefonundaki "Adisyon Al". Fiş kasadaki fiş basan bilgisayarın kuyruğuna yazılır
+   * (Ayarlar'daki adisyon fişi yazıcısı; masadaki Adisyon Al ile aynı yol), adisyonun durumu değişmez ("hesap istendi" olmaz).
+   * Ödenmiş ama teslim edilmemiş pakette de basılır; teslim edilip ödenmiş ya da iptal siparişte basılmaz. Basılmamış bir kurye fişi
+   * zaten sıradaysa ikincisi yazılmaz (çift dokunuşta iki fiş çıkmasın) ve "sırada" sayılır.
+   */
+  static async kuryeFisi(ctx: DbBaglam | undefined, adisyonId: number, kim: AdisyonKimlik) {
+    yetki(kim, "hesap-iste");
+    let kuyrukta = false;
+    await islem(ctx, async (tx) => {
+      const r = await new sql.Request(tx).input("A", sql.Int, adisyonId).query(`SELECT RTRIM(ADISYON_NO) AS NO, TUR, DURUM, ISNULL(PAKET_DURUM, 1) AS PD
+        FROM dbo.TODVZ_ADISYON WITH (UPDLOCK, ROWLOCK) WHERE ADISYON_ID = @A`);
+      const a = r.recordset[0];
+      if (!a) throw ApiError.notFound("Adisyon bulunamadı.");
+      if (![2, 3].includes(Number(a.TUR))) throw ApiError.badRequest("Kurye fişi yalnız paket / gel-al siparişinde basılır.");
+      if (Number(a.DURUM) === ADISYON_DURUM.IPTAL) throw ApiError.conflict(`Sipariş ${temiz(a.NO)} iptal edilmiş.`);
+      if (Number(a.DURUM) === ADISYON_DURUM.KAPANDI && Number(a.PD) === 3) throw ApiError.conflict(`Sipariş ${temiz(a.NO)} teslim edilmiş ve ödenmiş; kurye fişi basılmaz.`);
+      kuyrukta = await AdisyonMutfakSqlRepository.hesapFisiKuyrugu(tx, { adisyonId, no: temiz(a.NO), masa: null }, temiz(kim.ad));
+      if (!kuyrukta) {
+        // Kuyruk, basılmamış fişi olan adisyona ikincisini yazmaz: o durumda fiş zaten sırada
+        const b = await new sql.Request(tx).input("A", sql.Int, adisyonId).input("E", sql.Int, FIS_ESKIME_DK)
+          .query(`SELECT COUNT(*) AS N FROM dbo.TODVZ_ADISYON_MUTFAK_FIS WHERE ADISYON_ID = @A AND TUR = 3 AND YAZDIRILDI = 0 AND ZAMAN > DATEADD(minute, -@E, GETDATE())`);
+        kuyrukta = Number(b.recordset[0]?.N) > 0;
+      }
+    });
+    return { ...(await AdisyonSqlRepository.getir(ctx, adisyonId)), fisKuyrukta: kuyrukta };
   }
 
   /** Ara ödeme (eşit / tutar bölme): yetki "tahsilat"; kalan aşılamaz; kalan sıfırlanırsa tek fiş yazılıp adisyon kapanır */

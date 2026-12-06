@@ -43,6 +43,13 @@ export const AdisyonService = {
   async ayarKaydet(g: Partial<AdisyonAyarlari>): Promise<AdisyonAyarlari> {
     return (await apiClient.put("/adisyon/ayarlar", g)).data;
   },
+  /** Kasada paket / gel-al açabilecek kullanıcılar (§16 PK6–PK7; yalnız Sistem Yöneticisi) */
+  async paketKullanicilari(): Promise<PaketKullanicisi[]> {
+    return (await apiClient.get("/adisyon/ayarlar/paket-kullanicilari")).data;
+  },
+  async paketKullanicilariKaydet(kullaniciIdler: number[]): Promise<PaketKullanicisi[]> {
+    return (await apiClient.put("/adisyon/ayarlar/paket-kullanicilari", { kullaniciIdler })).data;
+  },
   // ── Tanımlar (D2) ──
   async bolgeler(yalnizAktif = false): Promise<BolgeTanim[]> {
     return (await apiClient.get("/adisyon/tanim/bolgeler", yalnizAktif ? { aktif: 1 } : undefined)).data;
@@ -256,6 +263,7 @@ export const AdisyonService = {
 
 export interface KalemSecimi { kalemId: number; miktar?: number }
 /** Paket / gel-al (D8) */
+export interface PaketKullanicisi { kullaniciId: number; ad: string; secili: boolean }
 export interface PaketBilgisi { tur: 2 | 3; ad: string; tel: string | null; adres: string | null; not: string | null }
 export interface PaketOzeti {
   adisyonId: number; adisyonNo: string; tur: number; durum: number; paketDurum: number; paketDurumAdi: string; musteriAd: string | null; musteriTel: string | null; musteriAdres: string | null;

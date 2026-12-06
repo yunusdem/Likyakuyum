@@ -40,9 +40,15 @@ export const pcKimlik = (req: Request): AdisyonKimlik => ({ kullaniciId: kullani
 
 /**
  * PC kullanıcısının adisyon yetkileri (TA25, U36): sistem yöneticisi bütün yetkiler (ikram, iptal, indirim, düzeltme dahil);
- * öbür kullanıcılar Kasiyer seviyesi (masa açma, sipariş, hesap, tahsilat, bölme, taşıma, birleştirme).
+ * öbür kullanıcılar Kasiyer seviyesi (masa açma, sipariş, hesap, tahsilat, bölme, taşıma, birleştirme). Paket / gel-al açma (§16 PK6–PK7):
+ * Restorant › Ayarlar'daki "Kasada paket açabilecek kullanıcılar" listesinde işaretliyse.
  */
-export const pcYetkileri = async (req: Request): Promise<string[]> => ((await yoneticiMi(req)) ? [...YETKILER] : [...yetkiKumesi(SEVIYE.KASIYER, null)]);
+export const pcYetkileri = async (req: Request): Promise<string[]> => {
+  if (await yoneticiMi(req)) return [...YETKILER];
+  const y: string[] = [...yetkiKumesi(SEVIYE.KASIYER, null)];
+  if (await AdisyonTanimSqlRepository.kasaPaketAcabilir(baglam(req), kullanici(req))) y.push("paket");
+  return y;
+};
 export const pcKimlikTam = async (req: Request): Promise<AdisyonKimlik> => ({ ...pcKimlik(req), yetkiler: await pcYetkileri(req) });
 
 /**
@@ -72,6 +78,9 @@ export const adisyonYonetici = (req: Request, _res: Response, next: NextFunction
 export const AdisyonController = {
   ayarlar: sar(async (req) => AdisyonTanimSqlRepository.ayarlar(baglam(req))),
   ayarKaydet: sar(async (req) => AdisyonTanimSqlRepository.ayarKaydet(req.body || {}, baglam(req))),
+  // Kasada paket açabilecek kullanıcılar (§16 PK6): yalnız yönetici (rota adisyonYonetici)
+  paketKullanicilari: sar(async (req) => AdisyonTanimSqlRepository.paketKullanicilari(baglam(req))),
+  paketKullanicilariKaydet: sar(async (req) => AdisyonTanimSqlRepository.paketKullanicilariKaydet(req.body?.kullaniciIdler, baglam(req))),
   // ── Tanımlar (D2) ──
   bolgeler: sar(async (req) => T.bolgeler(baglam(req), req.query.aktif === "1")),
   bolgeKaydet: sar(async (req) => ({ bolgeId: await T.bolgeKaydet({ ...(req.body || {}), bolgeId: req.params.id ? kimlik(req) : null }, baglam(req)) })),

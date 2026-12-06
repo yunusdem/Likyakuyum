@@ -85,12 +85,23 @@ const Dugme: React.FC<{ renk: string; onClick: () => void; children: React.React
     style={{ border: `1px solid ${renk}`, background: dolu ? renk : "#fff", color: dolu ? "#fff" : renk, borderRadius: 6, padding: "2px 8px", fontSize: 12, fontWeight: 700, opacity: disabled ? 0.5 : 1 }}>{children}</button>
 );
 
+/**
+ * Paket listesi: kasada (Adisyon › Masalar › Paket / Gel-al) ve garson telefonunda (§16 PK1) aynı bileşen.
+ * yeniYetkisi=false: "Paket açma" yetkisi yok (§16 PK4–PK6) — yeni düğmeleri yerine açıklama; süren paketler yine açılır.
+ * bekleyen / yeniBekleyen: bu cihazda gönderilmemiş sipariş (§16 PK10).
+ */
 export const PaketPaneli: React.FC<{
   liste: PaketListesi | null;
   onAc: (p: PaketOzeti) => void;
   onYeni: (tur: 2 | 3) => void;
   onDurum: (p: PaketOzeti, durum: number) => Promise<void>;
-}> = ({ liste, onAc, onYeni, onDurum }) => {
+  yeniYetkisi?: boolean;
+  yetkisizYazi?: string;
+  bekleyen?: Map<number, { kalem: number }>;
+  yeniBekleyen?: { kalem: number; tutar: number; paket: PaketBilgisi | null } | null;
+  onYeniBekleyen?: () => void;
+  buyuk?: boolean;
+}> = ({ liste, onAc, onYeni, onDurum, yeniYetkisi = true, yetkisizYazi, bekleyen, yeniBekleyen, onYeniBekleyen, buyuk }) => {
   const [mesgul, setMesgul] = useState<number | null>(null);
   const [bitenAcik, setBitenAcik] = useState(false);
   const durum = async (p: PaketOzeti, d: number) => { setMesgul(p.adisyonId); try { await onDurum(p, d); } finally { setMesgul(null); } };
@@ -102,6 +113,8 @@ export const PaketPaneli: React.FC<{
         <span className="fw-bold text-truncate">{p.musteriAd}</span>
         <span className="ms-auto small text-muted text-nowrap">{sureYaz(p.dakika)}</span>
       </div>
+      {bekleyen?.get(p.adisyonId) && <div className="small fw-semibold" style={{ color: "#b45309" }}>Bu cihazda gönderilmemiş {bekleyen.get(p.adisyonId)!.kalem} kalem</div>}
+      {p.garson && <div className="small text-muted">Açan: {p.garson}</div>}
       {p.musteriTel && <div className="small d-flex align-items-center gap-1"><IconPhone size={12} />{telefonYaz(p.musteriTel)}</div>}
       {p.musteriAdres && <div className="small text-muted text-truncate" title={p.musteriAdres}>{p.musteriAdres}</div>}
       {p.not && <div className="small fst-italic" style={{ color: "#b45309" }}>{p.not}</div>}
@@ -122,10 +135,21 @@ export const PaketPaneli: React.FC<{
   );
   return (
     <div>
-      <div className="d-flex gap-2 mb-3">
-        <Button variant="success" className="fw-bold" onClick={() => onYeni(2)}><IconPackage size={17} className="me-1" />Yeni paket servis</Button>
-        <Button variant="outline-success" className="fw-bold" onClick={() => onYeni(3)}><IconShoppingBag size={17} className="me-1" />Yeni gel-al</Button>
-      </div>
+      {yeniYetkisi ? (
+        <div className="d-flex gap-2 mb-3">
+          <Button variant="success" className="fw-bold" style={buyuk ? { flex: 1, minHeight: 48 } : undefined} onClick={() => onYeni(2)}><IconPackage size={17} className="me-1" />Yeni paket servis</Button>
+          <Button variant="outline-success" className="fw-bold" style={buyuk ? { flex: 1, minHeight: 48 } : undefined} onClick={() => onYeni(3)}><IconShoppingBag size={17} className="me-1" />Yeni gel-al</Button>
+        </div>
+      ) : (
+        <div className="small text-muted mb-3" role="note" aria-label="Paket açma yetkisi yok">{yetkisizYazi || "Yeni paket / gel-al açma yetkiniz yok. Süren siparişleri açabilirsiniz."}</div>
+      )}
+      {yeniBekleyen && (
+        <div role="button" tabIndex={0} aria-label="Gönderilmemiş yeni paket" onClick={() => onYeniBekleyen?.()} onKeyDown={(e) => { if (e.key === "Enter") onYeniBekleyen?.(); }}
+          style={{ border: "2px dashed #f59e0b", background: "#fffbeb", borderRadius: 10, padding: "8px 10px", marginBottom: 12, cursor: "pointer", color: "#78350f" }}>
+          <div className="fw-bold">Gönderilmemiş yeni {yeniBekleyen.paket?.tur === 3 ? "gel-al" : "paket"}{yeniBekleyen.paket ? ` · ${yeniBekleyen.paket.ad}` : ""}</div>
+          <div className="small">{yeniBekleyen.kalem} kalem · yaklaşık {para(yeniBekleyen.tutar)} TL — açıp "Gönder"e basın.</div>
+        </div>
+      )}
       {!liste ? <Spinner size="sm" /> : (
         <>
           <div className="d-grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))" }}>

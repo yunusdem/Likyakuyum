@@ -52,6 +52,8 @@ export interface SiparisApi {
   paketDurum?: (adisyonId: number, durum: number) => Promise<AdisyonAyrinti>;
   paketGuncelle?: (adisyonId: number, g: PaketBilgisi) => Promise<AdisyonAyrinti>;
   paketMusteri?: (tel: string) => Promise<{ ad: string | null; adres: string | null; siparisSayisi: number } | null>;
+  /** Garson telefonunda pakette Adisyon Al (§16 PK8): kurye fişi kasadaki fiş basan bilgisayarın kuyruğuna; paketin durumu değişmez */
+  kuryeFisi?: (adisyonId: number) => Promise<AdisyonAyrinti & { fisKuyrukta?: boolean }>;
 }
 const PC_API: SiparisApi = {
   menu: AdisyonService.menu, getir: AdisyonService.getir, siparis: AdisyonService.siparis, kisi: AdisyonService.kisi, servis: AdisyonService.servis,
@@ -135,7 +137,11 @@ export const AdisyonSiparis: React.FC<{
   const [musteriDuzenle, setMusteriDuzenle] = useState(false);
   useEffect(() => { api.yetkiler?.().then(setYetkiler).catch(() => setYetkiler([])); }, [api]);
 
-  const setSepet = useCallback((s: BekleyenSepet) => { setSepetIc(s); bekleyenYaz(masa.masaId, s, saklamaOnEki); }, [masa.masaId, saklamaOnEki]);
+  const setSepet = useCallback((s: BekleyenSepet) => {
+    // §16 PK10: açılmamış yeni paketin müşterisi sepetle saklanır; telefonda paket listesinden aynı müşteriyle geri açılır
+    const t = paket && !aktifAdisyonId.current && s.kalemler.length && !s.paket ? { ...s, paket: { tur: paket.tur, ad: paket.ad, tel: paket.tel, adres: paket.adres, not: paket.not } } : s;
+    setSepetIc(t); bekleyenYaz(masa.masaId, t, saklamaOnEki);
+  }, [masa.masaId, saklamaOnEki, paket]);
   useEffect(() => { api.menu(masa.bolgeId).then(setMenu).catch((e) => setHata(e?.message || "Menü alınamadı.")); }, [api, masa.bolgeId]);
   const adisyonOku = useCallback(async () => {
     const id = aktifAdisyonId.current;
@@ -289,11 +295,13 @@ export const AdisyonSiparis: React.FC<{
   };
   const cikisKaydet = () => {
     setCikisSor(false);
-    showSuccess?.(`Sipariş bu telefonda kaydedildi; Masa ${masa.ad} kutusunda "gönderilmemiş" görünür. Masaya girip "Gönder"e basın.`);
+    if (paketMi) {
+      showSuccess?.(`Sipariş bu telefonda kaydedildi; ${yerAdi} paket listesinde "gönderilmemiş" görünür. Pakete girip "Gönder"e basın.`);
+    } else showSuccess?.(`Sipariş bu telefonda kaydedildi; Masa ${masa.ad} kutusunda "gönderilmemiş" görünür. Masaya girip "Gönder"e basın.`);
     onGeri();
   };
   const cikisSil = () => {
-    if (!window.confirm(`Masa ${masa.ad}: gönderilmemiş ${sepetRef.current.kalemler.length} kalem silinsin mi? Mutfağa gitmez, geri alınamaz.`)) return;
+    if (!window.confirm(`${yerAdi}: gönderilmemiş ${sepetRef.current.kalemler.length} kalem silinsin mi? Mutfağa gitmez, geri alınamaz.`)) return;
     setSepet({ istekId: null, belirsiz: false, kalemler: [] });
     setCikisSor(false);
     onGeri();
@@ -319,14 +327,14 @@ export const AdisyonSiparis: React.FC<{
     if (!api.adisyonIptal) return;
     setOnay({
       baslik: "Tüm ürünler iptal edildi", renk: "#fef2f2",
-      icerik: <>Masa <b>{masa.ad}</b> kapatılsın mı? Masa boşalır.</>,
+      icerik: paketMi ? <><b>{yerAdi}</b> kapatılsın mı? Sipariş iptal edilmiş sayılır.</> : <>Masa <b>{masa.ad}</b> kapatılsın mı? Masa boşalır.</>,
       dugmeler: [
-        { etiket: "Masada kal", variant: "outline-secondary", onClick: () => setOnay(null) },
-        { etiket: "Evet, masayı kapat", variant: "danger", ana: true, onClick: async () => {
+        { etiket: paketMi ? "Vazgeç" : "Masada kal", variant: "outline-secondary", onClick: () => setOnay(null) },
+        { etiket: paketMi ? "Evet, kapat" : "Evet, masayı kapat", variant: "danger", ana: true, onClick: async () => {
           const id = aktifAdisyonId.current;
           if (!id || !api.adisyonIptal) return;
           await api.adisyonIptal(id, { neden: "", aciklama: "Tüm ürünler iptal edildi" });
-          setOnay(null); showSuccess?.(`Masa ${masa.ad} kapatıldı (tüm ürünler iptal).`); onDegisti?.(); onGeri();
+          setOnay(null); showSuccess?.(`${yerAdi} kapatıldı (tüm ürünler iptal).`); onDegisti?.(); onGeri();
         } },
       ],
     });
@@ -354,7 +362,7 @@ export const AdisyonSiparis: React.FC<{
           const r: AdisyonAyrinti & { kapandi?: boolean } = await api.iptal(id, secimi(k, miktar), { neden: "", istekId });
           setOnay(null);
           await yenidenOku(r);
-          if (r.kapandi) { showSuccess?.(`İptal edildi; kalan ürünler ödenmiş olduğu için Masa ${masa.ad} kapandı.`); onGeri(); return; }
+          if (r.kapandi) { showSuccess?.(`İptal edildi; kalan ürünler ödenmiş olduğu için ${yerAdi} kapandı.`); onGeri(); return; }
           showSuccess?.("İptal edildi.");
           if (hepsiIptalMi(r)) tumuIptalKapat();
         } },
@@ -434,6 +442,12 @@ export const AdisyonSiparis: React.FC<{
         setAdisyon(r);
         if (r.fisKuyrukta === false) showWarning?.("Kasaya bildirildi; fiş basan bilgisayar açık görünmüyor — kasada \"Adisyon Al\"a basılmalı.", 8000);
         else showSuccess?.("Adisyon istendi; kasadaki yazıcıdan çıkacak.");
+      } else if (paketMi && api.kuryeFisi && yetkiler.includes("hesap-iste")) {
+        // §16 PK8: garson telefonunda paket / gel-al → kurye fişi kasadaki fiş basan bilgisayarın kuyruğuna (durum değişmez)
+        const r = await api.kuryeFisi(id);
+        setAdisyon(r);
+        if (r.fisKuyrukta === false) showWarning?.("Kurye fişi basılamadı: kasadaki fiş basan bilgisayar açık görünmüyor — kasada \"Adisyon Al\"a basılmalı.", 8000);
+        else showSuccess?.("Kurye fişi istendi; kasadaki yazıcıdan çıkacak.");
       }
       onDegisti?.();
     } catch (e: any) { showError?.(e?.message || "Adisyon alınamadı."); } finally { setHesapMesgul(false); setTimeout(() => islemde.current.delete("adisyon-al"), 1500); }
@@ -443,7 +457,7 @@ export const AdisyonSiparis: React.FC<{
     setKisi(r.kisiSayisi);
     if (kasa && yeniFisler.length) for (const u of await kasa.tahsilatSonrasi(r, yeni, tur, yeniFisler)) showWarning?.(u, 8000);
     const fisYazi = yeniFisler.length ? ` Fiş: ${yeniFisler.map((f) => f.faturaNo).join(", ")}` : "";
-    if (r.kapandi) { showSuccess?.(`Masa ${masa.ad} kapandı.${fisYazi}`); setOdemeAcik(false); onDegisti?.(); onGeri(); return; }
+    if (r.kapandi) { showSuccess?.(`${yerAdi} ${paketMi && r.paketDurum !== PAKET_DURUM.TESLIM ? "ödendi; teslim edilince listeden düşer" : "kapandı"}.${fisYazi}`); setOdemeAcik(false); onDegisti?.(); onGeri(); return; }
     if (yeniFisler.length) showSuccess?.(`Ödendi.${fisYazi}`);
     else if (tur === "ara" && yeni.length) showSuccess?.(`${para(yeni[0].tutar)} TL alındı; kalan ${para(r.hesap.kalan)} TL.`);
     onDegisti?.();
@@ -457,6 +471,14 @@ export const AdisyonSiparis: React.FC<{
   const paketMi = !!paketTuru;
   const paketMusteri = paket ? { ad: paket.ad, tel: paket.tel, adres: paket.adres, not: paket.not } : adisyon ? { ad: adisyon.musteriAd || "", tel: adisyon.musteriTel ?? null, adres: adisyon.musteriAdres ?? null, not: adisyon.aciklama } : null;
   const paketDurumu = adisyon?.paketDurum ?? PAKET_DURUM.HAZIRLANIYOR;
+  /** Onay / bildirim yazılarındaki yer (§16 PK12): masada "Masa 5", pakette "Paket · Ayşe" / "Gel-al · Ayşe" */
+  const yerAdi = paketMi ? `${paketTuru === 3 ? "Gel-al" : "Paket"} · ${paketMusteri?.ad || ""}` : `Masa ${masa.ad}`;
+  /** Ödenmiş ama teslim edilmemiş paket (§16 PK8–PK9): kurye fişi yine basılabilir */
+  const teslimBekleyen = paketMi && !!adisyon && adisyon.durum === 2 && paketDurumu !== PAKET_DURUM.TESLIM;
+  /** Adisyon Al: masada hesap ister; pakette kurye fişi (kasada kendisi basar, garsonda kasanın kuyruğuna) */
+  const adisyonAlVar = paketMi
+    ? (acikAdisyon || teslimBekleyen) && ((!!kasa && !!api.hesap) || (!!api.kuryeFisi && yetkiler.includes("hesap-iste")))
+    : acikAdisyon && ((!!api.hesapIste && yetkiler.includes("hesap-iste")) || (!!kasa && !!api.hesap));
   const paketDurumDegis = async (d: number) => {
     const id = aktifAdisyonId.current;
     // Çift dokunuş: "Yola çıktı"nın yerine gelen "Geri al"a ikinci dokunuş düşmesin
@@ -499,8 +521,8 @@ export const AdisyonSiparis: React.FC<{
   const hizliOnayla = (arac: 0 | 2, kalan: number) => setOnay({
     baslik: arac === 0 ? "Nakit al" : "POS ile al", renk: arac === 0 ? "#f0fdf4" : "#eff6ff",
     icerik: kalan > 0.004
-      ? <><span className="fw-bold" style={{ fontSize: 22 }}>{para(kalan)} TL</span> {aracAdi(arac)} alınıp <b>Masa {masa.ad}</b> kapatılsın mı?{kasa && <div className="small text-muted mt-1">{kasa.fisYazdir ? "Satış fişi yazdırılır." : "Satış fişi yazdırılmaz (işaret kapalı)."}</div>}</>
-      : <>Ödenecek tutar yok (ödemeler / ikramla kapandı). <b>Masa {masa.ad}</b> kapatılsın mı?</>,
+      ? <><span className="fw-bold" style={{ fontSize: 22 }}>{para(kalan)} TL</span> {aracAdi(arac)} alınıp <b>{yerAdi}</b> kapatılsın mı?{kasa && <div className="small text-muted mt-1">{kasa.fisYazdir ? "Satış fişi yazdırılır." : "Satış fişi yazdırılmaz (işaret kapalı)."}</div>}</>
+      : <>Ödenecek tutar yok (ödemeler / ikramla kapandı). <b>{yerAdi}</b> kapatılsın mı?</>,
     dugmeler: [
       { etiket: "Vazgeç", variant: "outline-secondary", onClick: () => setOnay(null) },
       { etiket: kalan > 0.004 ? `Evet, ${aracAdi(arac)} al ve kapat` : "Evet, kapat", variant: arac === 0 ? "success" : "primary", ana: true, onClick: () => tahsilEt(arac, kalan) },
@@ -532,7 +554,7 @@ export const AdisyonSiparis: React.FC<{
               </div>
             ))}
           </div>
-          Toplam yaklaşık <b>{para(tahmin)} TL</b> {aracAdi(arac)} alınıp <b>Masa {masa.ad}</b> kapatılacak.
+          Toplam yaklaşık <b>{para(tahmin)} TL</b> {aracAdi(arac)} alınıp <b>{yerAdi}</b> kapatılacak.
         </>,
         dugmeler: [
           { etiket: <><IconCloudUpload size={18} className="me-1" />Gönder ve al</>, variant: "success", ana: true, onClick: () => sonra(false) },
@@ -701,15 +723,15 @@ export const AdisyonSiparis: React.FC<{
             <IconX size={17} className="me-1" />Masayı kapat (tüm ürünler iptal edildi)
           </Button>
         )}
-        {acikAdisyon && (
+        {(acikAdisyon || teslimBekleyen) && (
           <div className="d-flex gap-2 mt-2">
-            {/* §15 RD8: "Hesap iste" + "Hesap fişi" → Adisyon Al (masa hesap istendi + adisyonun tamamı yazıcıya) */}
-            {((api.hesapIste && yetkiler.includes("hesap-iste") && !paketMi) || (kasa && api.hesap)) && (
+            {/* §15 RD8: "Hesap iste" + "Hesap fişi" → Adisyon Al (masa hesap istendi + adisyonun tamamı yazıcıya); pakette kurye fişi (§16 PK8) */}
+            {adisyonAlVar && (
               <Button variant="outline-warning" className="fw-semibold" style={{ minHeight: boyut.min, flex: 1, color: "#92400e", borderColor: "#d97706" }} disabled={hesapMesgul} onClick={() => void adisyonAl()}>
                 {hesapMesgul ? <Spinner size="sm" /> : <IconReceipt size={17} className="me-1" />}Adisyon Al
               </Button>
             )}
-            {odemeApi && yetkiler.includes("tahsilat") && (
+            {acikAdisyon && odemeApi && yetkiler.includes("tahsilat") && (
               <Button variant="primary" className="fw-bold" style={{ minHeight: boyut.min, flex: 1.4 }} disabled={sepet.kalemler.length > 0} title={sepet.kalemler.length ? "Önce gönderilmemiş siparişi gönderin ya da temizleyin" : undefined} onClick={() => setOdemeAcik(true)}>
                 <IconCoins size={18} className="me-1" />Parçalı Ödeme Al
               </Button>
@@ -785,7 +807,7 @@ export const AdisyonSiparis: React.FC<{
         )}
       </div>
       {hata && <Alert variant={sepet.belirsiz ? "warning" : "danger"} className="py-2 small mb-2" onClose={() => setHata(null)} dismissible>{hata}</Alert>}
-      {kapali && <Alert variant="secondary" className="py-2 small mb-2">Bu adisyon kapanmış.</Alert>}
+      {kapali && <Alert variant="secondary" className="py-2 small mb-2">{teslimBekleyen ? "Ödendi; teslim edilince listeden düşer." : "Bu adisyon kapanmış."}</Alert>}
       {telefon ? (
         <div className="flex-grow-1" style={{ minHeight: 0 }}>{sekme === "urun" ? urunKarti : adisyonKarti}</div>
       ) : (
@@ -817,7 +839,7 @@ export const AdisyonSiparis: React.FC<{
       {cikisSor && (
         <Modal show centered onHide={() => { if (!cikisMesgul) setCikisSor(false); }} backdrop="static" aria-labelledby="cikis-baslik">
           <Modal.Header closeButton={!cikisMesgul} className="py-2" style={{ background: "#fffbeb" }}>
-            <Modal.Title id="cikis-baslik" className="h6 mb-0" style={{ color: "#92400e" }}>{paketMi ? "Paket" : `Masa ${masa.ad}`} — sipariş mutfağa gönderilmedi</Modal.Title>
+            <Modal.Title id="cikis-baslik" className="h6 mb-0" style={{ color: "#92400e" }}>{yerAdi} — sipariş mutfağa gönderilmedi</Modal.Title>
           </Modal.Header>
           <Modal.Body className="py-2">
             <div className="small mb-2">{sepet.belirsiz
@@ -840,7 +862,7 @@ export const AdisyonSiparis: React.FC<{
             </Button>
             <Button variant="warning" className="fw-semibold m-0" style={{ minHeight: 48 }} disabled={cikisMesgul} onClick={cikisKaydet}>Kaydet, sonra gönder</Button>
             {!sepet.belirsiz && <Button variant="outline-danger" size="sm" className="m-0" disabled={cikisMesgul} onClick={cikisSil}><IconTrash size={15} className="me-1" />Siparişi sil ve çık</Button>}
-            <Button variant="link" size="sm" className="m-0 text-secondary" disabled={cikisMesgul} onClick={() => setCikisSor(false)}>Masada kal</Button>
+            <Button variant="link" size="sm" className="m-0 text-secondary" disabled={cikisMesgul} onClick={() => setCikisSor(false)}>{paketMi ? "Pakette kal" : "Masada kal"}</Button>
           </Modal.Footer>
         </Modal>
       )}

@@ -55,13 +55,31 @@ const dbAdi = () => localStorage.getItem("kuyumcu_erp_last_db") || localStorage.
 const anahtar = (masaId: number, onEk = "pc") => `likya_adisyon_bekleyen_${onEk}_${dbAdi()}_${masaId}`;
 const BOS: BekleyenSepet = { istekId: null, belirsiz: false, kalemler: [] };
 
+/** Saklı paket müşterisi (O12, §16 PK10): bozuk / eksik kayıt yok sayılır */
+export function paketBilgisiOku(p: any): BekleyenSepet["paket"] {
+  if (!p || (p.tur !== 2 && p.tur !== 3) || typeof p.ad !== "string" || !p.ad.trim()) return null;
+  const y = (x: any) => (typeof x === "string" && x.trim() ? x : null);
+  return { tur: p.tur, ad: p.ad, tel: y(p.tel), adres: y(p.adres), not: y(p.not) };
+}
 export function bekleyenOku(masaId: number, onEk?: string): BekleyenSepet {
   try {
     const s = JSON.parse(localStorage.getItem(anahtar(masaId, onEk)) || "null");
+    // Paket müşterisi ve "mutfağa gitmez" işareti de okunur: sayfa yenilenince belirsiz sepet ilk denemedeki müşteriyle / mutfaksız gider (O12, RD6)
     if (s && Array.isArray(s.kalemler)) return { istekId: typeof s.istekId === "string" ? s.istekId : null, belirsiz: !!s.belirsiz, kalemler: s.kalemler,
-      zaman: Number(s.zaman) > 0 ? Number(s.zaman) : null, adisyonId: Number(s.adisyonId) > 0 ? Number(s.adisyonId) : null };
+      zaman: Number(s.zaman) > 0 ? Number(s.zaman) : null, adisyonId: Number(s.adisyonId) > 0 ? Number(s.adisyonId) : null,
+      paket: paketBilgisiOku(s.paket), ...(s.mutfakYok === true ? { mutfakYok: true } : {}) };
   } catch { /* bozuk kayıt */ }
   return { ...BOS, kalemler: [] };
+}
+/**
+ * Bu cihazda saklı, henüz açılmamış yeni paket / gel-al siparişi (§16 PK10; masa kimliği 0): kalem sayısı, tutar, müşteri.
+ * Müşterisi olmayan (eski sürümden kalan) sepet de sayılır; müşteri yoksa paket ekranı yeniden müşteri sorar.
+ */
+export function bekleyenYeniPaket(onEk: string): { kalem: number; tutar: number; belirsiz: boolean; paket: BekleyenSepet["paket"] } | null {
+  const s = bekleyenOku(0, onEk);
+  if (!s.kalemler.length) return null;
+  const tutar = Math.round(s.kalemler.reduce((t, k) => t + Math.round((Number(k.miktar) || 0) * (Number(k.birimFiyat) || 0) * 100) / 100, 0) * 100) / 100;
+  return { kalem: s.kalemler.length, tutar, belirsiz: s.belirsiz, paket: s.paket ?? null };
 }
 /**
  * Bu cihazda saklı gönderilmemiş siparişler (§12 PC10): önek başına (garson) masa kimliği → kalem sayısı, tutar, gönderim bekliyor mu.

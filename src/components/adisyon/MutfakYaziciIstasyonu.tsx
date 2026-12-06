@@ -8,11 +8,14 @@ import { resolveEffectivePrinter } from "../../utils/printerResolver";
 
 /**
  * Hesap fişi işi (TA34): garson "Hesap iste"ye bastığında sunucu kuyruğa yazar; istasyon adisyonu ve hesabı okuyup kasanın fiş
- * yazıcısından (Perakende fiş yazıcısı çözümlemesi; yoksa ajanın varsayılan yazıcısı) basar. Adisyon bu arada kapandıysa basılmaz.
+ * yazıcısından (Perakende fiş yazıcısı çözümlemesi; yoksa ajanın varsayılan yazıcısı) basar. Adisyon bu arada kapandıysa basılmaz
+ * (pakette kurye fişi, §16 PK8: ödenmiş ama teslim edilmemiş paket basılır).
  */
 async function hesapFisiniBas(adisyonId: number, fisId: number, deneme: number, ayarYazici = ""): Promise<AjanSonucu> {
   const [a, h] = await Promise.all([AdisyonService.getir(adisyonId), AdisyonService.hesap(adisyonId)]);
-  if (a.durum !== 0 && a.durum !== 1) return { success: true, message: "Adisyon kapanmış; hesap fişi basılmadı." };
+  // §16 PK8: paket / gel-alın kurye fişi ödenmiş ama teslim edilmemişken de basılır
+  const teslimBekleyenPaket = (a.tur === 2 || a.tur === 3) && a.durum === 2 && (a.paketDurum ?? 1) !== 3;
+  if (a.durum !== 0 && a.durum !== 1 && !teslimBekleyenPaket) return { success: true, message: "Adisyon kapanmış; hesap fişi basılmadı." };
   const { metin, html } = hesapFisi(a, h, a.masaAd || "");
   // §15 RD14: Ayarlar'daki adisyon fişi yazıcısı (fişin içinde gelir); seçilmemişse kasanın fiş yazıcısı
   let yazici = ayarYazici;

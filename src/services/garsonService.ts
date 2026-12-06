@@ -1,5 +1,5 @@
 import { getEffectiveApiUrl } from "./apiClient";
-import type { AdisyonAyrinti, AdisyonMenu, HesapDurumu, KalemSecimi, MasaDurumu, MusteriGirdi, OdemeGirdi, SiparisGirdi, TahsilatSonucu, UrunTasimaSonucu } from "./adisyonService";
+import type { AdisyonAyrinti, AdisyonMenu, HesapDurumu, KalemSecimi, MasaDurumu, MusteriGirdi, OdemeGirdi, PaketBilgisi, PaketListesi, SiparisGirdi, TahsilatSonucu, UrunTasimaSonucu } from "./adisyonService";
 
 /**
  * Garson adresi istemcisi (docs/TICARI_ADISYON_YOL_HARITASI.md, TA23, D4). Personel oturumundan bağımsız: kendi jetonu,
@@ -80,4 +80,11 @@ export const GarsonService = {
   // İndirim / kalem fiyatı (K1): garsonun ek yetkisiyle
   indirim: (adisyonId: number, g: { tur: number; deger?: number; neden?: string }) => istek<TahsilatSonucu>(`/kayit/${adisyonId}/indirim`, "POST", g),
   fiyatDegistir: (adisyonId: number, g: { kalemId: number; fiyat: number; neden: string }) => istek<AdisyonAyrinti>(`/kayit/${adisyonId}/fiyat`, "POST", g),
+  // Paket / gel-al (§16 PK1–PK9): süren siparişler, telefonla önceki müşteri, durum, müşteri düzeltme, kurye fişi (kasadaki yazıcı).
+  // Yeni paket POST /siparis gövdesinde "paket" ile açılır ("paket" yetkisi)
+  paketler: () => istek<PaketListesi>("/paketler"),
+  paketMusteri: (tel: string) => istek<{ tel: string; ad: string | null; adres: string | null; siparisSayisi: number } | null>("/paket-musteri", "POST", { tel }),
+  paketDurum: (adisyonId: number, durum: number) => istek<AdisyonAyrinti>(`/kayit/${adisyonId}/paket-durum`, "POST", { durum }),
+  paketGuncelle: (adisyonId: number, g: PaketBilgisi) => istek<AdisyonAyrinti>(`/kayit/${adisyonId}/paket`, "PUT", { ad: g.ad, tel: g.tel, adres: g.adres, not: g.not }),
+  kuryeFisi: (adisyonId: number) => istek<AdisyonAyrinti & { fisKuyrukta?: boolean }>(`/kayit/${adisyonId}/kurye-fisi`, "POST", {}),
 };

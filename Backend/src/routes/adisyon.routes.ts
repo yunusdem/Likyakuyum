@@ -10,6 +10,8 @@ router.use(authenticate);
 // Ayarlar (D1): okuma herkese (sipariş ekranları KDV / servis ücretini kullanır), yazma sistem yöneticisi
 router.get("/ayarlar", C.ayarlar);
 router.put("/ayarlar", adisyonYonetici, C.ayarKaydet);
+router.get("/ayarlar/paket-kullanicilari", adisyonYonetici, C.paketKullanicilari);
+router.put("/ayarlar/paket-kullanicilari", adisyonYonetici, C.paketKullanicilariKaydet);
 
 // Tanımlar (D2): okuma herkese (masa / sipariş ekranları), yazma sistem yöneticisi
 router.get("/tanim/bolgeler", C.bolgeler);
