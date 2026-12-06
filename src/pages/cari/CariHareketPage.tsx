@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useKullaniciYetkisi } from "../../hooks/useKullaniciYetkisi";
+import { useUrunOzellikleri } from "../../hooks/useUrunOzellikleri";
 import { gosterimBaslangici, gosterimIcinde } from "../../../Backend/src/services/yetki/kullaniciYetkiKural";
 import { fisGunu, yerelGun } from "../../utils/fisTarihi";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -86,6 +87,8 @@ export const CariHareketPage: React.FC = () => {
   const tarihYetkisi = kYetki.tarihDegistirme;
   // "Cari bakiye görebilir" yetkisi yoksa sağdaki bakiye paneli çizilmez, bakiye sorulmaz
   const cariBakiyeYetkisi = kYetki.cariBakiye;
+  // Kuyum lisansı yoksa (Ticari / Restoran) bakiye başlığı HAS değil TL net bakiyeyi gösterir (HAS kuru yok → hep 0,00 HAS çıkıyordu)
+  const kuyumAcik = useUrunOzellikleri().kuyum;
   const gosterimSinirTarihi = useMemo(() => gosterimBaslangici(kYetki), [kYetki]);
   const [cariKartId, setCariKartId] = useState<number | null>(null);
 
@@ -402,6 +405,20 @@ export const CariHareketPage: React.FC = () => {
       hasDelta: deltaHas !== 0,
     };
   }, [cariKartId, bakiyeSummary, lines, cariTipi, paraList, isEditMode]);
+
+  // Panel başlığı: kuyumda net HAS; kuyum lisansı yoksa TL satırının (formdaki girişler dahil) net bakiyesi
+  const baslikBakiye = useMemo(() => {
+    if (kuyumAcik) {
+      return {
+        tutar: (liveNetHas?.netHasBakiye ?? bakiyeSummary?.netHasBakiye) || 0,
+        yon: liveNetHas ? liveNetHas.netHasYon : bakiyeSummary?.netHasYon,
+        birim: "HAS",
+        basamak: 3,
+      };
+    }
+    const tl = cariKartId ? liveBakiyeRows.find((r) => ["TL", "TRY", "TRL", "TL.", "YTL"].includes(r.kod.toUpperCase())) : undefined;
+    return { tutar: tl?.netBakiye || 0, yon: tl?.yon, birim: "TL", basamak: 2 };
+  }, [kuyumAcik, liveNetHas, bakiyeSummary, liveBakiyeRows, cariKartId]);
 
   // UI state
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -2234,14 +2251,14 @@ export const CariHareketPage: React.FC = () => {
               </div>
               <h3 className="mb-0 fw-bold font-monospace d-flex align-items-center justify-content-center flex-wrap" style={{ letterSpacing: "-0.5px" }}>
                 <span>
-                  {new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 3 }).format((liveNetHas?.netHasBakiye ?? bakiyeSummary?.netHasBakiye) || 0)} HAS
+                  {new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: baslikBakiye.basamak }).format(baslikBakiye.tutar)} {baslikBakiye.birim}
                 </span>
-                {((liveNetHas ? liveNetHas.netHasYon : bakiyeSummary?.netHasYon) === "A") && (((liveNetHas?.netHasBakiye ?? bakiyeSummary?.netHasBakiye) || 0) > 0.0001) && (
+                {baslikBakiye.yon === "A" && baslikBakiye.tutar > 0.0001 && (
                   <span className="ms-1" style={{ fontSize: "14px", fontWeight: "700", color: "#dc2626" }}>
                     (Alacak)
                   </span>
                 )}
-                {((liveNetHas ? liveNetHas.netHasYon : bakiyeSummary?.netHasYon) === "B") && (((liveNetHas?.netHasBakiye ?? bakiyeSummary?.netHasBakiye) || 0) > 0.0001) && (
+                {baslikBakiye.yon === "B" && baslikBakiye.tutar > 0.0001 && (
                   <span className="ms-1" style={{ fontSize: "14px", fontWeight: "700", color: "#16a34a" }}>
                     (Borç)
                   </span>

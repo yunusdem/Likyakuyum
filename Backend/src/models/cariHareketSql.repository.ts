@@ -26,6 +26,8 @@ export interface TodvzCariHareketEntity {
   CARI_AD?: string;
   VEZNE_KOD?: string;
   VEZNE_AD?: string;
+  /** Liste birleşiminde: 1 = cari ödemesi olmayan fiş (yalnız bilgi, bakiyeye girmez) */
+  BILGI?: number;
 }
 
 export interface TodvzCariHareketSatiriEntity {
@@ -59,6 +61,8 @@ export interface CariHareketModel {
   aciklama: string;
   tip: number; // 0: Borç, 1: Alacak
   tipLabel: string;
+  /** Cari ödemesi olmayan, müşteri carisi seçili fiş: listede bilgi olarak görünür, borç / alacak toplamına girmez */
+  bilgi?: boolean;
   ekleyenId: number;
   eklemeZamani: string;
   guncelleyenId: number;
@@ -220,6 +224,16 @@ export class CariHareketSqlRepository {
       await CariHareketSqlRepository.ensureTablesExist(pool);
       // İptal edilen sarraf / perakende fişi (göç 056) cari hareketi değildir — silinmiş gibi (docs/EBELGE_IPTAL_YOL_HARITASI.md K8)
       const iptalKolonu = await kuyumIptalKolonlari(pool);
+      // Fiş kaynağı (Ticari = FIS_KAYNAGI 1) ve adisyon bağı (Restoran) firmada olmayabilir; yoksa o ayrım yapılmaz
+      const fatYapi = (await pool.request().query<Record<string, number>>(`
+        SELECT
+          CASE WHEN OBJECT_ID('dbo.TODVZ_FATURA', 'U') IS NOT NULL AND COL_LENGTH('dbo.TODVZ_FATURA_ODEME', 'CARI_KART_ID') IS NOT NULL
+            AND COL_LENGTH('dbo.TODVZ_FATURA_ODEME', 'ODEME_ARACI_TURU') IS NOT NULL THEN 1 ELSE 0 END AS [FATURA],
+          CASE WHEN COL_LENGTH('dbo.TODVZ_FATURA', 'FIS_KAYNAGI') IS NULL THEN 0 ELSE 1 END AS [FIS_KAYNAGI],
+          CASE WHEN OBJECT_ID('dbo.TODVZ_ADISYON_FIS', 'U') IS NOT NULL AND OBJECT_ID('dbo.TODVZ_ADISYON', 'U') IS NOT NULL
+            AND OBJECT_ID('dbo.TODVZ_ADISYON_MASA', 'U') IS NOT NULL THEN 1 ELSE 0 END AS [ADISYON],
+          CASE WHEN OBJECT_ID('dbo.TODVZ_TICARI_IADE', 'U') IS NULL THEN 0 ELSE 1 END AS [IADE];
+      `)).recordset[0] || {};
 
       const request = pool.request();
       let startParam: Date | null = null;
@@ -302,7 +316,8 @@ export class CariHareketSqlRepository {
           LTRIM(RTRIM(ISNULL(C.[KOD], ''))) AS [CARI_KOD],
           LTRIM(RTRIM(ISNULL(C.[AD], ''))) AS [CARI_AD],
           LTRIM(RTRIM(ISNULL(V.[KOD], ''))) AS [VEZNE_KOD],
-          LTRIM(RTRIM(ISNULL(V.[AD], ''))) AS [VEZNE_AD]
+          LTRIM(RTRIM(ISNULL(V.[AD], ''))) AS [VEZNE_AD],
+          0 AS [BILGI]
         FROM [dbo].[TODVZ_CARI_HAREKET] H WITH (NOLOCK)
         LEFT JOIN [dbo].[TODVZ_CARI_KART] C WITH (NOLOCK) ON H.[CARI_KART_ID] = C.[CARI_KART_ID]
         LEFT JOIN [dbo].[TODVZ_VEZNE] V WITH (NOLOCK) ON H.[VEZNE_ID] = V.[VEZNE_ID]
@@ -363,7 +378,8 @@ export class CariHareketSqlRepository {
           LTRIM(RTRIM(ISNULL(C.[KOD], ''))) AS [CARI_KOD],
           LTRIM(RTRIM(ISNULL(C.[AD], ISNULL(SF.[UNVAN], '')))) AS [CARI_AD],
           LTRIM(RTRIM(ISNULL(V.[KOD], ''))) AS [VEZNE_KOD],
-          LTRIM(RTRIM(ISNULL(V.[AD], ''))) AS [VEZNE_AD]
+          LTRIM(RTRIM(ISNULL(V.[AD], ''))) AS [VEZNE_AD],
+          0 AS [BILGI]
         FROM [dbo].[TODVZ_SARRAF_FISI] SF WITH (NOLOCK)
         INNER JOIN [dbo].[TODVZ_ODEME_SATIRI] OS WITH (NOLOCK) ON OS.[SARRAF_FISI_ID] = SF.[SARRAF_FISI_ID]
         LEFT JOIN [dbo].[TODVZ_CARI_KART] C WITH (NOLOCK) ON C.[CARI_KART_ID] = COALESCE(NULLIF(OS.[CARI_KART_ID], 0), NULLIF(SF.[CARI_KART_ID], 0))
@@ -425,26 +441,43 @@ export class CariHareketSqlRepository {
           LTRIM(RTRIM(ISNULL(C.[KOD], ''))) AS [CARI_KOD],
           LTRIM(RTRIM(ISNULL(C.[AD], ISNULL(F.[UNVAN], '')))) AS [CARI_AD],
           LTRIM(RTRIM(ISNULL(V.[KOD], ''))) AS [VEZNE_KOD],
-          LTRIM(RTRIM(ISNULL(V.[AD], ''))) AS [VEZNE_AD]
+          LTRIM(RTRIM(ISNULL(V.[AD], ''))) AS [VEZNE_AD],
+          0 AS [BILGI]
         FROM [dbo].[TODVZ_FIS] F WITH (NOLOCK)
         LEFT JOIN [dbo].[TODVZ_CARI_KART] C WITH (NOLOCK) ON C.[CARI_KART_ID] = F.[CARI_KART_ID]
         LEFT JOIN [dbo].[TODVZ_VEZNE] V WITH (NOLOCK) ON F.[VEZNE_ID] = V.[VEZNE_ID]
         WHERE ${dfWhere.join(" AND ")}
       `);
 
-      // 4. TODVZ_FATURA (Perakende Faturası - Sadece Cari seçilmiş ödemeler)
-      let fatWhere = ["(COALESCE(NULLIF(FO.[CARI_KART_ID], 0), NULLIF(FAT.[CARI_KART_ID], 0)) IS NOT NULL)"];
+      // 4. TODVZ_FATURA — Perakende / Ticari Satış / Restoran fişi (docs/CARI_TICARI_HAREKET_YOL_HARITASI.md K1–K3).
+      //    Cari Ekstre ile aynı kural (services/rapor/kaynak.ts cariHareketleriSql): fiş × cari başına yalnız ödeme aracı Cari olan satırlar
+      //    (tutar satırlarda, para birimi başına); satış borç, iade alacak. Müşteri carisi seçili ama hiç cari ödemesi olmayan fiş
+      //    (nakit / POS) bilgi satırıdır: listede görünür, borç / alacak toplamına ve Borç / Alacak süzgecine girmez.
+      if (fatYapi.FATURA) {
+      const fatHareketTipi = fatYapi.ADISYON
+        ? `CASE WHEN ADF.[ADISYON_ID] IS NOT NULL THEN 14${fatYapi.FIS_KAYNAGI ? " WHEN ISNULL(FAT.[FIS_KAYNAGI], 0) = 1 THEN 13" : ""} ELSE 12 END`
+        : fatYapi.FIS_KAYNAGI ? "CASE WHEN ISNULL(FAT.[FIS_KAYNAGI], 0) = 1 THEN 13 ELSE 12 END" : "12";
+      // Eski tabloların kolon harmanlaması ile uygulamanın kurduğu masa tablosununki farklı olabilir: parçalar veritabanı varsayılanına çekilir
+      const fatNo = "ISNULL(NULLIF(RTRIM(FAT.[FATURA_NO]), ''), CAST(FAT.[FATURA_ID] AS VARCHAR(20))) COLLATE DATABASE_DEFAULT";
+      const restoranYeri = `CASE ADF.[TUR] WHEN 1 THEN ISNULL(N' · Masa ' + NULLIF(RTRIM(ADF.[MASA_AD]), '') COLLATE DATABASE_DEFAULT, N'') WHEN 2 THEN N' · Paket' WHEN 3 THEN N' · Gel-Al' WHEN 4 THEN N' · Tezgah' ELSE N'' END`;
+      const fatAd = `CASE ${fatHareketTipi}
+            WHEN 14 THEN CASE WHEN FAT.[FATURA_TIPI] = 1 THEN N'Restoran Fişi #' ELSE N'Restoran İade Fişi #' END + ${fatNo}${fatYapi.ADISYON ? ` + ${restoranYeri}` : ""}
+            WHEN 13 THEN CASE WHEN FAT.[FATURA_TIPI] = 1 THEN N'Ticari Satış Fişi #' ELSE N'Ticari İade Fişi #' END + ${fatNo}
+            ELSE CASE WHEN FAT.[FATURA_TIPI] = 1 THEN N'Perakende Satış Faturası #' ELSE N'Perakende İade Faturası #' END + ${fatNo}
+          END`;
+      let fatWhere = ["1=1"];
       if (iptalKolonu.fatura) fatWhere.push("ISNULL(FAT.[IPTAL], 0) = 0");
       if (startParam) fatWhere.push("FAT.[TARIH] >= @startDate");
       if (endParam) fatWhere.push("FAT.[TARIH] <= @endDate");
-      if (filters?.cariKartId) fatWhere.push("COALESCE(NULLIF(FO.[CARI_KART_ID], 0), NULLIF(FAT.[CARI_KART_ID], 0)) = @cariKartId");
+      if (filters?.cariKartId) fatWhere.push("FC.[CARI_KART_ID] = @cariKartId");
       if (filters?.vezneId) fatWhere.push("FAT.[VEZNE_ID] = @vezneId");
       if (filters?.tip !== undefined && filters?.tip !== null && String(filters?.tip) !== "-1") {
-        // FAT.FATURA_TIPI: 1 Satış (Borç=0), 2 İade (Alacak=1)
-        fatWhere.push("(CASE WHEN FAT.[FATURA_TIPI] = 2 THEN 1 ELSE 0 END) = @tip");
+        // FAT.FATURA_TIPI: 1 Satış (Borç=0), diğer İade (Alacak=1); bilgi satırı Borç / Alacak süzgecine girmez
+        fatWhere.push("FC.[BILGI] = 0 AND (CASE WHEN FAT.[FATURA_TIPI] = 1 THEN 0 ELSE 1 END) = @tip");
       }
       if (filters?.hareketTipi !== undefined && filters?.hareketTipi !== null && String(filters?.hareketTipi) !== "-1") {
-        if (Number(filters.hareketTipi) !== 12) fatWhere.push("1=0");
+        if ([12, 13, 14].includes(Number(filters.hareketTipi))) fatWhere.push(`(${fatHareketTipi}) = @hareketTipi`);
+        else fatWhere.push("1=0");
       }
       if (filters?.search && filters.search.trim()) {
         fatWhere.push("(C.[KOD] LIKE @search OR C.[AD] LIKE @search OR FAT.[ALICI_UNVAN] LIKE @search OR FAT.[FATURA_NO] LIKE @search)");
@@ -454,25 +487,25 @@ export class CariHareketSqlRepository {
       }
       if (filters?.cariSinirlamaTipi && filters?.userId) {
         if (filters.cariSinirlamaTipi === 1) {
-          fatWhere.push("COALESCE(NULLIF(FO.[CARI_KART_ID], 0), NULLIF(FAT.[CARI_KART_ID], 0)) IN (SELECT CARI_KART_ID FROM [dbo].[TODVZ_KULLANICI_CARI] WITH (NOLOCK) WHERE KULLANICI_ID = @cariLimitUserId)");
+          fatWhere.push("FC.[CARI_KART_ID] IN (SELECT CARI_KART_ID FROM [dbo].[TODVZ_KULLANICI_CARI] WITH (NOLOCK) WHERE KULLANICI_ID = @cariLimitUserId)");
         } else if (filters.cariSinirlamaTipi === 2) {
-          fatWhere.push("COALESCE(NULLIF(FO.[CARI_KART_ID], 0), NULLIF(FAT.[CARI_KART_ID], 0)) NOT IN (SELECT CARI_KART_ID FROM [dbo].[TODVZ_KULLANICI_CARI] WITH (NOLOCK) WHERE KULLANICI_ID = @cariLimitUserId)");
+          fatWhere.push("FC.[CARI_KART_ID] NOT IN (SELECT CARI_KART_ID FROM [dbo].[TODVZ_KULLANICI_CARI] WITH (NOLOCK) WHERE KULLANICI_ID = @cariLimitUserId)");
         }
       }
 
       queries.push(`
-        SELECT 
+        SELECT
           FAT.[FATURA_ID] AS [ID],
           'FATURA' AS [KAYNAK],
-          COALESCE(NULLIF(FO.[CARI_KART_ID], 0), NULLIF(FAT.[CARI_KART_ID], 0)) AS [CARI_KART_ID],
+          FC.[CARI_KART_ID],
           FAT.[TARIH],
-          12 AS [HAREKET_TIPI],
-          CASE WHEN FAT.[FATURA_TIPI] = 2 THEN 'Perakende İade Faturası #' + ISNULL(FAT.[FATURA_NO], CAST(FAT.[FATURA_ID] AS VARCHAR)) ELSE 'Perakende Satış Faturası #' + ISNULL(FAT.[FATURA_NO], CAST(FAT.[FATURA_ID] AS VARCHAR)) END +
-          CASE 
-            WHEN NULLIF(LTRIM(RTRIM(FAT.[BANKA_ACIKLAMA])), '') IS NOT NULL THEN ' - ' + LTRIM(RTRIM(FAT.[BANKA_ACIKLAMA]))
-            ELSE ''
+          ${fatHareketTipi} AS [HAREKET_TIPI],
+          ${fatAd} +
+          CASE
+            WHEN NULLIF(LTRIM(RTRIM(FAT.[BANKA_ACIKLAMA])), '') IS NOT NULL THEN N' - ' + LTRIM(RTRIM(FAT.[BANKA_ACIKLAMA]))
+            ELSE N''
           END AS [ACIKLAMA],
-          CASE WHEN FAT.[FATURA_TIPI] = 2 THEN 1 ELSE 0 END AS [TIP],
+          CASE WHEN FAT.[FATURA_TIPI] = 1 THEN 0 ELSE 1 END AS [TIP],
           1 AS [EKLEYEN_ID],
           FAT.[TARIH] AS [EKLEME_ZAMANI],
           1 AS [GUNCELLEYEN_ID],
@@ -482,13 +515,36 @@ export class CariHareketSqlRepository {
           LTRIM(RTRIM(ISNULL(C.[KOD], ''))) AS [CARI_KOD],
           LTRIM(RTRIM(ISNULL(C.[AD], ISNULL(FAT.[ALICI_UNVAN], '')))) AS [CARI_AD],
           LTRIM(RTRIM(ISNULL(V.[KOD], ''))) AS [VEZNE_KOD],
-          LTRIM(RTRIM(ISNULL(V.[AD], ''))) AS [VEZNE_AD]
+          LTRIM(RTRIM(ISNULL(V.[AD], ''))) AS [VEZNE_AD],
+          FC.[BILGI]
         FROM [dbo].[TODVZ_FATURA] FAT WITH (NOLOCK)
-        LEFT JOIN [dbo].[TODVZ_FATURA_ODEME] FO WITH (NOLOCK) ON FO.[FATURA_ID] = FAT.[FATURA_ID] AND (FO.[ODEME_ARACI_TURU] = 1 OR FO.[CARI_KART_ID] IS NOT NULL)
-        LEFT JOIN [dbo].[TODVZ_CARI_KART] C WITH (NOLOCK) ON C.[CARI_KART_ID] = COALESCE(NULLIF(FO.[CARI_KART_ID], 0), NULLIF(FAT.[CARI_KART_ID], 0))
+        INNER JOIN (
+          SELECT O.[FATURA_ID], O.[CARI_KART_ID], 0 AS [BILGI]
+          FROM [dbo].[TODVZ_FATURA_ODEME] O WITH (NOLOCK)
+          WHERE O.[ODEME_ARACI_TURU] = 1 AND O.[CARI_KART_ID] IS NOT NULL
+          GROUP BY O.[FATURA_ID], O.[CARI_KART_ID]
+          UNION ALL
+          SELECT F2.[FATURA_ID], F2.[CARI_KART_ID], 1 AS [BILGI]
+          FROM [dbo].[TODVZ_FATURA] F2 WITH (NOLOCK)
+          WHERE ISNULL(F2.[CARI_KART_ID], 0) > 0
+            AND NOT EXISTS (SELECT 1 FROM [dbo].[TODVZ_FATURA_ODEME] O2 WITH (NOLOCK)
+                            WHERE O2.[FATURA_ID] = F2.[FATURA_ID] AND O2.[ODEME_ARACI_TURU] = 1 AND O2.[CARI_KART_ID] = F2.[CARI_KART_ID])
+        ) FC ON FC.[FATURA_ID] = FAT.[FATURA_ID]
+        ${fatYapi.ADISYON ? `OUTER APPLY (
+          SELECT TOP 1 AF.[ADISYON_ID], A.[TUR], M.[AD] AS [MASA_AD]
+          FROM [dbo].[TODVZ_ADISYON_FIS] AF WITH (NOLOCK)
+          INNER JOIN [dbo].[TODVZ_ADISYON] A WITH (NOLOCK) ON A.[ADISYON_ID] = AF.[ADISYON_ID]
+          LEFT JOIN [dbo].[TODVZ_ADISYON_MASA] M WITH (NOLOCK) ON M.[MASA_ID] = A.[MASA_ID]
+          WHERE AF.[FATURA_ID] = FAT.[FATURA_ID]${fatYapi.IADE ? `
+            -- Satış İadesi: asıl fiş adisyonun fişiyse iade de Restoran fişidir (aynı masa adıyla)
+            OR AF.[FATURA_ID] = (SELECT TOP 1 I.[ASIL_FATURA_ID] FROM [dbo].[TODVZ_TICARI_IADE] I WITH (NOLOCK) WHERE I.[IADE_FATURA_ID] = FAT.[FATURA_ID])` : ""}
+          ORDER BY AF.[ADISYON_ID]
+        ) ADF` : ""}
+        LEFT JOIN [dbo].[TODVZ_CARI_KART] C WITH (NOLOCK) ON C.[CARI_KART_ID] = FC.[CARI_KART_ID]
         LEFT JOIN [dbo].[TODVZ_VEZNE] V WITH (NOLOCK) ON FAT.[VEZNE_ID] = V.[VEZNE_ID]
         WHERE ${fatWhere.join(" AND ")}
       `);
+      }
       }
 
       const finalUnionQuery = `
@@ -512,7 +568,8 @@ export class CariHareketSqlRepository {
           [CARI_KOD],
           [CARI_AD],
           [VEZNE_KOD],
-          [VEZNE_AD]
+          [VEZNE_AD],
+          [BILGI]
         FROM CombinedMovements
         WHERE [CARI_KART_ID] IS NOT NULL
         ORDER BY [TARIH] DESC, [ID] DESC;
@@ -624,33 +681,55 @@ export class CariHareketSqlRepository {
         }
       }
 
-      // Fetch lines for Fatura
-      const fatIds = headers.filter((h) => h.KAYNAK === "FATURA").map((h) => h.CARI_HAREKET_ID);
-      const fatLinesMap = new Map<number, CariHareketSatiriModel[]>();
+      // Fetch lines for Fatura: fiş × cari başına cari ödeme satırları (para birimi başına toplam, miktar kaynak.ts FATURA_ODEME_MIKTARI ile
+      // aynı); bilgi satırında fişin genel toplamı TL olarak yazılır, toplamlara girmez.
+      const fatHeaders = headers.filter((h) => h.KAYNAK === "FATURA");
+      const fatIds = Array.from(new Set(fatHeaders.map((h) => Number(h.CARI_HAREKET_ID))));
+      const fatLinesMap = new Map<string, CariHareketSatiriModel[]>();
+      const fatKey = (faturaId: number, cariKartId: number) => `${faturaId}_${cariKartId}`;
       if (fatIds.length > 0) {
         const fatQuery = `
-          SELECT 
-            FAT.[FATURA_ID],
-            1 AS [SATIR_NO],
-            1 AS [PARA_ID],
-            FAT.[GENEL_TOPLAM] AS [MEBLAG],
-            'TL' AS [PARA_KOD],
-            'Türk Lirası' AS [PARA_AD],
-            0 AS [HAS_ORANI]
-          FROM [dbo].[TODVZ_FATURA] FAT WITH (NOLOCK)
-          WHERE FAT.[FATURA_ID] IN (${fatIds.join(",")});
+          SELECT
+            O.[FATURA_ID],
+            O.[CARI_KART_ID],
+            O.[PARA_ID],
+            SUM(ISNULL(NULLIF(O.[MIKTAR], 0), O.[TUTAR] / NULLIF(O.[KUR], 0))) AS [MEBLAG],
+            LTRIM(RTRIM(ISNULL(P.[KOD], ''))) AS [PARA_KOD],
+            LTRIM(RTRIM(ISNULL(P.[AD], ''))) AS [PARA_AD],
+            ISNULL(P.[HAS_ORANI], 1) AS [HAS_ORANI],
+            ISNULL(P.[SIRA_NO], 99) AS [SIRA_NO]
+          FROM [dbo].[TODVZ_FATURA_ODEME] O WITH (NOLOCK)
+          INNER JOIN [dbo].[TODVZ_PARA] P WITH (NOLOCK) ON P.[PARA_ID] = O.[PARA_ID]
+          WHERE O.[ODEME_ARACI_TURU] = 1 AND O.[CARI_KART_ID] IS NOT NULL AND O.[FATURA_ID] IN (${fatIds.join(",")})
+          GROUP BY O.[FATURA_ID], O.[CARI_KART_ID], O.[PARA_ID], P.[KOD], P.[AD], P.[HAS_ORANI], P.[SIRA_NO]
+          ORDER BY O.[FATURA_ID] ASC, ISNULL(P.[SIRA_NO], 99) ASC, O.[PARA_ID] ASC;
         `;
         const fatRes = await pool.request().query<any>(fatQuery);
         for (const line of fatRes.recordset || []) {
-          if (!fatLinesMap.has(line.FATURA_ID)) fatLinesMap.set(line.FATURA_ID, []);
-          fatLinesMap.get(line.FATURA_ID)!.push({
-            satirNo: line.SATIR_NO,
+          const k = fatKey(Number(line.FATURA_ID), Number(line.CARI_KART_ID));
+          if (!fatLinesMap.has(k)) fatLinesMap.set(k, []);
+          const liste = fatLinesMap.get(k)!;
+          liste.push({
+            satirNo: liste.length + 1,
             paraId: line.PARA_ID,
-            paraKodu: line.PARA_KOD,
-            paraAdi: line.PARA_AD,
-            meblag: line.MEBLAG || 0,
-            hasOrani: line.HAS_ORANI ?? 0,
+            paraKodu: line.PARA_KOD || "TL",
+            paraAdi: line.PARA_AD || "",
+            meblag: Number(line.MEBLAG) || 0,
+            hasOrani: line.HAS_ORANI ?? 1,
           });
+        }
+        const bilgiIds = Array.from(new Set(fatHeaders.filter((h) => Number(h.BILGI) === 1).map((h) => Number(h.CARI_HAREKET_ID))));
+        if (bilgiIds.length > 0) {
+          const bilgiRes = await pool.request().query<any>(`
+            SELECT FAT.[FATURA_ID], FAT.[CARI_KART_ID], FAT.[GENEL_TOPLAM], ${TL_PARA_SQL} AS [PARA_ID]
+            FROM [dbo].[TODVZ_FATURA] FAT WITH (NOLOCK)
+            WHERE FAT.[FATURA_ID] IN (${bilgiIds.join(",")});
+          `);
+          for (const line of bilgiRes.recordset || []) {
+            fatLinesMap.set(`bilgi_${fatKey(Number(line.FATURA_ID), Number(line.CARI_KART_ID))}`, [
+              { satirNo: 1, paraId: Number(line.PARA_ID) || 1, paraKodu: "TL", paraAdi: "Türk Lirası", meblag: Number(line.GENEL_TOPLAM) || 0, hasOrani: 0 },
+            ]);
+          }
         }
       }
 
@@ -666,6 +745,8 @@ export class CariHareketSqlRepository {
         10: "Sarraf Fişi",
         11: "Döviz Fişi",
         12: "Perakende Faturası",
+        13: "Ticari Satış Fişi",
+        14: "Restoran Fişi",
       };
 
       const uniqueHeaders: TodvzCariHareketEntity[] = [];
@@ -683,7 +764,11 @@ export class CariHareketSqlRepository {
         if (h.KAYNAK === "CARI_HAREKET") lines = chLinesMap.get(h.CARI_HAREKET_ID) || [];
         else if (h.KAYNAK === "SARRAF_FISI") lines = sfLinesMap.get(h.CARI_HAREKET_ID) || [];
         else if (h.KAYNAK === "DOVIZ_FISI") lines = dfLinesMap.get(h.CARI_HAREKET_ID) || [];
-        else if (h.KAYNAK === "FATURA") lines = fatLinesMap.get(h.CARI_HAREKET_ID) || [];
+        else if (h.KAYNAK === "FATURA") {
+          const k = `${h.CARI_HAREKET_ID}_${h.CARI_KART_ID}`;
+          lines = (Number(h.BILGI) === 1 ? fatLinesMap.get(`bilgi_${k}`) : fatLinesMap.get(k)) || [];
+        }
+        const bilgi = Number(h.BILGI) === 1;
 
         const ozet = lines
           .map((l) => `${new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(l.meblag)} ${l.paraKodu}`)
@@ -699,7 +784,8 @@ export class CariHareketSqlRepository {
           hareketTipiLabel: HAREKET_TIPI_ALL_LABELS[h.HAREKET_TIPI] || "Diğer",
           aciklama: (h.ACIKLAMA || "").trim(),
           tip: h.TIP,
-          tipLabel: h.TIP === 0 ? "Borç" : "Alacak",
+          tipLabel: bilgi ? "Bilgi" : h.TIP === 0 ? "Borç" : "Alacak",
+          ...(bilgi ? { bilgi: true } : {}),
           ekleyenId: h.EKLEYEN_ID || 1,
           eklemeZamani: CariHareketSqlRepository.formatIsoDate(h.EKLEME_ZAMANI),
           guncelleyenId: h.GUNCELLEYEN_ID || 1,
@@ -1562,6 +1648,55 @@ export class CariHareketSqlRepository {
 
       let rawRecordset: any[] = [];
 
+      // Firmada olmayabilecek tablo / kolonlar: TODVZ_ODEME_SATIRI'nın PARA_KODU / HAS_GRAM / ADET / CARI_KART_ID kolonlarını Sarraf ekranı
+      // ekler; şablondan açılan Ticari / Restoran firmasında yoktu, sorgu "Invalid column name" ile düşüp panel boş kalıyordu
+      // (docs/CARI_TICARI_HAREKET_YOL_HARITASI.md). Olmayan kolon NULL sayılır, olmayan tablo parçası sorguya hiç girmez.
+      const yapi = (await pool.request().query<Record<string, number>>(`
+        SELECT
+          CASE WHEN OBJECT_ID('dbo.TODVZ_SARRAF_FISI', 'U') IS NOT NULL AND OBJECT_ID('dbo.TODVZ_ODEME_SATIRI', 'U') IS NOT NULL THEN 1 ELSE 0 END AS [SARRAF],
+          CASE WHEN COL_LENGTH('dbo.TODVZ_ODEME_SATIRI', 'PARA_KODU') IS NULL THEN 0 ELSE 1 END AS [PARA_KODU],
+          CASE WHEN COL_LENGTH('dbo.TODVZ_ODEME_SATIRI', 'HAS_GRAM') IS NULL THEN 0 ELSE 1 END AS [HAS_GRAM],
+          CASE WHEN COL_LENGTH('dbo.TODVZ_ODEME_SATIRI', 'ADET') IS NULL THEN 0 ELSE 1 END AS [ADET],
+          CASE WHEN COL_LENGTH('dbo.TODVZ_ODEME_SATIRI', 'CARI_KART_ID') IS NULL THEN 0 ELSE 1 END AS [OS_CARI],
+          CASE WHEN OBJECT_ID('dbo.TODVZ_FATURA', 'U') IS NOT NULL AND COL_LENGTH('dbo.TODVZ_FATURA_ODEME', 'CARI_KART_ID') IS NOT NULL
+            AND COL_LENGTH('dbo.TODVZ_FATURA_ODEME', 'ODEME_ARACI_TURU') IS NOT NULL THEN 1 ELSE 0 END AS [FATURA];
+      `)).recordset[0] || {};
+      const osKolon = (ad: string, var_: number) => (var_ ? `S.[${ad}]` : "NULL");
+      const osParaKodu = osKolon("PARA_KODU", yapi.PARA_KODU);
+      const osHasGram = osKolon("HAS_GRAM", yapi.HAS_GRAM);
+      const osAdet = osKolon("ADET", yapi.ADET);
+      const sarrafMiktar = `CASE
+                WHEN COALESCE(S.[PARA_ID], P.[PARA_ID], 1) = 1 THEN ISNULL(NULLIF(S.[TUTAR], 0), S.[MIKTAR])
+                WHEN UPPER(LTRIM(RTRIM(ISNULL(P.[KOD], ${osParaKodu})))) IN ('HAS', 'ALTIN', 'HAS ALTIN', 'HASALTIN') THEN ISNULL(NULLIF(${osHasGram}, 0), S.[MIKTAR])
+                ELSE ISNULL(NULLIF(S.[MIKTAR], 0), ISNULL(NULLIF(${osAdet}, 0), S.[TUTAR]))
+              END`;
+      // 6. Sarraf Fişi Ödeme / Tahsilat Satırı (Sadece Türü Cari olan Ödeme Satırları: Satış -> Borç (0), Alış -> Alacak (1))
+      const sarrafParca = yapi.SARRAF ? `
+          UNION ALL
+
+          SELECT
+            COALESCE(S.[PARA_ID], P.[PARA_ID], 1) AS [PARA_ID],
+            CASE WHEN F.[TIP] = 1 THEN ${sarrafMiktar} ELSE 0.0 END AS [BORC],
+            CASE WHEN F.[TIP] = 0 THEN ${sarrafMiktar} ELSE 0.0 END AS [ALACAK]
+          FROM [dbo].[TODVZ_SARRAF_FISI] F WITH (NOLOCK)
+            INNER JOIN [dbo].[TODVZ_ODEME_SATIRI] S WITH (NOLOCK) ON S.[SARRAF_FISI_ID] = F.[SARRAF_FISI_ID]
+            LEFT JOIN [dbo].[TODVZ_PARA] P WITH (NOLOCK) ON (S.[PARA_ID] = P.[PARA_ID]${yapi.PARA_KODU ? " OR UPPER(LTRIM(RTRIM(P.[KOD]))) = UPPER(LTRIM(RTRIM(S.[PARA_KODU])))" : ""})
+          WHERE S.[ODEME_ARACI_TURU] = 1
+            AND (${yapi.OS_CARI ? "S.[CARI_KART_ID] = @id OR (ISNULL(S.[CARI_KART_ID], 0) = 0 AND F.[CARI_KART_ID] = @id)" : "F.[CARI_KART_ID] = @id"})${iptalsizVe(iptalKolonu.sarraf, "F")}` : "";
+      // 7. Perakende / Ticari / Restoran fişinin cari (veresiye) ödemesi — Cari Ekstre ile aynı kural (services/rapor/kaynak.ts cariHareketleriSql):
+      //    yalnız ödeme aracı Cari olan satır, ödeme satırındaki cari / para / miktar; satış borç, iade alacak; iptal edilen fiş yok.
+      //    Nakit / POS ödenen fişin müşteri carisi bakiyeyi etkilemez (K1, K2).
+      const faturaParca = yapi.FATURA ? `
+          UNION ALL
+
+          SELECT
+            O.[PARA_ID],
+            CASE WHEN FT.[FATURA_TIPI] = 1 THEN ISNULL(NULLIF(O.[MIKTAR], 0), O.[TUTAR] / NULLIF(O.[KUR], 0)) ELSE 0.0 END AS [BORC],
+            CASE WHEN FT.[FATURA_TIPI] = 1 THEN 0.0 ELSE ISNULL(NULLIF(O.[MIKTAR], 0), O.[TUTAR] / NULLIF(O.[KUR], 0)) END AS [ALACAK]
+          FROM [dbo].[TODVZ_FATURA] FT WITH (NOLOCK)
+            INNER JOIN [dbo].[TODVZ_FATURA_ODEME] O WITH (NOLOCK) ON O.[FATURA_ID] = FT.[FATURA_ID]
+          WHERE O.[ODEME_ARACI_TURU] = 1 AND O.[CARI_KART_ID] = @id${iptalsizVe(iptalKolonu.fatura, "FT")}` : "";
+
       // Calculate real-time balance for Cari across movements (Sarraf Fişi sadece Ödeme / Tahsilat satırları yansıtılır)
       const bakiyeQuery = `
         SET NOCOUNT ON;
@@ -1623,31 +1758,8 @@ export class CariHareketSqlRepository {
             CASE WHEN F.[TIP] = 0 THEN F.[ODEME_TUTARI] ELSE 0.0 END AS [ALACAK]
           FROM [dbo].[TODVZ_FIS] F WITH (NOLOCK)
           WHERE F.[BANKA_HESABI_ID] = @id AND ISNULL(F.[IPTAL], 0) = 0 AND ISNULL(F.[ODEME_TUTARI], 0) <> 0
-
-          UNION ALL
-
-          -- 6. Sarraf Fişi Ödeme / Tahsilat Satırı (Sadece Türü Cari olan Ödeme Satırları: Satış -> Borç (0), Alış -> Alacak (1))
-          SELECT 
-            COALESCE(S.[PARA_ID], P.[PARA_ID], 1) AS [PARA_ID],
-            CASE WHEN F.[TIP] = 1 THEN 
-              CASE 
-                WHEN COALESCE(S.[PARA_ID], P.[PARA_ID], 1) = 1 THEN ISNULL(NULLIF(S.[TUTAR], 0), S.[MIKTAR])
-                WHEN UPPER(LTRIM(RTRIM(ISNULL(P.[KOD], S.[PARA_KODU])))) IN ('HAS', 'ALTIN', 'HAS ALTIN', 'HASALTIN') THEN ISNULL(NULLIF(S.[HAS_GRAM], 0), S.[MIKTAR])
-                ELSE ISNULL(NULLIF(S.[MIKTAR], 0), ISNULL(NULLIF(S.[ADET], 0), S.[TUTAR]))
-              END
-            ELSE 0.0 END AS [BORC],
-            CASE WHEN F.[TIP] = 0 THEN 
-              CASE 
-                WHEN COALESCE(S.[PARA_ID], P.[PARA_ID], 1) = 1 THEN ISNULL(NULLIF(S.[TUTAR], 0), S.[MIKTAR])
-                WHEN UPPER(LTRIM(RTRIM(ISNULL(P.[KOD], S.[PARA_KODU])))) IN ('HAS', 'ALTIN', 'HAS ALTIN', 'HASALTIN') THEN ISNULL(NULLIF(S.[HAS_GRAM], 0), S.[MIKTAR])
-                ELSE ISNULL(NULLIF(S.[MIKTAR], 0), ISNULL(NULLIF(S.[ADET], 0), S.[TUTAR]))
-              END
-            ELSE 0.0 END AS [ALACAK]
-          FROM [dbo].[TODVZ_SARRAF_FISI] F WITH (NOLOCK)
-            INNER JOIN [dbo].[TODVZ_ODEME_SATIRI] S WITH (NOLOCK) ON S.[SARRAF_FISI_ID] = F.[SARRAF_FISI_ID]
-            LEFT JOIN [dbo].[TODVZ_PARA] P WITH (NOLOCK) ON (S.[PARA_ID] = P.[PARA_ID] OR UPPER(LTRIM(RTRIM(P.[KOD]))) = UPPER(LTRIM(RTRIM(S.[PARA_KODU]))))
-          WHERE S.[ODEME_ARACI_TURU] = 1 
-            AND (S.[CARI_KART_ID] = @id OR (ISNULL(S.[CARI_KART_ID], 0) = 0 AND F.[CARI_KART_ID] = @id))${iptalsizVe(iptalKolonu.sarraf, "F")}
+          ${sarrafParca}
+          ${faturaParca}
         )
         SELECT 
           PR.[PARA_ID],

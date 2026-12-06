@@ -35,7 +35,9 @@ import { apiClient } from "../../services/apiClient";
 import { printReportTable } from "../../utils/printReport";
 import { useUrunOzellikleri } from "../../hooks/useUrunOzellikleri";
 import { useKullaniciYetkisi } from "../../hooks/useKullaniciYetkisi";
+import { useSayfaErisimi } from "../../hooks/useSayfaErisimi";
 import { useAuth } from "../../context/AuthContext";
+import { sayfaKapaliMi } from "../../config/modulKatalogu";
 import { gosterimBaslangici, gosterimIcinde } from "../../../Backend/src/services/yetki/kullaniciYetkiKural";
 
 export const CariHareketListPage: React.FC = () => {
@@ -84,6 +86,9 @@ export const CariHareketListPage: React.FC = () => {
   const [selectedHareketTipi, setSelectedHareketTipi] = useState<string>("all");
   // Lisansta olmayan fiş türlerinin süzgeç seçenekleri gösterilmez
   const ozellik = useUrunOzellikleri();
+  // Restoran (adisyon) satışı Ticari satış fişi olarak yazılır; düğme Restoran modülü açıksa (yalnız Restoran lisansında da)
+  const restoranAcik = !sayfaKapaliMi(user?.merkez?.moduller, "adisyon/masalar");
+  const sayfaAcik = useSayfaErisimi();
   const [searchTerm, setSearchTerm] = useState<string>("");
 
   useEffect(() => {
@@ -93,7 +98,9 @@ export const CariHareketListPage: React.FC = () => {
   }, [efektifSinirTarihi]);
 
   // Expandable row IDs
-  const [expandedRows, setExpandedRows] = useState<Set<number>>(new Set());
+  const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
+  // Aynı numara farklı kaynaklarda (cari hareket / fiş) ve aynı fiş iki caride (bilgi + veresiye) olabilir
+  const satirAnahtari = (h: CariHareketItem) => `${h.hareketTipi}-${h.id}-${h.cariKartId}`;
 
   // Delete modal state
   const [itemToDelete, setItemToDelete] = useState<CariHareketItem | null>(null);
@@ -165,7 +172,7 @@ export const CariHareketListPage: React.FC = () => {
     ).then((items) => setHareketList(items || []));
   };
 
-  const toggleRowExpand = (id: number) => {
+  const toggleRowExpand = (id: string) => {
     setExpandedRows((prev) => {
       const next = new Set(prev);
       if (next.has(id)) {
@@ -188,9 +195,9 @@ export const CariHareketListPage: React.FC = () => {
       setError(`Bu kayıt işlem gösterme sınırınızın (son ${kYetki.gosterimGunu} gün) dışında; silinemez.`);
       return;
     }
-    // Sarraf / döviz / perakende fişinden gelen satırın numarası fişin numarasıdır; cari hareket silme ucu aynı numaralı başka bir cari hareketi siler
-    if (item.hareketTipi === 10 || item.hareketTipi === 11 || item.hareketTipi === 12) {
-      const belge = item.hareketTipi === 10 ? "sarraf fişinden" : item.hareketTipi === 11 ? "döviz fişinden" : "perakende fişinden";
+    // Sarraf / döviz / perakende / ticari / restoran fişinden gelen satırın numarası fişin numarasıdır; cari hareket silme ucu aynı numaralı başka bir cari hareketi siler
+    if (item.hareketTipi >= 10 && item.hareketTipi <= 14) {
+      const belge = ({ 10: "sarraf fişinden", 11: "döviz fişinden", 12: "perakende fişinden", 13: "ticari satış fişinden", 14: "restoran fişinden" } as Record<number, string>)[item.hareketTipi];
       setError(`Bu satır ${belge} geliyor; silmek için fişi kendi ekranında açıp oradan silin.`);
       return;
     }
@@ -211,17 +218,26 @@ export const CariHareketListPage: React.FC = () => {
     }
   };
 
+  const duzeltmeYolu = (item: CariHareketItem): string => {
+    if (item.hareketTipi === 10) return `/vezne/sarraf-fisi-duzeltme?id=${item.id}`;
+    if (item.hareketTipi === 11) return `/vezne/doviz-fisi-duzeltme?id=${item.id}`;
+    if (item.hareketTipi === 12) return `/vezne/perakende-fisi-duzeltme?id=${item.id}`;
+    // Ticari / Restoran fişi Ticari Satış Fişi Düzeltme'de açılır; iade fişi Satış İadesi ekranında (Ticari Satış Listesi ile aynı)
+    if (item.hareketTipi === 13 || item.hareketTipi === 14) return item.tip === 1 ? `/ticari/iade-fisi?iade=${item.id}` : `/ticari/satis-fisi-duzeltme?id=${item.id}`;
+    return `/cari/hareket-duzeltme?id=${item.id}`;
+  };
+  // Düzeltme ekranı lisansta / kullanıcı yetkisinde kapalıysa satır yalnız listelenir, açılmaz (örn. yalnız Restoran lisansında
+  // Satış Fişi Düzeltme yoktur; kapanan adisyon Restoran › Raporlar › Kapanan adisyonlar'dan yeniden açılır)
+  const duzeltmeAcik = (item: CariHareketItem) => sayfaAcik(duzeltmeYolu(item).split("?")[0]);
+  const duzeltmeKapaliNedeni = (item: CariHareketItem) =>
+    item.hareketTipi === 14 && item.tip !== 1 && restoranAcik
+      ? "Bu lisansta Satış Fişi Düzeltme ekranı yok. Restoran fişi Restoran › Raporlar › Kapanan adisyonlar'dan yeniden açılarak düzeltilir."
+      : "Bu fişin düzeltme ekranı lisansınızda / yetkinizde açık değil.";
+
   const handleEditClick = (item: CariHareketItem, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (item.hareketTipi === 10) {
-      navigate(`/vezne/sarraf-fisi-duzeltme?id=${item.id}`);
-    } else if (item.hareketTipi === 11) {
-      navigate(`/vezne/doviz-fisi-duzeltme?id=${item.id}`);
-    } else if (item.hareketTipi === 12) {
-      navigate(`/vezne/perakende-fisi-duzeltme?id=${item.id}`);
-    } else {
-      navigate(`/cari/hareket-duzeltme?id=${item.id}`);
-    }
+    if (!duzeltmeAcik(item)) return;
+    navigate(duzeltmeYolu(item));
   };
 
   const handlePrintItem = (item: CariHareketItem, e: React.MouseEvent) => {
@@ -229,7 +245,7 @@ export const CariHareketListPage: React.FC = () => {
     printReportTable({
       title: "Cari Hareket Makbuzu",
       subtitle: `${item.cariKod} - ${item.cariAd} | Fiş No: #${item.id} | Tarih: ${item.tarih ? new Date(item.tarih).toLocaleDateString("tr-TR") : "-"
-        } | ${item.tip === 0 ? "BORÇ" : "ALACAK"}`,
+        } | ${item.bilgi ? "BİLGİ" : item.tip === 0 ? "BORÇ" : "ALACAK"}`,
       data: item.satirlar.map((l, i) => ({
         satir: i + 1,
         paraKodu: l.paraKodu,
@@ -274,11 +290,27 @@ export const CariHareketListPage: React.FC = () => {
     });
   };
 
+  // Kaynak düğmesi (Ticari / Restoran Fişleri): o hareket tipini, işlem gösterme sınırından önceye gitmeden listeler
+  const kaynakSuz = (hareketTipi: string) => {
+    const effectiveStart = (gosterimSinirTarihi && (!startDate || startDate < gosterimSinirTarihi)) ? gosterimSinirTarihi : (startDate || undefined);
+    setSelectedHareketTipi(hareketTipi);
+    CariHareketService.list({
+      startDate: effectiveStart,
+      endDate: endDate || undefined,
+      cariKartId: selectedCariId !== "all" ? Number(selectedCariId) : undefined,
+      vezneId: selectedVezneId !== "all" ? Number(selectedVezneId) : undefined,
+      tip: selectedTip !== "all" ? Number(selectedTip) : undefined,
+      hareketTipi: Number(hareketTipi),
+      search: searchTerm || undefined,
+    }).then((items) => setHareketList(items || []));
+  };
+
   // KPIs
   const kpis = useMemo(() => {
     let borcCount = 0;
     let alacakCount = 0;
     for (const h of hareketList) {
+      if (h.bilgi) continue; // nakit / POS ödenmiş fiş: yalnız bilgi
       if (h.tip === 0) borcCount++;
       else if (h.tip === 1) alacakCount++;
     }
@@ -415,6 +447,8 @@ export const CariHareketListPage: React.FC = () => {
                 {ozellik.sarraf && <option value="10">10 - Sarraf Fişi</option>}
                 {ozellik.doviz && <option value="11">11 - Döviz Fişi</option>}
                 {ozellik.perakende && <option value="12">12 - Perakende Faturası</option>}
+                {ozellik.ticari && <option value="13">13 - Ticari Satış Fişi</option>}
+                {restoranAcik && <option value="14">14 - Restoran Fişi</option>}
               </Form.Select>
             </Col>
 
@@ -560,6 +594,22 @@ export const CariHareketListPage: React.FC = () => {
               >
                 Perakende Fişleri
               </Button>}
+              {ozellik.ticari && <Button
+                variant={selectedHareketTipi === "13" ? "success" : "outline-success"}
+                size="sm"
+                className="py-0.5 px-2 small"
+                onClick={() => kaynakSuz("13")}
+              >
+                Ticari Fişleri
+              </Button>}
+              {restoranAcik && <Button
+                variant={selectedHareketTipi === "14" ? "danger" : "outline-danger"}
+                size="sm"
+                className="py-0.5 px-2 small"
+                onClick={() => kaynakSuz("14")}
+              >
+                Restoran Fişleri
+              </Button>}
             </div>
           </div>
 
@@ -607,17 +657,22 @@ export const CariHareketListPage: React.FC = () => {
                 </thead>
                 <tbody>
                   {hareketList.map((item) => {
-                    const isExpanded = expandedRows.has(item.id);
+                    const anahtar = satirAnahtari(item);
+                    const isExpanded = expandedRows.has(anahtar);
                     const isSarraf = item.hareketTipi === 10;
                     const isDoviz = item.hareketTipi === 11;
                     const isFatura = item.hareketTipi === 12;
+                    const isTicari = item.hareketTipi === 13;
+                    const isRestoran = item.hareketTipi === 14;
+                    const islemRengi = item.bilgi ? "secondary" : item.tip === 0 ? "danger" : "success";
 
                     return (
-                      <React.Fragment key={`${item.hareketTipi}-${item.id}`}>
+                      <React.Fragment key={anahtar}>
                         <tr
-                          onClick={() => toggleRowExpand(item.id)}
+                          onClick={() => toggleRowExpand(anahtar)}
                           style={{ cursor: "pointer" }}
-                          className={isExpanded ? "table-active" : ""}
+                          className={isExpanded ? "table-active" : item.bilgi ? "text-muted" : ""}
+                          title={item.bilgi ? "Nakit / POS ödenmiş fiş: cari bakiyesine girmez" : undefined}
                         >
                           <td className="text-center text-muted py-2">
                             {isExpanded ? <IconChevronUp size={16} /> : <IconChevronDown size={16} />}
@@ -644,6 +699,10 @@ export const CariHareketListPage: React.FC = () => {
                                   ? "info-subtle"
                                   : isFatura
                                   ? "primary-subtle"
+                                  : isTicari
+                                  ? "success-subtle"
+                                  : isRestoran
+                                  ? "danger-subtle"
                                   : "light"
                               }
                               className={`border px-2 py-1 ${
@@ -653,6 +712,10 @@ export const CariHareketListPage: React.FC = () => {
                                   ? "text-info-emphasis border-info-subtle"
                                   : isFatura
                                   ? "text-primary-emphasis border-primary-subtle"
+                                  : isTicari
+                                  ? "text-success-emphasis border-success-subtle"
+                                  : isRestoran
+                                  ? "text-danger-emphasis border-danger-subtle"
                                   : "text-dark"
                               }`}
                             >
@@ -660,7 +723,7 @@ export const CariHareketListPage: React.FC = () => {
                             </Badge>
                           </td>
                           <td className="text-center py-2">
-                            <Badge bg={item.tip === 0 ? "danger" : "success"} className="px-2.5 py-1">
+                            <Badge bg={islemRengi} className="px-2.5 py-1">
                               {item.tipLabel}
                             </Badge>
                           </td>
@@ -672,15 +735,20 @@ export const CariHareketListPage: React.FC = () => {
                           </td>
                           <td className="text-center py-2">
                             <div className="d-flex align-items-center justify-content-center gap-1">
-                              <Button
-                                size="sm"
-                                variant="outline-primary"
-                                className="py-0.5 px-1.5"
-                                onClick={(e) => handleEditClick(item, e)}
-                                title="Düzelt / Görüntüle"
-                              >
-                                <IconEdit size={14} />
-                              </Button>
+                              {/* Pasif düğme fare olaylarını almaz; açıklama dıştaki span'da */}
+                              <span className="d-inline-block" title={duzeltmeAcik(item) ? undefined : duzeltmeKapaliNedeni(item)}>
+                                <Button
+                                  size="sm"
+                                  variant="outline-primary"
+                                  className="py-0.5 px-1.5"
+                                  disabled={!duzeltmeAcik(item)}
+                                  onClick={(e) => handleEditClick(item, e)}
+                                  title="Düzelt / Görüntüle"
+                                  aria-label={duzeltmeAcik(item) ? "Düzelt / Görüntüle" : duzeltmeKapaliNedeni(item)}
+                                >
+                                  <IconEdit size={14} />
+                                </Button>
+                              </span>
                               <Button
                                 size="sm"
                                 variant="outline-secondary"
@@ -742,7 +810,7 @@ export const CariHareketListPage: React.FC = () => {
                                           )}
                                         </td>
                                         <td className="text-center small py-1">
-                                          <Badge bg={item.tip === 0 ? "danger" : "success"}>
+                                          <Badge bg={islemRengi}>
                                             {item.tipLabel}
                                           </Badge>
                                         </td>

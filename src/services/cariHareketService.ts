@@ -20,6 +20,8 @@ export interface CariHareketItem {
   aciklama: string;
   tip: number; // 0: Borç, 1: Alacak
   tipLabel: string;
+  /** Cari ödemesi olmayan, müşteri carisi seçili fiş (nakit / POS): yalnız bilgi, borç / alacak toplamına girmez */
+  bilgi?: boolean;
   ekleyenId: number;
   eklemeZamani: string;
   guncelleyenId: number;
