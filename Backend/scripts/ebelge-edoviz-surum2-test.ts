@@ -368,9 +368,9 @@ test("Ön kontrol: hesap kuru bozuksa (sıfır) karşılık üretilemez, durduru
   assert.ok(edovizSurum2OnKontrol(g).hatalar.some((h) => /hesap kuru hesaplanamadı/.test(h)));
 });
 
-test("Ön kontrol durdurur: ISO dışı para (AUX), dosya no boş, hatalı kimlik, VKN'de unvan yok, 2 ondalık (ad/soyad boşsa tamamlanır)", () => {
+test("Ön kontrol durdurur: ISO dışı para (ZZZ), dosya no boş, hatalı kimlik, VKN'de unvan yok, 2 ondalık (ad/soyad boşsa tamamlanır)", () => {
   const h = (g: EDovizGirdi) => edovizSurum2OnKontrol(g).hatalar.join(" | ");
-  assert.match(h(girdi(alimBaslik({ PARA_KODU: "AUX" }))), /ISO 4217/);
+  assert.match(h(girdi(alimBaslik({ PARA_KODU: "ZZZ" }))), /ISO 4217/);
   assert.match(h(dovizGirdisi({ baslik: alimBaslik() }, { vknTckn: "1234567890" })), /Dosya No boş/);
   // Ad/soyad boşsa durdurulmaz, ünvandan tamamlanır: son kelime soyad (yönetici kararı 03.12.2026, belge/edovizMusteri.ts)
   const soyadsiz = girdi(alimBaslik({ Customer_PartyName: "NUREDDIN IRFAN KARACA", Customer_Person_FirstName: "", Customer_Person_FamilyName: "" }));
@@ -601,4 +601,121 @@ test("Gönderim yolu: 2.0'da send_edoviz (tek kat Base64 UBL), 1.0'da send_edovi
 test("surum2Tutarlari: alım fişteki gibi; satım karşılığı TL × kur", () => {
   assert.deepEqual(surum2Tutarlari(girdi(alimBaslik())), { karsilik: 6550, vergiHaric: 6550, vergiDahil: 6550 });
   assert.deepEqual(surum2Tutarlari(girdi(satimBaslik())), { karsilik: 2800.06, vergiHaric: 157360, vergiDahil: 157360 });
+});
+
+/* ---------- Kıymetli maden (altın) belgesi: EKIYMETLIMADENBELGE (GİB v1.3, yerel veri LKY_TEST_F9_R AUX fişleri) ---------- */
+
+/** Gram altın alımı: DAA2026000019437, 2 gr × 6.230 = 12.460 TL (görünüm: PARA_KODU AUX, CurrencyCode GLD, Payable maden) */
+const altinAlim = (ek: Record<string, any> = {}) =>
+  alimBaslik({
+    BELGE_NO: "DAA2026000019437", ID: "DAA2026000019437", PARA_KODU: "AUX", CurrencyCode: "GLD", PARA_ADI: "ALTIN GR",
+    MIKTAR: 2, KUR: 6230, PaymentExchangeRate: 6230, PayableAmount: 2, PayableAmountCurrency: "GLD",
+    LineExtensionAmount: 12460, TaxExclusiveAmount: 12460, TaxInclusiveAmount: 12460, FIS_GISE_USD_KURU: null, ...ek,
+  });
+/** Gram altın satışı: DSS2026000006924, 71 gr, 450.500 TL (görünüm: Payable TL, LineExtension maden) */
+const altinSatim = (ek: Record<string, any> = {}) =>
+  satimBaslik({
+    BELGE_NO: "DSS2026000006924", ID: "DSS2026000006924", PARA_KODU: "AUX", CurrencyCode: "GLD", PARA_ADI: "ALTIN GR",
+    MIKTAR: 71, KUR: 6345.0704, PaymentExchangeRate: 0.000157602664266735, PayableAmount: 450500, LineExtensionAmount: 71,
+    LineExtensionAmountCurrency: "GLD", TaxExclusiveAmount: 450500, TaxInclusiveAmount: 450500, TaxAmount: 0, TaxPercent: 0,
+    TaxableAmount: 450500, ...ek,
+  });
+const notlarOf = (c: any): string[] => ([] as any[]).concat(c.Note ?? []).map(metinOf);
+
+test("Altın alımı (AUX / GLD → XAU_24G): EKIYMETLIMADENBELGE, maden → TRY birim fiyat 6.230, USD kuru gerekmez, ön kontrol temiz", () => {
+  const g = girdi(altinAlim());
+  assert.equal(g.profileId, "EKIYMETLIMADENBELGE");
+  assert.equal(g.tutar.kod, "XAU_24G");
+  assert.equal(g.tutar.hesapKuru, 6230);
+  assert.deepEqual(edovizSurum2OnKontrol(g), { hatalar: [], uyarilar: [] });
+  const c = ubl(g);
+  assert.equal(c.ProfileID, "EKIYMETLIMADENBELGE");
+  assert.equal(c.CreditNoteTypeCode, "ALIM");
+  const ok = c.PaymentExchangeRate;
+  assert.deepEqual([ok.SourceCurrencyCode, ok.TargetCurrencyCode, ok.CalculationRate], ["XAU_24G", "TRY", "6230"]);
+  const fk = c.PricingExchangeRate;
+  assert.deepEqual([fk.SourceCurrencyCode, fk.TargetCurrencyCode, fk.CalculationRate], ["XAU_24G", "TRY", "6230"], "birim fiyat, USD değil");
+  const t = c.LegalMonetaryTotal;
+  assert.deepEqual([metinOf(t.LineExtensionAmount), t.LineExtensionAmount["@currencyID"]], ["12460.00", "TRY"]);
+  assert.deepEqual([metinOf(t.PayableAmount), t.PayableAmount["@currencyID"]], ["2.00", "XAU_24G"]);
+  const n = notlarOf(c);
+  assert.ok(n.includes("Açıklama: ALTIN GR"));
+  assert.ok(n.includes("Kıymetli maden miktarı: 2 ALTIN GR"));
+  assert.ok(!n.includes("ALTIN GR"), "döviz adı çıplak not olarak tekrar yazılmaz");
+  const sablon = Buffer.from(metinOf(([] as any[]).concat(c.AdditionalDocumentReference).find((r: any) => r.DocumentType === "XSLT")
+    .Attachment.EmbeddedDocumentBinaryObject), "base64").toString("utf8");
+  assert.equal(sablon, fs.readFileSync(path.join(KOK, "Backend/belge/xslt/edovizAlim.xslt"), "utf8"), "GİB alım şablonu (kıymetli maden bölümü içinde)");
+});
+
+test("Altın satışı: TRY → XAU_24G, kur 6 ondalık (0,000158), belgedeki miktar TL × kur (71,18), gerçek 71 gr ve birim fiyat notta", () => {
+  const g = girdi(altinSatim());
+  assert.equal(g.profileId, "EKIYMETLIMADENBELGE");
+  assert.equal(g.tutar.hesapKuru, 0.000158);
+  assert.deepEqual(surum2Tutarlari(g), { karsilik: 71.18, vergiHaric: 450500, vergiDahil: 450500 });
+  const ok = edovizSurum2OnKontrol(g);
+  assert.deepEqual(ok.hatalar, []);
+  assert.ok(ok.uyarilar.some((u) => /maden miktarı 71\.18, fişte 71/.test(u)));
+  const c = ubl(g);
+  assert.deepEqual([c.PaymentExchangeRate.SourceCurrencyCode, c.PaymentExchangeRate.TargetCurrencyCode, c.PaymentExchangeRate.CalculationRate],
+    ["TRY", "XAU_24G", "0.000158"]);
+  assert.deepEqual([c.PricingExchangeRate.SourceCurrencyCode, c.PricingExchangeRate.TargetCurrencyCode, c.PricingExchangeRate.CalculationRate],
+    ["TRY", "XAU_24G", "0.000158"]);
+  const t = c.LegalMonetaryTotal;
+  assert.deepEqual([metinOf(t.LineExtensionAmount), t.LineExtensionAmount["@currencyID"]], ["71.18", "XAU_24G"]);
+  assert.deepEqual([metinOf(t.PayableAmount), t.PayableAmount["@currencyID"]], ["450500.00", "TRY"]);
+  assert.ok(notlarOf(c).includes("Kıymetli maden miktarı: 71 ALTIN GR, birim fiyatı: 6.345,07 TL"), notlarOf(c).join(" / "));
+  // ICE'nin satım denetimi (TaxExclusive × kur = karşılık) tutar
+  assert.ok(hesapKuraliTutuyor(450500, 0.000158, 71.18));
+  // 1 gr × 6.400 (DSS2026000006953, BSMV 13 kura dahil): 6.400 × 0,000156 = 0,9984 → 1,00 gr, sapma yok, uyarı yok
+  const kucuk = girdi(altinSatim({ MIKTAR: 1, KUR: 6400, PayableAmount: 6400, LineExtensionAmount: 1, TaxExclusiveAmount: 6400,
+    TaxInclusiveAmount: 6400, TaxAmount: 13, TaxPercent: 0.2, TaxableAmount: 6400 }));
+  assert.equal(surum2Tutarlari(kucuk).karsilik, 1);
+  assert.deepEqual(edovizSurum2OnKontrol(kucuk), { hatalar: [], uyarilar: [] });
+});
+
+test("Altın kodu: Para Tanımları XML kodu GİB kodu ise o (XAU_22C); GİB'in tanımadığı maden kodu (XAU ons) ön kontrolde durur", () => {
+  const ceyrek = girdi(altinAlim({ PARA_KODU: "CEY", CurrencyCode: "XAU_22C", PARA_ADI: "ÇEYREK ALTIN", MIKTAR: 3, KUR: 10500,
+    PayableAmount: 3, LineExtensionAmount: 31500, TaxExclusiveAmount: 31500, TaxInclusiveAmount: 31500 }));
+  assert.equal(ceyrek.tutar.kod, "XAU_22C");
+  assert.equal(ceyrek.profileId, "EKIYMETLIMADENBELGE");
+  assert.deepEqual(edovizSurum2OnKontrol(ceyrek).hatalar, []);
+  const ons = girdi(altinAlim({ PARA_KODU: "ONS", CurrencyCode: "XAU", PARA_ADI: "ONS ALTIN" }));
+  assert.equal(ons.profileId, "EKIYMETLIMADENBELGE");
+  assert.match(edovizSurum2OnKontrol(ons).hatalar.join(" "), /GİB'in kodlarından değil .*XAU_24G/);
+  // Döviz belgesi etkilenmez: EUR'da senaryo EDOVIZBELGE, kod EUR
+  const eur = girdi(satimBaslik({ CurrencyCode: "EUR" }));
+  assert.deepEqual([eur.profileId, eur.tutar.kod], ["EDOVIZBELGE", "EUR"]);
+});
+
+/** Kimliksiz müşteri: görünüm kimlik kolonuna tür etiketi, ünvana "İSİM BEYAN EDİLMEMİŞTİR." yazar; adres ve uyruk boş */
+const KIMLIKSIZ = {
+  Customer_PartyIdentification: "GERCEKKISI", Customer_PartyIdentification_ID: "", Customer_PartyName: "İSİM BEYAN EDİLMEMİŞTİR.",
+  Customer_Person_FirstName: "", Customer_Person_FamilyName: "", Customer_Person_NationalityID: "", Customer_CountryName: "",
+  Customer_StreetName: "", Customer_CityName: "", Customer_CitySubdivisionName: "",
+  Supplier_StreetName: "Cumhuriyet Mah. Atatürk Cad. No:5", Supplier_CitySubdivisionName: "Didim", Supplier_CityName: "Aydın",
+};
+
+test("Altın + boş bilgiler (07.12.2026, dövizdeki XML mantığı): kimliksiz müşteri ve boş XML kodu döviz belgesindeki kuralla dolar", () => {
+  for (const [ad, baslik] of [
+    ["alım, XML kodu GLD", altinAlim(KIMLIKSIZ)],
+    ["satım, XML kodu GLD", altinSatim(KIMLIKSIZ)],
+    // Para Tanımları › XML kodu boş: görünümün CurrencyCode'u boş gelir, para kodu AUX'tan XAU_24G
+    ["alım, XML kodu boş", altinAlim({ ...KIMLIKSIZ, CurrencyCode: "", PayableAmountCurrency: "" })],
+    ["satım, XML kodu boş", altinSatim({ ...KIMLIKSIZ, CurrencyCode: "", LineExtensionAmountCurrency: "" })],
+  ] as const) {
+    const g = girdi(baslik);
+    assert.deepEqual([g.profileId, g.tutar.kod], ["EKIYMETLIMADENBELGE", "XAU_24G"], ad);
+    assert.deepEqual(edovizSurum2OnKontrol(g).hatalar, [], `${ad}: kimliksiz altın durdurulmaz`);
+    const c = ubl(g);
+    const cus = c.AccountingCustomerParty.Party;
+    const cusId = ([] as any[]).concat(cus.PartyIdentification).map((p: any) => `${p.ID["@schemeID"]}=${metinOf(p.ID)}`);
+    assert.deepEqual(cusId, ["TCKN=11111111111", "MUSTERITURU=GERCEKKISI"], ad);
+    assert.equal(metinOf(cus.PartyName.Name), "İSİM BEYAN EDİLMEMİŞTİR", ad);
+    assert.deepEqual([cus.Person.FirstName, cus.Person.FamilyName, cus.Person.NationalityID], ["İSİM BEYAN", "EDİLMEMİŞTİR", "TR"], ad);
+    assert.deepEqual([cus.PostalAddress.StreetName, cus.PostalAddress.CitySubdivisionName, cus.PostalAddress.CityName],
+      ["Cumhuriyet Mah. Atatürk Cad. No:5", "Didim", "Aydın"], `${ad}: adres müesseseden`);
+    // Belgedeki bütün para birimleri GİB kodu (XAU_24G / TRY); AUX, GLD ya da boş kalmaz
+    const birimler = [...edovizSurum2Ubl(g).matchAll(/currencyID="([^"]*)"|<cbc:(?:Source|Target)CurrencyCode>([^<]*)</g)].map((m) => m[1] ?? m[2]);
+    assert.ok(birimler.length > 0 && birimler.every((b) => b === "XAU_24G" || b === "TRY"), `${ad}: ${[...new Set(birimler)].join(",")}`);
+  }
 });

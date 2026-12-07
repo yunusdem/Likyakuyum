@@ -10,6 +10,7 @@ import { DestekSqlRepository } from "../../models/admin/destekSql.repository.js"
 import { KILIT_DAKIKA, PersonelBaglam, PersonelDto, PersonelJwtPayload, PersonelKayit } from "../../types/destekPanel.types.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { sahteSifreDogrula, sifreDogrula, sifreHashle, sifreKuralHatasi } from "../../utils/sifre.utils.js";
+import { SifreKasasiService } from "../admin/sifreKasasi.service.js";
 
 /**
  * Destek paneli girişi (docs/DESTEK_PANELI_YOL_HARITASI.md D4, D19).
@@ -84,6 +85,8 @@ export class DestekPanelAuthService {
       return reddet("Şifre hatalı");
     }
     if (personel.durum !== "AKTIF") return reddet("Personel pasif");
+    // Admin "Şifreler" (K8): admine bağlı personelin şifresi admin şifresidir, kasaya alınmaz
+    if (!personel.adminId) SifreKasasiService.arkada("DESTEK", personel.personelId, girdi.sifre, "GIRIS");
 
     const sid = await DestekPersonelSqlRepository.oturumAc(personel.personelId, istemci.ip, istemci.tarayici);
     await DestekPersonelSqlRepository.basariliGirisYaz(personel.personelId);
@@ -118,6 +121,7 @@ export class DestekPanelAuthService {
       await AdminLogSqlRepository.islemLogu({ adminId: admin.adminId, islem: "ADMIN_SIFRE_DEGISTI", hedefTur: "ADMIN", hedefId: admin.adminId, yeni: { kaynak: "destek paneli" } });
     } else {
       await DestekPersonelSqlRepository.sifreYaz(kayit.personelId, yeni, false);
+      await SifreKasasiService.yakala("DESTEK", kayit.personelId, girdi.yeniSifre, "DEGISTIRME");
       await AdminLogSqlRepository.islemLogu({ adminId: null, islem: "DESTEK_PERSONEL_SIFRE", hedefTur: "PERSONEL", hedefId: kayit.personelId, yeni: { kendisi: kayit.adSoyad } });
     }
     await DestekPersonelSqlRepository.oturumlariIptalEt(kayit.personelId, p.sid);

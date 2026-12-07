@@ -1,5 +1,5 @@
 import { tutarYaziyla } from "../ebelgeKaynakPdf.js";
-import { isKiymetliMadenIslem, isKiymetliMadenXmlKodu } from "./kiymetliMaden.js";
+import { gibKiymetliMadenKodu, isKiymetliMadenIslem, isKiymetliMadenXmlKodu } from "./kiymetliMaden.js";
 import { belgeTlKuru, edovizMusteriKimligi, isimBeyanEdilmemisMi, usdKarsilikKuru } from "./edovizMusteri.js";
 
 /**
@@ -95,10 +95,12 @@ export function fisBelgeVerisi(b: Record<string, any>, kod: string, s: BelgeVeri
   // döviz miktarıdır (görünümde 6.795/6.795 satımda MIKTAR'a eşit), TL tutarı TaxExclusiveAmount'tadır.
   const tl = sayi((satim ? b.TaxExclusiveAmount : b.LineExtensionAmount) ?? b.PayableAmount ?? b.FIS_TOPLAM_TUTAR ?? net);
   const bsmv = sayi(b.TaxAmount ?? b.BMV);
-  const xmlParaKodu = temiz(b.XML_PARA_KODU).toUpperCase();
+  const xmlParaKodu = temiz(b.XML_PARA_KODU || b.CurrencyCode).toUpperCase();
   const hamKod = temiz(b.PARA_KODU || b.CurrencyCode);
-  const efektifKod = isKiymetliMadenXmlKodu(xmlParaKodu) ? xmlParaKodu : hamKod;
-  const isKiymetliMaden = isKiymetliMadenIslem({
+  // ICE'ye giden belgeyle aynı kod (dovizGirdisi): gram altın AUX / GLD → XAU_24G, EKIYMETLIMADENBELGE
+  const gibMadenKodu = gibKiymetliMadenKodu(xmlParaKodu, hamKod);
+  const efektifKod = gibMadenKodu || (isKiymetliMadenXmlKodu(xmlParaKodu) ? xmlParaKodu : hamKod);
+  const isKiymetliMaden = Boolean(gibMadenKodu) || isKiymetliMadenIslem({
     xmlParaKodu,
     paraKodu: efektifKod,
     belgeNo,

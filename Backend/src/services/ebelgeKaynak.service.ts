@@ -19,7 +19,7 @@ import { KaynakSilTuru } from "../models/ebelgeGonderimKilidi.js";
 import { SarrafFisService } from "./sarrafFis.service.js";
 import { PerakendeService } from "./perakende.service.js";
 import { TicariSatisSqlRepository } from "../models/ticariSatisSql.repository.js";
-import { isKiymetliMadenIslem, isKiymetliMadenXmlKodu } from "./belge/kiymetliMaden.js";
+import { gibKiymetliMadenKodu, isKiymetliMadenIslem, isKiymetliMadenXmlKodu } from "./belge/kiymetliMaden.js";
 import { belgeTlKuru, edovizMusteriKimligi, usdKarsilikKuru } from "./belge/edovizMusteri.js";
 
 const temiz = (v: unknown) => String(v ?? "").trim();
@@ -717,10 +717,14 @@ export function dovizGirdisi(kaynak: { baslik: any }, gonderici?: { vknTckn?: st
   if (!/^[A-Z]{3}\d{13}$/.test(belgeNo)) {
     throw ApiError.badRequest("Döviz belge numarası 3 harf ve 13 rakam olmalıdır; kaynak kayıt düzeltilmelidir.");
   }
-  const xmlParaKodu = temiz(b.XML_PARA_KODU).toUpperCase();
+  // Görünümün CurrencyCode'u para tanımının XML kodudur (AUX satırında GLD); XML_PARA_KODU kolonu yalnız açıkça seçilirse gelir.
+  const xmlParaKodu = temiz(b.XML_PARA_KODU || b.CurrencyCode).toUpperCase();
   const hamKod = temiz(b.PARA_KODU || b.CurrencyCode).toUpperCase();
-  const dovizKodu = isKiymetliMadenXmlKodu(xmlParaKodu) ? xmlParaKodu : hamKod;
-  const isKiymetliMaden = isKiymetliMadenIslem({
+  // Kıymetli maden (belge/kiymetliMaden.gibKiymetliMadenKodu): gram altın AUX / GLD → XAU_24G; Para Tanımları'nda XML kodu
+  // GİB kodlarından biri (XAU_22C …) seçilmişse o. Belge EKIYMETLIMADENBELGE senaryosuyla, bu kodla gider (GİB v1.3).
+  const gibMadenKodu = gibKiymetliMadenKodu(xmlParaKodu, hamKod);
+  const dovizKodu = gibMadenKodu || (isKiymetliMadenXmlKodu(xmlParaKodu) ? xmlParaKodu : hamKod);
+  const isKiymetliMaden = Boolean(gibMadenKodu) || isKiymetliMadenIslem({
     xmlParaKodu,
     paraKodu: dovizKodu,
     belgeNo,

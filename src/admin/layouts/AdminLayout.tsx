@@ -18,6 +18,7 @@ import {
   IconSpeakerphone,
   IconPackages,
   IconRocket,
+  IconLockPassword,
 } from "@tabler/icons-react";
 import { useAdminAuth } from "../context/AdminAuthContext";
 import { adminApi, DagitimOzet, DestekOzet } from "../services/adminApi";
@@ -28,6 +29,7 @@ const MENU = [
   { yol: "/firmalar", baslik: "Firmalar", ikon: <IconBuildingStore size={18} />, tam: false },
   { yol: "/paketler", baslik: "Paket Tanımları", ikon: <IconPackages size={18} />, tam: false },
   { yol: "/kullanicilar", baslik: "Kullanıcılar", ikon: <IconUsers size={18} />, tam: false },
+  { yol: "/sifreler", baslik: "Şifreler", ikon: <IconLockPassword size={18} />, tam: false },
   { yol: "/cevrimici", baslik: "Çevrimiçi", ikon: <IconWifi size={18} />, tam: false },
   { yol: "/giris-gecmisi", baslik: "Giriş Geçmişi", ikon: <IconLogin2 size={18} />, tam: false },
   { yol: "/islem-kaydi", baslik: "İşlem Kaydı", ikon: <IconListDetails size={18} />, tam: false },

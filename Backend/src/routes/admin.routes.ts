@@ -12,6 +12,7 @@ import { PanoApiAdminController } from "../controllers/admin/panoApiAdmin.contro
 import { MobilAdminController } from "../controllers/admin/mobilAdmin.controller.js";
 import { DestekAdminController } from "../controllers/admin/destekAdmin.controller.js";
 import { DagitimController } from "../controllers/admin/dagitim.controller.js";
+import { SifreController } from "../controllers/admin/sifre.controller.js";
 import {
   adminKonuListeSchema,
   adminMesajSchema,
@@ -66,6 +67,8 @@ import {
   paketIlkIcerikSchema,
   paketYazSchema,
   paketOnizlemeSchema,
+  sifreListeSchema,
+  sifreGosterSchema,
 } from "../schemas/admin.schema.js";
 
 // Ana admin paneli API'si (docs/ADMIN_PANEL_YOL_HARITASI.md). Kullanıcı tarafının authenticate'i burada kullanılmaz.
@@ -140,6 +143,9 @@ router.put("/surumler/:surum", validate(surumGuncelleSchema), FirmaController.su
 router.put("/ayarlar", validate(ayarKaydetSchema), FirmaController.ayarKaydet);
 
 router.get("/kullanicilar", KullaniciController.tumu);
+// Şifreler: liste şifresiz gelir; her gösterim işlem kaydına yazılır (K9)
+router.get("/sifreler", validate(sifreListeSchema), SifreController.liste);
+router.post("/sifreler/goster", validate(sifreGosterSchema), SifreController.goster);
 router.put("/kullanicilar/:id", validate(kullaniciGuncelleSchema), KullaniciController.guncelle);
 router.post("/kullanicilar/:id/sifre-sifirla", validate(adminIdSchema), KullaniciController.sifreSifirla);
 router.get("/firmalar/:id/kullanicilar", validate(adminIdSchema), KullaniciController.firmaKullanicilari);

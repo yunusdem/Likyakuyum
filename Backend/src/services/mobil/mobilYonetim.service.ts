@@ -28,6 +28,7 @@ import {
   limitHatasi,
   paylasimMetni,
 } from "./mobilKural.js";
+import { SifreKasasiService } from "../admin/sifreKasasi.service.js";
 
 /**
  * Firma tarafı mobil tanımları (docs/MOBIL_CARI_YOL_HARITASI.md, Faz 2): cari kartındaki "Mobil Erişim" sekmesi,
@@ -216,6 +217,7 @@ export class MobilYonetimService {
     if (sonuc.sonuc === "AD_VAR") throw ApiError.conflict(`"${kullaniciAdi}" kullanıcı adı kullanılıyor; başka bir ad yazın.`);
     if (sonuc.sonuc === "LIMIT") throw limitApiHatasi(sonuc.limit, sonuc.kullanilan);
     if (sonuc.sonuc !== "TAMAM") throw ApiError.badRequest("Kullanıcı eklenemedi.");
+    await SifreKasasiService.yakala("MOBIL", sonuc.id, geciciSifre, "OLUSTURMA");
     const a = await MobilSqlRepository.firmaAyari(b.firma.firmaId);
     const baglanti = girisBaglantisi(env.MOBIL_ADRES, b.musteriNo, kullaniciAdi);
     return {
@@ -309,6 +311,7 @@ export class MobilYonetimService {
     const k = await this.kullaniciDenetle(b, mobilKullaniciId);
     const geciciSifre = geciciSifreUret(10);
     await MobilKullaniciSqlRepository.sifreSifirla(mobilKullaniciId, await sifreHashle(geciciSifre));
+    await SifreKasasiService.yakala("MOBIL", mobilKullaniciId, geciciSifre, "SIFIRLAMA");
     const a = await MobilSqlRepository.firmaAyari(b.firma.firmaId);
     const baglanti = girisBaglantisi(env.MOBIL_ADRES, b.musteriNo, k.kullaniciAdi);
     return { geciciSifre, girisAdresi: baglanti, paylasim: paylasimMetni({ kisaAd: kisaAdUret(b.firma.unvan, a.kisaAd), baglanti, kullaniciAdi: k.kullaniciAdi, geciciSifre }) };

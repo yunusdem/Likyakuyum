@@ -3,6 +3,7 @@ import { callWithSession } from "./ice.session.js";
 import { IceConnectionConfig } from "./ice.types.js";
 import { EDovizSurum, edovizSurumu } from "./ice.edovizSurum.js";
 import { edovizUblXml } from "./ubl/edovizBuilder.js";
+import { KIYMETLI_MADEN_XML_KODLARI, isGibKiymetliMadenKodu } from "../belge/kiymetliMaden.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { HttpStatus } from "../../constants/httpStatusCodes.js";
 import { logger } from "../../utils/logger.js";
@@ -219,6 +220,9 @@ const tarafXml = (ad: string, t: EDovizTaraf, musteriMi: boolean, surum: EDovizS
 
 /** Belge türü: girdi 1.0 kodunu taşır (DOVIZALIMBELGESI / DOVIZSATIMBELGESI); 2.0'da GİB kodu ALIM / SATIM gider. */
 export const alimBelgesiMi = (kod: string): boolean => kod === "DOVIZALIMBELGESI" || kod === "ALIM";
+/** Kıymetli maden (altın) belgesi mi — GİB senaryosu EKIYMETLIMADENBELGE (dovizGirdisi altın fişinde koyar). */
+export const kiymetliMadenBelgesiMi = (g: Pick<EDovizGirdi, "profileId">): boolean =>
+  String(g.profileId || "").trim().toUpperCase() === "EKIYMETLIMADENBELGE";
 const belgeTipiKodu = (kod: string, surum: EDovizSurum): string =>
   surum === 2 ? (alimBelgesiMi(kod) ? "ALIM" : kod === "DOVIZSATIMBELGESI" || kod === "SATIM" ? "SATIM" : kod) : kod;
 
@@ -459,17 +463,25 @@ export const edovizSurum2OnKontrol = (g: EDovizGirdi): { hatalar: string[]; uyar
       );
     }
   }
-  if (!(Number(g.tutar.usdKuru) > 0)) {
+  // Kıymetli maden belgesinde GİB PricingExchangeRate'e USD karşılığı değil birim fiyat yazılır (Teknik Kılavuz 1.3 §3.17);
+  // USD gişe kuru yalnız döviz belgesinde gerekir.
+  const maden = kiymetliMadenBelgesiMi(g);
+  if (!maden && !(Number(g.tutar.usdKuru) > 0)) {
     hatalar.push("USD karşılık kuru hesaplanamadı (fişte USD gişe kuru yok); ICE e-Döviz belgesini bu bilgi olmadan kaydetmiyor.");
   }
   if (!String(g.odeme.yetkiliMuesseseDosyaNo || "").trim()) {
     hatalar.push("Yetkili Müessese Dosya No boş. Firma Tanımları › Dosya No (YMBS'deki dosya numarası) doldurulmalı.");
   }
   const kod = String(g.tutar.kod || "").trim();
-  if (!GIB_PARA_KODLARI.has(kod)) {
+  if (maden && !isGibKiymetliMadenKodu(kod)) {
     hatalar.push(
-      `Para kodu ${kod || "(boş)"} GİB'in kabul ettiği ISO 4217 kodlarından değil; e-Döviz belgesi bu kodla kesilemez` +
-        " (altın gibi kıymetli madenler için ayrı belge türü gerekir)."
+      `Kıymetli maden kodu ${kod || "(boş)"} GİB'in kodlarından değil (${KIYMETLI_MADEN_XML_KODLARI.map((k) => k.kod).join(", ")}). ` +
+        "Para Tanımları › XML kodu bu kodlardan biri seçilmeli (gram altın: XAU_24G)."
+    );
+  } else if (!maden && !GIB_PARA_KODLARI.has(kod)) {
+    hatalar.push(
+      `Para kodu ${kod || "(boş)"} GİB'in kabul ettiği ISO 4217 kodlarından değil; e-Döviz belgesi bu kodla kesilemez. ` +
+        "Kıymetli maden ise Para Tanımları › XML kodu GİB kodlarından biri seçilmeli (gram altın: XAU_24G)."
     );
   }
   const kur = Number(g.tutar.hesapKuru);
@@ -493,6 +505,12 @@ export const edovizSurum2OnKontrol = (g: EDovizGirdi): { hatalar: string[]; uyar
   }
   if (alim && kurus(karsilik) !== kurus(vergiHaric)) {
     hatalar.push(`Alım belgesinde TL karşılığı (${karsilik}) vergi hariç tutara (${vergiHaric}) eşit olmalı (ICE kuralı); fiş tutarları kontrol edilmeli.`);
+  }
+  // Kıymetli maden SATIM: GİB kuru TL → maden yönünde ve en çok 6 ondalık (gram altında 0,000158 gibi üç anlamlı hane), belgedeki
+  // maden miktarı TL × kur'dan gelir ve satılan miktardan biraz sapabilir (71 gr / 450.500 TL → 71,18). Durdurmaz; gerçek miktar
+  // belge notunda yazılıdır (edovizBuilder standartNotlar).
+  if (maden && !alim && kur > 0 && Math.abs(karsilik - Number(g.tutar.miktar)) >= 0.005) {
+    uyarilar.push(`Belgedeki maden miktarı ${karsilik}, fişte ${g.tutar.miktar} (GİB 6 ondalık kur kuralı); gerçek miktar belge notunda.`);
   }
   return { hatalar, uyarilar };
 };

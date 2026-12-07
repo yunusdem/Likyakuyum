@@ -111,7 +111,9 @@ export type AdminIslem =
   | "VERI_AKTARIM_DOGRULANDI"
   // Aktarım kilidini açma / kapama (§13, K25–K28)
   | "AKTARIM_KILIDI_ACILDI"
-  | "AKTARIM_KILIDI_KAPATILDI";
+  | "AKTARIM_KILIDI_KAPATILDI"
+  // Admin "Şifreler" bölümü (docs/KAYNAK_ALTIN_SIFRELER_YOL_HARITASI.md K9): kim, kimin şifresini, ne zaman gördü
+  | "SIFRE_GOSTERILDI";
 
 /** SILINECEK: panelden silme istendi, 30 gün geri alınabilir · SILINDI: veritabanı kaldırıldı (kayıt arşivde) */
 export type FirmaDurum = "AKTIF" | "DONDURULMUS" | "PASIF" | "SILINECEK" | "SILINDI";

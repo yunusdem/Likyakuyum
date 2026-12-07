@@ -5,6 +5,15 @@
 .ebelge-kaynak .kaynak-tablo td:nth-child(6) { white-space: nowrap; }
 .ebelge-kaynak .kaynak-tablo .btn-link { font-size: inherit; }
 .ebelge-kaynak .kaynak-aciklama { min-width: 250px; max-width: 480px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
-.ebelge-kaynak .kaynak-ettn { display: block; font-family: monospace; user-select: all; }
+.ebelge-kaynak .kaynak-ettn { font-family: monospace; user-select: all; }
+/* Liste ilk 10 satır yüksekliğinde (yükseklik sayfada ölçülür), fazlası içeride kayar; başlık sabit (KAYNAK_ALTIN_SIFRELER K2) */
+.ebelge-kaynak .kaynak-kaydir { overflow: auto; border: 1px solid var(--bs-border-color-translucent); border-radius: 6px; }
+.ebelge-kaynak .kaynak-kaydir .table > thead > tr > th { position: sticky; top: 0; z-index: 2; background-color: var(--bs-gray-100); }
+/* Uzun neden tek satır; tıklayınca tamamı (K3) */
+.ebelge-kaynak .kaynak-neden { margin-top: 2px; font-size: 13px; line-height: 1.4; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 480px; }
+.ebelge-kaynak .kaynak-neden.acik { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ebelge-kaynak .kaynak-ozet { background: var(--bs-warning-bg-subtle); border: 1px solid var(--bs-warning-border-subtle); border-radius: 6px; padding: 8px 12px; font-size: 13px; max-height: 220px; overflow: auto; }
+.ebelge-kaynak .kaynak-ozet ul { margin: 2px 0 6px; padding-left: 18px; }
+.ebelge-kaynak .kaynak-ozet li { overflow-wrap: anywhere; }
 @media (max-width: 1100px) { .ebelge-kaynak .kaynak-filtre { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .ebelge-kaynak .kaynak-filtre { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

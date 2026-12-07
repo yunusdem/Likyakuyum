@@ -11,6 +11,7 @@ import FirmalarPage from "./pages/FirmalarPage";
 import FirmaDetayPage from "./pages/FirmaDetayPage";
 import PaketlerPage from "./pages/PaketlerPage";
 import KullanicilarPage from "./pages/KullanicilarPage";
+import SifrelerPage from "./pages/SifrelerPage";
 import CevrimiciPage from "./pages/CevrimiciPage";
 import GirisGecmisiPage from "./pages/GirisGecmisiPage";
 import IslemKaydiPage from "./pages/IslemKaydiPage";
@@ -58,6 +59,7 @@ const AdminApp: React.FC = () => (
       <Route path="/firmalar/:id" element={<FirmaDetayPage />} />
       <Route path="/paketler" element={<PaketlerPage />} />
       <Route path="/kullanicilar" element={<KullanicilarPage />} />
+      <Route path="/sifreler" element={<SifrelerPage />} />
       <Route path="/cevrimici" element={<CevrimiciPage />} />
       <Route path="/giris-gecmisi" element={<GirisGecmisiPage />} />
       <Route path="/islem-kaydi" element={<IslemKaydiPage />} />

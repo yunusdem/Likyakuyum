@@ -682,6 +682,35 @@ export interface DestekHedefSecenekleri {
   kullanicilar: { kullaniciId: number; firmaId: number; kullaniciAdi: string; adSoyad: string | null }[];
 }
 
+// Şifreler (docs/KAYNAK_ALTIN_SIFRELER_YOL_HARITASI.md K8–K10)
+export type SifreTur = "FIRMA" | "MOBIL" | "DESTEK";
+export type SifreKaynak = "GIRIS" | "DEGISTIRME" | "SIFIRLAMA" | "OLUSTURMA" | "FIRMA_DB";
+export interface SifreSatiri {
+  tur: SifreTur;
+  kayitId: number;
+  firmaId: number | null;
+  firmaKodu: string | null;
+  firmaUnvan: string | null;
+  firmaSayisi: number;
+  musteriNo: string | null;
+  kullaniciAdi: string;
+  adSoyad: string | null;
+  durum: string;
+  yonetici: boolean;
+  sifreDegismeli: boolean;
+  sonGiris: string | null;
+  kasada: boolean;
+  kaynak: SifreKaynak | null;
+  guncelleme: string | null;
+}
+export interface SifreGosterimi {
+  sifre: string | null;
+  kaynak: SifreKaynak | null;
+  guncelleme: string | null;
+  gecerli: boolean | null;
+  mesaj: string | null;
+}
+
 async function istek<T>(yontem: string, yol: string, govde?: unknown): Promise<T> {
   const token = tokenOku();
   let yanit: Response;
@@ -868,6 +897,15 @@ export const adminApi = {
     istek<{ geciciSifre: string; firmaDbEsitlendi: boolean }>("POST", `/kullanicilar/${kullaniciId}/sifre-sifirla`),
   kullanicilariIceAktar: (firmaId: number) =>
     istek<{ eklenen: string[]; zatenVar: number; atlanan: number }>("POST", `/firmalar/${firmaId}/kullanicilar/ice-aktar`),
+  sifreler: (f: { tur?: SifreTur; firmaId?: number; arama?: string }) => {
+    const q = new URLSearchParams();
+    if (f.tur) q.set("tur", f.tur);
+    if (f.firmaId) q.set("firmaId", String(f.firmaId));
+    if (f.arama?.trim()) q.set("arama", f.arama.trim());
+    const s = q.toString();
+    return istek<{ satirlar: SifreSatiri[]; kasaVar: boolean }>("GET", `/sifreler${s ? `?${s}` : ""}`);
+  },
+  sifreGoster: (tur: SifreTur, kayitId: number) => istek<SifreGosterimi>("POST", "/sifreler/goster", { tur, kayitId }),
   // Destek (docs/DESTEK_VE_BILDIRIM_YOL_HARITASI.md, Faz 3)
   destekOzet: () => istek<DestekOzet>("GET", "/destek/ozet"),
   destekKonular: (f: DestekKonuFiltresi) => istek<{ satirlar: KonuOzet[]; toplam: number; kurulu: boolean }>("GET", `/destek/konular${sorgu({ ...f })}`),

@@ -26,6 +26,29 @@ export function isKiymetliMadenXmlKodu(kod?: string | null): boolean {
   return /^(XAU|XAG|XPT|XPD)(_|$)/.test(k);
 }
 
+/** Verilen kod GİB v1.3 şematronunun kabul ettiği yedi kıymetli maden kodundan biri mi (preciousMetalCodes)? */
+export const isGibKiymetliMadenKodu = (kod?: string | null): boolean => STANDART_SET.has(String(kod || "").trim().toUpperCase());
+
+/**
+ * Döviz bürosu programlarındaki gram altının eski kodları: para kodu AUX ("ALTIN GR"), XML kodu GLD (30.11.2026 öncesi
+ * e-Döviz 1.0 belgeleri bu kodla gitti; yerel veri kopyalarında TODVZ_PARA.XML_PARA_KODU hep GLD). GİB v1.3 bu kodları
+ * tanımıyor; gram altın "24 ayar gram altın" = XAU_24G (Teknik Kılavuz 1.3 §3.18).
+ */
+const GRAM_ALTIN_ESKI_KODLARI = new Set(["AUX", "GLD"]);
+
+/**
+ * Fişin para tanımından GİB kıymetli maden kodu: Para Tanımları › XML kodu GİB'in yedi kodundan biriyse o (çeyrek, külçe vb.
+ * firma kendisi seçer); değilse gram altının eski kodları (AUX / GLD) XAU_24G; kıymetli maden değilse boş.
+ */
+export function gibKiymetliMadenKodu(xmlParaKodu?: string | null, paraKodu?: string | null): string {
+  const xml = String(xmlParaKodu || "").trim().toUpperCase();
+  const kod = String(paraKodu || "").trim().toUpperCase();
+  if (isGibKiymetliMadenKodu(xml)) return xml;
+  if (isGibKiymetliMadenKodu(kod)) return kod;
+  if (GRAM_ALTIN_ESKI_KODLARI.has(xml) || GRAM_ALTIN_ESKI_KODLARI.has(kod)) return "XAU_24G";
+  return "";
+}
+
 /** Belge numarası #3 kıymetli maden serisi mi? (KAB... / KSB...) */
 export function isKiymetliMadenBelgeNo(belgeNo?: string | null): boolean {
   const b = String(belgeNo || "").trim().toUpperCase();

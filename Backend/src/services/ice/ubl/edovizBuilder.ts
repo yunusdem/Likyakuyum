@@ -88,6 +88,9 @@ const ulkeKoduBul = (ulke?: string): string => {
   return u === "" || u === "TURKIYE" || u === "TURKEY" || u === "TR" ? "TR" : "";
 };
 
+/** Kıymetli maden (altın) belgesi mi: GİB senaryosu EKIYMETLIMADENBELGE (ice.edoviz.ts kiymetliMadenBelgesiMi ile aynı). */
+const madenMi = (g: Pick<EDovizGirdi, "profileId">): boolean => String(g.profileId || "").trim().toUpperCase() === "EKIYMETLIMADENBELGE";
+
 /**
  * Belgenin altındaki not kutusuna giden standart notlar (Sebat'ın GİB'e gitmiş isimli/isimsiz alım-satım belgeleri gibi):
  * tutarın yazıyla hali (ALIM'da vergi dahil TL, SATIM'da ödenecek TL), "K.M.V. kura dahildir" (örneklerde alımda da var),
@@ -104,6 +107,19 @@ export const standartNotlar = (g: EDovizGirdi, s: Pick<EDovizUblSecenek, "alim" 
   if (!s.alim) n.push("Satışın dayanağı: 32 Sayılı Karar");
   if (dolu(g.vezne)) n.push(`Vezne: ${String(g.vezne).trim()}`);
   if (dolu(g.paraAdi)) n.push(`Açıklama: ${String(g.paraAdi).trim()}`);
+  // Kıymetli maden: GİB XSLT miktarı küsuratsız basıyor (Currency_Type '###.##0': 2,5 gr → "3"); satımda belgedeki miktar ve
+  // XSLT'nin "Birim Fiyatı" (1 ÷ kur) 6 ondalıklı TL → maden kurundan gelip sapıyor (71 gr / 450.500 TL: 71,18 ve 6.329,11; gerçek
+  // 6.345,07). Fişteki gerçek miktar (satımda birim fiyatla) notta yazılır.
+  if (madenMi(g) && Number(g.tutar.miktar) > 0) {
+    const miktar = Number(g.tutar.miktar).toLocaleString("tr-TR", { maximumFractionDigits: 3 });
+    const birimFiyat = Number(g.tutar.tlKarsilikKuru);
+    n.push(
+      `Kıymetli maden miktarı: ${miktar} ${dolu(g.paraAdi) ? String(g.paraAdi).trim() : g.tutar.kod}` +
+        (!s.alim && birimFiyat > 0
+          ? `, birim fiyatı: ${birimFiyat.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL`
+          : "")
+    );
+  }
   return n;
 };
 
@@ -143,7 +159,9 @@ export const edovizUblXml = (g: EDovizGirdi, s: EDovizUblSecenek): string => {
 
   // Standart notlar + fişin e-Belge notu. GİB XSLT'si notları belgenin altındaki kutuda basar; boş kalmasın diye GİB'e gitmiş
   // örnek belgelerdeki (Sebat, 11-12.11.2026) notlar yazılır.
-  const notListesi = [...standartNotlar(g, s), ...(g.notlar || []).filter(dolu)];
+  // dovizGirdisi altın fişinde döviz adını (ALTIN GR) 1.0 için ayrıca not olarak da koyuyor; standart notta "Açıklama:" ile var.
+  const paraAdi = String(g.paraAdi ?? "").trim();
+  const notListesi = [...standartNotlar(g, s), ...(g.notlar || []).filter((n) => dolu(n) && String(n).trim() !== paraAdi)];
   const notlar = [...new Set(notListesi)].map((n) => `<cbc:Note>${e(String(n).trim())}</cbc:Note>`).join("");
 
   // İlave dokümanlar: XSLT görünümü, istatistik no; alımda geldiği ülke / geliş nedeni ve (varsa) gümrük bilgileri
@@ -228,15 +246,21 @@ export const edovizUblXml = (g: EDovizGirdi, s: EDovizUblSecenek): string => {
   // USD karşılığı (K12): ICE send_edoviz bu eleman yokken belgeyi kaydedemiyor ("SP_Save_3rd_edoviz_detay ... kaydedilemedi",
   // ICE TEST 23.11.2026 V2; eklenince V1/V4 kabul). Kur yoksa ön kontrol belgeyi ICE'ye göndermez. USD belgede USD → USD 1.
   const usd = Number(g.tutar.usdKuru);
-  const fiyatKuru =
-    usd > 0
+  // Yönlü hesap kuru: ALIM döviz/maden → TRY, SATIM TRY → döviz/maden
+  const kaynak = s.alim ? doviz : "TRY";
+  const hedef = s.alim ? "TRY" : doviz;
+  // Kıymetli maden (Teknik Kılavuz 1.3 §3.17): PricingExchangeRate'e USD karşılığı değil "külçe altın karşılığı (Birim Fiyat)"
+  // yazılır; GİB satım XSLT'si birim fiyatı 1 ÷ bu kur diye basıyor. Gram altında birim fiyat = hesap kuru, aynı yönde.
+  const fiyatKuru = madenMi(g)
+    ? `<cac:PricingExchangeRate><cbc:SourceCurrencyCode>${e(kaynak)}</cbc:SourceCurrencyCode><cbc:TargetCurrencyCode>${e(hedef)}</cbc:TargetCurrencyCode>` +
+      `<cbc:CalculationRate>${kur6(kur)}</cbc:CalculationRate></cac:PricingExchangeRate>`
+    : usd > 0
       ? `<cac:PricingExchangeRate><cbc:SourceCurrencyCode>${e(doviz)}</cbc:SourceCurrencyCode><cbc:TargetCurrencyCode>USD</cbc:TargetCurrencyCode>` +
         `<cbc:CalculationRate>${kur6(usd)}</cbc:CalculationRate></cac:PricingExchangeRate>`
       : "";
-  // Yönlü hesap kuru: ALIM döviz → TRY, SATIM TRY → döviz
   const odemeKuru =
-    `<cac:PaymentExchangeRate><cbc:SourceCurrencyCode>${e(s.alim ? doviz : "TRY")}</cbc:SourceCurrencyCode>` +
-    `<cbc:TargetCurrencyCode>${e(s.alim ? "TRY" : doviz)}</cbc:TargetCurrencyCode><cbc:CalculationRate>${kur6(kur)}</cbc:CalculationRate></cac:PaymentExchangeRate>`;
+    `<cac:PaymentExchangeRate><cbc:SourceCurrencyCode>${e(kaynak)}</cbc:SourceCurrencyCode>` +
+    `<cbc:TargetCurrencyCode>${e(hedef)}</cbc:TargetCurrencyCode><cbc:CalculationRate>${kur6(kur)}</cbc:CalculationRate></cac:PaymentExchangeRate>`;
 
   const vergi =
     `<cac:TaxTotal><cbc:TaxAmount currencyID="TRY">${tutar(g.tutar.vergiTutari)}</cbc:TaxAmount><cac:TaxSubtotal>` +

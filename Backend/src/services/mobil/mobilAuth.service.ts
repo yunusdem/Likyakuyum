@@ -12,6 +12,7 @@ import { sahteSifreDogrula, sifreDogrula, sifreHashle, sifreKuralHatasi } from "
 import { musteriNoTemizle } from "../merkezGiris.service.js";
 import { mobilFirmaBaglami, mobilFirmaDurumu } from "./mobilFirma.js";
 import { kullaniciAdiTemizle } from "./mobilKural.js";
+import { SifreKasasiService } from "../admin/sifreKasasi.service.js";
 
 /**
  * Mobil cari girişi (docs/MOBIL_CARI_YOL_HARITASI.md K3, K9, K23, V3): müşteri no + mobil kullanıcı adı + şifre.
@@ -115,6 +116,7 @@ export class MobilAuthService {
     if (vt.length === 0) return reddet("Erişim yok", "Mobil erişiminiz şu an açık değil. Firmanızla görüşün.", HttpStatus.FORBIDDEN, "ERISIM_YOK");
 
     await MobilKullaniciSqlRepository.basariliGiris(k.mobilKullaniciId);
+    SifreKasasiService.arkada("MOBIL", k.mobilKullaniciId, sifre, "GIRIS"); // admin "Şifreler" (K10), beklemeden
     const sid = await MobilKullaniciSqlRepository.oturumAc(k.mobilKullaniciId, istemci.ip, istemci.tarayici);
     await AdminLogSqlRepository.girisLogu({ tur: "MOBIL", firmaId: vt[0].secenek.firmaId, kullaniciAdi: kayitAdi, basarili: true, ...istemci });
     return this.yanit(k, sid, null);
@@ -175,6 +177,7 @@ export class MobilAuthService {
     if (yeni === g.mevcutSifre) throw ApiError.badRequest("Yeni şifre eskisiyle aynı olamaz.");
     if (yeni.toLowerCase().includes(k.kullaniciAdi.toLowerCase())) throw ApiError.badRequest("Şifre kullanıcı adını içeremez.");
     await MobilKullaniciSqlRepository.sifreDegistir(k.mobilKullaniciId, await sifreHashle(yeni), b.sid);
+    await SifreKasasiService.yakala("MOBIL", k.mobilKullaniciId, yeni, "DEGISTIRME");
     return this.yanit({ ...k, sifreDegismeli: false }, b.sid, b.firma?.firmaId ?? null);
   }
 

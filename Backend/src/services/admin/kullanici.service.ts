@@ -18,6 +18,7 @@ import { logger } from "../../utils/logger.js";
 import { firmaDbContextHazirla, firmaDbIleCalistir } from "./firmaBaglanti.service.js";
 import { IzlemeSqlRepository } from "../../models/admin/izlemeSql.repository.js";
 import { OturumService } from "../oturum.service.js";
+import { SifreKasasiService } from "./sifreKasasi.service.js";
 
 const dto = (k: MerkezKullanici): MerkezKullaniciDto => {
   const { sifreHash, ...gerisi } = k;
@@ -118,6 +119,7 @@ export class KullaniciService {
       throw err;
     }
 
+    await SifreKasasiService.yakala("FIRMA", kullaniciId, geciciSifre, "OLUSTURMA");
     await AdminLogSqlRepository.islemLogu({
       adminId: yapan.adminId,
       islem: "KULLANICI_ACILDI",
@@ -179,6 +181,7 @@ export class KullaniciService {
 
     const geciciSifre = geciciSifreUret();
     await KullaniciSqlRepository.sifreGuncelle(kullaniciId, await sifreHashle(geciciSifre), true);
+    await SifreKasasiService.yakala("FIRMA", kullaniciId, geciciSifre, "SIFIRLAMA");
     await IzlemeSqlRepository.oturumlariIptalEt({ kullaniciId }, yapan.adminId);
     OturumService.onbellegiTemizle();
 

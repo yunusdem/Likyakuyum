@@ -266,6 +266,19 @@ export const girisLogSchema = z.object({
 
 export const islemLogSchema = z.object({ query: z.object(sayfalama) });
 
+// Şifreler (docs/KAYNAK_ALTIN_SIFRELER_YOL_HARITASI.md K8–K10)
+const sifreTur = z.enum(["FIRMA", "MOBIL", "DESTEK"]);
+export const sifreListeSchema = z.object({
+  query: z.object({
+    tur: sifreTur.optional(),
+    firmaId: z.coerce.number().int().positive().optional(),
+    arama: z.string().trim().max(100).optional(),
+  }),
+});
+export const sifreGosterSchema = z.object({
+  body: z.object({ tur: sifreTur, kayitId: z.coerce.number().int().positive() }),
+});
+
 export const oturumKapatSchema = z.object({ params: z.object({ sid: z.string().uuid("Geçersiz oturum kimliği") }) });
 
 // ------------------------------------------------------- E-posta doğrulaması ---

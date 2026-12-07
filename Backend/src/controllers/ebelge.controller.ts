@@ -61,8 +61,18 @@ export class EbelgeController {
     const parsed = ebelgeKaynakKimlikSchema.safeParse(req.body);
     if (!parsed.success) throw ApiError.badRequest("Kaynak belge kimliği geçersiz.");
     // İptal edilmiş kuyum fişi hazırlanmaz / gönderilmez (docs/EBELGE_IPTAL_YOL_HARITASI.md Faz 4.2)
-    await EbelgeKaynakRepository.iptalFisEngeli(parsed.data, EbelgeController.getDbContext(req));
-    return ApiResponse.ok(res,"Kaynak belge doğrulandı; henüz gönderilmedi.",await EbelgeKaynakService.hazirla(parsed.data,EbelgeController.getKullanici(req),EbelgeController.getDbContext(req)));
+    const ctx = EbelgeController.getDbContext(req);
+    await EbelgeKaynakRepository.iptalFisEngeli(parsed.data, ctx);
+    // Ön kontrolde duran fişin nedeni kaynak kaydına yazılır (listede "Gönderilmedi" + neden); geçerse eski ön kontrol nedeni silinir
+    // (docs/KAYNAK_ALTIN_SIFRELER_YOL_HARITASI.md K1). Yalnız fişin verisinden gelen 400 / 422; bağlantı ve çakışma hataları yazılmaz.
+    let hazir;
+    try { hazir = await EbelgeKaynakService.hazirla(parsed.data,EbelgeController.getKullanici(req),ctx); }
+    catch (e: any) {
+      if (e instanceof ApiError && (e.statusCode === 400 || e.statusCode === 422)) await EbelgeKaynakRepository.hazirlikHatasi(parsed.data, e.message, ctx);
+      throw e;
+    }
+    await EbelgeKaynakRepository.hazirlikHatasiTemizle(parsed.data, ctx);
+    return ApiResponse.ok(res,"Kaynak belge doğrulandı; henüz gönderilmedi.",hazir);
   });
   public static kaynakGonder = asyncHandler(async (req: Request, res: Response) => {
     const parsed = ebelgeKaynakGonderSchema.safeParse(req.body);

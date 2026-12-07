@@ -8,6 +8,7 @@ import { geciciSifreUret, sifreHashle } from "../utils/sifre.utils.js";
 import { logger } from "../utils/logger.js";
 import { MerkezBaglam, MerkezGirisService } from "./merkezGiris.service.js";
 import { OturumService } from "./oturum.service.js";
+import { SifreKasasiService } from "./admin/sifreKasasi.service.js";
 
 type DbContext = { dbServer?: string; dbName?: string };
 
@@ -79,6 +80,8 @@ export class FirmaKullaniciMerkezService {
         await geriAl();
         throw ApiError.forbidden(this.limitMesaji(b));
       }
+      // Başlangıç şifresi admin "Şifreler" kasasına (hata fırlatmaz)
+      await SifreKasasiService.yakala("FIRMA", sonuc.kullaniciId, sifre, "OLUSTURMA");
     } catch (err) {
       if (err instanceof ApiError) throw err;
       await geriAl();
@@ -131,6 +134,7 @@ export class FirmaKullaniciMerkezService {
       // Yöneticinin başkasına yazdığı şifre geçicidir: kullanıcı ilk girişte değiştirir (sifreDegismeli true; 816e79eb8 false
       // yapmıştı) (ortak alan denetimi 19.11.2026, #20)
       await KullaniciSqlRepository.sifreGuncelle(hedef.kullaniciId, await sifreHashle(yeniSifre), true);
+      await SifreKasasiService.yakala("FIRMA", hedef.kullaniciId, yeniSifre, "SIFIRLAMA");
       // Eski şifreyle açık kalan oturumlar düşer (kişinin tümü; kendi kartı bu yoldan değişmez, guncellemeOnDenetimi)
       await OturumService.sifreDegisti(hedef.kullaniciId);
     }

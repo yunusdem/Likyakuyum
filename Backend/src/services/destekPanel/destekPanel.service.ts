@@ -10,6 +10,7 @@ import { sifreHashle } from "../../utils/sifre.utils.js";
 import { DestekEkService } from "../destek/destekEk.js";
 import { DestekService, EkipYazan } from "../destek/destek.service.js";
 import { panelKuruluOlmali, personelDto } from "./destekPanelAuth.service.js";
+import { SifreKasasiService } from "../admin/sifreKasasi.service.js";
 
 /**
  * Destek paneli iş kuralları (docs/DESTEK_PANELI_YOL_HARITASI.md). Veri admin paneliyle ortaktır (D2);
@@ -291,6 +292,7 @@ export class DestekPanelService {
       gorme: g.gorme,
       olusturanPersonelId: p.personelId,
     });
+    await SifreKasasiService.yakala("DESTEK", personelId, sifre, "OLUSTURMA");
     await AdminLogSqlRepository.islemLogu({ adminId: p.adminId, islem: "DESTEK_PERSONEL_EKLENDI", hedefTur: "PERSONEL", hedefId: personelId, yeni: { kullaniciAdi, adSoyad, rol: g.rol, gorme: g.gorme, yapan: p.adSoyad } });
     return { personelId, geciciSifre: sifre };
   }
@@ -339,6 +341,7 @@ export class DestekPanelService {
     if (kayit.adminId) throw ApiError.badRequest("Yönetim paneli hesabının şifresi yönetim panelinden sıfırlanır.");
     const sifre = geciciSifre();
     await DestekPersonelSqlRepository.sifreYaz(personelId, await sifreHashle(sifre), true);
+    await SifreKasasiService.yakala("DESTEK", personelId, sifre, "SIFIRLAMA");
     await DestekPersonelSqlRepository.oturumlariIptalEt(personelId);
     await AdminLogSqlRepository.islemLogu({ adminId: p.adminId, islem: "DESTEK_PERSONEL_SIFRE", hedefTur: "PERSONEL", hedefId: personelId, yeni: { sifirlayan: p.adSoyad } });
     return { geciciSifre: sifre };

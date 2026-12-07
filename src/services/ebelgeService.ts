@@ -394,6 +394,8 @@ export interface EbelgeKaynakSatiri extends EbelgeKaynakKimlik {
   eskiEttn: string | null; eskiDurum: number; uuid: string | null; secilebilir: boolean; engel: string | null;
   /** Döviz: fiş iptal edilmiş (1). Durum IPTAL_GONDERILECEK / IPTAL_EDILIYOR / IPTAL / IPTAL_BELIRSIZ olabilir (docs/EBELGE_IPTAL_YOL_HARITASI.md) */
   fisIptal?: number | null;
+  /** Ekrandaki durum (docs/KAYNAK_ALTIN_SIFRELER_YOL_HARITASI.md K1) */
+  gorunenDurum?: "HAZIR" | "GONDERILMEDI" | "GONDERILDI" | "IPTAL" | "ESKI_DONEM";
 }
 export interface EbelgeKaynakDetay {
   belgeNo: string; tarih: string; unvan: string; tur: string; paraBirimi: string; tutar: number;
@@ -636,8 +638,9 @@ const ebelgeGoruntuBlob = async (yol: string): Promise<EbelgeGoruntu> => {
 };
 
 export const ebelgeService = {
-  async kaynakListe(filtre: { arama?: string; durum?: string; belgeTuru?: number; kaynak?: "FATURA" | "IRSALIYE" | "GIDER" | "DOVIZ" | "PERAKENDE_SATIS" | "PERAKENDE_ALIS" | "TICARI_SATIS"; gruplar?: string; baslangicTarihi?: string; bitisTarihi?: string; sayfa: number }) {
-    return (await apiClient.get<{ toplam: number; kayitlar: EbelgeKaynakSatiri[] }>("/e-belge/kaynak",filtre)).data;
+  async kaynakListe(filtre: { arama?: string; durum?: string; belgeTuru?: number; kaynak?: "FATURA" | "IRSALIYE" | "GIDER" | "DOVIZ" | "PERAKENDE_SATIS" | "PERAKENDE_ALIS" | "TICARI_SATIS"; gruplar?: string; baslangicTarihi?: string; bitisTarihi?: string; sayfa?: number }) {
+    // Sayfalama yok (K2): süzgece uyan satırların en çok `sinir` kadarı; `kesildi` ise tarih aralığı daraltılmalı
+    return (await apiClient.get<{ toplam: number; kayitlar: EbelgeKaynakSatiri[]; sinir?: number; kesildi?: boolean }>("/e-belge/kaynak",filtre)).data;
   },
   async kaynakDetay(k: EbelgeKaynakKimlik) { return (await apiClient.post<EbelgeKaynakDetay>("/e-belge/kaynak/detay",k)).data; },
   async kaynakPdf(k: EbelgeKaynakKimlik) {
