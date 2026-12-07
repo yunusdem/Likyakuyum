@@ -8,6 +8,7 @@ import { ParcalamaFisi, ParcalamaListeSatiri, ParcalamaSablonu, StokKart, Ticari
 import { maliyetDagit, parcalamaOzeti } from "../../../Backend/src/services/ticari/ticariHesap";
 import { StokKartSecici } from "./StokKartSecici";
 import { YETKI_YOK_MESAJI, useTicariYetki } from "./useTicariYetki";
+import { useKaydedilmemisCikis } from "../../hooks/useKaydedilmemisCikis";
 
 /**
  * Ticari › Parçalama Fişi (docs/TICARI_ADISYON_YOL_HARITASI.md, TA17 — kasap). Girdi ürün + miktar stoktan çıkar (o anki ortalama maliyetle);
@@ -41,6 +42,11 @@ export const TicariParcalamaPage: React.FC = () => {
   const [isleniyor, setIsleniyor] = useState(false);
   const [son, setSon] = useState<ParcalamaListeSatiri[]>([]);
 
+  // §17 İ6: kaydedilmemiş parçalama fişiyle çıkış (girdi, parça ya da açıklama; okunan / kaydedilen hâlden farklıysa)
+  const cikis = useKaydedilmemisCikis(
+    JSON.stringify([girdi?.stokKartId ?? null, girdiMiktar, fireElle, aciklama.trim(), sablonId, satirlar.map((x) => [x.stokKartId, x.miktar, x.birimMaliyet])]),
+    !!girdi || satirlar.length > 0 || !!aciklama.trim());
+  const cikisKaydedildi = cikis.kaydedildi;
   const sablonYukle = useCallback(() => TicariService.parcalamaSablonlar().then(setSablonlar).catch(() => setSablonlar([])), []);
   const sonYukle = useCallback(() => TicariService.parcalamaListe({}).then((l) => setSon(l.slice(0, 12))).catch(() => setSon([])), []);
   useEffect(() => { void sablonYukle(); void sonYukle(); }, [sablonYukle, sonYukle]);
@@ -63,11 +69,12 @@ export const TicariParcalamaPage: React.FC = () => {
       setAciklama(f.aciklama || "");
       setSablonId(f.sablonId);
       setSatirlar(f.satirlar.map((x) => ({ anahtar: anahtar(), stokKartId: x.stokKartId, kod: x.kod, ad: x.ad, birim: x.birim, miktar: metin(x.miktar), birimMaliyet: metin(x.birimMaliyet, 6), pay: null, verim: null })));
+      cikisKaydedildi();
     } catch (e: any) { showError(e?.message || "Parçalama fişi açılamadı."); }
-  }, [showError]);
+  }, [showError, cikisKaydedildi]);
   useEffect(() => { const id = Number(new URLSearchParams(location.search).get("id")); if (id > 0) void ac(id); }, [location.search]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const yeni = () => { setFis(null); setGirdi(null); setGirdiMiktar(""); setFireElle(""); setAciklama(""); setSatirlar([]); setSablonId(null); setTarih(yerelZaman()); navigate("/ticari/parcalama", { replace: true }); };
+  const yeni = () => { setFis(null); setGirdi(null); setGirdiMiktar(""); setFireElle(""); setAciklama(""); setSatirlar([]); setSablonId(null); setTarih(yerelZaman()); cikisKaydedildi(); navigate("/ticari/parcalama", { replace: true }); };
 
   const sablonSec = (id: number | null) => {
     setSablonId(id);
@@ -246,7 +253,7 @@ export const TicariParcalamaPage: React.FC = () => {
             <Table size="sm" hover className="mb-0 small" aria-label="Son parçalamalar">
               <tbody>
                 {son.map((x) => (
-                  <tr key={x.parcalamaId} role="button" onClick={() => navigate(`/ticari/parcalama?id=${x.parcalamaId}`)} className={fis?.parcalamaId === x.parcalamaId ? "fw-bold" : ""}>
+                  <tr key={x.parcalamaId} role="button" onClick={() => cikis.sor(() => navigate(`/ticari/parcalama?id=${x.parcalamaId}`))} className={fis?.parcalamaId === x.parcalamaId ? "fw-bold" : ""}>
                     <td><div>{x.parcalamaNo}</div><div className="text-muted" style={{ fontSize: 11 }}>{new Date(x.tarih).toLocaleString("tr-TR", { dateStyle: "short", timeStyle: "short" })}</div></td>
                     <td><div>{x.girdiAd}</div><div className="text-muted" style={{ fontSize: 11 }}>{miktarYaz(x.girdiMiktar)} {x.girdiBirim} → {x.parcaSayisi} parça</div></td>
                     <td className="text-end">{para(x.ciktiMaliyet)}</td>
@@ -266,6 +273,7 @@ export const TicariParcalamaPage: React.FC = () => {
           else setSatirlar((p) => [...p, { anahtar: anahtar(), stokKartId: k.stokKartId, kod: k.kod, ad: k.ad, birim: k.birim, miktar: "", birimMaliyet: "", pay: null, verim: null }]);
           setSecici(null);
         }} />
+      {cikis.pencere}
     </div>
   );
 };

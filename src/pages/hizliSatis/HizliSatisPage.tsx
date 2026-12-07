@@ -42,6 +42,8 @@ import { ALIS_SATIS_MODULLERI, HizliSatisModul, ISKONTO_MODULLERI, MODUL_ADI, MO
 import { IskontoModal } from "./IskontoModal";
 import { MasakService } from "../../services/masakService";
 import { AliciModal, AliciZorunlulugu } from "./AliciModal";
+import { HizliCariSecici } from "../../components/hizliCari/HizliCariSecici";
+import { caridenMusteri } from "./caridenMusteri";
 import { SonFislerModal } from "./SonFislerModal";
 import { BekletModal, BekleyenlerModal } from "./BekleyenModallari";
 import { geriCagir, icerikHazirla } from "./bekleyenSepet";
@@ -203,6 +205,8 @@ export const HizliSatisPage: React.FC = () => {
   }, [modul]);
   /** Alıcı penceresi: zorunlu ise (fatura sınırı / MASAK) onaydan sonra satış kaldığı yerden sürer */
   const [aliciSorusu, setAliciSorusu] = useState<{ zorunlu: AliciZorunlulugu | null; kayitliGerekli?: boolean; sonra?: (m: HizliMusteri) => void } | null>(null);
+  // §17 İ2 (S14): Ticari'de Cari ödemesi için kayıtlı cari — liste + kısa yoldan cari (telefon / ad soyad); öbür modüller alıcı penceresiyle
+  const [hizliCari, setHizliCari] = useState<{ varsayilan: { ad?: string | null; telefon?: string | null } | null; sonra: (m: HizliMusteri) => void } | null>(null);
 
   const istatistik = useMemo(() => {
     const s = veri ? varsayilanIstatistik(veri.istatistikler, veri.tanim, tip, tip === 1 ? (user as any)?.sellStatCode : (user as any)?.buyStatCode) : null;
@@ -530,6 +534,12 @@ export const HizliSatisPage: React.FC = () => {
   };
 
   // ───── Ödeme ─────
+  /** Cari ödemesi kayıtlı cari ister: Ticari'de kısa yoldan cari penceresi (ekrandaki kayıtsız müşterinin adı / telefonu kutulara gelir), öbür modüllerde alıcı penceresi */
+  const kayitliCariIste = (sonra: (m: HizliMusteri) => void) => {
+    if (modul !== "ticari") { setAliciSorusu({ zorunlu: null, kayitliGerekli: true, sonra }); return; }
+    const v = musteri.tur === "kayitsiz" && (musteri.unvan.trim() || musteri.telefon.trim()) ? { ad: musteri.unvan, telefon: musteri.telefon } : null;
+    setHizliCari({ varsayilan: v, sonra });
+  };
   const odemeEkle = async (tur: OdemeTuru) => {
     if (!sepet.length) return showError("Sepet boş.");
     if (toplam.genelToplam <= 0) return showError("Fiş toplamı sıfır.");
@@ -546,7 +556,7 @@ export const HizliSatisPage: React.FC = () => {
     };
     if (tur === 1) {
       if (musteri.tur !== "kayitli" || !musteri.cariKartId) {
-        setAliciSorusu({ zorunlu: null, kayitliGerekli: true, sonra: (m) => { setMusteri(m); void fiyatListesiUygula(m); if (m.tur === "kayitli" && m.cariKartId) ekle({}, m); } });
+        kayitliCariIste((m) => { setMusteri(m); void fiyatListesiUygula(m); if (m.tur === "kayitli" && m.cariKartId) ekle({}, m); });
         return;
       }
       return ekle({});
@@ -1099,7 +1109,7 @@ export const HizliSatisPage: React.FC = () => {
       <ParcaliTahsilatModal acik={parcaliAcik} genelToplam={toplam.genelToplam} odemeTurleri={odemeTurleri as OdemeTuru[]} mevcut={odemeler} musteri={musteri}
         posSecenekleri={parcaliSecenekler?.pos || []} bankaSecenekleri={parcaliSecenekler?.banka || []} bankaTamami={modul === "doviz"}
         kapat={() => { setParcaliAcik(false); odakla(); }}
-        musteriSec={() => setAliciSorusu({ zorunlu: null, kayitliGerekli: true, sonra: (m) => { setMusteri(m); void fiyatListesiUygula(m); } })}
+        musteriSec={() => kayitliCariIste((m) => { setMusteri(m); void fiyatListesiUygula(m); })}
         onay={(liste) => { setParcaliAcik(false); setOdemeler(liste); setGiris(""); void tamamla(liste, musteri); }} />
       <UrunAramaModal acik={arama.acik} modul={modul} veri={veri} tip={tip} istatistik={istatistik} aramaMetni={arama.metin}
         kapat={() => { setArama({ acik: false, metin: "" }); odakla(); }}
@@ -1127,6 +1137,9 @@ export const HizliSatisPage: React.FC = () => {
       <IskontoModal acik={iskontoAcik} brut={yuvarla2(toplam.genelToplam + toplam.indirim)} hasKuru={veri ? urunKuru(veri.kurlar, { kod: "HAS", urunTipi: 1 }, 1) : 0}
         fiyatYetkisi={fiyatYetkisi} elleVar mevcut={indirim} kapat={() => { setIskontoAcik(false); odakla(); }}
         onay={(i) => { setIndirim(i); setOdemeler([]); setIskontoAcik(false); odakla(); }} />
+      <HizliCariSecici show={!!hizliCari} varsayilan={hizliCari?.varsayilan} api={{ telefonla: HizliSatisService.cariTelefonla, ac: HizliSatisService.cariHizliAc }}
+        onHide={() => { setHizliCari(null); odakla(); }}
+        onSelect={(c) => { const f = hizliCari?.sonra; setHizliCari(null); void caridenMusteri(c).then((m) => { f?.(m); odakla(); }); }} />
       <AliciModal acik={!!aliciSorusu} musteri={musteri} zorunlu={aliciSorusu?.zorunlu ?? null} kayitliGerekli={aliciSorusu?.kayitliGerekli}
         kapat={() => { setAliciSorusu(null); odakla(); }} onay={(m) => { const f = aliciSorusu?.sonra; setAliciSorusu(null); if (f) f(m); else setMusteri(m); odakla(); }} />
     </div>

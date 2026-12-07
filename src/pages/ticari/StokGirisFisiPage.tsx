@@ -14,6 +14,7 @@ import { girisSatirHesapla, yuvarla2, teraziMiktari } from "../../../Backend/src
 import { StokKartSecici } from "./StokKartSecici";
 import { StokKartModal } from "./StokKartModal";
 import { YETKI_YOK_MESAJI, useTicariYetki } from "./useTicariYetki";
+import { useKaydedilmemisCikis } from "../../hooks/useKaydedilmemisCikis";
 
 interface Satir {
   anahtar: string;
@@ -70,10 +71,15 @@ export const StokGirisFisiPage: React.FC = () => {
   // Kayıtlı fiş dürbünü (düzeltmede; docs/FIS_TARIH_VE_DURBUN_YOL_HARITASI.md D1–D4)
   const [durbunAcik, setDurbunAcik] = useState(false);
   const okutRef = useRef<HTMLInputElement | null>(null);
+  // §17 İ6: kaydedilmemiş fişle çıkış (satır, tedarikçi, belge no ya da açıklama; okunan / kaydedilen hâlden farklıysa)
+  const cikis = useKaydedilmemisCikis(
+    JSON.stringify([cari?.id ?? null, belgeNo.trim(), aciklama.trim(), satirlar.map((x) => [x.stokKartId, x.miktar, x.birimFiyat, x.kdvOrani, x.skt, x.partiNo])]),
+    satirlar.length > 0 || !!cari || !!belgeNo.trim() || !!aciklama.trim());
 
   const temizle = useCallback(async () => {
     setCari(null); setBelgeNo(""); setAciklama(""); setSatirlar([]); setOkut("");
     setTarih(yerelTarih()); setSaat(yerelSaat());
+    cikis.kaydedildi();
     setFisNo(await TicariService.girisSiraNo().catch(() => ""));
     setTimeout(() => okutRef.current?.focus(), 100);
   }, []);
@@ -94,6 +100,7 @@ export const StokGirisFisiPage: React.FC = () => {
         setBelgeNo(f.belgeNo || ""); setAciklama(f.aciklama || "");
         setSatirlar((f.satirlar || []).map((s) => ({ anahtar: yeniAnahtar(), stokKartId: s.stokKartId, kod: s.kod || "", ad: s.ad || "", birim: s.birim || "",
           miktar: metin(s.miktar), birimFiyat: metin(s.birimFiyat), kdvOrani: s.kdvOrani, skt: s.skt || "", partiNo: s.partiNo || "", sktTakibi: !!s.sktTakibi })));
+        cikis.kaydedildi();
       })
       .catch((e) => showError(e?.message || "Fiş okunamadı."))
       .finally(() => setYukleniyor(false));
@@ -163,7 +170,7 @@ export const StokGirisFisiPage: React.FC = () => {
       });
       if (r.uyari) showWarning(r.uyari);
       showSuccess(`${r.fis.fisNo} numaralı stok giriş fişi kaydedildi.${r.fis.cariHareketId ? " Tedarikçiye alacak yazıldı." : ""}`);
-      if (id) navigate(`/ticari/stok-giris-fisi?id=${r.fis.stokGirisId}`, { replace: true });
+      if (id) { navigate(`/ticari/stok-giris-fisi?id=${r.fis.stokGirisId}`, { replace: true }); cikis.kaydedildi(); }
       else await temizle();
     } catch (e: any) {
       if (eksiStokUyarisiMi(e)) tekrar = window.confirm(e.message);
@@ -180,7 +187,7 @@ export const StokGirisFisiPage: React.FC = () => {
     try {
       await TicariService.girisSil(id, onay);
       showSuccess("Fiş silindi.");
-      navigate("/ticari/stok-giris-listesi");
+      cikis.sormadan(() => navigate("/ticari/stok-giris-listesi"));
     } catch (e: any) {
       if (eksiStokUyarisiMi(e) && window.confirm(e.message)) return sil(true);
       showError(e?.message || "Fiş silinemedi.");
@@ -345,9 +352,10 @@ export const StokGirisFisiPage: React.FC = () => {
           { header: "Belge No", width: "110px", render: (g) => g.belgeNo || "" },
           { header: "Toplam", width: "110px", align: "right", render: (g) => `${para(g.genelToplam)} TL` },
         ]}
-        onSelect={(g) => { setDurbunAcik(false); navigate(`/ticari/stok-giris-fisi?id=${g.stokGirisId}`); }}
+        onSelect={(g) => { setDurbunAcik(false); cikis.sor(() => navigate(`/ticari/stok-giris-fisi?id=${g.stokGirisId}`)); }}
         selectOnDoubleClick
       />
+      {cikis.pencere}
     </div>
   );
 };

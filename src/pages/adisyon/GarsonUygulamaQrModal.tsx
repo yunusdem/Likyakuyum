@@ -3,7 +3,7 @@ import { Alert, Button, Form, Modal, Spinner } from "react-bootstrap";
 import { IconCopy, IconPrinter } from "@tabler/icons-react";
 import QRCode from "qrcode";
 import { AdisyonService } from "../../services/adisyonService";
-import { garsonAdresi } from "./uygulamaKurulum";
+import { garsonAdresi, kanonikKoken } from "./uygulamaKurulum";
 
 const kac = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -18,7 +18,9 @@ export const yerelAdresMi = (koken: string) => {
  */
 export const GarsonUygulamaQrModal: React.FC<{ show: boolean; kapat: () => void }> = ({ show, kapat }) => {
   const [musteriNo, setMusteriNo] = useState("");
-  const [koken, setKoken] = useState(() => window.location.origin);
+  // §17 İ5 S9-b: canlıda QR hangi adresten (likyakuyum.com, www…) üretilirse üretilsin sabit https://likyaerp.com: telefonda tek garson
+  // uygulaması ve tek bellek (adres değişince simge, müşteri no ve oturum ayrı kalıyordu); test / yerel adres olduğu gibi
+  const [koken, setKoken] = useState(() => kanonikKoken(window.location.origin));
   const [yukleniyor, setYukleniyor] = useState(false);
   const [resim, setResim] = useState("");
   const [kopyalandi, setKopyalandi] = useState(false);

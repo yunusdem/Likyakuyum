@@ -1,5 +1,7 @@
 import { apiClient, getEffectiveApiUrl } from "./apiClient";
+import { dosyaGetir } from "./raporService";
 import type { SecimSatiri } from "../../Backend/src/services/adisyon/adisyonHesap";
+import type { HizliCariSonuc } from "../../Backend/src/services/hizliCari/hizliCariKural";
 
 /** Adisyon istemcisi (docs/TICARI_ADISYON_YOL_HARITASI.md): masa / garson / mutfak */
 export interface AdisyonAyarlari {
@@ -17,6 +19,10 @@ export interface AdisyonAyarlari {
   /** §15 RD14: varsayılan sipariş yazıcısı ve Adisyon Al fişinin yazıcısı (Yazıcı Tanımları'ndaki Windows yazıcı adı; boş = yok) */
   siparisYazici?: string | null;
   adisyonYazici?: string | null;
+  /** §17 İ7 S6: grubu hiçbir hazırlık yerine bağlı olmayan ürün bu yerin mutfak ekranına düşer (fiş yazıcısı değişmez); boş = yok */
+  varsayilanMutfakYeri?: number | null;
+  /** §17 İ1 S25: masa ekranı, garson telefonu ve misafir siparişinde ürün görselleri (stok kartı resmi); varsayılan açık */
+  urunGorseli?: boolean;
 }
 /** Masa QR kodları (§11 M4) */
 export interface MasaQrListesi { musteriNo: string | null; acik: boolean; masalar: { masaId: number; ad: string; bolgeId: number; bolge: string; aktif: boolean; anahtar: string }[] }
@@ -25,7 +31,9 @@ export interface MasaTanim { masaId: number; bolgeId: number; ad: string; sira: 
 export interface BolgeTanim { bolgeId: number; ad: string; sira: number; fiyatListesiId: number | null; fiyatListesiAd: string | null; aktif: boolean; masalar: MasaTanim[] }
 export interface HazirlikYeri { yerId: number; ad: string; yazici: string | null; ekran: boolean; aktif: boolean; grupSayisi: number }
 /** §15 RD13: yazici null = varsayılan sipariş yazıcısı, "" = yazdırma yok, dolu = o yazıcı */
-export interface GrupYer { stokGrupId: number; ad: string; yerId: number | null; yazici?: string | null }
+export interface GrupYer { stokGrupId: number; ad: string; yerId: number | null; yazici?: string | null; /** §17 İ7: bilerek hiçbir mutfak ekranına gitmez (varsayılan ekran da almaz) */ ekranYok?: boolean }
+/** §17 İ7 S6: eşlenmemiş ürün grupları (varsayılan mutfak ekranı yoksa bu ürünler hiçbir ekrana düşmez) */
+export interface MutfakUyarisi { gruplar: string[]; grupsuzUrun: number }
 export interface Secenek { secenekId: number; ad: string; ekFiyat: number; sira: number; aktif: boolean }
 export interface SecenekGrubu { sgId: number; ad: string; zorunlu: boolean; coklu: boolean; aktif: boolean; kartSayisi: number; secenekler: Secenek[] }
 export interface Porsiyon { porsiyonId?: number; ad: string; carpan: number; fiyat: number | null; sira?: number }
@@ -63,7 +71,7 @@ export const AdisyonService = {
   async masaKaydet(g: { masaId?: number | null; bolgeId: number; ad: string; sira?: number | null; kisi?: number | null; aktif?: boolean }): Promise<{ masaId: number }> {
     return (g.masaId ? await apiClient.put(`/adisyon/tanim/masa/${g.masaId}`, g) : await apiClient.post("/adisyon/tanim/masa", g)).data;
   },
-  async masaTopluEkle(g: { bolgeId: number; baslangic: number; bitis: number; onEk?: string | null; kisi?: number | null }): Promise<{ eklenen: number; atlanan: number }> {
+  async masaTopluEkle(g: { bolgeId: number; baslangic: number; bitis: number; onEk?: string | null; kisi?: number | null }): Promise<{ eklenen: number; atlanan: number; etkinlesen?: number; bolgePasif?: boolean }> {
     return (await apiClient.post("/adisyon/tanim/masa/toplu", g)).data;
   },
   async masaSil(id: number): Promise<Silme> {
@@ -81,7 +89,7 @@ export const AdisyonService = {
   async grupYerleri(): Promise<GrupYer[]> {
     return (await apiClient.get("/adisyon/tanim/grup-yer")).data;
   },
-  async grupYerKaydet(liste: { stokGrupId: number; yerId: number | null; yazici?: string | null }[]): Promise<GrupYer[]> {
+  async grupYerKaydet(liste: { stokGrupId: number; yerId: number | null; yazici?: string | null; ekranYok?: boolean }[]): Promise<GrupYer[]> {
     return (await apiClient.put("/adisyon/tanim/grup-yer", { liste })).data;
   },
   async secenekGruplari(): Promise<SecenekGrubu[]> {
@@ -118,6 +126,8 @@ export const AdisyonService = {
   async menu(bolgeId: number | null): Promise<AdisyonMenu> {
     return (await apiClient.get("/adisyon/menu", bolgeId ? { bolgeId } : undefined)).data;
   },
+  /** Ürün görseli (§17 İ1): oturumlu istek → görselin kendisi (sürümlü adres tarayıcıda önbelleklenir) */
+  urunGorseli: (stokKartId: number, surum: number): Promise<Blob> => dosyaGetir(`/adisyon/urun/${stokKartId}/resim?v=${surum}`, "image/*"),
   async getir(adisyonId: number): Promise<AdisyonAyrinti> {
     return (await apiClient.get(`/adisyon/kayit/${adisyonId}`)).data;
   },
@@ -139,8 +149,8 @@ export const AdisyonService = {
     return !!(await apiClient.get("/adisyon/yetkilerim")).data.yonetici;
   },
   /** Masa planı (§15 RD17): alanın masa yerleri */
-  async masaPlanKaydet(bolgeId: number, yerler: { masaId: number; x: number; y: number }[]): Promise<{ kaydedilen: number }> {
-    return (await apiClient.put("/adisyon/masa-plan", { bolgeId, yerler })).data;
+  async masaPlanKaydet(bolgeId: number, yerler: { masaId: number; x: number; y: number }[], onceki?: { masaId: number; x: number | null; y: number | null }[]): Promise<{ kaydedilen: number }> {
+    return (await apiClient.put("/adisyon/masa-plan", { bolgeId, yerler, ...(onceki ? { onceki } : {}) })).data;
   },
   async ikram(adisyonId: number, kalemler: KalemSecimi[], g: { ikram?: boolean; neden?: string; aciklama?: string; istekId?: string }): Promise<AdisyonAyrinti> {
     return (await apiClient.post(`/adisyon/kayit/${adisyonId}/ikram`, { kalemler, ...g })).data;
@@ -215,6 +225,13 @@ export const AdisyonService = {
   async odemeSil(odemeId: number): Promise<TahsilatSonucu> {
     return (await apiClient.delete(`/adisyon/odeme/${odemeId}`)).data;
   },
+  /** §17 İ2: ödemede kısa yoldan cari — telefonla bul / ad + telefonla aç (telefon adreste değil gövdede) */
+  async cariTelefonla(telefon: string): Promise<HizliCariSonuc> {
+    return (await apiClient.post("/adisyon/cari/telefon", { telefon })).data;
+  },
+  async cariHizliAc(g: { ad: string; telefon: string }): Promise<HizliCariSonuc> {
+    return (await apiClient.post("/adisyon/cari/hizli", g)).data;
+  },
   async kapat(adisyonId: number, g: { istekId: string; odemeler: OdemeGirdi[]; musteri?: MusteriGirdi | null }): Promise<TahsilatSonucu> {
     return (await apiClient.post(`/adisyon/kayit/${adisyonId}/kapat`, g)).data;
   },
@@ -259,6 +276,13 @@ export const AdisyonService = {
   async ekranAnahtariSil(yerId: number): Promise<void> {
     await apiClient.delete(`/adisyon/tanim/yer/${yerId}/ekran-anahtari`);
   },
+  /** Kodla bağlama (§17 İ7): 8 haneli, 15 dk geçerli; öbür tabletler düşmez */
+  async ekranKodu(yerId: number): Promise<{ yerId: number; yer: string; kod: string; dakika: number; bitis: string; musteriNo: string | null }> {
+    return (await apiClient.post(`/adisyon/tanim/yer/${yerId}/ekran-kodu`, {})).data;
+  },
+  async mutfakDurumu(): Promise<{ uyari: MutfakUyarisi | null; varsayilan: { yerId: number; ad: string; gecerli: boolean } | null }> {
+    return (await apiClient.get("/adisyon/tanim/mutfak-durumu")).data;
+  },
 };
 
 export interface KalemSecimi { kalemId: number; miktar?: number }
@@ -299,9 +323,11 @@ export interface HesapDurumu {
 export type TahsilatSonucu = AdisyonAyrinti & { hesap: HesapDurumu; kapandi?: boolean; faturaId?: number | null; faturaNo?: string | null };
 export interface UrunTasimaSonucu { kaynak: AdisyonAyrinti; hedef: AdisyonAyrinti; kaynakKapandi: boolean }
 export interface MutfakBekleyenFis { fisId: number; tur: number; deneme: number; hata: string | null; durdu: boolean; eskidi?: boolean; yer: string | null; masa: string | null; adisyonNo: string; kalem: number }
-export interface MutfakKalemi { kalemId: number; ad: string; miktar: number; birim: string; porsiyon: string | null; secim: string; notu: string | null; durum: number; hazirDakika: number | null }
+export interface MutfakKalemi { kalemId: number; ad: string; miktar: number; birim: string; porsiyon: string | null; secim: string; notu: string | null; durum: number; hazirDakika: number | null;
+  /** §17 İ7 S7: son 5 dk'da iptal edildi (kırmızı "İPTAL"; dokunulmaz, sayılmaz) */
+  iptal?: boolean; iptalDakika?: number }
 export interface MutfakGrubu { anahtar: string; adisyonId: number; adisyonNo: string; masa: string | null; bolge: string | null; musteri: string | null; adisyonTuru?: number; garson: string | null; yerId: number; yer: string; dakika: number; kalemler: MutfakKalemi[] }
-export interface MutfakSiparisleri { bekleyen: MutfakGrubu[]; hazir: MutfakGrubu[] }
+export interface MutfakSiparisleri { bekleyen: MutfakGrubu[]; hazir: MutfakGrubu[]; uyari?: MutfakUyarisi }
 
 // ───────────── Masa / sipariş tipleri (D3) ─────────────
 export interface MasaOzeti {
@@ -325,6 +351,8 @@ export function mutfakFisUyarisi(d: MutfakFisDurumu | undefined | null): string 
 export interface MenuUrunu {
   stokKartId: number; kod: string; ad: string; stokGrupId: number | null; birim: string; tartili: boolean; fiyat: number | null; kdvOrani: number;
   barkodlar: string[]; receteli: boolean; porsiyonlar: { porsiyonId: number; ad: string; carpan: number; fiyat: number | null }[]; secenekGrupIdler: number[];
+  /** §17 İ1: stok kartı görselinin sürümü (yoksa ya da görseller kapalıysa null); görsel ucuna ?v= olarak gider */
+  resim: number | null;
 }
 export interface AdisyonMenu { bolgeId: number | null; fiyatListesiId: number | null; gruplar: { stokGrupId: number | null; ad: string }[]; urunler: MenuUrunu[]; secenekGruplari: SecenekGrubu[] }
 export interface AdisyonKalemi {
@@ -421,8 +449,11 @@ export function adisyonOlaylarinaBaglan(cb: { olay: (l: AdisyonOlayi[]) => void;
               else if (satir.startsWith("data:")) veri.push(satir.slice(5).trimStart());
             }
             if (olay === "hazir") { hazir = true; hataSayisi = 0; clearTimeout(bekleme); durum("canli"); cb.olay([]); }
-            // Y10: sunucu oturumu kapattı (çıkış / PIN değişti): yeniden bağlanmada uzun bekleme; ekranın kendi isteği 401 alıp girişe döner
-            else if (olay === "oturum") yetkisiz = true;
+            // Y10: sunucu oturumu kapattı (çıkış / PIN değişti / mutfak bağlantısı yenilendi): yeniden bağlanmada uzun bekleme; ekran
+            // hemen yeniden okur, kendi isteği 401 alıp girişe / "bağlantı geçersiz" ekranına döner (§17 İ7 M4)
+            else if (olay === "oturum") { yetkisiz = true; cb.olay([]); }
+            // §17 İ7 M6: sunucunun olay okuyucusu hata veriyorsa akış açık ama olay gelmez → ekran kendisi yoklar; düzelince yeniden canlı
+            else if (olay === "saglik" && hazir) { try { durum(JSON.parse(veri.join("\n"))?.ok === false ? "yoklama" : "canli"); } catch { /* bozuk parça */ } }
             else if (olay === "message" && veri.length) { try { const l = JSON.parse(veri.join("\n")); if (Array.isArray(l)) cb.olay(l); } catch { /* bozuk parça */ } }
           }
         }

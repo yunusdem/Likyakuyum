@@ -8,6 +8,7 @@ import { useToast } from "../../context/ToastContext";
 import { FireFisi, FireListesi, StokKart, TicariService, eksiStokUyarisiMi, miktarYaz, para } from "../../services/ticariService";
 import { tartiBirimi, tartiMetniCoz } from "../../../Backend/src/services/ticari/ticariHesap";
 import { StokKartSecici } from "./StokKartSecici";
+import { useKaydedilmemisCikis } from "../../hooks/useKaydedilmemisCikis";
 import { stokBarkodCoz } from "./stokBarkod";
 import { YETKI_YOK_MESAJI, useTicariYetki } from "./useTicariYetki";
 
@@ -53,6 +54,10 @@ export const TicariFireFisiPage: React.FC = () => {
   const [lVeri, setLVeri] = useState<FireListesi | null>(null);
   const okutRef = useRef<HTMLInputElement>(null);
 
+  // §17 İ6: kaydedilmemiş fire fişiyle çıkış (satır ya da açıklama; okunan / kaydedilen hâlden farklıysa)
+  const cikis = useKaydedilmemisCikis(JSON.stringify([aciklama.trim(), satirlar.map((x) => [x.stokKartId, x.miktar, x.neden])]), satirlar.length > 0 || !!aciklama.trim());
+  const cikisKaydedildi = cikis.kaydedildi;
+
   useEffect(() => { TicariService.fireNedenleri().then(setNedenler).catch(() => setNedenler([])); }, []);
 
   const ac = useCallback(async (id: number) => {
@@ -62,17 +67,18 @@ export const TicariFireFisiPage: React.FC = () => {
       setTarih(yerelZaman(new Date(f.tarih)));
       setAciklama(f.aciklama || "");
       setSatirlar(f.satirlar.map((x) => ({ anahtar: anahtar(), stokKartId: x.stokKartId, kod: x.kod, ad: x.ad, birim: x.birim, miktar: metin(x.miktar), neden: x.neden, maliyet: x.maliyet })));
+      cikisKaydedildi();
     } catch (e: any) {
       showError(e?.message || "Fire fişi açılamadı.");
     }
-  }, [showError]);
+  }, [showError, cikisKaydedildi]);
 
   useEffect(() => {
     const id = Number(new URLSearchParams(location.search).get("id"));
     if (id > 0) void ac(id);
   }, [location.search]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const yeni = () => { setFis(null); setAciklama(""); setSatirlar([]); setTarih(yerelZaman()); setOkut(""); navigate("/ticari/fire-fisi", { replace: true }); };
+  const yeni = () => { setFis(null); setAciklama(""); setSatirlar([]); setTarih(yerelZaman()); setOkut(""); cikisKaydedildi(); navigate("/ticari/fire-fisi", { replace: true }); };
 
   const ekle = (k: StokKart, miktar: number) => {
     setSatirlar((p) => [...p, { anahtar: anahtar(), stokKartId: k.stokKartId, kod: k.kod, ad: k.ad, birim: k.birim, miktar: tartiBirimi(k.birim) && miktar === 1 ? "" : metin(miktar), neden: nedenler[0] || "Bozulma" }]);
@@ -210,7 +216,7 @@ export const TicariFireFisiPage: React.FC = () => {
             <thead><tr><th>Tarih</th><th>Fire no</th><th>Kod</th><th>Ürün</th><th className="text-end">Miktar</th><th>Neden</th><th className="text-end">Maliyet</th></tr></thead>
             <tbody>
               {(lVeri?.satirlar || []).map((x) => (
-                <tr key={`${x.fireId}-${x.satirNo}`} role="button" onClick={() => { setSekme("fis"); navigate(`/ticari/fire-fisi?id=${x.fireId}`); }}>
+                <tr key={`${x.fireId}-${x.satirNo}`} role="button" onClick={() => cikis.sor(() => { setSekme("fis"); navigate(`/ticari/fire-fisi?id=${x.fireId}`); })}>
                   <td>{new Date(x.tarih).toLocaleString("tr-TR", { dateStyle: "short", timeStyle: "short" })}</td><td>{x.fireNo}</td><td className="text-muted">{x.kod}</td><td>{x.ad}</td>
                   <td className="text-end">{miktarYaz(x.miktar)} {x.birim}</td><td>{x.neden}</td><td className="text-end">{para(x.maliyet)}</td>
                 </tr>
@@ -230,7 +236,8 @@ export const TicariFireFisiPage: React.FC = () => {
           { header: "Maliyet", align: "right", render: (x) => para(x.maliyet) },
         ]}
         filterFn={(x, t) => x.fireNo.toLocaleLowerCase("tr-TR").includes(t.toLocaleLowerCase("tr-TR"))}
-        onSelect={(x) => { setKayitlar(null); navigate(`/ticari/fire-fisi?id=${x.fireId}`); }} />
+        onSelect={(x) => { setKayitlar(null); cikis.sor(() => navigate(`/ticari/fire-fisi?id=${x.fireId}`)); }} />
+      {cikis.pencere}
     </div>
   );
 };

@@ -4,7 +4,7 @@ import { Alert, Button, Card, Col, Form, InputGroup, Row, Spinner } from "react-
 import { IconDeviceFloppy, IconSettings } from "@tabler/icons-react";
 import ERPToolbar from "../../components/common/ERPToolbar";
 import { useToast } from "../../context/ToastContext";
-import { AdisyonAyarlari, AdisyonService } from "../../services/adisyonService";
+import { AdisyonAyarlari, AdisyonService, HazirlikYeri, MutfakUyarisi } from "../../services/adisyonService";
 import { adisyonNo } from "../../../Backend/src/services/adisyon/adisyonHesap";
 import { MutfakIstasyonKarti } from "./MutfakIstasyonKarti";
 import { QrMenuAyarKarti } from "./QrMenuAyarKarti";
@@ -25,6 +25,7 @@ export const AdisyonAyarlarPage: React.FC = () => {
   const [servisOrani, setServisOrani] = useState("10");
   const [stokTakibi, setStokTakibi] = useState(true);
   const [misafirSiparis, setMisafirSiparis] = useState(false);
+  const [urunGorseli, setUrunGorseli] = useState(true);
   const [birimKodu, setBirimKodu] = useState("AD");
   const [vezneId, setVezneId] = useState("");
   const [vezneler, setVezneler] = useState<VezneItem[]>([]);
@@ -34,24 +35,33 @@ export const AdisyonAyarlarPage: React.FC = () => {
   const [siparisYazici, setSiparisYazici] = useState("");
   const [adisyonYazici, setAdisyonYazici] = useState("");
   const yazicilar = useYaziciTanimlari();
+  // §17 İ7 S6: varsayılan mutfak ekranı (grubu eşlenmemiş ürünler bu ekrana düşer)
+  const [mutfakYeri, setMutfakYeri] = useState("");
+  const [yerler, setYerler] = useState<HazirlikYeri[]>([]);
+  const [mutfakUyarisi, setMutfakUyarisi] = useState<MutfakUyarisi | null>(null);
   const [kaydediliyor, setKaydediliyor] = useState(false);
   const [hata, setHata] = useState<string | null>(null);
 
   const doldur = (x: AdisyonAyarlari) => {
     setA(x); setKdv(x.kdvVarsayilan === null ? "" : String(x.kdvVarsayilan)); setServisAcik(x.servisAcik);
-    setServisOrani(String(x.servisOrani).replace(".", ",")); setStokTakibi(x.stokTakibi); setMisafirSiparis(!!x.misafirSiparis); setBirimKodu(x.birimKodu); setVezneId(x.vezneId ? String(x.vezneId) : ""); setPosId(x.posCihaziId ? String(x.posCihaziId) : "");
-    setSiparisYazici(x.siparisYazici || ""); setAdisyonYazici(x.adisyonYazici || "");
+    setServisOrani(String(x.servisOrani).replace(".", ",")); setStokTakibi(x.stokTakibi); setMisafirSiparis(!!x.misafirSiparis); setUrunGorseli(x.urunGorseli !== false); setBirimKodu(x.birimKodu); setVezneId(x.vezneId ? String(x.vezneId) : ""); setPosId(x.posCihaziId ? String(x.posCihaziId) : "");
+    setSiparisYazici(x.siparisYazici || ""); setAdisyonYazici(x.adisyonYazici || ""); setMutfakYeri(x.varsayilanMutfakYeri ? String(x.varsayilanMutfakYeri) : "");
   };
+  const mutfakDurumuOku = () => AdisyonService.mutfakDurumu().then((d) => setMutfakUyarisi(d.uyari)).catch(() => setMutfakUyarisi(null));
   useEffect(() => {
     AdisyonService.ayarlar().then(doldur).catch((e) => setHata(e?.message || "Ayarlar alınamadı."));
     CashDeskService.getVezneler().then((l) => setVezneler(l || [])).catch(() => setVezneler([]));
+    AdisyonService.yerler().then(setYerler).catch(() => setYerler([]));
+    void mutfakDurumuOku();
     PosCihaziService.getPosCihazlari().then((l: any[]) => setPoslar((l || []).map((x: any) => ({ id: Number(x.posCihaziId ?? x.id), ad: [x.kod, x.ad].filter(Boolean).join(" · ") })).filter((x) => x.id > 0))).catch(() => setPoslar([]));
   }, []);
 
   const kaydet = async () => {
     setKaydediliyor(true);
     try {
-      doldur(await AdisyonService.ayarKaydet({ kdvVarsayilan: kdv === "" ? null : Number(kdv), servisAcik, servisOrani: Number(servisOrani.replace(",", ".")), stokTakibi, misafirSiparis, birimKodu, vezneId: vezneId ? Number(vezneId) : null, posCihaziId: posId ? Number(posId) : null, siparisYazici, adisyonYazici }));
+      doldur(await AdisyonService.ayarKaydet({ kdvVarsayilan: kdv === "" ? null : Number(kdv), servisAcik, servisOrani: Number(servisOrani.replace(",", ".")), stokTakibi, misafirSiparis, urunGorseli, birimKodu, vezneId: vezneId ? Number(vezneId) : null, posCihaziId: posId ? Number(posId) : null, siparisYazici, adisyonYazici,
+        varsayilanMutfakYeri: mutfakYeri ? Number(mutfakYeri) : null }));
+      void mutfakDurumuOku();
       // RD16: yazıcı seçimi yapılan (kasa) bilgisayar fiş basan bilgisayar olur
       if (siparisYazici || adisyonYazici) buBilgisayarFisBasar();
       showSuccess("Adisyon ayarları kaydedildi.");
@@ -99,6 +109,8 @@ export const AdisyonAyarlarPage: React.FC = () => {
                   label={<div><div className="fw-semibold">Stok takibi</div><div className="small text-muted">Kapalıysa satılan ürünler stoktan düşmez (yalnız Adisyon kullanan kafe).</div></div>} />
                 <Form.Check type="switch" id="adisyon-misafir" className="mb-3" checked={misafirSiparis} onChange={(e) => setMisafirSiparis(e.target.checked)}
                   label={<div><div className="fw-semibold">Masadan misafir siparişi (QR / masa PIN'i)</div><div className="small text-muted">Misafir masadaki QR kodu okutup garsonun verdiği PIN'le menüyü görür, sipariş verir, hesap ister. QR kodları: Tanımlar › Bölge / Masa.</div></div>} />
+                <Form.Check type="switch" id="adisyon-urun-gorseli" className="mb-3" checked={urunGorseli} onChange={(e) => setUrunGorseli(e.target.checked)}
+                  label={<div><div className="fw-semibold">Ürün görsellerini göster</div><div className="small text-muted">Masa ekranındaki ürün düğmelerinde, garson telefonunda ve misafir siparişinde stok kartının görseli görünür. Görseli olmayan ürün yazılı kalır.</div></div>} />
                 <Form.Group>
                   <Form.Label className="small fw-bold mb-1">Adisyon numarası ön eki</Form.Label>
                   <Form.Control size="sm" aria-label="Adisyon numarası ön eki" maxLength={3} style={{ maxWidth: 120 }} value={birimKodu} onChange={(e) => setBirimKodu(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))} />
@@ -120,6 +132,29 @@ export const AdisyonAyarlarPage: React.FC = () => {
                   </Form.Select>
                   <Form.Text>Garson telefonundan ya da POS hesabı seçilmeden alınan kart ödemesi bu hesaba yazılır. Birden çok POS hesabınız varsa seçin; seçilmezse hesapsız kart ödemesi alınamaz.</Form.Text>
                 </Form.Group>
+              </Card.Body>
+            </Card>
+          </Col>
+          <Col xs={12}>
+            <Card className="border shadow-xs">
+              <Card.Header className="bg-light py-2 fw-bold small">Mutfak ekranı</Card.Header>
+              <Card.Body>
+                <Form.Label className="small fw-bold mb-1">Varsayılan mutfak ekranı</Form.Label>
+                <Form.Select size="sm" aria-label="Varsayılan mutfak ekranı" value={mutfakYeri} onChange={(e) => setMutfakYeri(e.target.value)} style={{ maxWidth: 360 }}>
+                  <option value="">Yok (hazırlık yeri seçilmemiş ürün hiçbir ekrana düşmez)</option>
+                  {yerler.filter((y) => (y.aktif && y.ekran) || String(y.yerId) === mutfakYeri).map((y) => <option key={y.yerId} value={y.yerId}>{y.ad}{!y.aktif || !y.ekran ? " (ekranı kapalı / pasif)" : ""}</option>)}
+                </Form.Select>
+                <Form.Text>
+                  Ürün grubu hiçbir hazırlık yerine bağlı değilse sipariş bu mutfak ekranına düşer (sipariş fişinin yazıcısı değişmez). İçecek gibi mutfağa
+                  gitmeyecek grupta Tanımlar › Hazırlık yerleri'nde "Hiçbir ekrana gitmez" seçin.
+                </Form.Text>
+                {!yerler.some((y) => y.aktif && y.ekran) && <Alert variant="secondary" className="py-1 small mt-2 mb-0">Mutfak ekranı açık bir hazırlık yeri yok. Önce Tanımlar › Hazırlık yerleri'nden ekleyin.</Alert>}
+                {mutfakUyarisi && (
+                  <Alert variant="warning" className="py-1 small mt-2 mb-0">
+                    Şu ürünler hiçbir mutfak ekranına düşmüyor: <b>{[...mutfakUyarisi.gruplar, ...(mutfakUyarisi.grupsuzUrun ? [`${mutfakUyarisi.grupsuzUrun} grupsuz ürün`] : [])].join(", ")}</b>.
+                    Varsayılan mutfak ekranı seçin ya da Tanımlar › Hazırlık yerleri'nde gruplara yer seçin.
+                  </Alert>
+                )}
               </Card.Body>
             </Card>
           </Col>

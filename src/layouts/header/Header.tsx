@@ -28,6 +28,9 @@ import {
   IconChevronRight,
   IconChevronLeft,
   IconShieldCheck,
+  IconPackage,
+  IconPackageImport,
+  IconReportMoney,
 } from "@tabler/icons-react";
 import { Container, ListGroup, Button } from "react-bootstrap";
 
@@ -95,6 +98,12 @@ const quickActions = [
     to: "/ticari/fiyat-gor",
     icon: <IconTag size={16} strokeWidth={2.4} style={{ color: "#047857" }} />,
   },
+  // §17 İ4 (Yavuz): Stok Kartları listesi, Stok Giriş Fişi, Ticari Gün Sonu Raporu (docs/TICARI_ADISYON_YOL_HARITASI.md S19–S21).
+  // Görünürlük öbürleri gibi: kısayol kodu (ust:stok-karti / ust:stok-giris / ust:gun-sonu) firmaya açık ve sayfa kullanıcının menü yetkisinde
+  { title: "Stok Kartı", to: "/ticari/stok-kartlari", icon: <IconPackage size={16} strokeWidth={2.4} style={{ color: "#7c3aed" }} /> },
+  { title: "Stok Giriş", to: "/ticari/stok-giris-fisi", icon: <IconPackageImport size={16} strokeWidth={2.4} style={{ color: "#0f766e" }} /> },
+  { title: "Gün Sonu", to: "/ticari/gun-sonu", icon: <IconReportMoney size={16} strokeWidth={2.4} style={{ color: "#9a3412" }} /> },
+  // §17 İ4 sonu
   {
     // Hızlı Satış (docs/HIZLI_SATIS_YOL_HARITASI.md, H3): en son kullanılan açık modülün dokunmatik satış ekranı
     title: "Hızlı Satış",

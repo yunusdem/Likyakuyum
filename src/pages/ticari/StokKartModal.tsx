@@ -1,16 +1,19 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Alert, Badge, Button, Col, Form, InputGroup, Modal, Row, Spinner } from "react-bootstrap";
-import { IconBarcode, IconDeviceFloppy, IconPhoto, IconPlus, IconTrash, IconX } from "@tabler/icons-react";
+import { IconBarcode, IconCrop, IconDeviceFloppy, IconPhoto, IconPlus, IconTrash, IconX } from "@tabler/icons-react";
 import { useToast } from "../../context/ToastContext";
 import { ProductDefinitionService, ProductItem } from "../../services/productDefinitionService";
-import { BIRIM_SECENEKLERI, KDV_SECENEKLERI, STOK_KONTROL_SECENEKLERI, StokGrup, StokKart, StokKartGirdi, TicariService, dosyaOku, miktarYaz } from "../../services/ticariService";
+import { BIRIM_SECENEKLERI, KDV_SECENEKLERI, STOK_KONTROL_SECENEKLERI, StokGrup, StokKart, StokKartGirdi, TicariService, miktarYaz } from "../../services/ticariService";
 import { CariKartItem, CariService } from "../../services/cariService";
 import { LookupModal } from "../../components/common/LookupModal";
 import { tartiBirimi } from "../../../Backend/src/services/ticari/ticariHesap";
 import { StokKartSecici } from "./StokKartSecici";
 import { useSayfaErisimi } from "../../hooks/useSayfaErisimi";
+import { useKaydedilmemisCikis } from "../../hooks/useKaydedilmemisCikis";
 import { miktarOku, paraOku } from "../../utils/sayiGirisi";
 import { MASA_FIYAT, kasaFiyatiKdvDahil, masaAlanlariDenetle, masaPorsiyonFiyati, porsiyonKasaDegeri } from "../../../Backend/src/services/adisyon/masaFiyat";
+import { UrunResimKirpModal, dosyadanKaynak } from "../../components/urunResim/UrunResimKirpModal";
+import { kaynakDosyaHatasi } from "../../utils/urunResimKirp";
 
 interface Props {
   show: boolean;
@@ -58,6 +61,18 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
   const restoranAcik = sayfaErisimi("/adisyon/masalar");
   const [masa, setMasa] = useState<{ satilir: boolean; fiyatTuru: number; fiyatDegeri: string; porsiyon: string; porsiyonSayisi: number }>({ satilir: false, fiyatTuru: MASA_FIYAT.DOGRUDAN, fiyatDegeri: "", porsiyon: "", porsiyonSayisi: 0 });
   const [masaOnay, setMasaOnay] = useState<string | null>(null);
+  // §17 İ6: açılıştaki (okunan / yeni kartta önden dolan) hâlden farklıysa pencere kapatılırken sorulur. Fiş ekranının üstünde açıldığından
+  // yönlendirici sarılmaz (fiş ekranı kendi sarar; açık pencere menüyü örter); sekme kapatma / yenileme uyarılır.
+  const cikis = useKaydedilmemisCikis(JSON.stringify([
+    g, barkod.trim(), tedarikci?.id ?? null,
+    birimler.map((b) => [b.birim, b.carpan, b.satisFiyati, b.barkodlar, b.yeniBarkod.trim()]),
+    listeFiyatlari.filter((l) => l.fiyat.trim() !== "").map((l) => [l.fiyatListesiId, l.fiyat]),
+    recete.map((r) => [r.malzemeKartId, r.miktar]),
+    masa,
+    resim === undefined ? "u" : resim === null ? "n" : `${resim.length}:${resim.slice(-40)}`,
+  ]), show && !yukleniyor, { bazli: true, yonlendirici: false });
+  const cikisKaydedildi = cikis.kaydedildi;
+  const kapat = () => cikis.sor(onHide);
   const birimBarkodEkle = (i: number) => {
     const b = (birimler[i]?.yeniBarkod || "").trim();
     if (!b) return;
@@ -102,15 +117,16 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
           setResim(k.resim ?? null);
         })
         .catch((e) => setHata(e?.message || "Kart okunamadı."))
-        .finally(() => setYukleniyor(false));
+        .finally(() => { setYukleniyor(false); cikisKaydedildi(); });
     } else {
       setKart(null);
       setG({ ...bos, ad: onAd || "", barkodlar: onBarkod ? [onBarkod.trim()] : [] });
       setResim(null);
       TicariService.fiyatListeleri(true).then((l) => setListeFiyatlari(l.map((x) => ({ fiyatListesiId: x.fiyatListesiId, ad: x.ad, fiyat: "" })))).catch(() => undefined);
+      cikisKaydedildi();
     }
     setTimeout(() => adRef.current?.focus(), 150);
-  }, [show, stokKartId, onBarkod, onAd]);
+  }, [show, stokKartId, onBarkod, onAd, cikisKaydedildi]);
 
   const alan = <K extends keyof StokKartGirdi>(k: K, v: StokKartGirdi[K]) => setG((p) => ({ ...p, [k]: v }));
 
@@ -136,11 +152,13 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
     }
   };
 
+  // §17 İ1 (S22–S23): seçilen resim önce kırpma penceresinde açılır (4:3, sürükle / büyüt); kart kırpılmış 1000×750 görseli saklar
+  const [kirpKaynak, setKirpKaynak] = useState<string | null>(null);
   const resimSec = async (f?: File | null) => {
     if (!f) return;
-    if (!f.type.startsWith("image/")) { setHata("Yalnız resim dosyası seçilebilir."); return; }
-    if (f.size > 3 * 1024 * 1024) { setHata("Resim 3 MB'tan büyük olamaz."); return; }
-    setResim(await dosyaOku(f));
+    const h = kaynakDosyaHatasi(f.type, f.size);
+    if (h) { setHata(h); return; }
+    try { setKirpKaynak(await dosyadanKaynak(f)); } catch (e: any) { setHata(e?.message || "Dosya okunamadı."); }
   };
 
   // Masa alanlarının sunucuya gidecek hâli (Kg kartında gram → kg) ve hesaplanan masa porsiyon fiyatı
@@ -185,6 +203,7 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
       if (resim !== undefined && resim !== (kart?.resim ?? null)) girdi.resim = resim;
       const k = await TicariService.kartKaydet(girdi);
       showSuccess(`${k.kod} ${k.ad} kaydedildi.`);
+      cikisKaydedildi();
       onSaved(k);
     } catch (e: any) {
       setHata(e?.message || "Kart kaydedilemedi.");
@@ -195,7 +214,7 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
   };
 
   return (
-    <Modal show={show} onHide={onHide} size="lg" centered backdrop="static"
+    <Modal show={show} onHide={kapat} size="lg" centered backdrop="static"
       onKeyDown={(e: React.KeyboardEvent) => { if (e.key === "F1") { e.preventDefault(); void kaydet(); } }}>
       <Modal.Header closeButton className="bg-light py-2">
         <Modal.Title className="fs-6 fw-bold">{stokKartId ? `Stok Kartı Düzeltme — ${kart?.kod || ""}` : "Yeni Stok Kartı"}</Modal.Title>
@@ -461,8 +480,9 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
               <div className="d-flex gap-1 mt-1">
                 <Form.Label className="btn btn-sm btn-outline-primary mb-0 flex-grow-1">
                   Resim seç
-                  <Form.Control type="file" accept="image/*" hidden onChange={(e) => resimSec((e.target as HTMLInputElement).files?.[0])} />
+                  <Form.Control type="file" accept="image/*" hidden onChange={(e) => { const i = e.target as HTMLInputElement; void resimSec(i.files?.[0]); i.value = ""; }} />
                 </Form.Label>
+                {resim && <Button size="sm" variant="outline-secondary" title="Görseli kırp / yeniden konumla" aria-label="Görseli kırp" onClick={() => setKirpKaynak(resim)}><IconCrop size={14} /></Button>}
                 {resim && <Button size="sm" variant="outline-danger" title="Resmi kaldır" onClick={() => setResim(null)}><IconTrash size={14} /></Button>}
               </div>
               {kart && (
@@ -495,7 +515,7 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
         }} />
       <Modal.Footer className="bg-light py-2">
         <span className="me-auto small text-muted">F1: Kaydet · Yalnız ürün adı zorunlu</span>
-        <Button variant="outline-secondary" size="sm" onClick={onHide}>Vazgeç</Button>
+        <Button variant="outline-secondary" size="sm" onClick={kapat}>Vazgeç</Button>
         <Button variant="primary" size="sm" disabled={kaydediliyor || yukleniyor} onClick={() => void kaydet()}>
           {kaydediliyor ? <Spinner size="sm" className="me-1" /> : <IconDeviceFloppy size={15} className="me-1" />}Kaydet
         </Button>
@@ -509,6 +529,9 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
           <Button variant="success" size="sm" autoFocus onClick={() => { setMasaOnay(null); void kaydet(true); }}>Evet, bu fiyattan kaydet</Button>
         </Modal.Footer>
       </Modal>
+      <UrunResimKirpModal show={!!kirpKaynak} kaynak={kirpKaynak} baslik="Ürün görselini kırp" onKapat={() => setKirpKaynak(null)}
+        onKaydet={(url) => { setResim(url); setKirpKaynak(null); }} />
+      {cikis.pencere}
     </Modal>
   );
 };

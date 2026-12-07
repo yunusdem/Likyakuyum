@@ -1,5 +1,6 @@
 import { apiClient } from "./apiClient";
 import { SiraAlani, SiraOgesi, adSadelestir, ilkKonum, kimlikAta, sonrakiKonum, yolEkranAdi } from "../utils/girisSirasi";
+import { personelOturumsuzSayfa } from "../utils/personelOturumsuz";
 
 /**
  * Kullanıcıya özel giriş sırası (docs/FIRMA_OZEL_AYARLAR_YOL_HARITASI.md, K3–K5).
@@ -32,7 +33,8 @@ export const girisSirasiService = {
   /** Sıralar bu oturum için yüklü değilse yükler (hata sessizdir: kayıt yoksa ekranın kendi sırası geçerli) */
   hazirla(): Promise<void> {
     const oturum = oturumAnahtari();
-    if (!oturum) {
+    // §17 İ5 S9-a: garson / mutfak / misafir / menü adreslerinde ana programın oturumuyla arka plan isteği yok
+    if (!oturum || personelOturumsuzSayfa()) {
       yuklenenOturum = null;
       siralar = {};
       return Promise.resolve();

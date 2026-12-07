@@ -11,6 +11,7 @@ import { PosCihaziItem, PosCihaziService } from "../../services/posCihaziService
 import { BankaHesapItem, BankaService } from "../../services/bankaService";
 import { TicariIadeKaynagi, TicariOdeme, TicariSatisListeSatiri, TicariService, miktarYaz, para } from "../../services/ticariService";
 import { iadeSatirTutari } from "../../../Backend/src/services/ticari/ticariHesap";
+import { useKaydedilmemisCikis } from "../../hooks/useKaydedilmemisCikis";
 
 /**
  * Ticari › Satış İadesi (docs/TICARI_ADISYON_YOL_HARITASI.md, TA6). Asıl satış fişi seçilir, satır başına iade miktarı
@@ -53,6 +54,9 @@ export const TicariIadeFisiPage: React.FC = () => {
     PosCihaziService.getPosCihazlari().then(setPoslar).catch(() => setPoslar([]));
   }, []);
 
+  // §17 İ6: kaydedilmemiş iadeyle çıkış (iade miktarı ya da açıklama yazıldıysa; kayıttan sonra sorulmaz)
+  const cikis = useKaydedilmemisCikis("", !!kaynak && !sonuc && (Object.values(miktarlar).some((v) => sayi(v) > 0) || !!nedenAciklama.trim()));
+
   const fisAc = async (asilId: number) => {
     setYukleniyor(true);
     setHata(null);
@@ -92,7 +96,7 @@ export const TicariIadeFisiPage: React.FC = () => {
     if (!no) { void seciciAc(); return; }
     const l = await TicariService.satisListe({ arama: no, tip: 1, limit: 20 }).catch(() => [] as TicariSatisListeSatiri[]);
     const tam = l.find((x) => x.faturaNo.toLocaleUpperCase("tr-TR") === no.toLocaleUpperCase("tr-TR")) || (l.length === 1 ? l[0] : undefined);
-    if (tam) void fisAc(tam.faturaId);
+    if (tam) cikis.sor(() => void fisAc(tam.faturaId));
     else { setFisler(l); setSecici(true); }
   };
   const seciciAc = async () => {
@@ -338,11 +342,12 @@ export const TicariIadeFisiPage: React.FC = () => {
           { header: "Tutar", width: "100px", align: "right", render: (x) => para(x.genelToplam) },
         ]}
         filterFn={(x, t) => `${x.faturaNo} ${x.aliciUnvan}`.toLocaleLowerCase("tr-TR").includes(t.toLocaleLowerCase("tr-TR"))}
-        onSelect={(x) => { setSecici(false); void fisAc(x.faturaId); }} />
+        onSelect={(x) => { setSecici(false); cikis.sor(() => void fisAc(x.faturaId)); }} />
       <LookupModal<CariKartItem> show={cariSecici} onHide={() => setCariSecici(false)} title="Cari seç" items={cariler || []} isLoading={!cariler}
         columns={[{ header: "Kod", width: "120px", render: (x) => x.kod, highlight: true }, { header: "Ad", render: (x) => x.ad }]}
         filterFn={(x, t) => `${x.kod} ${x.ad}`.toLocaleLowerCase("tr-TR").includes(t.toLocaleLowerCase("tr-TR"))}
         onSelect={(x) => { setCariSecici(false); setCari({ id: x.id, kod: x.kod, ad: x.ad }); }} />
+      {cikis.pencere}
     </div>
   );
 };

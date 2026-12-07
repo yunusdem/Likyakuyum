@@ -1,10 +1,11 @@
 import sql from "mssql";
 import { ApiError } from "../utils/ApiError.js";
 import { DbBaglam } from "./ticariStokSql.repository.js";
-import { AdisyonTanimSqlRepository, GRUP_YAZICI_ONEKI, YAZDIRMA_YOK } from "./adisyonTanimSql.repository.js";
+import { AdisyonTanimSqlRepository, GRUP_YAZICI_ONEKI, GRUP_YER_YOK_ONEKI, YAZDIRMA_YOK } from "./adisyonTanimSql.repository.js";
+import { ekranYokGruplari, mutfakUyarisiTemizle } from "../services/adisyon/mutfakYonlendirme.js";
 import { SEVIYE, ekYetkiMetni, yetkiKumesi } from "../services/adisyon/adisyonHesap.js";
 import { tartiBirimi } from "../services/ticari/ticariHesap.js";
-import { PlanYeri, planDenetle, yerGecerli } from "../services/adisyon/masaPlan.js";
+import { PlanYeri, planDegistiMi, planDenetle, planOncekiOku, yerGecerli } from "../services/adisyon/masaPlan.js";
 import { olayTetikle, olayYaz } from "../services/adisyon/adisyonOlay.service.js";
 
 /**
@@ -29,6 +30,62 @@ async function islem<T>(ctx: DbBaglam | undefined, f: (tx: sql.Transaction) => P
   }
 }
 const tekilHatasi = (e: any, mesaj: string) => { if (/UQ_|UNIQUE|duplicate/i.test(String(e?.message || e))) throw ApiError.badRequest(mesaj); throw e; };
+
+/**
+ * Tanımlardaki bölge / masa değişikliği bütün ekranlara (kasa masaları, garson) hemen yansır (§17 İ8): olay "tanim" yazılır, açık
+ * ekranlar her olayda masaları yeniden okur (önceden en geç 60 sn'lik yoklamayı bekliyordu).
+ */
+async function tanimOlayi(tx: sql.Transaction, bolgeId: number | null) {
+  await olayYaz(tx, "tanim", { veri: { bolgeId } });
+}
+async function olayli<T>(ctx: DbBaglam | undefined, bolgeId: () => number | null, f: (tx: sql.Transaction) => Promise<T>): Promise<T> {
+  const r = await islem(ctx, async (tx) => { const v = await f(tx); await tanimOlayi(tx, bolgeId()); return v; });
+  olayTetikle(ctx ?? {});
+  return r;
+}
+
+/**
+ * Bölge pasif yapılırken (silme ya da "Etkin" kapatma) o anda ZATEN pasif olan masalar (§17 İ8): bölge yeniden etkin yapılınca yalnız
+ * bölgeyle birlikte pasife düşen masalar geri gelir. Önceden bölge etkin yapılınca masalar pasif kalıyor, ekranda "Bu bölgede masa yok"
+ * görünüyordu. TODVZ_ADISYON_AYAR satırları "BOLGE_ONCEDEN_PASIF:<bölge>:<parça>" (DEGER 400 karakter: kimlikler parçalara bölünür).
+ */
+const oncedenPasifOneki = (bolgeId: number) => `BOLGE_ONCEDEN_PASIF:${bolgeId}:`;
+export function kimlikParcalari(idler: number[], sinir = 380): string[] {
+  const parcalar: string[] = [];
+  let p = "";
+  for (const id of idler) {
+    const s = p ? `${p},${id}` : String(id);
+    if (s.length > sinir && p) { parcalar.push(p); p = String(id); } else p = s;
+  }
+  parcalar.push(p); // boş liste de bir satır: "kayıt var, önceden pasif masa yok"
+  return parcalar;
+}
+async function oncedenPasifYaz(tx: sql.Transaction, bolgeId: number) {
+  const on = oncedenPasifOneki(bolgeId);
+  const idler = (await new sql.Request(tx).input("B", sql.Int, bolgeId).query(`SELECT MASA_ID FROM dbo.TODVZ_ADISYON_MASA WHERE BOLGE_ID = @B AND AKTIF = 0 ORDER BY MASA_ID`))
+    .recordset.map((x: any) => Number(x.MASA_ID));
+  await new sql.Request(tx).input("O", sql.VarChar(50), on).query(`DELETE FROM dbo.TODVZ_ADISYON_AYAR WHERE LEFT(ANAHTAR, LEN(@O)) = @O`);
+  for (const [i, d] of kimlikParcalari(idler).entries()) {
+    await new sql.Request(tx).input("K", sql.VarChar(50), `${on}${i}`).input("D", sql.NVarChar(400), d).query(`INSERT INTO dbo.TODVZ_ADISYON_AYAR (ANAHTAR, DEGER) VALUES (@K, @D)`);
+  }
+}
+/** Bölge yeniden etkin: bölgeyle pasife düşen masalar geri gelir. Kayıt yoksa (bu düzeltmeden önce silinmiş bölge) ve bölgede hiç etkin masa yoksa bütün pasif masaları. */
+async function bolgeMasalariniGeriAl(tx: sql.Transaction, bolgeId: number): Promise<number> {
+  const on = oncedenPasifOneki(bolgeId);
+  const satirlar = (await new sql.Request(tx).input("O", sql.VarChar(50), on).query(`SELECT DEGER FROM dbo.TODVZ_ADISYON_AYAR WHERE LEFT(ANAHTAR, LEN(@O)) = @O`)).recordset;
+  let haric: number[] = [];
+  if (satirlar.length) {
+    haric = satirlar.flatMap((x: any) => String(x.DEGER ?? "").split(",")).map((s: string) => Number(s.trim())).filter((n: number) => Number.isInteger(n) && n > 0);
+  } else {
+    const etkin = Number((await new sql.Request(tx).input("B", sql.Int, bolgeId).query(`SELECT COUNT(*) AS N FROM dbo.TODVZ_ADISYON_MASA WHERE BOLGE_ID = @B AND AKTIF = 1`)).recordset[0].N);
+    if (etkin > 0) return 0;
+  }
+  // Kimlikler veritabanından okunan tam sayılar (yukarıda süzüldü); STRING_SPLIT eski uyumluluk düzeyinde yok
+  const u = await new sql.Request(tx).input("B", sql.Int, bolgeId).query(`UPDATE dbo.TODVZ_ADISYON_MASA SET AKTIF = 1 WHERE BOLGE_ID = @B AND AKTIF = 0
+    ${haric.length ? `AND MASA_ID NOT IN (${haric.join(",")})` : ""}; SELECT @@ROWCOUNT AS N;`);
+  await new sql.Request(tx).input("O", sql.VarChar(50), on).query(`DELETE FROM dbo.TODVZ_ADISYON_AYAR WHERE LEFT(ANAHTAR, LEN(@O)) = @O`);
+  return Number(u.recordset[0].N);
+}
 
 export interface MasaTanim { masaId: number; bolgeId: number; ad: string; sira: number; kisi: number | null; aktif: boolean }
 export interface BolgeTanim { bolgeId: number; ad: string; sira: number; fiyatListesiId: number | null; fiyatListesiAd: string | null; aktif: boolean; masalar: MasaTanim[] }
@@ -59,7 +116,8 @@ export class AdisyonTanimlarSqlRepository {
     const ad = temiz(g.ad).slice(0, 50);
     if (!ad) throw ApiError.badRequest("Bölge adı yazılmalı.");
     const sira = siraOku(g.sira);
-    return islem(ctx, async (tx) => {
+    let olayBolge: number | null = Number(g.bolgeId) || null;
+    return olayli(ctx, () => olayBolge, async (tx) => {
       if (g.fiyatListesiId) {
         const l = await new sql.Request(tx).input("L", sql.Int, g.fiyatListesiId).query(`SELECT 1 AS V FROM dbo.TODVZ_STOK_FIYAT_LISTESI WHERE FIYAT_LISTESI_ID = @L`);
         if (!l.recordset.length) throw ApiError.badRequest("Seçilen fiyat listesi bulunamadı.");
@@ -72,28 +130,39 @@ export class AdisyonTanimlarSqlRepository {
             const a = await new sql.Request(tx).input("ID", sql.Int, Number(g.bolgeId)).query(`SELECT TOP 1 RTRIM(A.ADISYON_NO) AS NO, RTRIM(M.AD) AS MASA FROM dbo.TODVZ_ADISYON A JOIN dbo.TODVZ_ADISYON_MASA M ON M.MASA_ID = A.MASA_ID WHERE M.BOLGE_ID = @ID AND A.DURUM IN (0, 1)`);
             if (a.recordset.length) throw ApiError.badRequest(`Bölgede açık adisyon var (masa ${temiz(a.recordset[0].MASA)}, ${temiz(a.recordset[0].NO)}); kapatmadan pasif yapılamaz.`);
           }
+          const once = (await new sql.Request(tx).input("ID", sql.Int, Number(g.bolgeId)).query(`SELECT AKTIF FROM dbo.TODVZ_ADISYON_BOLGE WITH (UPDLOCK) WHERE BOLGE_ID = @ID`)).recordset[0];
+          if (!once) throw ApiError.notFound("Bölge bulunamadı.");
           const u = await req.query(`UPDATE dbo.TODVZ_ADISYON_BOLGE SET AD = @AD, SIRA = ISNULL(@S, SIRA), FIYAT_LISTESI_ID = @L, AKTIF = @A WHERE BOLGE_ID = @ID; SELECT @@ROWCOUNT AS N;`);
           if (!Number(u.recordset[0].N)) throw ApiError.notFound("Bölge bulunamadı.");
+          // §17 İ8: pasife alınırken o an pasif olan masalar saklanır; yeniden etkin olunca bölgeyle düşen masalar geri gelir
+          if (once.AKTIF && g.aktif === false) await oncedenPasifYaz(tx, Number(g.bolgeId));
+          else if (!once.AKTIF && g.aktif !== false) await bolgeMasalariniGeriAl(tx, Number(g.bolgeId));
           return Number(g.bolgeId);
         }
-        return Number((await req.query(`INSERT INTO dbo.TODVZ_ADISYON_BOLGE (AD, SIRA, FIYAT_LISTESI_ID, AKTIF) OUTPUT INSERTED.BOLGE_ID
+        const yeniId = Number((await req.query(`INSERT INTO dbo.TODVZ_ADISYON_BOLGE (AD, SIRA, FIYAT_LISTESI_ID, AKTIF) OUTPUT INSERTED.BOLGE_ID
           VALUES (@AD, ISNULL(@S, (SELECT ISNULL(MAX(SIRA), 0) + 1 FROM dbo.TODVZ_ADISYON_BOLGE WITH (UPDLOCK, HOLDLOCK))), @L, @A)`)).recordset[0].BOLGE_ID);
+        olayBolge = yeniId;
+        return yeniId;
       } catch (e) { return tekilHatasi(e, `"${ad}" adında bir bölge zaten var.`); }
     });
   }
 
   /** Masası adisyon görmüş bölge silinmez (pasif yapılır); masasız ya da hiç kullanılmamış bölge silinir */
   static async bolgeSil(id: number, ctx?: DbBaglam): Promise<{ silindi: boolean }> {
-    return islem(ctx, async (tx) => {
+    return olayli(ctx, () => id, async (tx) => {
       const k = (await new sql.Request(tx).input("ID", sql.Int, id).query(`SELECT (SELECT COUNT(*) FROM dbo.TODVZ_ADISYON_BOLGE WITH (UPDLOCK) WHERE BOLGE_ID = @ID) AS V,
         (SELECT COUNT(*) FROM dbo.TODVZ_ADISYON A JOIN dbo.TODVZ_ADISYON_MASA M ON M.MASA_ID = A.MASA_ID WHERE M.BOLGE_ID = @ID) AS K`)).recordset[0];
       if (!Number(k.V)) throw ApiError.notFound("Bölge bulunamadı.");
       const acik = await new sql.Request(tx).input("ID", sql.Int, id).query(`SELECT TOP 1 RTRIM(A.ADISYON_NO) AS NO, RTRIM(M.AD) AS MASA FROM dbo.TODVZ_ADISYON A JOIN dbo.TODVZ_ADISYON_MASA M ON M.MASA_ID = A.MASA_ID WHERE M.BOLGE_ID = @ID AND A.DURUM IN (0, 1)`);
       if (acik.recordset.length) throw ApiError.badRequest(`Bölgede açık adisyon var (masa ${temiz(acik.recordset[0].MASA)}, ${temiz(acik.recordset[0].NO)}); kapatmadan silinemez / pasif yapılamaz.`);
       if (Number(k.K) > 0) {
+        // §17 İ8: zaten pasif bölgede kayıt yenilenmez (ilk pasife alınıştaki liste geçerli)
+        const aktif = (await new sql.Request(tx).input("ID", sql.Int, id).query(`SELECT AKTIF FROM dbo.TODVZ_ADISYON_BOLGE WHERE BOLGE_ID = @ID`)).recordset[0]?.AKTIF;
+        if (aktif) await oncedenPasifYaz(tx, id);
         await new sql.Request(tx).input("ID", sql.Int, id).query(`UPDATE dbo.TODVZ_ADISYON_BOLGE SET AKTIF = 0 WHERE BOLGE_ID = @ID; UPDATE dbo.TODVZ_ADISYON_MASA SET AKTIF = 0 WHERE BOLGE_ID = @ID;`);
         return { silindi: false };
       }
+      await new sql.Request(tx).input("O", sql.VarChar(50), oncedenPasifOneki(id)).query(`DELETE FROM dbo.TODVZ_ADISYON_AYAR WHERE LEFT(ANAHTAR, LEN(@O)) = @O`);
       await new sql.Request(tx).input("ID", sql.Int, id).query(`DELETE FROM dbo.TODVZ_ADISYON_MASA WHERE BOLGE_ID = @ID; DELETE FROM dbo.TODVZ_ADISYON_BOLGE WHERE BOLGE_ID = @ID;`);
       return { silindi: true };
     });
@@ -105,9 +174,14 @@ export class AdisyonTanimlarSqlRepository {
     const kisi = g.kisi === null || g.kisi === undefined || String(g.kisi) === "" ? null : Number(g.kisi);
     if (kisi !== null && (!Number.isInteger(kisi) || kisi < 1 || kisi > 100)) throw ApiError.badRequest("Kişi sayısı 1 ile 100 arasında tam sayı olmalı.");
     const sira = siraOku(g.sira);
-    return islem(ctx, async (tx) => {
+    return olayli(ctx, () => Number(g.bolgeId) || null, async (tx) => {
       const b = await new sql.Request(tx).input("B", sql.Int, g.bolgeId).query(`SELECT 1 AS V FROM dbo.TODVZ_ADISYON_BOLGE WHERE BOLGE_ID = @B`);
       if (!b.recordset.length) throw ApiError.badRequest("Bölge bulunamadı.");
+      // §17 İ8: aynı adlı PASİF masa varsa açık ileti (ad tekilliği pasifleri de kapsar; önceden yalnız "zaten var" deniyordu)
+      const ayni = (await new sql.Request(tx).input("ID", sql.Int, Number(g.masaId) || 0).input("B", sql.Int, g.bolgeId).input("AD", sql.NVarChar(30), ad)
+        .query(`SELECT TOP 1 AKTIF FROM dbo.TODVZ_ADISYON_MASA WHERE BOLGE_ID = @B AND AD = @AD AND MASA_ID <> @ID`)).recordset[0];
+      if (ayni && !ayni.AKTIF) throw ApiError.badRequest(`Bu bölgede "${ad}" adında pasif bir masa var. Yenisini eklemek yerine listeden o masayı seçip "Etkin" yapın.`);
+      if (ayni) throw ApiError.badRequest(`Bu bölgede "${ad}" adında bir masa zaten var.`);
       const req = new sql.Request(tx).input("ID", sql.Int, Number(g.masaId) || 0).input("B", sql.Int, g.bolgeId).input("AD", sql.NVarChar(30), ad).input("S", sql.Int, sira)
         .input("K", sql.Int, kisi).input("A", sql.Bit, g.aktif === false ? 0 : 1);
       try {
@@ -135,7 +209,7 @@ export class AdisyonTanimlarSqlRepository {
    * Alanın son hâlinde (etkin masalar) iki masa üst üste olamaz; başka alana taşınmış masa kabul edilmez (ekran eski). Bütün ekranlar
    * olayla yenilenir.
    */
-  static async masaPlanKaydet(g: { bolgeId?: unknown; yerler?: unknown }, ctx?: DbBaglam) {
+  static async masaPlanKaydet(g: { bolgeId?: unknown; yerler?: unknown; onceki?: unknown }, ctx?: DbBaglam) {
     const bolgeId = Number(g.bolgeId);
     if (!Number.isInteger(bolgeId) || bolgeId <= 0) throw ApiError.badRequest("Alan seçilmeli.");
     if (!Array.isArray(g.yerler) || !g.yerler.length) throw ApiError.badRequest("Kaydedilecek masa yeri yok.");
@@ -148,6 +222,7 @@ export class AdisyonTanimlarSqlRepository {
       if (!yerGecerli(x, yy)) throw ApiError.badRequest("Masa yeri geçersiz.");
       yeni.set(id, { x, y: yy });
     }
+    const onceki = planOncekiOku(g.onceki);
     const sonuc = await islem(ctx, async (tx) => {
       const b = await new sql.Request(tx).input("B", sql.Int, bolgeId).query(`SELECT 1 AS V FROM dbo.TODVZ_ADISYON_BOLGE WITH (UPDLOCK) WHERE BOLGE_ID = @B`);
       if (!b.recordset.length) throw ApiError.badRequest("Alan bulunamadı.");
@@ -155,6 +230,11 @@ export class AdisyonTanimlarSqlRepository {
         .query(`SELECT MASA_ID, RTRIM(AD) AS AD, AKTIF, PLAN_X, PLAN_Y FROM dbo.TODVZ_ADISYON_MASA WITH (UPDLOCK, HOLDLOCK) WHERE BOLGE_ID = @B ORDER BY SIRA, MASA_ID`)).recordset;
       const buAlanda = new Set(masalar.filter((m: any) => m.AKTIF).map((m: any) => Number(m.MASA_ID)));
       for (const id of yeni.keys()) if (!buAlanda.has(id)) throw ApiError.badRequest("Bir masa bu alanda değil (başka alana taşınmış, pasif yapılmış ya da silinmiş olabilir); ekranı yenileyip yeniden düzenleyin.");
+      // §17 İ8: Düzenle açıldığından beri plan başka cihazda kaydedildiyse eski düzen üstüne yazılmaz
+      if (onceki) {
+        const degisen = planDegistiMi(masalar.filter((m: any) => m.AKTIF).map((m: any) => ({ masaId: Number(m.MASA_ID), x: m.PLAN_X === null ? null : Number(m.PLAN_X), y: m.PLAN_Y === null ? null : Number(m.PLAN_Y) })), onceki);
+        if (degisen) throw ApiError.conflict("Masa planı bu arada başka bir cihazda değiştirildi. Vazgeç'e basın; ekran güncel planla yenilenir, sonra yeniden düzenleyin.");
+      }
       // Alanın son hâli: yeni yerler + yeri değişmeyen etkin masaların kayıtlı yeri (yeri olmayan masa ekranda boş yere konur)
       const son = masalar.filter((m: any) => m.AKTIF).flatMap((m: any) => {
         const p = yeni.get(Number(m.MASA_ID)) ?? (m.PLAN_X !== null && m.PLAN_Y !== null ? { x: Number(m.PLAN_X), y: Number(m.PLAN_Y) } : null);
@@ -173,32 +253,47 @@ export class AdisyonTanimlarSqlRepository {
     return sonuc;
   }
 
-  /** Toplu masa: "önek + numara" (1..n); bölgede var olan adlar atlanır */
+  /**
+   * Toplu masa: "önek + numara" (1..n); bölgede etkin olan adlar atlanır. §17 İ8: aynı adlı PASİF masa yeniden etkin yapılır
+   * (geçmişi korunur; önceden sessizce atlanıyor, masa ekrana hiç gelmiyordu).
+   */
   static async masaTopluEkle(g: { bolgeId: number; baslangic: number; bitis: number; onEk?: string | null; kisi?: number | null }, ctx?: DbBaglam) {
     const bas = Math.trunc(Number(g.baslangic)), bit = Math.trunc(Number(g.bitis));
     if (!(bas >= 1) || !(bit >= bas) || bit - bas > 199) throw ApiError.badRequest("Masa numaraları 1'den başlamalı, en çok 200 masa birden eklenir.");
     const onEk = temiz(g.onEk).slice(0, 20);
-    return islem(ctx, async (tx) => {
-      const b = await new sql.Request(tx).input("B", sql.Int, g.bolgeId).query(`SELECT 1 AS V FROM dbo.TODVZ_ADISYON_BOLGE WITH (UPDLOCK) WHERE BOLGE_ID = @B`);
+    return olayli(ctx, () => Number(g.bolgeId) || null, async (tx) => {
+      const b = await new sql.Request(tx).input("B", sql.Int, g.bolgeId).query(`SELECT AKTIF FROM dbo.TODVZ_ADISYON_BOLGE WITH (UPDLOCK) WHERE BOLGE_ID = @B`);
       if (!b.recordset.length) throw ApiError.badRequest("Bölge bulunamadı.");
-      const varOlan = new Set((await new sql.Request(tx).input("B", sql.Int, g.bolgeId).query(`SELECT AD FROM dbo.TODVZ_ADISYON_MASA WHERE BOLGE_ID = @B`)).recordset.map((x: any) => temiz(x.AD).toLocaleLowerCase("tr-TR")));
-      let eklenen = 0;
+      const varOlan = new Map<string, { id: number; aktif: boolean }>((await new sql.Request(tx).input("B", sql.Int, g.bolgeId)
+        .query(`SELECT MASA_ID, AD, AKTIF FROM dbo.TODVZ_ADISYON_MASA WITH (UPDLOCK, HOLDLOCK) WHERE BOLGE_ID = @B`)).recordset
+        .map((x: any) => [temiz(x.AD).toLocaleLowerCase("tr-TR"), { id: Number(x.MASA_ID), aktif: !!x.AKTIF }] as [string, { id: number; aktif: boolean }]));
+      let eklenen = 0, etkinlesen = 0;
       for (let n = bas; n <= bit; n++) {
         const ad = `${onEk}${onEk && !onEk.endsWith(" ") ? " " : ""}${n}`.trim();
-        if (varOlan.has(ad.toLocaleLowerCase("tr-TR"))) continue;
+        const v = varOlan.get(ad.toLocaleLowerCase("tr-TR"));
+        if (v && v.aktif) continue;
+        if (v) {
+          await new sql.Request(tx).input("ID", sql.Int, v.id).query(`UPDATE dbo.TODVZ_ADISYON_MASA SET AKTIF = 1 WHERE MASA_ID = @ID AND AKTIF = 0`);
+          etkinlesen++;
+          continue;
+        }
         await new sql.Request(tx).input("B", sql.Int, g.bolgeId).input("AD", sql.NVarChar(30), ad).input("S", sql.Int, n).input("K", sql.Int, Number(g.kisi) || null)
           .query(`INSERT INTO dbo.TODVZ_ADISYON_MASA (BOLGE_ID, AD, SIRA, KISI) VALUES (@B, @AD, @S, @K)`);
         eklenen++;
       }
-      return { eklenen, atlanan: bit - bas + 1 - eklenen };
+      // Eski dönüş biçimi korunur ({ eklenen, atlanan }); yeni alanlar yalnız varsa eklenir
+      return { eklenen, atlanan: bit - bas + 1 - eklenen - etkinlesen, ...(etkinlesen ? { etkinlesen } : {}), ...(!b.recordset[0].AKTIF ? { bolgePasif: true } : {}) };
     });
   }
 
   static async masaSil(id: number, ctx?: DbBaglam): Promise<{ silindi: boolean }> {
-    return islem(ctx, async (tx) => {
+    let bolgeId: number | null = null;
+    return olayli(ctx, () => bolgeId, async (tx) => {
       const k = (await new sql.Request(tx).input("ID", sql.Int, id).query(`SELECT (SELECT COUNT(*) FROM dbo.TODVZ_ADISYON_MASA WITH (UPDLOCK) WHERE MASA_ID = @ID) AS V,
+        (SELECT MAX(BOLGE_ID) FROM dbo.TODVZ_ADISYON_MASA WHERE MASA_ID = @ID) AS B,
         (SELECT COUNT(*) FROM dbo.TODVZ_ADISYON WHERE MASA_ID = @ID) AS K, (SELECT COUNT(*) FROM dbo.TODVZ_ADISYON WHERE MASA_ID = @ID AND DURUM IN (0, 1)) AS ACIK`)).recordset[0];
       if (!Number(k.V)) throw ApiError.notFound("Masa bulunamadı.");
+      bolgeId = Number(k.B) || null;
       if (Number(k.ACIK) > 0) throw ApiError.badRequest("Masada açık adisyon var; kapatmadan silinemez.");
       if (Number(k.K) > 0) { await new sql.Request(tx).input("ID", sql.Int, id).query(`UPDATE dbo.TODVZ_ADISYON_MASA SET AKTIF = 0, PLAN_X = NULL, PLAN_Y = NULL WHERE MASA_ID = @ID`); return { silindi: false }; }
       await new sql.Request(tx).input("ID", sql.Int, id).query(`DELETE FROM dbo.TODVZ_ADISYON_MASA WHERE MASA_ID = @ID`);
@@ -230,7 +325,7 @@ export class AdisyonTanimlarSqlRepository {
         }
         return Number((await req.query(`INSERT INTO dbo.TODVZ_ADISYON_HAZIRLIK (AD, YAZICI, EKRAN, AKTIF) OUTPUT INSERTED.YER_ID VALUES (@AD, @Y, @E, @A)`)).recordset[0].YER_ID);
       } catch (e) { return tekilHatasi(e, `"${ad}" adında bir hazırlık yeri zaten var.`); }
-    });
+    }).finally(() => mutfakUyarisiTemizle());
   }
 
   static async yerSil(id: number, ctx?: DbBaglam): Promise<{ silindi: boolean }> {
@@ -242,7 +337,7 @@ export class AdisyonTanimlarSqlRepository {
       if (Number(k.K) > 0) { await new sql.Request(tx).input("ID", sql.Int, id).query(`UPDATE dbo.TODVZ_ADISYON_HAZIRLIK SET AKTIF = 0 WHERE YER_ID = @ID`); return { silindi: false }; }
       await new sql.Request(tx).input("ID", sql.Int, id).query(`DELETE FROM dbo.TODVZ_ADISYON_HAZIRLIK WHERE YER_ID = @ID`);
       return { silindi: true };
-    });
+    }).finally(() => mutfakUyarisiTemizle());
   }
 
   /**
@@ -251,17 +346,21 @@ export class AdisyonTanimlarSqlRepository {
    */
   static async grupYerleri(ctx?: DbBaglam) {
     const pool = await havuz(ctx);
-    const r = await pool.request().input("O", sql.VarChar(50), `${GRUP_YAZICI_ONEKI}%`).query(`SELECT G.STOK_GRUP_ID, RTRIM(G.AD) AS AD, GY.YER_ID FROM dbo.TODVZ_STOK_GRUP G LEFT JOIN dbo.TODVZ_ADISYON_GRUP_YER GY ON GY.STOK_GRUP_ID = G.STOK_GRUP_ID ORDER BY G.AD;
-      SELECT ANAHTAR, DEGER FROM dbo.TODVZ_ADISYON_AYAR WHERE ANAHTAR LIKE @O;`);
+    const r = await pool.request().input("O", sql.VarChar(50), `${GRUP_YAZICI_ONEKI}%`).input("YO", sql.VarChar(50), `${GRUP_YER_YOK_ONEKI}%`).query(`SELECT G.STOK_GRUP_ID, RTRIM(G.AD) AS AD, GY.YER_ID FROM dbo.TODVZ_STOK_GRUP G LEFT JOIN dbo.TODVZ_ADISYON_GRUP_YER GY ON GY.STOK_GRUP_ID = G.STOK_GRUP_ID ORDER BY G.AD;
+      SELECT ANAHTAR, DEGER FROM dbo.TODVZ_ADISYON_AYAR WHERE ANAHTAR LIKE @O;
+      SELECT ANAHTAR FROM dbo.TODVZ_ADISYON_AYAR WHERE ANAHTAR LIKE @YO;`);
     const rs = r.recordsets as any[];
-    const yazici = new Map<number, string>(rs[1].map((x: any) => [Number(temiz(x.ANAHTAR).slice(GRUP_YAZICI_ONEKI.length)), temiz(x.DEGER)]));
+    const yazici = new Map<number, string>(rs[1].filter((x: any) => temiz(x.ANAHTAR).startsWith(GRUP_YAZICI_ONEKI)).map((x: any) => [Number(temiz(x.ANAHTAR).slice(GRUP_YAZICI_ONEKI.length)), temiz(x.DEGER)]));
+    const yok = ekranYokGruplari(rs[2]);
     return rs[0].map((x: any) => {
       const y = yazici.get(Number(x.STOK_GRUP_ID));
-      return { stokGrupId: Number(x.STOK_GRUP_ID), ad: temiz(x.AD), yerId: x.YER_ID ?? null, yazici: y === undefined ? null : y === YAZDIRMA_YOK ? "" : y };
+      // ekranYok (§17 İ7): grup bilerek hiçbir mutfak ekranına gitmez (varsayılan mutfak ekranı da almaz); yalnız yer seçilmemişken anlamlı
+      return { stokGrupId: Number(x.STOK_GRUP_ID), ad: temiz(x.AD), yerId: x.YER_ID ?? null, yazici: y === undefined ? null : y === YAZDIRMA_YOK ? "" : y,
+        ekranYok: (x.YER_ID === null || x.YER_ID === undefined) && yok.has(Number(x.STOK_GRUP_ID)) };
     });
   }
 
-  static async grupYerKaydet(liste: { stokGrupId: number; yerId: number | null; yazici?: string | null }[], ctx?: DbBaglam) {
+  static async grupYerKaydet(liste: { stokGrupId: number; yerId: number | null; yazici?: string | null; ekranYok?: boolean }[], ctx?: DbBaglam) {
     if (!Array.isArray(liste)) throw ApiError.badRequest("Grup listesi gönderilmeli.");
     await islem(ctx, async (tx) => {
       const yerler = new Set((await new sql.Request(tx).query(`SELECT YER_ID FROM dbo.TODVZ_ADISYON_HAZIRLIK`)).recordset.map((x: any) => Number(x.YER_ID)));
@@ -272,6 +371,12 @@ export class AdisyonTanimlarSqlRepository {
         if (y !== null && !yerler.has(y)) throw ApiError.badRequest(`Hazırlık yeri bulunamadı (#${y}).`);
         await new sql.Request(tx).input("G", sql.Int, g).input("Y", sql.Int, y).query(`DELETE FROM dbo.TODVZ_ADISYON_GRUP_YER WHERE STOK_GRUP_ID = @G;
           IF @Y IS NOT NULL INSERT INTO dbo.TODVZ_ADISYON_GRUP_YER (STOK_GRUP_ID, YER_ID) VALUES (@G, @Y);`);
+        // "Hiçbir ekrana gitmez" işareti (§17 İ7): verilmediyse (eski istemci) dokunulmaz; yer seçildiyse işaret kalkar
+        if (x.ekranYok !== undefined || y !== null) {
+          await new sql.Request(tx).input("K", sql.VarChar(50), `${GRUP_YER_YOK_ONEKI}${g}`).input("E", sql.Bit, x.ekranYok === true && y === null ? 1 : 0).query(`
+            IF @E = 0 DELETE FROM dbo.TODVZ_ADISYON_AYAR WHERE ANAHTAR = @K
+            ELSE IF NOT EXISTS (SELECT 1 FROM dbo.TODVZ_ADISYON_AYAR WITH (UPDLOCK, HOLDLOCK) WHERE ANAHTAR = @K) INSERT INTO dbo.TODVZ_ADISYON_AYAR (ANAHTAR, DEGER) VALUES (@K, 'EVET');`);
+        }
         // Sipariş yazıcısı (§15 RD13): verilmediyse dokunulmaz; null = varsayılan (satır silinir); "" = yazdırma yok; dolu = yazıcı adı
         if (x.yazici !== undefined) {
           const yz = x.yazici === null ? null : temiz(x.yazici);
@@ -283,6 +388,7 @@ export class AdisyonTanimlarSqlRepository {
         }
       }
     });
+    mutfakUyarisiTemizle();
     return this.grupYerleri(ctx);
   }
 

@@ -31,6 +31,7 @@ import { StokKartSecici } from "./StokKartSecici";
 import { StokKartModal } from "./StokKartModal";
 import { TicariFisPrintModal } from "./TicariFisPrintModal";
 import { useTicariYetki } from "./useTicariYetki";
+import { useKaydedilmemisCikis } from "../../hooks/useKaydedilmemisCikis";
 
 /**
  * Ticari Satış Fişi (docs/TICARI_ISLEMLER_YOL_HARITASI.md, T12–T18): Perakende fişinin düzeninde, yalnız stok kartı ürünleri.
@@ -246,6 +247,14 @@ export const TicariSatisFisiPage: React.FC<TicariSatisFisiPageProps> = ({ isDuze
   const genelToplam = hesap.sonuc?.genelToplam ?? 0;
   const odenen = useMemo(() => yuvarla2(odemeler.reduce((a, o) => a + sayi(o.tutar), 0)), [odemeler]);
   const kalan = yuvarla2(genelToplam - odenen);
+  // §17 İ6: kaydedilmemiş fişle çıkış (S13: en az bir satır ya da cari; okunan / kaydedilen hâlden farklıysa). Stok sütunu gibi sonradan
+  // gelen yardımcı alanlar ize girmez.
+  const cikis = useKaydedilmemisCikis(
+    JSON.stringify([cariKartId, vkn.trim(), unvan.trim(), cariKod, vergiDairesi, il, ilce, telefon, eposta, adres, senaryo, fiyatListesiId,
+      dolu.map((x) => [x.stokKartId, x.ad, x.miktar, x.fiyat, x.iskTur, x.iskDeger, x.kdvOrani]), fisIskTur, fisIskDeger, iskontoId,
+      odemeler.map((o) => [o.tur, o.paraId, o.kur, o.miktar, o.tutar, o.cariKartId, o.posCihaziId, o.bankaId])]),
+    dolu.length > 0 || !!cariKartId || !!vkn.trim() || (!!unvan.trim() && unvan.trim() !== DEFAULT_CUSTOMER_NAME));
+  const cikisKaydedildi = cikis.kaydedildi;
 
   // ── Temizle / yükle ──
   const temizle = useCallback(async (s = "EARSIVFATURA") => {
@@ -257,10 +266,11 @@ export const TicariSatisFisiPage: React.FC<TicariSatisFisiPageProps> = ({ isDuze
     setSatirlar([ilk]); setFisIskTur(0); setFisIskDeger(""); setIskontoId(null); setOdemeler([bosOdeme()]);
     setSenaryo(s); setTarih(yerelTarih()); setSaat(yerelSaat());
     setVezne(kullaniciVeznesi(vezneler, user as any));
+    cikisKaydedildi();
     odak(`${ilk.anahtar}_barkod`);
     if (!isDuzeltme) await siradakiNo(s);
     else setFaturaNo("");
-  }, [isDuzeltme, siradakiNo, vezneler, user]);
+  }, [isDuzeltme, siradakiNo, vezneler, user, cikisKaydedildi]);
 
   const fisiAc = useCallback(async (id: number) => {
     try {
@@ -283,10 +293,11 @@ export const TicariSatisFisiPage: React.FC<TicariSatisFisiPageProps> = ({ isDuze
         miktar: metin(o.miktar ?? o.tutar), tutar: metin(o.tutar), cariKartId: o.cariKartId ?? null, cariKod: o.cariKod || "", cariUnvan: o.cariUnvan || "",
         posCihaziId: o.odemeAraciTuru === 2 ? o.posCihaziId ?? null : null, bankaId: o.odemeAraciTuru === 3 ? o.cariKartId ?? null : null,
       })) : [bosOdeme()]);
+      cikisKaydedildi();
     } catch (e: any) {
       showError(e?.message || "Fiş açılamadı.");
     }
-  }, [showError]);
+  }, [showError, cikisKaydedildi]);
 
   const kimlikleriYukle = useCallback(async () => {
     const l = await TicariService.satisKimlikler().catch(() => []);
@@ -533,7 +544,7 @@ export const TicariSatisFisiPage: React.FC<TicariSatisFisiPageProps> = ({ isDuze
         await pos.kaydedildi("perakende", f.faturaId, f.faturaNo);
         if (!sonuc.tamam) {
           showWarning(`Fiş ${f.faturaNo} kaydedildi ancak POS tahsilatı alınmadı. Ödeme satırını düzeltip yeniden kaydedin.`);
-          navigate(`/ticari/satis-fisi-duzeltme?id=${f.faturaId}`);
+          cikis.sormadan(() => navigate(`/ticari/satis-fisi-duzeltme?id=${f.faturaId}`));
           return;
         }
       }
@@ -595,7 +606,7 @@ export const TicariSatisFisiPage: React.FC<TicariSatisFisiPageProps> = ({ isDuze
     const i = faturaId ? kimlikler.indexOf(faturaId) : -1;
     const hedef = yon === "ilk" ? kimlikler[0] : yon === "son" ? kimlikler[kimlikler.length - 1]
       : yon === "onceki" ? kimlikler[Math.max(0, (i < 0 ? kimlikler.length : i) - 1)] : kimlikler[Math.min(kimlikler.length - 1, i + 1)];
-    if (hedef) navigate(`/ticari/satis-fisi-duzeltme?id=${hedef}`);
+    if (hedef) cikis.sor(() => navigate(`/ticari/satis-fisi-duzeltme?id=${hedef}`));
   };
 
   // Dürbün listesini pencere kendisi sunucudan filtreli çeker (FisDurbunModal; docs/FIS_TARIH_VE_DURBUN_YOL_HARITASI.md D1–D4)
@@ -977,9 +988,10 @@ export const TicariSatisFisiPage: React.FC<TicariSatisFisiPageProps> = ({ isDuze
           { header: "e-Belge", width: "80px", align: "center", render: (f) => (f.eBelgeDurumu ? <Badge bg="success">İletildi</Badge> : null) },
         ]}
         filterFn={(f, t) => { const a = t.toLocaleLowerCase("tr-TR"); return f.faturaNo.toLocaleLowerCase("tr-TR").includes(a) || f.aliciUnvan.toLocaleLowerCase("tr-TR").includes(a) || f.aliciVknTckn.includes(t); }}
-        onSelect={(f) => { setGecmis({ acik: false, liste: [], yukleniyor: false }); navigate(`/ticari/satis-fisi-duzeltme?id=${f.faturaId}`); }}
+        onSelect={(f) => { setGecmis({ acik: false, liste: [], yukleniyor: false }); cikis.sor(() => navigate(`/ticari/satis-fisi-duzeltme?id=${f.faturaId}`)); }}
         selectOnDoubleClick
       />
+      {cikis.pencere}
     </div>
   );
 };

@@ -6,9 +6,10 @@ import ERPToolbar from "../../components/common/ERPToolbar";
 import { useToast } from "../../context/ToastContext";
 import { MasaQrModal } from "./MasaQrModal";
 import { GarsonUygulamaQrModal } from "./GarsonUygulamaQrModal";
+import { kanonikKoken } from "./uygulamaKurulum";
 import { YaziciSecici, useYaziciTanimlari } from "./YaziciSecici";
 import { buBilgisayarFisBasar } from "../../components/adisyon/MutfakYaziciIstasyonu";
-import { AdisyonService, BolgeTanim, Garson, GarsonKullanicisi, GarsonListesi, GrupYer, HazirlikYeri, MasaTanim, SecenekGrubu } from "../../services/adisyonService";
+import { AdisyonService, BolgeTanim, Garson, GarsonKullanicisi, GarsonListesi, GrupYer, HazirlikYeri, MasaTanim, MutfakUyarisi, SecenekGrubu } from "../../services/adisyonService";
 import { FiyatListesi, StokKart, TicariService, para } from "../../services/ticariService";
 import { SEVIYE_ADI, YETKILER, YETKI_ADI, Yetki, porsiyonFiyati, yetkiKumesi } from "../../../Backend/src/services/adisyon/adisyonHesap";
 import { tartiBirimi } from "../../../Backend/src/services/ticari/ticariHesap";
@@ -31,18 +32,22 @@ const BolgeMasa: React.FC = () => {
   const [b, setB] = useState({ bolgeId: null as number | null, ad: "", sira: "", fiyatListesiId: "", aktif: true });
   const [toplu, setToplu] = useState({ bolgeId: "", baslangic: "1", bitis: "10", onEk: "", kisi: "4" });
   const [m, setM] = useState<{ masaId: number | null; bolgeId: string; ad: string; kisi: string; aktif: boolean } | null>(null);
-  const yukle = useCallback(async () => {
-    try { setBolgeler(await AdisyonService.bolgeler()); } catch (e) { showError(hataMetni(e, "Bölgeler alınamadı.")); }
+  const yukle = useCallback(async (): Promise<BolgeTanim[] | null> => {
+    try { const l = await AdisyonService.bolgeler(); setBolgeler(l); return l; } catch (e) { showError(hataMetni(e, "Bölgeler alınamadı.")); return null; }
   }, [showError]);
+  const etkinMasa = (l: BolgeTanim[] | null, id: number | null) => (l || []).find((x) => x.bolgeId === id)?.masalar.filter((y) => y.aktif).length ?? 0;
   useEffect(() => { void yukle(); TicariService.fiyatListeleri(true).then(setListeler).catch(() => setListeler([])); }, [yukle]);
   useEffect(() => { if (!toplu.bolgeId && bolgeler.length) setToplu((t) => ({ ...t, bolgeId: String(bolgeler.find((x) => x.aktif)?.bolgeId ?? "") })); }, [bolgeler, toplu.bolgeId]);
 
-  const bolgeKaydet = async () => {
+  const bolgeKaydet = async (g = b) => {
     try {
-      await AdisyonService.bolgeKaydet({ bolgeId: b.bolgeId, ad: b.ad, sira: b.sira ? Number(b.sira) : null, fiyatListesiId: b.fiyatListesiId ? Number(b.fiyatListesiId) : null, aktif: b.aktif });
-      showSuccess(`"${b.ad.trim()}" bölgesi kaydedildi.`);
-      setB({ bolgeId: null, ad: "", sira: "", fiyatListesiId: "", aktif: true });
-      await yukle();
+      const once = etkinMasa(bolgeler, g.bolgeId);
+      await AdisyonService.bolgeKaydet({ bolgeId: g.bolgeId, ad: g.ad, sira: g.sira ? Number(g.sira) : null, fiyatListesiId: g.fiyatListesiId ? Number(g.fiyatListesiId) : null, aktif: g.aktif });
+      if (g.bolgeId === b.bolgeId) setB({ bolgeId: null, ad: "", sira: "", fiyatListesiId: "", aktif: true });
+      const l = await yukle();
+      // §17 İ8: bölge yeniden etkin yapılınca onunla pasife düşen masalar da geri gelir
+      const gelen = g.bolgeId ? etkinMasa(l, g.bolgeId) - once : 0;
+      showSuccess(`"${g.ad.trim()}" bölgesi kaydedildi.${gelen > 0 ? ` ${gelen} masası da yeniden etkin.` : ""}`);
     } catch (e) { showError(hataMetni(e, "Bölge kaydedilemedi.")); }
   };
   const bolgeSil = async (x: BolgeTanim) => {
@@ -57,7 +62,8 @@ const BolgeMasa: React.FC = () => {
   const topluEkle = async () => {
     try {
       const r = await AdisyonService.masaTopluEkle({ bolgeId: Number(toplu.bolgeId), baslangic: Number(toplu.baslangic), bitis: Number(toplu.bitis), onEk: toplu.onEk.trim() || null, kisi: toplu.kisi ? Number(toplu.kisi) : null });
-      showSuccess(`${r.eklenen} masa eklendi${r.atlanan ? `, ${r.atlanan} masa zaten vardı` : ""}.`);
+      // §17 İ8: aynı adlı pasif masa yeniden etkin yapılır (geçmişiyle)
+      showSuccess(`${r.eklenen} masa eklendi${r.etkinlesen ? `, ${r.etkinlesen} pasif masa yeniden etkin yapıldı` : ""}${r.atlanan ? `, ${r.atlanan} masa zaten vardı` : ""}.${r.bolgePasif ? " Bölge pasif: masalar ekranda görünmez, bölgeyi Etkin yapın." : ""}`);
       await yukle();
     } catch (e) { showError(hataMetni(e, "Masalar eklenemedi.")); }
   };
@@ -91,24 +97,27 @@ const BolgeMasa: React.FC = () => {
           <Card.Body className="d-flex flex-column gap-3">
             {!bolgeler.length && <div className="text-muted small">Henüz bölge yok. Sağdan "Salon", "Bahçe" gibi bir bölge ekleyin, sonra masaları toplu ekleyin.</div>}
             {bolgeler.map((x) => (
-              <div key={x.bolgeId} className="border rounded p-2" style={{ opacity: x.aktif ? 1 : 0.55 }}>
+              <div key={x.bolgeId} className="border rounded p-2" style={x.aktif ? undefined : { background: "#f8f9fa", borderStyle: "dashed" }}>
+                {/* Pasif bölgede yalnız ad + masalar soluk; Etkinleştir düğmesi belirgin kalır (§17 İ8) */}
                 <div className="d-flex align-items-center gap-2 mb-2">
-                  <span className="fw-bold">{x.ad}</span>
+                  <span className="fw-bold" style={{ opacity: x.aktif ? 1 : 0.55 }}>{x.ad}</span>
 
                   {!x.aktif && <Badge bg="secondary">Pasif</Badge>}
-                  <span className="small text-muted">{x.masalar.length} masa</span>
+                  <span className="small text-muted">{x.masalar.filter((y) => y.aktif).length} masa{x.masalar.some((y) => !y.aktif) ? ` · ${x.masalar.filter((y) => !y.aktif).length} pasif` : ""}</span>
                   <div className="ms-auto d-flex gap-1">
+                    {!x.aktif && <Button size="sm" variant="success" title="Bölgeyi ve onunla pasife düşen masaları yeniden etkin yap"
+                      onClick={() => void bolgeKaydet({ bolgeId: x.bolgeId, ad: x.ad, sira: String(x.sira), fiyatListesiId: x.fiyatListesiId ? String(x.fiyatListesiId) : "", aktif: true })}>Etkinleştir</Button>}
                     <Button size="sm" variant="outline-primary" onClick={() => setB({ bolgeId: x.bolgeId, ad: x.ad, sira: String(x.sira), fiyatListesiId: x.fiyatListesiId ? String(x.fiyatListesiId) : "", aktif: x.aktif })}>Düzenle</Button>
                     <Button size="sm" variant="outline-success" onClick={() => setM({ masaId: null, bolgeId: String(x.bolgeId), ad: "", kisi: "4", aktif: true })}><IconPlus size={14} /> Masa</Button>
                     <Button size="sm" variant="outline-danger" aria-label={`${x.ad} bölgesini sil`} onClick={() => void bolgeSil(x)}><IconTrash size={14} /></Button>
                   </div>
                 </div>
-                <div className="d-flex flex-wrap gap-2">
+                <div className="d-flex flex-wrap gap-2" style={{ opacity: x.aktif ? 1 : 0.55 }}>
                   {x.masalar.map((y) => (
                     <button key={y.masaId} type="button" onClick={() => masaAc(y)} title={`${y.ad}${y.kisi ? ` · ${y.kisi} kişilik` : ""}`}
                       style={{ width: 64, height: 52, borderRadius: 8, border: `2px solid ${m?.masaId === y.masaId ? "#0d6efd" : "#cfd8e3"}`, background: y.aktif ? "#f4f8ff" : "#eceff3", color: y.aktif ? "#1f2d3d" : "#8a94a3" }}>
                       <div className="fw-bold" style={{ fontSize: 15, lineHeight: 1.1 }}>{y.ad}</div>
-                      <div style={{ fontSize: 11 }}>{y.aktif ? (y.kisi ? `${y.kisi} kişi` : "") : "pasif"}</div>
+                      <div style={{ fontSize: 11, fontWeight: y.aktif ? undefined : 700 }}>{y.aktif ? (y.kisi ? `${y.kisi} kişi` : "") : "PASİF"}</div>
                     </button>
                   ))}
                 </div>
@@ -160,6 +169,9 @@ const BolgeMasa: React.FC = () => {
                 <Col xs={7}><Form.Label className="small mb-0">Masa adı</Form.Label><Form.Control size="sm" aria-label="Masa adı" maxLength={30} value={m.ad} onChange={(e) => setM({ ...m, ad: e.target.value })} /></Col>
                 <Col xs={5}><Form.Label className="small mb-0">Kişi</Form.Label><Form.Control size="sm" aria-label="Masa kişi sayısı" inputMode="numeric" value={m.kisi} onChange={(e) => setM({ ...m, kisi: e.target.value.replace(/\D/g, "") })} /></Col>
               </Row>
+              {m.masaId && !bolgeler.find((x) => x.bolgeId === Number(m.bolgeId))?.masalar.find((y) => y.masaId === m.masaId)?.aktif && (
+                <Alert variant="warning" className="py-1 px-2 small mb-2">Bu masa pasif: Masalar ekranında görünmez. "Etkin"i açıp Kaydet'e basın.</Alert>
+              )}
               <Form.Check type="switch" id="masa-aktif" className="mb-2" label="Etkin" checked={m.aktif} onChange={(e) => setM({ ...m, aktif: e.target.checked })} />
               <div className="d-flex gap-2">
                 <Button size="sm" variant="success" disabled={!m.ad.trim()} onClick={() => void masaKaydet()}><IconDeviceFloppy size={14} className="me-1" />Kaydet</Button>
@@ -183,10 +195,12 @@ const Hazirlik: React.FC = () => {
   // §15 RD12–RD13: yazıcılar Yazıcı Tanımları'ndan; grubun yazıcısı yoksa Ayarlar'daki varsayılan sipariş yazıcısı
   const yazicilar = useYaziciTanimlari();
   const [varsayilanYazici, setVarsayilanYazici] = useState<string | null>(null);
+  // §17 İ7 S6: varsayılan mutfak ekranı ve hiçbir ekrana düşmeyen gruplar
+  const [mutfak, setMutfak] = useState<{ uyari: MutfakUyarisi | null; varsayilan: { yerId: number; ad: string; gecerli: boolean } | null } | null>(null);
   const yukle = useCallback(async () => {
     try {
-      const [a, b, s] = await Promise.all([AdisyonService.yerler(), AdisyonService.grupYerleri(), AdisyonService.ayarlar().catch(() => null)]);
-      setYerler(a); setGruplar(b); setDegisen(false); setVarsayilanYazici(s?.siparisYazici || null);
+      const [a, b, s, m] = await Promise.all([AdisyonService.yerler(), AdisyonService.grupYerleri(), AdisyonService.ayarlar().catch(() => null), AdisyonService.mutfakDurumu().catch(() => null)]);
+      setYerler(a); setGruplar(b); setDegisen(false); setVarsayilanYazici(s?.siparisYazici || null); setMutfak(m);
     } catch (e) { showError(hataMetni(e, "Hazırlık yerleri alınamadı.")); }
   }, [showError]);
   useEffect(() => { void yukle(); }, [yukle]);
@@ -202,13 +216,24 @@ const Hazirlik: React.FC = () => {
   const [baglanti, setBaglanti] = useState<{ yer: string; anahtar: string; musteriNo: string } | null>(null);
   const ekranBaglantisi = async (x: HazirlikYeri) => {
     if (!window.confirm(`"${x.ad}" için yeni mutfak ekranı bağlantısı üretilsin mi? Önceki bağlantı (varsa) çalışmaz olur.`)) return;
-    try { const a = await AdisyonService.ekranAnahtari(x.yerId); setBaglanti({ yer: a.yer, anahtar: a.anahtar, musteriNo: a.musteriNo || "" }); await yukle(); }
+    try { const a = await AdisyonService.ekranAnahtari(x.yerId); setBaglanti({ yer: a.yer, anahtar: a.anahtar, musteriNo: a.musteriNo || localStorage.getItem("kuyumcu_erp_musteri_no") || "" }); await yukle(); }
     catch (e) { showError(hataMetni(e, "Bağlantı üretilemedi.")); }
   };
-  const baglantiAdresi = baglanti ? `${window.location.origin}/mutfak?m=${encodeURIComponent(baglanti.musteriNo.trim())}#k=${baglanti.anahtar}` : "";
+  // Kodla bağlama (§17 İ7): iPhone / iPad'de ana ekran simgesi bağlantının anahtarını göremez; tablet müşteri no + 8 haneli kodu yazar
+  const [kodBilgi, setKodBilgi] = useState<{ yer: string; kod: string; dakika: number; bitis: string; musteriNo: string | null } | null>(null);
+  const kodlaBagla = async (x: HazirlikYeri) => {
+    try {
+      const k = await AdisyonService.ekranKodu(x.yerId);
+      setKodBilgi({ ...k, musteriNo: k.musteriNo || localStorage.getItem("kuyumcu_erp_musteri_no") || null });
+      await yukle();
+    }
+    catch (e) { showError(hataMetni(e, "Kod üretilemedi.")); }
+  };
+  // §17 İ5 S9-b: canlıda sabit https://likyaerp.com (tablet hangi canlı adresten açılırsa açılsın tek mutfak uygulaması)
+  const baglantiAdresi = baglanti ? `${kanonikKoken(window.location.origin)}/mutfak?m=${encodeURIComponent(baglanti.musteriNo.trim())}#k=${baglanti.anahtar}` : "";
   const grupKaydet = async () => {
     try {
-      const l = await AdisyonService.grupYerKaydet(gruplar.map((g) => ({ stokGrupId: g.stokGrupId, yerId: g.yerId, yazici: g.yazici ?? null })));
+      const l = await AdisyonService.grupYerKaydet(gruplar.map((g) => ({ stokGrupId: g.stokGrupId, yerId: g.yerId, yazici: g.yazici ?? null, ekranYok: !g.yerId && !!g.ekranYok })));
       setGruplar(l); setDegisen(false);
       // RD16: yazıcı seçimi yapılan (kasa) bilgisayar fiş basan bilgisayar olur
       if (l.some((g) => g.yazici) || varsayilanYazici) buBilgisayarFisBasar();
@@ -234,6 +259,7 @@ const Hazirlik: React.FC = () => {
                   <td className="text-center">{x.ekran ? <Badge bg="success">Var</Badge> : <span className="text-muted small">Yok</span>}</td>
                   <td className="text-end">{x.grupSayisi}</td>
                   <td className="text-end text-nowrap">
+                    {x.aktif && <Button size="sm" variant="link" className="py-0" onClick={() => void kodlaBagla(x)}>Kodla bağla</Button>}
                     {x.ekran && x.aktif && <Button size="sm" variant="link" className="py-0" onClick={() => void ekranBaglantisi(x)}>Ekran bağlantısı</Button>}
                     <Button size="sm" variant="link" className="py-0" onClick={() => setY({ yerId: x.yerId, ad: x.ad, yazici: x.yazici || "", ekran: x.ekran, aktif: x.aktif })}>Düzenle</Button>
                     <Button size="sm" variant="link" className="py-0 text-danger" aria-label={`${x.ad} sil`} onClick={() => void yerSil(x)}><IconTrash size={14} /></Button>
@@ -248,6 +274,15 @@ const Hazirlik: React.FC = () => {
             <span className="fw-bold">Ürün grubu → hazırlık yeri ve yazıcı</span>
             <Button size="sm" variant={degisen ? "success" : "outline-success"} disabled={!degisen} onClick={() => void grupKaydet()}><IconDeviceFloppy size={14} className="me-1" />Eşleşmeyi kaydet</Button>
           </Card.Header>
+          {mutfak?.varsayilan && !mutfak.varsayilan.gecerli && (
+            <Alert variant="danger" className="py-1 small m-2 mb-0">Varsayılan mutfak ekranı ({mutfak.varsayilan.ad}) pasif ya da ekranı kapalı: hazırlık yeri seçilmemiş ürünler hiçbir ekrana düşmüyor. Adisyon › Ayarlar'dan değiştirin.</Alert>
+          )}
+          {mutfak?.uyari && (
+            <Alert variant="warning" className="py-1 small m-2 mb-0">
+              Şu ürünler hiçbir mutfak ekranına düşmüyor: <b>{[...mutfak.uyari.gruplar, ...(mutfak.uyari.grupsuzUrun ? [`${mutfak.uyari.grupsuzUrun} grupsuz ürün`] : [])].join(", ")}</b>.
+              Gruba hazırlık yeri seçin ya da Adisyon › Ayarlar'da <b>varsayılan mutfak ekranı</b> belirleyin. Bilerek mutfağa gitmeyen grupta (içecek) "Hiçbir ekrana gitmez" seçin.
+            </Alert>
+          )}
           <Table size="sm" className="mb-0 align-middle">
             <thead><tr><th>Ürün grubu</th><th style={{ width: 230 }}>Mutfak ekranı (hazırlık yeri)</th><th style={{ width: 260 }}>Sipariş fişi hangi yazıcıya?</th></tr></thead>
             <tbody>
@@ -256,8 +291,11 @@ const Hazirlik: React.FC = () => {
                 <tr key={g.stokGrupId}>
                   <td>{g.ad}</td>
                   <td>
-                    <Form.Select size="sm" aria-label={`${g.ad} hazırlık yeri`} value={g.yerId ?? ""} onChange={(e) => { setGruplar(gruplar.map((x) => (x.stokGrupId === g.stokGrupId ? { ...x, yerId: e.target.value ? Number(e.target.value) : null } : x))); setDegisen(true); }}>
-                      <option value="">Yok (yalnız adisyonda)</option>
+                    <Form.Select size="sm" aria-label={`${g.ad} hazırlık yeri`} value={g.yerId ?? (g.ekranYok ? "-" : "")}
+                      onChange={(e) => { const v = e.target.value; setGruplar(gruplar.map((x) => (x.stokGrupId === g.stokGrupId ? { ...x, yerId: v && v !== "-" ? Number(v) : null, ekranYok: v === "-" } : x))); setDegisen(true); }}>
+                      {/* §17 İ7: "" = varsayılan mutfak ekranı (Ayarlar; yoksa hiçbir ekran), "-" = bilerek hiçbir ekrana gitmez (içecek) */}
+                      <option value="">{mutfak?.varsayilan?.gecerli ? `Varsayılan mutfak ekranı (${mutfak.varsayilan.ad})` : "Seçilmedi — hiçbir ekrana düşmez"}</option>
+                      <option value="-">Hiçbir ekrana gitmez (yalnız adisyonda)</option>
                       {yerler.filter((x) => x.aktif || x.yerId === g.yerId).map((x) => <option key={x.yerId} value={x.yerId}>{x.ad}</option>)}
                     </Form.Select>
                   </td>
@@ -295,6 +333,24 @@ const Hazirlik: React.FC = () => {
           </Card.Body>
         </Card>
       </Col>
+      <Modal show={!!kodBilgi} onHide={() => setKodBilgi(null)} centered>
+        <Modal.Header closeButton className="py-2"><Modal.Title className="h6 mb-0">Mutfak ekranını kodla bağla — {kodBilgi?.yer}</Modal.Title></Modal.Header>
+        <Modal.Body>
+          <div className="text-center my-2">
+            <div className="small text-muted">Bağlantı kodu</div>
+            <div aria-label="Bağlantı kodu" style={{ fontSize: 40, fontWeight: 800, letterSpacing: 6, fontFamily: "monospace" }}>{kodBilgi ? `${kodBilgi.kod.slice(0, 4)} ${kodBilgi.kod.slice(4)}` : ""}</div>
+            {kodBilgi?.musteriNo && <div className="small">Müşteri no: <b>{kodBilgi.musteriNo}</b></div>}
+            <div className="small text-muted">{kodBilgi ? `Son geçerlilik: saat ${kodBilgi.bitis} (${kodBilgi.dakika} dk)` : ""}</div>
+          </div>
+          <ol className="small mb-2 ps-3">
+            <li>Tablette <b>{new URL(kanonikKoken(window.location.origin)).host}/mutfak</b> adresini açın ya da ana ekrandaki <b>Mutfak</b> simgesine dokunun.</li>
+            <li>"Mutfak ekranını bağlayın" ekranında müşteri numarasını ve bu kodu yazıp <b>Bağla</b>'ya basın.</li>
+          </ol>
+          <Alert variant="info" className="py-1 small mb-0">
+            Bu yerin öbür tabletleri düşmez; kod süresince birden çok tablet bağlanabilir. iPhone / iPad'de ana ekrana eklenen simge Safari'de açılan bağlantıyı göremez: simgeden ilk açılışta bir kez kodla bağlayın.
+          </Alert>
+        </Modal.Body>
+      </Modal>
       <Modal show={!!baglanti} onHide={() => setBaglanti(null)} centered>
         <Modal.Header closeButton className="py-2"><Modal.Title className="h6 mb-0">Mutfak ekranı bağlantısı — {baglanti?.yer}</Modal.Title></Modal.Header>
         <Modal.Body>
@@ -309,7 +365,7 @@ const Hazirlik: React.FC = () => {
             <Form.Control readOnly aria-label="Mutfak ekranı adresi" value={baglantiAdresi} onFocus={(e) => e.target.select()} />
             <Button variant="outline-primary" disabled={!baglanti?.musteriNo.trim()} onClick={() => { void navigator.clipboard?.writeText(baglantiAdresi); showSuccess("Adres kopyalandı."); }}>Kopyala</Button>
           </InputGroup>
-          <Alert variant="warning" className="py-1 small mt-2 mb-0">Adres yalnız şimdi gösterilir; kaybolursa yeni bağlantı üretin (eskisi çalışmaz olur).</Alert>
+          <Alert variant="warning" className="py-1 small mt-2 mb-0">Adres yalnız şimdi gösterilir; kaybolursa yeni bağlantı üretin (eskisi çalışmaz olur). Bağlantı göndermeden tablet eklemek için "Kodla bağla"yı kullanın (öbür tabletler düşmez).</Alert>
         </Modal.Body>
       </Modal>
     </Row>

@@ -1,4 +1,5 @@
 import { getEffectiveApiUrl } from "./apiClient";
+import { gorselIstegi } from "./urunGorselIstegi";
 import type { AdisyonAyrinti, AdisyonMenu, HesapDurumu, KalemSecimi, MasaDurumu, MusteriGirdi, OdemeGirdi, PaketBilgisi, PaketListesi, SiparisGirdi, TahsilatSonucu, UrunTasimaSonucu } from "./adisyonService";
 
 /**
@@ -21,6 +22,8 @@ export const eskiCihazKaydiniSil = () => { try { localStorage.removeItem("likya_
 /** Oturum düştü (401): sayfa giriş ekranına döner */
 export const GARSON_OTURUM_DUSTU = "likya_garson_oturum_dustu";
 
+const ULASILAMADI = "Sunucuya ulaşılamadı. Bağlantınızı kontrol edin.";
+
 async function istek<T>(yol: string, method = "GET", govde?: unknown, jetonlu = true): Promise<T> {
   const h: Record<string, string> = { Accept: "application/json" };
   if (govde !== undefined) h["Content-Type"] = "application/json";
@@ -34,13 +37,14 @@ async function istek<T>(yol: string, method = "GET", govde?: unknown, jetonlu = 
   try {
     r = await fetch(`${getEffectiveApiUrl()}/garson${yol}`, { method, headers: h, body: govde === undefined ? undefined : JSON.stringify(govde), cache: "no-store", signal: ctrl.signal });
   } catch {
-    throw new Error("Sunucuya ulaşılamadı. Bağlantınızı kontrol edin.");
+    throw new Error(ULASILAMADI);
   } finally {
     clearTimeout(sure);
   }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
-    const e = new Error(j?.message || `Hata ${r.status}`) as Error & { status?: number; kod?: string };
+    // İletisiz 5xx: sunucu kapalı / vekil (IIS, Vite) arkadaki sunucuya ulaşamadı — "Hata 500" yerine anlaşılır ileti (§17 İ5)
+    const e = new Error(j?.message || (r.status >= 500 ? ULASILAMADI : `Hata ${r.status}`)) as Error & { status?: number; kod?: string };
     e.status = r.status;
     e.kod = j?.errors?.kod;
     if (r.status === 401 && jetonlu) { garsonJeton.sil(); window.dispatchEvent(new CustomEvent(GARSON_OTURUM_DUSTU, { detail: { mesaj: e.message } })); }
@@ -56,6 +60,8 @@ export const GarsonService = {
   cikis: () => istek<{ cikti: boolean }>("/cikis", "POST", {}),
   masalar: () => istek<MasaDurumu>("/masalar"),
   menu: (bolgeId: number | null) => istek<AdisyonMenu>(`/menu${bolgeId ? `?bolgeId=${bolgeId}` : ""}`),
+  /** Ürün görseli (§17 İ1): garson jetonuyla; sürümlü adres tarayıcıda önbelleklenir (cache: no-store değil) */
+  urunGorseli: (stokKartId: number, surum: number) => gorselIstegi(`${getEffectiveApiUrl()}/garson/urun/${stokKartId}/resim?v=${surum}`, garsonJeton.oku()),
   getir: (adisyonId: number) => istek<AdisyonAyrinti>(`/kayit/${adisyonId}`),
   siparis: (g: SiparisGirdi) => istek<AdisyonAyrinti & { tekrar: boolean }>("/siparis", "POST", g),
   kisi: (adisyonId: number, kisi: number) => istek<AdisyonAyrinti>(`/kayit/${adisyonId}/kisi`, "PUT", { kisi }),

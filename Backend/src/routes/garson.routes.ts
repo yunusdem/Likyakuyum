@@ -9,9 +9,13 @@ import { AdisyonMutfakSqlRepository as MF } from "../models/adisyonMutfakSql.rep
 import { AdisyonIslemSqlRepository as IS } from "../models/adisyonIslemSql.repository.js";
 import { AdisyonHesapSqlRepository as HS } from "../models/adisyonHesapSql.repository.js";
 import { AdisyonPaketSqlRepository as PS } from "../models/adisyonPaketSql.repository.js";
-import { olaylaraAbone } from "../services/adisyon/adisyonOlay.service.js";
+import { olaylaraAbone, saglikSatiri } from "../services/adisyon/adisyonOlay.service.js";
 import { ApiError } from "../utils/ApiError.js";
 import { MisafirService } from "../services/adisyon/misafir.service.js";
+import { manifestMusteriNo, uygulamaManifesti } from "../services/adisyon/uygulamaManifest.js";
+import { QrMenuService } from "../services/adisyon/qrMenu.service.js";
+import { gorselIstegi } from "../services/adisyon/urunGorseli.js";
+import { resimGonder } from "../controllers/qrMenu.controller.js";
 
 /**
  * Garson adresi uçları (docs/TICARI_ADISYON_YOL_HARITASI.md, TA23, D4; §11 G1–G4): kendi kimlik doğrulaması (garson jetonu; giriş
@@ -26,6 +30,13 @@ const sar = (f: (req: Request, res: Response) => Promise<unknown>) => (req: Requ
 const gb = (req: Request): GarsonBaglam => (req as any).garson;
 const kimlik = (req: Request): AdisyonKimlik => { const b = gb(req); return { garsonId: b.garson.garsonId, kullaniciId: null, ad: b.garson.ad, yetkiler: b.garson.yetkiler }; };
 const id = (req: Request) => { const n = Number(req.params.id); if (!Number.isInteger(n) || n <= 0) throw ApiError.badRequest("Geçersiz kayıt numarası."); return n; };
+
+// Uygulama manifesti (§17 İ5 S9-c): açılış adresinde müşteri no (iPhone simgesi müşteri noyu yeniden sormasın). Jetonsuz, veritabanına gitmez.
+router.get("/manifest", (req: Request, res: Response) => {
+  res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache");
+  res.send(JSON.stringify(uygulamaManifesti("garson", manifestMusteriNo(req.query.m))));
+});
 
 // Giriş (jetonsuz)
 router.get("/bilgi", adisyonGirisSiniri, sar(async (req) => GarsonAuthService.bilgi(String(req.query.musteriNo || ""))));
@@ -71,6 +82,13 @@ router.get("/ben", sar(async (req) => ({ garson: gb(req).garson })));
 router.post("/cikis", sar(async (req) => GarsonAuthService.cikis(gb(req))));
 router.get("/masalar", sar(async (req) => A.masalar(gb(req).ctx)));
 router.get("/menu", sar(async (req) => A.menu(gb(req).ctx, req.query.bolgeId ? Number(req.query.bolgeId) || null : null)));
+// Ürün görseli (§17 İ1): menüdeki `resim` sürümüyle ?v=; yanıt görselin kendisi (JSON değil)
+router.get("/urun/:id/resim", (req: Request, res: Response, next: NextFunction) => {
+  const g = gorselIstegi(req.params.id, req.query.v);
+  if (!g) return next(ApiError.notFound("Görsel yok."));
+  QrMenuService.urunGorseli(gb(req).ctx, g.id, g.surum).then((r) => resimGonder(req, res, r, g.surum ? "ozel" : "personel"))
+    .catch((e) => adisyonHatasi(e, next, `${req.method} ${req.originalUrl.split("?")[0]}`));
+});
 router.get("/kayit/:id", sar(async (req) => A.getir(gb(req).ctx, id(req))));
 router.post("/siparis", sar(async (req) => A.siparis(gb(req).ctx, req.body || {}, kimlik(req))));
 router.post("/kalem/servis", sar(async (req) => {
@@ -133,7 +151,7 @@ router.get("/olaylar", async (req: Request, res: Response) => {
   let kapali = false;
   const yaz = (s: string) => { if (!kapali) { try { res.write(s); } catch { /* kapandı */ } } };
   let birak: (() => void) | null = null;
-  const ping = setInterval(() => yaz(": ping\n\n"), 15000);
+  const ping = setInterval(() => yaz(`: ping\n\n${saglikSatiri(gb(req).ctx)}`), 15000);
   // Y10: akış uzun açık kalır; oturum 15 sn'de bir yeniden denetlenir (çıkış / şifre değişikliği / garson pasif / başka cihazdan
   // giriş — tek oturum TO1 → akış kapanır)
   const jeton = String(req.headers.authorization || "").slice(7);

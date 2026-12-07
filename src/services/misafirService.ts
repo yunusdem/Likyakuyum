@@ -1,5 +1,6 @@
 import { getEffectiveApiUrl } from "./apiClient";
 import type { AdisyonMenu } from "./adisyonService";
+import { gorselIstegi } from "./urunGorselIstegi";
 
 /**
  * Masadaki misafir istemcisi (docs/TICARI_ADISYON_YOL_HARITASI.md §11, M1–M8). Personel / garson oturumundan bağımsız: kendi jetonu
@@ -43,6 +44,8 @@ export const MisafirService = {
   giris: (g: { musteriNo: string; pin: string; qr?: string | null }) => istek<MisafirOzeti & { token: string }>("/giris", "POST", g, false),
   ben: () => istek<MisafirOzeti>("/ben"),
   menu: () => istek<AdisyonMenu>("/menu"),
+  /** Ürün görseli (§17 İ1): misafir jetonuyla, yalnız masada satılan ürün */
+  urunGorseli: (stokKartId: number, surum: number) => gorselIstegi(`${getEffectiveApiUrl()}/misafir/urun/${stokKartId}/resim?v=${surum}`, misafirJeton.oku()),
   siparis: (g: { istekId: string; kalemler: MisafirSiparisKalemi[] }) => istek<MisafirOzeti>("/siparis", "POST", g),
   hesapIste: () => istek<MisafirOzeti>("/hesap-iste", "POST", {}),
   garsonCagir: () => istek<{ cagrildi: boolean }>("/garson-cagir", "POST", {}),

@@ -81,6 +81,55 @@ export function adrestekiMusteriNo(arama: string): string | null {
   return /^[\p{L}\p{N}_.-]{1,64}$/u.test(t) ? t : null;
 }
 
+/** Müşteri no biçimi (adres / bellek; sunucudaki `manifestMusteriNo` ile aynı) */
+export const musteriNoGecerli = (t: string) => /^[\p{L}\p{N}_.-]{1,64}$/u.test(t);
+
+/**
+ * Sabit canlı adres (§17 İ5 S9-b): likyaerp.com, likyakuyum.com ve www adresleri aynı canlı sistemi verir ama telefonda her biri ayrı
+ * uygulama + ayrı bellek demek (simge bazen öbür adreste açılıp müşteri no / oturum soruyordu). QR ve bağlantılar canlıda hep buradan.
+ * Test (developer.likyakuyum.com), kurulum ve yerel adresler kendi adresini kullanır.
+ */
+export const KANONIK_KOKEN = "https://likyaerp.com";
+export const CANLI_DIGER_ALANLAR = ["likyakuyum.com", "www.likyakuyum.com", "www.likyaerp.com"];
+/** Bellekteki müşteri no / jeton anahtarları (GarsonPage, mutfakService ile aynı) */
+export const BELLEK = { garsonNo: "likya_garson_musteri_no", mutfakNo: "likya_mutfak_musteri", mutfakJeton: "likya_mutfak_jeton" } as const;
+
+export function kanonikKoken(koken: string): string {
+  try {
+    const h = new URL(koken).hostname.toLowerCase();
+    if (h === "likyaerp.com" || CANLI_DIGER_ALANLAR.includes(h)) return KANONIK_KOKEN;
+  } catch { /* geçersiz */ }
+  return String(koken || "").replace(/\/+$/, "");
+}
+
+/**
+ * Öbür canlı adreslerden açılan garson / mutfak sayfası likyaerp.com'a geçer (index.html baş betiğiyle aynı kural): yalnız tarayıcı
+ * sekmesinde (yüklü simge penceresi kendi adresinde kalır, yoksa uygulamanın dışına çıkardı); bağlı mutfak tableti (bu adreste jetonu var)
+ * geçmez (yeniden bağlamak gerekirdi). Adreste müşteri no yoksa bu adreste saklı olan taşınır (öbür adreste yeniden sorulmasın).
+ */
+export function kanonikYonlendirme(g: { host: string; yol: string; arama: string; karma: string; pencere: boolean; mutfakJetonu: boolean; kayitliNo: string | null }): string | null {
+  const tur = uygulamaTuru(g.yol);
+  if (!tur || g.pencere || !CANLI_DIGER_ALANLAR.includes(String(g.host || "").toLowerCase())) return null;
+  if (tur === "mutfak" && g.mutfakJetonu) return null;
+  let arama = g.arama || "";
+  const no = String(g.kayitliNo || "").replace(/\s+/g, "");
+  if (!adrestekiMusteriNo(arama) && no && musteriNoGecerli(no)) {
+    const p = new URLSearchParams(arama);
+    p.set("m", no);
+    arama = `?${p.toString()}`;
+  }
+  return `${KANONIK_KOKEN}${g.yol}${arama}${g.karma || ""}`;
+}
+
+/**
+ * Manifest adresi (§17 İ5 S9-c): müşteri no biliniyorsa sunucu manifesti açılış adresini `/garson?m=<no>` yapar (iPhone simgesi ayrı
+ * bellekle açılınca müşteri no sorulmasın); bilinmiyorsa statik dosya. Sunucudaki `manifestYolu` ile aynı.
+ */
+export function manifestAdresi(tur: UygulamaTuru, musteriNo: string | null | undefined): string {
+  const no = String(musteriNo || "").replace(/\s+/g, "");
+  return no && musteriNoGecerli(no) ? `/api/v1/${tur}/manifest?m=${encodeURIComponent(no)}` : `/manifest-${tur}.json`;
+}
+
 /** 10 dk kuralı (TY3, G4): son hareketten bu yana süre doldu mu (kayıt yoksa dolmamış sayılır) */
 export function kilitDoldu(sonHareket: number | null, simdi: number, dakika: number): boolean {
   if (sonHareket == null || !Number.isFinite(sonHareket)) return false;
@@ -111,6 +160,31 @@ export function tarayiciDurumu(): { durum: YuklemeDurumu; uygulamaIci: string | 
   };
 }
 
+/** Bu cihazda saklı müşteri no (garson girişi / mutfak bağlama formu) */
+export function kayitliMusteriNo(tur: UygulamaTuru): string | null {
+  try {
+    const t = String(localStorage.getItem(tur === "garson" ? BELLEK.garsonNo : BELLEK.mutfakNo) || "").replace(/\s+/g, "");
+    return t && musteriNoGecerli(t) ? t : null;
+  } catch { return null; }
+}
+
+/**
+ * Simge bu cihazda yüklü mü (Chrome Android `getInstalledRelatedApps`, manifestteki `related_applications` webapp kayıtlarıyla):
+ * true / false; tarayıcı sormayı desteklemiyorsa (iPhone, Samsung İnternet, masaüstü) null.
+ */
+export async function simgeYukluMu(): Promise<boolean | null> {
+  const n = navigator as Navigator & { getInstalledRelatedApps?: () => Promise<{ platform: string }[]> };
+  if (typeof n.getInstalledRelatedApps !== "function") return null;
+  try { return (await n.getInstalledRelatedApps()).some((a) => a.platform === "webapp"); } catch { return null; }
+}
+
+/**
+ * Eski Likya uygulamasının içinde açılma uyarısı (§17 İ5 S9-d): uygulama penceresindeyiz ama Chrome garson simgesinin bu telefonda
+ * yüklü olmadığını söylüyor → sayfa başka bir uygulamanın (ana Likya simgesi, kapsamı "/") içinde açılmış. Bilinmiyorsa uyarı yok.
+ */
+export const eskiUygulamaIcinde = (g: { pencere: boolean; platform: Platform; simgeYuklu: boolean | null }) =>
+  g.pencere && g.platform === "android" && g.simgeYuklu === false;
+
 /** Chrome yükleme penceresini açar: "kabul" / "ret" / "yok" (olay yok ya da kullanıldı) */
 export async function yuklemePenceresi(): Promise<"kabul" | "ret" | "yok"> {
   const w = window as Pencere;
@@ -128,8 +202,10 @@ export async function yuklemePenceresi(): Promise<"kabul" | "ret" | "yok"> {
 /**
  * Sayfa içinden (SPA geçişi) açılınca da manifest / iPhone simgesi / ad doğru olsun ve servis çalışanı kayıtlı olsun; geri dönerken
  * eski değerler konur. Doğrudan açılışta baş betiği zaten yapmıştır (aynı değerleri yeniden yazmak zararsız).
+ * musteriNo: verilmezse baş betiğindeki gibi adresteki (?m=) ya da bu cihazda saklı müşteri no; null ise müşteri nosuz (statik) manifest
+ * (§17 İ5 S9-c).
  */
-export function uygulamaKimligiKur(tur: UygulamaTuru): () => void {
+export function uygulamaKimligiKur(tur: UygulamaTuru, musteriNo?: string | null): () => void {
   const u = UYGULAMA[tur];
   const eski: (() => void)[] = [];
   const link = (rel: string, href: string) => {
@@ -148,7 +224,7 @@ export function uygulamaKimligiKur(tur: UygulamaTuru): () => void {
     m.setAttribute("content", deger);
     eski.push(() => { if (yeni) m!.remove(); else if (once != null) m!.setAttribute("content", once); });
   };
-  link("manifest", `/manifest-${tur}.json`);
+  link("manifest", manifestAdresi(tur, musteriNo === undefined ? (adrestekiMusteriNo(window.location.search) ?? kayitliMusteriNo(tur)) : musteriNo));
   link("apple-touch-icon", `/images/uygulama/${tur}-apple-180.png`);
   meta("apple-mobile-web-app-title", u.ad);
   meta("application-name", u.ad);

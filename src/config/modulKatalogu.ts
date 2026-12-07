@@ -38,6 +38,10 @@ export const UST_KISAYOLLAR: { key: string; baslik: string; to?: string }[] = [
   { key: "ust:ticari", baslik: "Satış Fişi", to: "/ticari/satis-fisi" },
   // Ticari Fiyat Gör (docs/TICARI_GERI_BILDIRIM_YOL_HARITASI.md İş 2, G4): Kuyum'un "Fiyat" düğmesinden ayrı
   { key: "ust:ticari-fiyat", baslik: "T. Fiyat", to: "/ticari/fiyat-gor" },
+  // Stok Kartları listesi, Stok Giriş Fişi, Ticari Gün Sonu Raporu (docs/TICARI_ADISYON_YOL_HARITASI.md §17 İ4, S19–S21)
+  { key: "ust:stok-karti", baslik: "Stok Kartı", to: "/ticari/stok-kartlari" },
+  { key: "ust:stok-giris", baslik: "Stok Giriş", to: "/ticari/stok-giris-fisi" },
+  { key: "ust:gun-sonu", baslik: "Gün Sonu", to: "/ticari/gun-sonu" },
   { key: "ust:banka", baslik: "Banka", to: "/banka/hareketler" },
   { key: "ust:vezne-transfer", baslik: "V. Transfer", to: "/vezne/transfer-kayit" },
   { key: "ust:c-hareket", baslik: "C. Hareket", to: "/cari/hareket-kayit" },
@@ -362,6 +366,25 @@ const KISAYOL_SAYFA_KURALLARI: Record<string, (acik: string[] | null | undefined
   "vezne/genel-sarraf-fisi": (acik, y) => menuYetkisiyleAcik(y, "vezne/genel-sarraf-fisi") || sayfaErisimi(acik, y, "/vezne/sarraf-fisi-kayit"),
   "vezne/doviz-fisi": (acik, y) => menuYetkisiyleAcik(y, "vezne/doviz-fisi") || sayfaErisimi(acik, y, "/vezne/doviz-fisi-kayit"),
   "etiket/barkod-basimi": (acik, y) => menuYetkisiyleAcik(y, "etiket/barkod-basimi") || sayfaErisimi(acik, y, "/etiket/barkod-fiyat"),
+  // Üst çubuktaki Stok Kartı / Stok Giriş / Gün Sonu (docs/TICARI_ADISYON_YOL_HARITASI.md §17 İ4, S19): sayfa hem Ticari hem Restorant
+  // menüsünde. Kullanıcı, firmada AÇIK olan menüdeki maddeyle denetlenir (sol menüde gördüğü madde): yalnız Restorant lisanslı firmada
+  // Restorant menüsü kapalı kullanıcının, ekranda görünmeyen Ticari menü harfi kısayolu açmasın.
+  "ticari/stok-kartlari": (acik, y) => lisansliMenuYetkisi(acik, y, "ticari/stok-kartlari"),
+  "ticari/stok-giris-fisi": (acik, y) => lisansliMenuYetkisi(acik, y, "ticari/stok-giris-fisi"),
+  "ticari/gun-sonu": (acik, y) => lisansliMenuYetkisi(acik, y, "ticari/gun-sonu"),
+};
+
+/**
+ * Adres, firmaya (lisans) açık bir menü zincirinin kullanıcıya da açık olmasıyla mı açık (sol menüde görünen madde). Lisansta açık
+ * menü zinciri yoksa (sayfa yalnız üst kısayol koduyla açık) menuYetkisiyleAcik'in kuralı geçerli.
+ */
+const lisansliMenuYetkisi = (acik: string[] | null | undefined, y: KullaniciYetkisi, pathname: string): boolean => {
+  const ham = yolAnahtari(pathname);
+  if (!sayfaKutusuAcik(y, ham)) return false;
+  const menuZincirleri = adresZincirleri(pathname).filter((z) => !z[0].startsWith(`${UST_KISAYOL_GRUBU}:`));
+  const lisansli = acik ? menuZincirleri.filter((z) => z.every((k) => acik.includes(k))) : menuZincirleri;
+  if (!lisansli.length) return menuYetkisiyleAcik(y, pathname);
+  return lisansli.some((z) => zincirKullaniciyaAcik(y, z));
 };
 
 /** Adres kullanıcının menü yetkisinde açık mı (lisans ve kısayol kuralı hariç; sayfaErisimi'nin son adımı) */

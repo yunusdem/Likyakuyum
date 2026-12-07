@@ -4,17 +4,20 @@ import { adisyonHatasi } from "../services/adisyon/hataSarmal.js";
 import { baglam, kimlik, sar } from "./adisyon.controller.js";
 import { QrMenuService as Q, kokenGecerli, menuAdresi } from "../services/adisyon/qrMenu.service.js";
 import { afisPdf, menuPdf } from "../services/adisyon/qrMenuPdf.js";
+import { gorselIstegi } from "../services/adisyon/urunGorseli.js";
 
 /** Genel QR menü uçları (docs/TICARI_ADISYON_YOL_HARITASI.md §13): personel tarafı Restorant yöneticisine, açık taraf girişsiz */
 type Resim = { id: number; buf: Buffer; tur: string };
 
 /** Görsel yanıtı: sürümlü (?v=) adres tarayıcıda 7 gün; başka sitedeki arayüz de gösterebilsin diye CORP cross-origin */
-export function resimGonder(req: Request, res: Response, r: Resim, onbellek: "acik" | "surumlu" | "personel") {
+/** ozel (§17 İ1): jetonlu ve sürümlü (masa ekranı / garson / misafir görseli): yalnız o tarayıcıda 7 gün */
+export function resimGonder(req: Request, res: Response, r: Resim, onbellek: "acik" | "surumlu" | "personel" | "ozel") {
   const etag = `"qm${r.id}"`;
   res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("ETag", etag);
-  res.setHeader("Cache-Control", onbellek === "surumlu" ? "public, max-age=604800, immutable" : onbellek === "acik" ? "public, max-age=300" : "private, max-age=60");
+  res.setHeader("Cache-Control", onbellek === "surumlu" ? "public, max-age=604800, immutable" : onbellek === "acik" ? "public, max-age=300"
+    : onbellek === "ozel" ? "private, max-age=604800, immutable" : "private, max-age=60");
   if (req.headers["if-none-match"] === etag) { res.status(304).end(); return; }
   res.type(r.tur).send(r.buf);
 }
@@ -53,6 +56,12 @@ export const QrMenuController = {
   onizleme: sar(async (req) => Q.onizleme(baglam(req))),
   personelResmi: dosyaUcu(async (req, res) => resimGonder(req, res, await Q.personelResmi(baglam(req), kimlik(req)), "personel")),
   personelLogosu: dosyaUcu(async (req, res) => resimGonder(req, res, await Q.personelLogosu(baglam(req)), "personel")),
+  /** Masa ekranı ürün görseli (§17 İ1): Adisyon'u kullanan her personel (yönetici şartı yok); sürümlü adres 7 gün özel önbellek */
+  urunGorseli: dosyaUcu(async (req, res) => {
+    const g = gorselIstegi(req.params.id, req.query.v);
+    if (!g) throw ApiError.notFound("Görsel yok.");
+    resimGonder(req, res, await Q.urunGorseli(baglam(req), g.id, g.surum), g.surum ? "ozel" : "personel");
+  }),
   menuPdf: dosyaUcu(async (req, res) => {
     const v = await Q.pdfVerisi(baglam(req));
     pdfGonder(res, await menuPdf({ menu: v.menu, adres: adresKur(req, v), resim: v.resim, logo: v.logo }), "menu.pdf");

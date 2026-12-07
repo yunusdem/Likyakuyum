@@ -9,6 +9,7 @@ import { SayimFisi, SayimKarti, SayimListeSatiri, StokGrup, TicariService, eksiS
 import { StokKartSecici } from "./StokKartSecici";
 import { stokBarkodCoz } from "./stokBarkod";
 import { YETKI_YOK_MESAJI, useTicariYetki } from "./useTicariYetki";
+import { useKaydedilmemisCikis } from "../../hooks/useKaydedilmemisCikis";
 
 /**
  * Ticari › Sayım Fişi (docs/TICARI_ADISYON_YOL_HARITASI.md, TA11). Sayım anı + isteğe bağlı grup; liste o andaki sistem miktarıyla
@@ -65,6 +66,9 @@ export const TicariSayimFisiPage: React.FC = () => {
   const kayitliImza = useRef("[]");
   const sayilanImzasi = (l: Satir[]) => JSON.stringify(l.filter((x) => sayi(x.sayilan) !== null).map((x) => [x.stokKartId, sayi(x.sayilan)]).sort((a, b) => Number(a[0]) - Number(b[0])));
   const kirli = !onayli && !yukleniyor && sayilanImzasi(satirlar) !== kayitliImza.current;
+  // §17 İ6: menüden başka sayfaya geçiş / sekme kapatma Yusuf'un penceresiyle sorulur (sayılanlar ya da açıklama kaydedilmediyse)
+  const kayitliAciklama = useRef("");
+  const cikis = useKaydedilmemisCikis("", kirli || (!onayli && !yukleniyor && aciklama.trim() !== kayitliAciklama.current));
   const geriYuklendi = useRef<string | null>(null);
 
   useEffect(() => { TicariService.gruplar().then(setGruplar).catch(() => setGruplar([])); }, []);
@@ -112,6 +116,7 @@ export const TicariSayimFisiPage: React.FC = () => {
       setTarih(yerelZaman(new Date(f.tarih)));
       setGrupId(f.stokGrupId);
       setAciklama(f.aciklama || "");
+      kayitliAciklama.current = (f.aciklama || "").trim();
       if (f.durum === 1) {
         setSatirlar(f.satirlar.map((x) => ({ stokKartId: x.stokKartId, kod: x.kod, ad: x.ad, birim: x.birim, grup: x.grup, sistem: x.sistem ?? 0, sayilan: metin(x.sayilan), sonFark: x.fark })));
         setYukleniyor(false);
@@ -138,18 +143,12 @@ export const TicariSayimFisiPage: React.FC = () => {
         sayilan: sayilanlar.map((x) => ({ stokKartId: x.stokKartId, sayilan: sayi(x.sayilan)!, kod: x.kod, ad: x.ad, birim: x.birim })) } as SayimTaslagi));
     } catch { /* depolama dolu: uyarı yine çalışır */ }
   }, [satirlar, kirli]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!kirli) return;
-    const uyar = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
-    window.addEventListener("beforeunload", uyar);
-    return () => window.removeEventListener("beforeunload", uyar);
-  }, [kirli]);
   const vazgecilsinMi = () => !kirli || window.confirm("Kaydedilmemiş sayım var. Yine de devam edilsin mi? (Sayılanlar tarayıcıda taslak olarak kalır.)");
 
   const yeni = () => {
     if (!vazgecilsinMi()) return;
     geriYuklendi.current = "yeni"; // bilerek yeni sayıma geçildi: aynı oturumda taslak yeniden sorulmaz
-    setFis(null); setAciklama(""); setGrupId(null); setSifir(false); setOkut("");
+    setFis(null); setAciklama(""); kayitliAciklama.current = ""; setGrupId(null); setSifir(false); setOkut("");
     const t = yerelZaman(); setTarih(t);
     navigate("/ticari/sayim-fisi", { replace: true });
     void listeGetir(null, t);
@@ -192,6 +191,7 @@ export const TicariSayimFisiPage: React.FC = () => {
       const f = await TicariService.sayimKaydet({ sayimId: fis?.sayimId ?? null, tarih: new Date(tarih).toISOString(), stokGrupId: grupId, aciklama: aciklama || null, satirlar: girdi() });
       setFis(f);
       kayitliImza.current = sayilanImzasi(satirlar);
+      kayitliAciklama.current = aciklama.trim();
       taslakSil(fis?.sayimId ?? null); taslakSil(f.sayimId);
       if (!fis) { geriYuklendi.current = String(f.sayimId); navigate(`/ticari/sayim-fisi?id=${f.sayimId}`, { replace: true }); }
       showSuccess(`${f.sayimNo} taslak kaydedildi (${f.satirlar.length} kalem sayıldı; stok değişmedi).`);
@@ -348,6 +348,7 @@ export const TicariSayimFisiPage: React.FC = () => {
         ]}
         filterFn={(x, t) => `${x.sayimNo} ${x.aciklama || ""} ${x.grup}`.toLocaleLowerCase("tr-TR").includes(t.toLocaleLowerCase("tr-TR"))}
         onSelect={(x) => { setListe(null); if (vazgecilsinMi()) navigate(`/ticari/sayim-fisi?id=${x.sayimId}`); }} />
+      {cikis.pencere}
     </div>
   );
 };

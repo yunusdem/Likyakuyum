@@ -209,6 +209,8 @@ const KURALLAR: [Secici[], IlkPaket[]][] = [
   [["ust:c-hareket"], [D, G, K, T]],
   [["ust:masak"], [D, G, K]],
   [["ust:piyasa"], [D, G, K, T, C]],
+  // Stok Kartı / Stok Giriş / Gün Sonu (docs/TICARI_ADISYON_YOL_HARITASI.md §17 İ4): Ticari ve Restorant'ta; Kuyum'da panelden açılır
+  [["ust:stok-karti", "ust:stok-giris", "ust:gun-sonu"], [T, A]],
 ];
 
 const kalipla = (secici: string): RegExp =>

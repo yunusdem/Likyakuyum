@@ -1,0 +1,64 @@
+/* §17 İ1 ürün görseli: kırpma penceresi ve masa ekranı ürün görseli */
+
+/* Kırpma penceresi çoğu zaman başka bir pencerenin (Stok Kartı, QR Menü › Ürünler) üstünde açılır: react-bootstrap ikinci karartmayı
+   birinci pencerenin altında bırakır, burada kendi katmanı */
+.urun-kirp-zemin { z-index: 1070 !important; }
+.urun-kirp-modal { z-index: 1075 !important; }
+
+.urun-kirp-sahne {
+  position: relative;
+  overflow: hidden;
+  background: #1e293b;
+  border-radius: 10px;
+  padding: 28px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+  outline: none;
+}
+.urun-kirp-sahne:active { cursor: grabbing; }
+.urun-kirp-sahne:focus-visible { box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.6); }
+
+.urun-kirp-cerceve {
+  position: relative;
+  width: min(100%, calc(58vh * 4 / 3));
+  aspect-ratio: 4 / 3;
+  margin: 0 auto;
+  background: #ffffff;
+}
+@media (max-width: 575.98px) {
+  .urun-kirp-sahne { padding: 16px; }
+  .urun-kirp-cerceve { width: min(100%, calc(52vh * 4 / 3)); }
+}
+
+.urun-kirp-gorsel { position: absolute; pointer-events: none; }
+.urun-kirp-gorsel img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  max-width: none;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+/* Çerçeve dışı karartma + çerçeve çizgisi + üçte bir çizgileri (görselin üstünde, tıklamayı geçirir) */
+.urun-kirp-ust {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 200vmax rgba(15, 23, 42, 0.62);
+  background-image:
+    linear-gradient(to right, transparent calc(33.333% - 0.5px), rgba(255, 255, 255, 0.45) calc(33.333% - 0.5px), rgba(255, 255, 255, 0.45) calc(33.333% + 0.5px), transparent calc(33.333% + 0.5px), transparent calc(66.666% - 0.5px), rgba(255, 255, 255, 0.45) calc(66.666% - 0.5px), rgba(255, 255, 255, 0.45) calc(66.666% + 0.5px), transparent calc(66.666% + 0.5px)),
+    linear-gradient(to bottom, transparent calc(33.333% - 0.5px), rgba(255, 255, 255, 0.45) calc(33.333% - 0.5px), rgba(255, 255, 255, 0.45) calc(33.333% + 0.5px), transparent calc(33.333% + 0.5px), transparent calc(66.666% - 0.5px), rgba(255, 255, 255, 0.45) calc(66.666% - 0.5px), rgba(255, 255, 255, 0.45) calc(66.666% + 0.5px), transparent calc(66.666% + 0.5px));
+}
+
+/* Masa ekranı ürün görseli: yüklenene dek açık zemin */
+.urun-gorseli { display: block; background: #f1f5f9; overflow: hidden; }
+.urun-gorseli img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* PC / tablet ürün düğmesi: görsel üstte, düğme genişliğinde 4:3 */
+.urun-gorseli-ust { width: 100%; aspect-ratio: 4 / 3; flex: 0 0 auto; border-bottom: 1px solid #e2e8f0; }
+/* Telefon ürün düğmesi / misafir satırı: küçük görsel solda */
+.urun-gorseli-yan { width: 64px; aspect-ratio: 4 / 3; flex: 0 0 64px; border-radius: 6px; }
+.urun-gorseli-misafir { width: 72px; aspect-ratio: 4 / 3; flex: 0 0 72px; border-radius: 8px; }

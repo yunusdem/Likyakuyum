@@ -2,9 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Modal } from "react-bootstrap";
 import { usePosTahsilat } from "../../components/pos/PosTahsilat";
 import { PosIslemService } from "../../services/posIslemService";
-import { LookupModal } from "../../components/common/LookupModal";
+import { HizliCariSecici } from "../../components/hizliCari/HizliCariSecici";
 import { useAuth } from "../../context/AuthContext";
-import { CariKartItem, CariService } from "../../services/cariService";
 import { CashDeskService, VezneItem } from "../../services/cashDeskService";
 import { PosCihaziService } from "../../services/posCihaziService";
 import { BankaService } from "../../services/bankaService";
@@ -54,8 +53,8 @@ export function useAdisyonKasa(): AdisyonKasa {
   const pos = usePosTahsilat();
   const [vezne, setVezne] = useState<VezneItem | null>(null);
   const [secenekler, setSecenekler] = useState<OdemeSecenekleri>({ pos: [], banka: [] });
-  const [cariler, setCariler] = useState<CariKartItem[] | null>(null);
-  const [cariAcik, setCariAcik] = useState(false);
+  // Cari seç (veresiye) + kısa yoldan cari (§17 İ2): varsayılan = paket / gel-al müşterisi (S17)
+  const [cariAcik, setCariAcik] = useState<{ varsayilan: { ad?: string | null; telefon?: string | null } | null } | null>(null);
   const cariCoz = useRef<((c: { id: number; ad: string } | null) => void) | null>(null);
   const yazicilar = useRef<YaziciItem[] | null>(null);
   const [fisYazdir, setFisYazdirIc] = useState(() => localStorage.getItem(FIS_YAZDIR_ANAHTARI) !== "0");
@@ -84,11 +83,10 @@ export function useAdisyonKasa(): AdisyonKasa {
     return null;
   };
 
-  const cariSec = useCallback(() => new Promise<{ id: number; ad: string } | null>((coz) => {
+  const cariSec = useCallback((varsayilan?: { ad?: string | null; telefon?: string | null } | null) => new Promise<{ id: number; ad: string } | null>((coz) => {
     cariCoz.current = coz;
-    setCariAcik(true);
-    if (!cariler) CariService.getCariKartlar().then(setCariler).catch(() => setCariler([]));
-  }), [cariler]);
+    setCariAcik({ varsayilan: varsayilan ?? null });
+  }), []);
   useEffect(() => {
     CashDeskService.getVezneler().then((l) => setVezne(kullaniciVeznesi(l || [], user as any))).catch(() => setVezne(null));
     Promise.all([
@@ -203,10 +201,9 @@ export function useAdisyonKasa(): AdisyonKasa {
           <Button variant="primary" autoFocus onClick={() => posSoruCevap(true)}>POS cihazına gönder</Button>
         </Modal.Footer>
       </Modal>
-      <LookupModal<CariKartItem> show={cariAcik} onHide={() => { setCariAcik(false); cariCoz.current?.(null); cariCoz.current = null; }} title="Cari seç (veresiye)" items={cariler || []} isLoading={!cariler}
-        columns={[{ header: "Kod", width: "120px", render: (x) => x.kod, highlight: true }, { header: "Ad", render: (x) => x.ad }]}
-        filterFn={(x, t) => `${x.kod} ${x.ad}`.toLocaleLowerCase("tr-TR").includes(t.toLocaleLowerCase("tr-TR"))}
-        onSelect={(x) => { setCariAcik(false); cariCoz.current?.({ id: x.id, ad: `${x.kod} · ${x.ad}` }); cariCoz.current = null; }} />
+      <HizliCariSecici show={!!cariAcik} varsayilan={cariAcik?.varsayilan} api={{ telefonla: AdisyonService.cariTelefonla, ac: AdisyonService.cariHizliAc }}
+        onHide={() => { setCariAcik(null); cariCoz.current?.(null); cariCoz.current = null; }}
+        onSelect={(x) => { setCariAcik(null); cariCoz.current?.({ id: x.id, ad: `${x.kod} · ${x.ad}` }); cariCoz.current = null; }} />
     </>
   );
 

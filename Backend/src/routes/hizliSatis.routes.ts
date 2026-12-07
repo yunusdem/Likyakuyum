@@ -15,6 +15,9 @@ router.get("/ayarlar", hizliSatisYonetici, C.ayarlar);
 router.put("/ayarlar", hizliSatisYonetici, C.ayarKaydet);
 
 router.get("/alici/:no", C.alici);
+// Ticari Cari ödemesinde kısa yoldan cari (§17 İ2)
+router.post("/cari/telefon", C.cariTelefonla);
+router.post("/cari/hizli", C.cariHizliAc);
 
 router.post("/isaretle", C.isaretle);
 router.post("/isaretliler", C.isaretliler);

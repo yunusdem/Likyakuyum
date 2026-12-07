@@ -9,9 +9,11 @@ import {
   carpanDenetle, kalemPorsiyonAdi, tartiliPorsiyonKalemi, tartiliPorsiyonYazisi, tezgahPorsiyonYazisi,
 } from "../services/adisyon/adisyonHesap.js";
 import { tartiBirimi } from "../services/ticari/ticariHesap.js";
+import { kartGorselSurumleri } from "../services/adisyon/urunGorseli.js";
 import { kartMasaAlanlari, kasaFiyatiKdvDahil, masaPorsiyonFiyati } from "../services/adisyon/masaFiyat.js";
 import { olayTetikle, olayYaz } from "../services/adisyon/adisyonOlay.service.js";
 import { AdisyonMutfakSqlRepository } from "./adisyonMutfakSql.repository.js";
+import { ekranYokGruplari, kalemYeri } from "../services/adisyon/mutfakYonlendirme.js";
 
 /**
  * Adisyon işlemleri (docs/TICARI_ADISYON_YOL_HARITASI.md, D3): menü (bölge fiyat listesiyle), masa durumu, adisyon ayrıntısı,
@@ -34,6 +36,8 @@ export interface MenuUrunu {
   fiyat: number | null; kdvOrani: number; barkodlar: string[]; receteli: boolean;
   porsiyonlar: { porsiyonId: number; ad: string; carpan: number; fiyat: number | null }[];
   secenekGrupIdler: number[];
+  /** Görsel sürümü (§17 İ1): stok kartı resminin kimliği; görsel yoksa ya da Restorant › Ayarlar'da görseller kapalıysa null */
+  resim: number | null;
 }
 
 /**
@@ -123,6 +127,7 @@ export class AdisyonSqlRepository {
     for (const b of rs[2]) bag.set(Number(b.STOK_KART_ID), [...(bag.get(Number(b.STOK_KART_ID)) || []), Number(b.SG_ID)]);
     const gruplar = await secenekGruplari(pool);
     const etkinGrup = new Set(gruplar.filter((g) => g.aktif).map((g) => g.sgId));
+    const gorseller = ayar.urunGorseli ? await kartGorselSurumleri(pool) : new Map<number, number>();
     const grupAdlari = new Map<number | null, string>();
     const urunler: MenuUrunu[] = [];
     for (const k of rs[0]) {
@@ -148,7 +153,7 @@ export class AdisyonSqlRepository {
       grupAdlari.set(k.STOK_GRUP_ID ?? null, k.STOK_GRUP_ID ? temiz(k.GRUP_AD) : "Grupsuz");
       urunler.push({ stokKartId: id, kod: temiz(k.KOD), ad: temiz(k.AD), stokGrupId: k.STOK_GRUP_ID ?? null, birim: temiz(k.BIRIM) || "Adet", tartili,
         fiyat, kdvOrani: kdv, barkodlar: k.BARKODLAR ? String(k.BARKODLAR).split("|").filter(Boolean) : [], receteli: !!k.RECETELI,
-        porsiyonlar: porsiyonlari, secenekGrupIdler: (bag.get(id) || []).filter((g) => etkinGrup.has(g)) });
+        porsiyonlar: porsiyonlari, secenekGrupIdler: (bag.get(id) || []).filter((g) => etkinGrup.has(g)), resim: gorseller.get(id) ?? null });
     }
     return {
       bolgeId: bolgeId ?? null, fiyatListesiId: null,
@@ -330,6 +335,17 @@ export class AdisyonSqlRepository {
         const krs = kr.recordsets as any[];
         const kartlar = new Map<number, any>(krs[0].map((k: any) => [Number(k.STOK_KART_ID), k]));
         const tumGruplar = await secenekGruplari(tx);
+        // Varsayılan mutfak ekranı (§17 İ7, S6): grubu hiçbir etkin yere bağlı olmayan ürün bu yerin ekranına düşer; yer pasif / ekransız
+        // olduysa yok sayılır. Grubunda "hiçbir ekrana gitmez" seçilmiş ürün (içecek) yine yersiz kalır.
+        let varsayilanYer: number | null = null;
+        let ekranYok = new Set<number>();
+        if (!mutfakYok && ayar.varsayilanMutfakYeri) {
+          const vr = await new sql.Request(tx).input("Y", sql.Int, ayar.varsayilanMutfakYeri).query(`SELECT YER_ID FROM dbo.TODVZ_ADISYON_HAZIRLIK WHERE YER_ID = @Y AND AKTIF = 1 AND EKRAN = 1;
+            SELECT ANAHTAR FROM dbo.TODVZ_ADISYON_AYAR WHERE ANAHTAR LIKE 'GRUP[_]YER[_]YOK:%';`);
+          const vrs = vr.recordsets as any[];
+          varsayilanYer = vrs[0].length ? Number(vrs[0][0].YER_ID) : null;
+          ekranYok = ekranYokGruplari(vrs[1]);
+        }
         const yeniKalemler: number[] = [];
         let sira = 0;
         for (const k of kalemler) {
@@ -412,7 +428,7 @@ export class AdisyonSqlRepository {
           const notu = temiz(k.notu).slice(0, 200) || null;
           const secimJson = secim.secimler.length ? JSON.stringify(secim.secimler) : null;
           if (secimJson && secimJson.length > 1000) throw ApiError.badRequest(`${ad}: seçenekler çok uzun.`);
-          const yerId = mutfakYok ? null : kart.YER_ID ?? null;
+          const yerId = kalemYeri({ kartYeri: kart.YER_ID ?? null, stokGrupId: kart.STOK_GRUP_ID ?? null, varsayilan: varsayilanYer, ekranYok, mutfakYok });
           const ek = await new sql.Request(tx).input("A", sql.Int, adisyonId).input("K", sql.Int, Number(kart.STOK_KART_ID)).input("AD", sql.NVarChar(200), ad.slice(0, 200))
             .input("M", sql.Decimal(18, 4), yazMiktar).input("B", sql.VarChar(20), (temiz(kart.BIRIM) || "Adet").slice(0, 20))
             .input("PA", sql.NVarChar(30), porsiyonAd ? porsiyonAd.slice(0, 30) : null).input("PC", sql.Decimal(9, 4), carpan).input("F", sql.Decimal(18, 4), birimFiyat).input("KDV", sql.Decimal(5, 2), kdv)
@@ -424,6 +440,11 @@ export class AdisyonSqlRepository {
                 EKLEYEN_GARSON_ID, EKLEYEN_KULLANICI_ID, EKLEYEN_AD, GONDERIM_ZAMANI)
               OUTPUT INSERTED.KALEM_ID VALUES (@A, @K, @AD, @M, @B, @PA, @PC, @F, @KDV, @S, @N, @Y, @D, @EG, @EK, @EA, CASE WHEN @MY = 1 THEN NULL ELSE GETDATE() END)`);
           yeniKalemler.push(Number(ek.recordset[0].KALEM_ID));
+        }
+        // M9: bir gönderim mutfak ekranında tek kart olsun — her kalemin GETDATE()'i saniye sınırını aşınca kart ikiye bölünüyordu
+        if (!mutfakYok && yeniKalemler.length > 1) {
+          await new sql.Request(tx).query(`UPDATE dbo.TODVZ_ADISYON_KALEM SET GONDERIM_ZAMANI = (SELECT MIN(GONDERIM_ZAMANI) FROM dbo.TODVZ_ADISYON_KALEM WHERE KALEM_ID IN (${yeniKalemler.join(",")}))
+            WHERE KALEM_ID IN (${yeniKalemler.join(",")}) AND GONDERIM_ZAMANI IS NOT NULL`);
         }
         // Mutfak fişleri (yazıcısı olan yerler) ve mutfak ekranı olayları (TA30, D5) — aynı işlemde: sipariş geri alınırsa fiş de yok.
         // Göndermeden al (RD6): fiş yazılmaz — F3'ten beri hazırlık yeri olmayan ürün de grup / varsayılan yazıcıya basıldığından

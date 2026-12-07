@@ -13,6 +13,7 @@
   "theme_color": "#7c2d12",
   "categories": ["business", "food"],
   "prefer_related_applications": false,
+  "related_applications": [{ "platform": "webapp", "url": "/manifest-mutfak.json" }],
   "icons": [
     { "src": "/images/uygulama/mutfak-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/images/uygulama/mutfak-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

@@ -529,6 +529,15 @@ export const QrMenuService = {
     if (!r) throw ApiError.notFound("Görsel yok.");
     return r;
   },
+  /**
+   * Masa ekranı / garson telefonu / misafir ürün görseli (§17 İ1). Sürümlü istek (menüdeki `resim`) bellekte önbelleklenir: aynı görsel
+   * bütün telefonlara veritabanından bir kez okunur. Sürüm yoksa güncel görsel.
+   */
+  async urunGorseli(ctx: DbBaglam, stokKartId: number, surum: number | null) {
+    const r = surum ? await resimOnbellekli(ctx, STOK_RESIM_TIPI, stokKartId, surum) : await resimOku(ctx, STOK_RESIM_TIPI, stokKartId);
+    if (!r) throw ApiError.notFound("Görsel yok.");
+    return r;
+  },
   async personelLogosu(ctx: DbBaglam) {
     const r = await resimOku(ctx, QRM_LOGO_TIPI, QRM_LOGO_ISLEM);
     if (!r) throw ApiError.notFound("Logo yok.");

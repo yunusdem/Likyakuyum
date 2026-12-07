@@ -9,8 +9,9 @@ import { MasaPlani } from "./MasaPlani";
 import { AdisyonSiparis, SiparisApi } from "./AdisyonSiparis";
 import { PaketMusteriModal, PaketPaneli } from "./AdisyonPaket";
 import { bekleyenMasalar, bekleyenYaz, bekleyenYeniPaket } from "./adisyonBekleyen";
-import { TelefonaYukleKarti, useTelefonaYukle } from "./TelefonaYukle";
-import { adrestekiMusteriNo, kilitDoldu, uygulamaKimligiKur } from "./uygulamaKurulum";
+import { EskiUygulamaUyarisi, TelefonaYukleKarti, useTelefonaYukle } from "./TelefonaYukle";
+import { adrestekiMusteriNo, kilitDoldu, musteriNoGecerli, uygulamaKimligiKur } from "./uygulamaKurulum";
+import { acilisBeklemesi } from "./mutfakEkranMantik";
 
 /** Hareketsiz kalınca oturum kapanır (paylaşılan tablet): yeniden kullanıcı adı + şifre */
 const KILIT_DAKIKA = 10;
@@ -33,6 +34,7 @@ const GARSON_API: SiparisApi = {
   adisyonIptal: GarsonService.adisyonIptal, masaAc: GarsonService.masaAc, masaKapat: GarsonService.masaKapat, masaTasi: GarsonService.masaTasi, birlestir: GarsonService.birlestir, urunTasi: GarsonService.urunTasi,
   hesap: GarsonService.hesap, hesapIste: GarsonService.hesapIste, odemeEkle: GarsonService.odemeEkle, odemeSil: GarsonService.odemeSil, kapat: GarsonService.kapat, urunleOde: GarsonService.urunleOde,
   indirim: GarsonService.indirim, fiyatDegistir: GarsonService.fiyatDegistir, misafirPin: GarsonService.misafirPin,
+  gorsel: { onek: "g", getir: GarsonService.urunGorseli },
 };
 /** Paket / gel-al ekranı (§16 PK1–PK8): masa uçları yok, paket durumu / müşteri / kurye fişi var */
 const GARSON_PAKET_API: SiparisApi = {
@@ -40,7 +42,8 @@ const GARSON_PAKET_API: SiparisApi = {
   paketDurum: GarsonService.paketDurum, paketGuncelle: GarsonService.paketGuncelle, paketMusteri: GarsonService.paketMusteri, kuryeFisi: GarsonService.kuryeFisi,
 };
 const BOS_SEPET = { istekId: null, belirsiz: false, kalemler: [] };
-type Ekran = "yukleniyor" | "musteri" | "giris" | "masalar";
+/** baglanti: açılışta sunucuya ulaşılamadı (oturum korunur, kendiliğinden yeniden denenir; §17 İ5) */
+type Ekran = "yukleniyor" | "musteri" | "giris" | "masalar" | "baglanti";
 
 /**
  * Garson adresi (docs/TICARI_ADISYON_YOL_HARITASI.md, TA23, D4; §11 G1–G4): /garson. Müşteri no + kullanıcı adı + şifre (garson kartına
@@ -56,6 +59,9 @@ export const GarsonPage: React.FC = () => {
   const [sifre, setSifre] = useState("");
   const [mesgul, setMesgul] = useState(false);
   const [hata, setHata] = useState<string | null>(null);
+  const [baglantiHatasi, setBaglantiHatasi] = useState("");
+  const [deneme, setDeneme] = useState(0);
+  const [kalan, setKalan] = useState(0);
   const [garson, setGarson] = useState<GarsonBilgisi | null>(null);
   const [durum, setDurum] = useState<MasaDurumu | null>(null);
   // Alan sekmeleri ("Tümü" yok, §15 RD18–RD19): en son açılan alan; telefonda kutu listesi, tablette plan (düzenlenmez)
@@ -139,9 +145,44 @@ export const GarsonPage: React.FC = () => {
     if (mesaj) setHata(mesaj);
   }, [musteriNo]);
 
-  // Telefona / tablete "Garson" simgesiyle yüklenir (§14): manifest-garson.json (start_url /garson), iPhone simgesi, servis çalışanı.
-  // Doğrudan açılışta index.html baş betiği zaten kurar; bu, sayfa içinden gelinirse de doğru olsun diye.
-  useEffect(() => uygulamaKimligiKur("garson"), []);
+  // Telefona / tablete "Garson" simgesiyle yüklenir (§14): manifest, iPhone simgesi, servis çalışanı. Açılışta index.html baş betiği kurar.
+  // §17 İ5 S9-c: müşteri no bilinince adres /garson?m=<no> olur, manifest de açılış adresi /garson?m=<no> olan uçtan gelir: telefona
+  // yüklenen simge (iPhone'un ayrı belleğinde de) müşteri noyu bilir, yeniden sormaz. Müşteri no ekranında ("değiştir") müşteri nosuz.
+  const gecerliNo = ekran === "giris" || ekran === "masalar" || ekran === "baglanti" ? (musteriNoGecerli(musteriNo.trim()) ? musteriNo.trim() : null) : null;
+  const kimlikNo = ekran === "yukleniyor" ? undefined : gecerliNo; // yüklenirken baş betiğinin seçimi (adres ya da saklı no)
+  useEffect(() => {
+    if (kimlikNo && adrestekiMusteriNo(window.location.search) !== kimlikNo) {
+      const ps = new URLSearchParams(window.location.search);
+      ps.set("m", kimlikNo);
+      window.history.replaceState(window.history.state, "", `${window.location.pathname}?${ps.toString()}${window.location.hash}`);
+    }
+    return uygulamaKimligiKur("garson", kimlikNo);
+  }, [kimlikNo]);
+  /**
+   * Açılışta oturum yoklaması. Jeton geçersizse (401 / 403) giriş ekranı. Sunucuya ulaşılamadıysa (internet yok, sunucu yanıtsız, 5xx)
+   * jeton korunur: "bağlantı yok" ekranı artan beklemeyle kendiliğinden yeniden dener (§17 İ5; önce giriş ekranına düşüyordu, simgeden
+   * açan garson oturumu düştü sanıp yeniden şifre giriyordu).
+   */
+  const oturumuYokla = useCallback(() => {
+    GarsonService.ben()
+      .then((b) => { sonHareketYaz(); setGarson(b.garson); setBaglantiHatasi(""); setDeneme(0); setEkran("masalar"); })
+      .catch((e: any) => {
+        const s = Number(e?.status) || 0;
+        if (s === 0 || s >= 500) { setBaglantiHatasi(e?.message || "Sunucuya ulaşılamadı."); setEkran("baglanti"); return; }
+        setEkran(musteriNo ? "giris" : "musteri"); // 401: GARSON_OTURUM_DUSTU olayı giriş ekranını iletisiyle zaten açtı
+      });
+  }, [musteriNo]);
+  const yenidenDene = useCallback(() => { setDeneme((d) => d + 1); setEkran("yukleniyor"); oturumuYokla(); }, [oturumuYokla]);
+  useEffect(() => {
+    if (ekran !== "baglanti") return undefined;
+    const sn = acilisBeklemesi(deneme + 1);
+    setKalan(sn);
+    const t = setInterval(() => setKalan((x) => Math.max(0, x - 1)), 1000);
+    const z = setTimeout(yenidenDene, sn * 1000);
+    // İnternet geri gelince beklemeden
+    window.addEventListener("online", yenidenDene);
+    return () => { clearInterval(t); clearTimeout(z); window.removeEventListener("online", yenidenDene); };
+  }, [ekran, deneme, yenidenDene]);
   // Açılış: QR'dan gelen müşteri no (?m=, §14 TY4) → o firmanın girişi; geçerli jeton + son hareket 10 dk içindeyse masalar; yoksa giriş
   useEffect(() => {
     eskiCihazKaydiniSil();
@@ -159,7 +200,7 @@ export const GarsonPage: React.FC = () => {
     }
     if (!garsonJeton.oku()) { setEkran(musteriNo ? "giris" : "musteri"); return; }
     if (kilitDoldu(sonHareketOku(), Date.now(), KILIT_DAKIKA)) { void cikis(KILIT_MESAJI); return; }
-    GarsonService.ben().then((b) => { sonHareketYaz(); setGarson(b.garson); setEkran("masalar"); }).catch(() => setEkran(musteriNo ? "giris" : "musteri"));
+    oturumuYokla();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // Firma adı: giriş ekranında ve oturum açıkken yeniden açılışta da (simgeden açılış girişsiz masalara gelir; üst çubukta ad boş kalmasın, §14)
@@ -204,9 +245,13 @@ export const GarsonPage: React.FC = () => {
   };
 
   // Masalar + canlı olaylar (yalnız oturum açıkken)
+  const okumaSirasi = useRef(0);
   const oku = useCallback(async () => {
     // Masalar ve süren paketler birlikte (paket sekmesindeki sayı da güncel kalsın); 401 olayı ekranı değiştirir
+    // §17 İ8: yalnız en son başlayan okumanın yanıtı uygulanır (sırasız dönen eski yanıt yeni planı geri almasın)
+    const no = ++okumaSirasi.current;
     const [m, p] = await Promise.all([GarsonService.masalar().catch(() => null), GarsonService.paketler().catch(() => null)]);
+    if (no !== okumaSirasi.current) return;
     if (m) setDurum(m);
     if (p) setPaketler(p);
   }, []);
@@ -280,12 +325,22 @@ export const GarsonPage: React.FC = () => {
       <div style={{ width: "100%", maxWidth: 420, background: "#ffffff", borderRadius: 18, padding: 20, boxShadow: "0 10px 30px rgba(0,0,0,.25)" }}>
         <div className="d-flex align-items-center gap-2 mb-2"><IconToolsKitchen2 size={26} color="#be123c" /><span className="fw-bold fs-5">{kisaAd || "Likya Restorant"}</span><span className="ms-auto small text-muted">Garson</span></div>
         {hata && <Alert variant="danger" className="py-2 small" onClose={() => setHata(null)} dismissible>{hata}</Alert>}
+        <EskiUygulamaUyarisi tur="garson" />
         {icerik}
       </div>
     </div>
   );
 
   if (ekran === "yukleniyor") return kart(<div className="text-center py-4"><Spinner /></div>);
+  if (ekran === "baglanti") return kart(
+    <div role="alert" aria-label="Bağlantı yok">
+      <div className="d-flex align-items-center gap-2 fw-bold mb-1" style={{ color: "#b91c1c" }}><IconWifiOff size={22} />Sunucuya bağlanılamadı</div>
+      <div className="small text-muted mb-2">{baglantiHatasi}</div>
+      <div className="small mb-3">Oturumunuz açık; bağlantı gelince masalar kendiliğinden açılır. {kalan > 0 && <>Yeniden denenecek: <b>{kalan} sn</b></>}</div>
+      <Button size="lg" className="w-100" onClick={yenidenDene}>Yeniden dene</Button>
+      <Button variant="link" size="sm" className="w-100 mt-2 text-muted" onClick={() => girisEkrani()}>Başka kullanıcıyla gir</Button>
+    </div>
+  );
   if (ekran === "musteri") return kart(
     <Form onSubmit={(e) => { e.preventDefault(); void musteriDevam(); }}>
       <Form.Label className="fw-bold">Müşteri no</Form.Label>
@@ -366,6 +421,7 @@ export const GarsonPage: React.FC = () => {
   return (
     <div style={{ minHeight: "100dvh", background: "#f8fafc" }}>
       {ust}
+      <EskiUygulamaUyarisi tur="garson" className="m-2" />
       {baglanti === "kopuk" && <Alert variant="danger" className="py-1 px-2 small m-2">Sunucuyla bağlantı yok.</Alert>}
       {mutfakFisUyarisi(durum?.mutfakFis) && <Alert variant="warning" className="py-1 px-2 small m-2" role="alert" aria-label="Mutfak fişi uyarısı">{mutfakFisUyarisi(durum?.mutfakFis)}</Alert>}
       {(bekleyenler.size > 0 || bekleyenPaketler.size > 0 || !!yeniPaketBekleyen) && (

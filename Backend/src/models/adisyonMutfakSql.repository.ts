@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import sql from "mssql";
 import { ApiError } from "../utils/ApiError.js";
 import { DbBaglam } from "./ticariStokSql.repository.js";
@@ -5,6 +6,8 @@ import { AdisyonTanimSqlRepository, GRUP_YAZICI_ONEKI, YAZDIRMA_YOK } from "./ad
 import { KALEM_DURUM, secimMetni } from "../services/adisyon/adisyonHesap.js";
 import { olayTetikle, olayYaz } from "../services/adisyon/adisyonOlay.service.js";
 import { cihazOzeti, yeniCihazAnahtari } from "../services/adisyon/adisyonPin.js";
+import { EKRAN_KODU_DK, EKRAN_KODU_ONEKI, IPTAL_GORUNME_DK, KAPANMIS_MASA_SAAT, ekranKoduGecerli, ekranKoduTemizle, ekranYokGruplari, iptalKalemleri, kimlikParcalari, mutfakUyarisi,
+  uyariOnbellegi, yaziciYeri } from "../services/adisyon/mutfakYonlendirme.js";
 
 /**
  * Mutfak (docs/TICARI_ADISYON_YOL_HARITASI.md, TA30, D5): hazırlık yeri yazıcısına fiş kuyruğu (kasa PC'deki istasyon atomik
@@ -17,6 +20,7 @@ export const MUTFAK_FIS_TUR = { SIPARIS: 1, IPTAL: 2, HESAP: 3 } as const;
 /** Fiş basan bilgisayarın (istasyon) son kiralama zamanı ayarda tutulur; dakikada en çok bir kez yazılır */
 const ISTASYON_AYARI = "ISTASYON_SON";
 const istasyonYazildi = new Map<string, number>();
+
 /** Hesap fişi yalnız son bu kadar dakikada fiş kiralamış bir istasyon varsa kuyruğa girer (yazıcısız işletmede boşuna birikmesin) */
 export const ISTASYON_ETKIN_DK = 10;
 export const KIRALAMA_SN = 30;
@@ -64,7 +68,8 @@ export class AdisyonMutfakSqlRepository {
     if (!kalemIdler.length) return 0;
     const r = await new sql.Request(tx).input("A", sql.Int, adisyonId).input("O", sql.VarChar(50), `${GRUP_YAZICI_ONEKI}%`).input("E", sql.Int, FIS_ESKIME_DK).query(`
       SELECT A.ADISYON_NO, A.TUR AS ATUR, A.MUSTERI_AD, RTRIM(M.AD) AS MASA, RTRIM(B.AD) AS BOLGE, K.KALEM_ID, K.AD, K.MIKTAR, RTRIM(K.BIRIM) AS BIRIM, K.PORSIYON_AD, K.SECENEKLER, K.NOTU, K.EKLEYEN_AD,
-        H.YER_ID, RTRIM(H.AD) AS YER, H.YAZICI, H.EKRAN, SK.STOK_GRUP_ID, CASE WHEN K.GONDERIM_ZAMANI > DATEADD(minute, -@E, GETDATE()) THEN 1 ELSE 0 END AS TAZE
+        H.YER_ID, RTRIM(H.AD) AS YER, H.YAZICI, H.EKRAN, SK.STOK_GRUP_ID, CASE WHEN K.GONDERIM_ZAMANI > DATEADD(minute, -@E, GETDATE()) THEN 1 ELSE 0 END AS TAZE,
+        (SELECT TOP 1 GY.YER_ID FROM dbo.TODVZ_ADISYON_GRUP_YER GY JOIN dbo.TODVZ_ADISYON_HAZIRLIK GH ON GH.YER_ID = GY.YER_ID AND GH.AKTIF = 1 WHERE GY.STOK_GRUP_ID = SK.STOK_GRUP_ID) AS GRUP_YERI
       FROM dbo.TODVZ_ADISYON_KALEM K JOIN dbo.TODVZ_ADISYON A ON A.ADISYON_ID = K.ADISYON_ID
       LEFT JOIN dbo.TODVZ_ADISYON_HAZIRLIK H ON H.YER_ID = K.YER_ID AND H.AKTIF = 1
       LEFT JOIN dbo.TODVZ_STOK_KART SK ON SK.STOK_KART_ID = K.STOK_KART_ID
@@ -79,13 +84,15 @@ export class AdisyonMutfakSqlRepository {
       if (g === YAZDIRMA_YOK) return "";
       return g || (x.YER_ID ? temiz(x.YAZICI) : "") || varsayilan;
     };
-    // Hazırlık yeri + yazıcı kümesi başına fiş; yer olmayan kalem YER_ID 0 (fiş sırası adisyon + YER_ID içinde korunur)
+    // Hazırlık yeri + yazıcı kümesi başına fiş; yer olmayan kalem YER_ID 0 (fiş sırası adisyon + YER_ID içinde korunur).
+    // §17 İ7 S6: varsayılan mutfak ekranına düşen kalem (grubunun etkin yeri yok) fişte eskisi gibi yersiz sayılır; ekran olayı gerçek yerine gider.
     const kumeler = new Map<string, { yerId: number; yazici: string; satirlar: any[] }>();
-    const ekranlar = new Map<number, number>();
+    const ekranlar = new Map<number, number[]>();
     for (const x of rs[0]) {
-      const yerId = Number(x.YER_ID) || 0;
-      if (yerId && x.EKRAN) ekranlar.set(yerId, (ekranlar.get(yerId) || 0) + 1);
-      const yazici = yaziciBul(x);
+      const ekranYeri = Number(x.YER_ID) || 0;
+      if (ekranYeri && x.EKRAN) ekranlar.set(ekranYeri, [...(ekranlar.get(ekranYeri) || []), Number(x.KALEM_ID)]);
+      const yerId = yaziciYeri(ekranYeri, x.GRUP_YERI);
+      const yazici = yaziciBul({ ...x, YER_ID: yerId || null });
       if (!yazici) continue;
       if (tur === MUTFAK_FIS_TUR.IPTAL && !yerId && !Number(x.TAZE)) continue;
       const k = `${yerId}|${yazici}`;
@@ -95,7 +102,9 @@ export class AdisyonMutfakSqlRepository {
     }
     let fis = 0;
     const secimler = (v: unknown) => { try { return secimMetni(JSON.parse(String(v || "[]"))); } catch { return ""; } };
-    for (const { yerId, yazici, satirlar } of kumeler.values()) {
+    // Fişler yer sırasıyla (yersiz önce), fişin içi kalem sırasıyla: varsayılandan düşen kalem yersiz fişe girince sıra bozulmasın
+    for (const { yerId, yazici, satirlar } of [...kumeler.values()].sort((a, b) => a.yerId - b.yerId)) {
+      satirlar.sort((a, b) => Number(a.KALEM_ID) - Number(b.KALEM_ID));
       const ilk = satirlar[0];
       const icerik: MutfakFisIcerigi = { tur, adisyonId, adisyonNo: temiz(ilk.ADISYON_NO), masa: ilk.MASA ? temiz(ilk.MASA) : null, bolge: ilk.BOLGE ? temiz(ilk.BOLGE) : null,
         adisyonTuru: Number(ilk.ATUR) || 1, musteri: ilk.MUSTERI_AD ? temiz(ilk.MUSTERI_AD) : null,
@@ -105,7 +114,11 @@ export class AdisyonMutfakSqlRepository {
         .query(`INSERT INTO dbo.TODVZ_ADISYON_MUTFAK_FIS (ADISYON_ID, YER_ID, TUR, ICERIK) VALUES (@A, @Y, @T, @I)`);
       fis++;
     }
-    for (const [yerId, adet] of ekranlar) await olayYaz(tx, "mutfak", { adisyonId, yerId, veri: { tur, kalem: adet } });
+    // İptal olayı kalem kimliklerini taşır (S7: KDS iptal edileni 5 dk kırmızı "İPTAL" gösterir); VERI 1000 karakter → parça parça
+    for (const [yerId, idler] of ekranlar) {
+      if (tur !== MUTFAK_FIS_TUR.IPTAL) { await olayYaz(tx, "mutfak", { adisyonId, yerId, veri: { tur, kalem: idler.length } }); continue; }
+      for (const p of kimlikParcalari(idler)) await olayYaz(tx, "mutfak", { adisyonId, yerId, veri: { tur, kalem: p.length, k: p } });
+    }
     if (fis) await olayYaz(tx, "mutfak-fis", { adisyonId, veri: { fis } });
     return fis;
   }
@@ -218,25 +231,44 @@ export class AdisyonMutfakSqlRepository {
   }
 
   // ───────────── Mutfak ekranı (KDS) ─────────────
-  /** Hazırlanan (ve son 30 dk'da hazır olan) kalemler, gönderim grubuna göre; yer verilmezse ekranı olan bütün yerler */
+  /**
+   * Hazırlanan (ve son 30 dk'da hazır olan) kalemler, gönderim grubuna göre; yer verilmezse ekranı olan bütün yerler.
+   * §17 İ7: M1 Nakit al / POS ile al ile hemen kapanan masanın yemeği de görünür (kapanıştan KAPANMIS_MASA_SAAT saat); M7 teslim edilen
+   * paket düşer; S7 son IPTAL_GORUNME_DK dakikada iptal edilen kalem `iptal: true` ile (dokunulmaz, sayılmaz); S6 eşlenmemiş grup uyarısı.
+   */
   static async siparisler(ctx: DbBaglam | undefined, yerId: number | null) {
     const pool = await havuz(ctx);
-    const r = await pool.request().input("Y", sql.Int, yerId).query(`
-      SELECT K.KALEM_ID, K.ADISYON_ID, RTRIM(A.ADISYON_NO) AS ADISYON_NO, RTRIM(M.AD) AS MASA, RTRIM(B.AD) AS BOLGE, A.TUR AS ATUR, A.MUSTERI_AD, RTRIM(G.AD) AS GARSON,
+    const kolonlar = `K.KALEM_ID, K.ADISYON_ID, RTRIM(A.ADISYON_NO) AS ADISYON_NO, RTRIM(M.AD) AS MASA, RTRIM(B.AD) AS BOLGE, A.TUR AS ATUR, A.MUSTERI_AD, RTRIM(G.AD) AS GARSON,
         K.AD, K.MIKTAR, RTRIM(K.BIRIM) AS BIRIM, K.PORSIYON_AD, K.SECENEKLER, K.NOTU, K.DURUM, K.YER_ID, RTRIM(H.AD) AS YER, K.EKLEYEN_AD,
         CONVERT(varchar(19), K.GONDERIM_ZAMANI, 120) AS GRUP, DATEDIFF(SECOND, K.GONDERIM_ZAMANI, GETDATE()) / 60 AS DAKIKA,
         DATEDIFF(SECOND, K.HAZIR_ZAMANI, GETDATE()) / 60 AS HAZIR_DAKIKA
       FROM dbo.TODVZ_ADISYON_KALEM K JOIN dbo.TODVZ_ADISYON A ON A.ADISYON_ID = K.ADISYON_ID
       JOIN dbo.TODVZ_ADISYON_HAZIRLIK H ON H.YER_ID = K.YER_ID AND H.EKRAN = 1
       LEFT JOIN dbo.TODVZ_ADISYON_MASA M ON M.MASA_ID = A.MASA_ID LEFT JOIN dbo.TODVZ_ADISYON_BOLGE B ON B.BOLGE_ID = M.BOLGE_ID
-      LEFT JOIN dbo.TODVZ_ADISYON_GARSON G ON G.GARSON_ID = A.GARSON_ID
+      LEFT JOIN dbo.TODVZ_ADISYON_GARSON G ON G.GARSON_ID = A.GARSON_ID`;
+    const r = await pool.request().input("Y", sql.Int, yerId).input("KS", sql.Int, KAPANMIS_MASA_SAAT).input("ID", sql.Int, IPTAL_GORUNME_DK).query(`
+      SELECT ${kolonlar}
       WHERE K.IPTAL = 0 AND (@Y IS NULL OR K.YER_ID = @Y)
         AND K.GONDERIM_ZAMANI > DATEADD(hour, -24, GETDATE())
-        AND (A.DURUM IN (0, 1) OR (A.DURUM = 2 AND A.TUR <> 1 AND ISNULL(A.PAKET_DURUM, 1) <> 3))
+        AND (A.DURUM IN (0, 1) OR (A.DURUM = 2 AND (A.TUR <> 1 OR A.KAPANIS_ZAMANI > DATEADD(hour, -@KS, GETDATE()))))
+        AND NOT (A.TUR <> 1 AND ISNULL(A.PAKET_DURUM, 1) = 3)
         AND (K.DURUM = 1 OR (K.DURUM = 2 AND K.HAZIR_ZAMANI > DATEADD(minute, -30, GETDATE())))
-      ORDER BY K.GONDERIM_ZAMANI, K.ADISYON_ID, K.KALEM_ID`);
+      ORDER BY K.GONDERIM_ZAMANI, K.ADISYON_ID, K.KALEM_ID;
+      SELECT O.VERI, DATEDIFF(SECOND, O.ZAMAN, GETDATE()) AS SANIYE FROM (SELECT TOP (3000) ZAMAN, TUR, YER_ID, VERI FROM dbo.TODVZ_ADISYON_OLAY ORDER BY OLAY_ID DESC) O
+      WHERE O.TUR = 'mutfak' AND O.ZAMAN > DATEADD(minute, -@ID, GETDATE()) AND (@Y IS NULL OR O.YER_ID = @Y) AND O.VERI LIKE '%"k":%';`);
+    const rs = r.recordsets as any[];
+    const satirlar: any[] = [...rs[0]];
+    // İptal edilen kalemler (S7): olaydaki kimlikler; kalem hâlâ iptal ve ekranlı bir yerde olmalı
+    const iptaller = iptalKalemleri(rs[1]);
+    if (iptaller.size) {
+      const idler = [...iptaller.keys()].slice(0, 500);
+      const ir = await pool.request().input("Y", sql.Int, yerId).query(`SELECT ${kolonlar}
+        WHERE K.KALEM_ID IN (${idler.join(",")}) AND K.IPTAL = 1 AND (@Y IS NULL OR K.YER_ID = @Y) AND K.GONDERIM_ZAMANI IS NOT NULL`);
+      for (const x of ir.recordset) satirlar.push({ ...x, IPTAL_KALEM: 1, IPTAL_DAKIKA: Math.floor((iptaller.get(Number(x.KALEM_ID)) || 0) / 60) });
+      satirlar.sort((a, b) => String(a.GRUP).localeCompare(String(b.GRUP)) || Number(a.ADISYON_ID) - Number(b.ADISYON_ID) || Number(a.KALEM_ID) - Number(b.KALEM_ID));
+    }
     const gruplar = new Map<string, any>();
-    for (const k of r.recordset) {
+    for (const k of satirlar) {
       const anahtar = `${k.ADISYON_ID}|${k.GRUP}|${k.YER_ID}`;
       let g = gruplar.get(anahtar);
       if (!g) {
@@ -248,10 +280,53 @@ export class AdisyonMutfakSqlRepository {
       let secim = "";
       try { secim = secimMetni(JSON.parse(String(k.SECENEKLER || "[]"))); } catch { /* bozuk */ }
       g.kalemler.push({ kalemId: Number(k.KALEM_ID), ad: temiz(k.AD), miktar: Number(k.MIKTAR), birim: temiz(k.BIRIM), porsiyon: k.PORSIYON_AD ? temiz(k.PORSIYON_AD) : null, secim,
-        notu: k.NOTU ? temiz(k.NOTU) : null, durum: Number(k.DURUM), hazirDakika: k.HAZIR_DAKIKA === null ? null : Math.max(0, Number(k.HAZIR_DAKIKA) || 0) });
+        notu: k.NOTU ? temiz(k.NOTU) : null, durum: Number(k.DURUM), hazirDakika: k.HAZIR_DAKIKA === null ? null : Math.max(0, Number(k.HAZIR_DAKIKA) || 0),
+        ...(k.IPTAL_KALEM ? { iptal: true, iptalDakika: Number(k.IPTAL_DAKIKA) || 0 } : {}) });
     }
     const liste = [...gruplar.values()];
-    return { bekleyen: liste.filter((g) => g.kalemler.some((k: any) => k.durum === KALEM_DURUM.HAZIRLANIYOR)), hazir: liste.filter((g) => g.kalemler.every((k: any) => k.durum === KALEM_DURUM.HAZIR)) };
+    const aktif = (g: any) => g.kalemler.filter((k: any) => !k.iptal);
+    const uyari = await this.mutfakUyarisi(ctx, pool, true);
+    return {
+      // Yalnız iptal kalemi kalan grup da bekleyenlerde görünür (mutfak pişirmeyi bıraksın)
+      bekleyen: liste.filter((g) => aktif(g).some((k: any) => k.durum === KALEM_DURUM.HAZIRLANIYOR) || !aktif(g).length),
+      hazir: liste.filter((g) => aktif(g).length > 0 && aktif(g).every((k: any) => k.durum === KALEM_DURUM.HAZIR)),
+      ...(uyari ? { uyari } : {}),
+    };
+  }
+
+  /**
+   * Eşlenmemiş ürün grupları (S6): masada satılan ürünü olup etkin bir hazırlık yerine bağlı olmayan, "hiçbir ekrana gitmez" seçilmemiş
+   * gruplar — varsayılan mutfak ekranı yoksa bu ürünler hiçbir ekrana düşmez. Mutfak ekranı 60 sn'lik önbellekle okur; Tanımlar taze.
+   */
+  static async mutfakUyarisi(ctx: DbBaglam | undefined, havuzu?: sql.ConnectionPool, onbellekli = false) {
+    const anahtar = `${String(ctx?.dbServer || "").toLowerCase()}|${String(ctx?.dbName || "").toLowerCase()}`;
+    const o = uyariOnbellegi.get(anahtar);
+    if (onbellekli && o && Date.now() - o.zaman < 60_000) return o.deger;
+    const pool = havuzu ?? (await havuz(ctx));
+    const r = await pool.request().query(`
+      SELECT K.STOK_GRUP_ID, RTRIM(MAX(G.AD)) AS AD, COUNT(*) AS URUN, CASE WHEN Y.STOK_GRUP_ID IS NULL THEN 0 ELSE 1 END AS YER_VAR
+      FROM dbo.TODVZ_STOK_KART K LEFT JOIN dbo.TODVZ_STOK_GRUP G ON G.STOK_GRUP_ID = K.STOK_GRUP_ID
+      LEFT JOIN (SELECT DISTINCT GY.STOK_GRUP_ID FROM dbo.TODVZ_ADISYON_GRUP_YER GY JOIN dbo.TODVZ_ADISYON_HAZIRLIK H ON H.YER_ID = GY.YER_ID AND H.AKTIF = 1) Y ON Y.STOK_GRUP_ID = K.STOK_GRUP_ID
+      WHERE K.AKTIF = 1 AND ISNULL(K.MASADA_SATILIR, 0) = 1
+      GROUP BY K.STOK_GRUP_ID, Y.STOK_GRUP_ID ORDER BY MAX(G.AD);
+      SELECT ANAHTAR FROM dbo.TODVZ_ADISYON_AYAR WHERE ANAHTAR LIKE 'GRUP[_]YER[_]YOK:%';
+      SELECT H.YER_ID, RTRIM(H.AD) AS AD, H.AKTIF, H.EKRAN FROM dbo.TODVZ_ADISYON_AYAR A JOIN dbo.TODVZ_ADISYON_HAZIRLIK H ON H.YER_ID = TRY_CONVERT(int, A.DEGER)
+        WHERE A.ANAHTAR = 'VARSAYILAN_MUTFAK_YERI';`);
+    const rs = r.recordsets as any[];
+    const v = rs[2][0];
+    const deger = mutfakUyarisi({ varsayilanGecerli: !!(v && v.AKTIF && v.EKRAN), ekranYok: ekranYokGruplari(rs[1]),
+      gruplar: rs[0].map((x: any) => ({ stokGrupId: x.STOK_GRUP_ID === null ? null : Number(x.STOK_GRUP_ID), ad: temiz(x.AD), urun: Number(x.URUN), yerVar: !!x.YER_VAR })) });
+    uyariOnbellegi.set(anahtar, { zaman: Date.now(), deger });
+    return deger;
+  }
+
+  /** Tanımlar › Hazırlık yerleri: varsayılan mutfak ekranı ve eşlenmemiş gruplar (taze) */
+  static async mutfakDurumu(ctx: DbBaglam | undefined) {
+    const pool = await havuz(ctx);
+    const uyari = await this.mutfakUyarisi(ctx, pool, false);
+    const v = (await pool.request().query(`SELECT H.YER_ID, RTRIM(H.AD) AS AD, H.AKTIF, H.EKRAN FROM dbo.TODVZ_ADISYON_AYAR A JOIN dbo.TODVZ_ADISYON_HAZIRLIK H ON H.YER_ID = TRY_CONVERT(int, A.DEGER)
+      WHERE A.ANAHTAR = 'VARSAYILAN_MUTFAK_YERI'`)).recordset[0];
+    return { uyari, varsayilan: v ? { yerId: Number(v.YER_ID), ad: temiz(v.AD), gecerli: !!(v.AKTIF && v.EKRAN) } : null };
   }
 
   /**
@@ -320,6 +395,49 @@ export class AdisyonMutfakSqlRepository {
     const pool = await havuz(ctx);
     await pool.request().input("Y", sql.Int, yerId).query(`UPDATE dbo.TODVZ_ADISYON_HAZIRLIK SET EKRAN_ANAHTAR_OZET = NULL WHERE YER_ID = @Y`);
     return { silindi: true };
+  }
+
+  /**
+   * Kodla bağlama (§17 İ7): iPhone / iPad'de ana ekrana eklenen simge Safari'nin belleğini görmez ve bağlantının #k= anahtarı olmadan
+   * /mutfak açılır → ekran hiç bağlanamıyordu. Yönetici hazırlık yeri için 8 haneli, EKRAN_KODU_DK dakika geçerli bir kod üretir; tablet
+   * müşteri no + kodu yazar. Kod yerin bugünkü anahtarına bağlı jeton verir: öbür tabletler düşmez. Yerin anahtarı yoksa üretilir
+   * (kimse bilmez; yalnız kodla bağlanılır). Yer başına tek geçerli kod; süresi dolanlar silinir.
+   */
+  static async ekranKodu(ctx: DbBaglam | undefined, yerId: number) {
+    const kod = String(crypto.randomInt(0, 100_000_000)).padStart(8, "0");
+    return islem(ctx, async (tx) => {
+      const y = (await new sql.Request(tx).input("Y", sql.Int, yerId).query(`SELECT RTRIM(AD) AS AD, AKTIF, EKRAN, EKRAN_ANAHTAR_OZET FROM dbo.TODVZ_ADISYON_HAZIRLIK WITH (UPDLOCK) WHERE YER_ID = @Y`)).recordset[0];
+      if (!y || !y.AKTIF) throw ApiError.notFound("Hazırlık yeri bulunamadı ya da pasif.");
+      if (!y.EKRAN_ANAHTAR_OZET || !y.EKRAN) {
+        await new sql.Request(tx).input("Y", sql.Int, yerId).input("O", sql.VarChar(100), y.EKRAN_ANAHTAR_OZET ? temiz(y.EKRAN_ANAHTAR_OZET) : cihazOzeti(yeniCihazAnahtari()))
+          .query(`UPDATE dbo.TODVZ_ADISYON_HAZIRLIK SET EKRAN_ANAHTAR_OZET = @O, EKRAN = 1 WHERE YER_ID = @Y`);
+      }
+      const r = await new sql.Request(tx).input("Y", sql.Int, yerId).input("K", sql.VarChar(50), `${EKRAN_KODU_ONEKI}${kod}`).input("D", sql.Int, EKRAN_KODU_DK)
+        .input("YO", sql.NVarChar(40), `{"y":${yerId},%`).query(`
+        DELETE FROM dbo.TODVZ_ADISYON_AYAR WHERE ANAHTAR LIKE 'KDS[_]KOD:%'
+          AND (DEGER LIKE @YO OR TRY_CONVERT(datetime, SUBSTRING(DEGER, CHARINDEX('"s":"', DEGER) + 5, 19), 120) < GETDATE() OR CHARINDEX('"s":"', DEGER) = 0);
+        DECLARE @S varchar(19) = CONVERT(varchar(19), DATEADD(minute, @D, GETDATE()), 120);
+        INSERT INTO dbo.TODVZ_ADISYON_AYAR (ANAHTAR, DEGER) VALUES (@K, N'{"y":' + CAST(@Y AS nvarchar(12)) + N',"s":"' + @S + N'"}');
+        SELECT @S AS S;`);
+      const bitis = String(r.recordset[0].S);
+      return { yerId, yer: temiz(y.AD), kod, dakika: EKRAN_KODU_DK, bitis: bitis.slice(11, 16) };
+    });
+  }
+
+  /** Koddan hazırlık yeri (kodla giriş): kod süresi içinde, yer etkin + ekranlı + anahtarlı olmalı; kod süresince birden çok tablet bağlanabilir */
+  static async kodYeri(ctx: DbBaglam, kod: string): Promise<{ yerId: number; ad: string; ozet: string } | null> {
+    if (!ekranKoduGecerli(kod)) return null;
+    const pool = await havuz(ctx);
+    const r = await pool.request().input("K", sql.VarChar(50), `${EKRAN_KODU_ONEKI}${ekranKoduTemizle(kod)}`)
+      .query(`SELECT DEGER, CONVERT(varchar(19), GETDATE(), 120) AS SIMDI FROM dbo.TODVZ_ADISYON_AYAR WHERE ANAHTAR = @K`);
+    const x = r.recordset[0];
+    if (!x) return null;
+    let v: { y?: unknown; s?: unknown } = {};
+    try { v = JSON.parse(String(x.DEGER)); } catch { return null; }
+    if (!(String(v.s || "") > String(x.SIMDI))) return null;
+    const y = (await pool.request().input("Y", sql.Int, Number(v.y) || 0).query(`SELECT YER_ID, RTRIM(AD) AS AD, EKRAN_ANAHTAR_OZET FROM dbo.TODVZ_ADISYON_HAZIRLIK
+      WHERE YER_ID = @Y AND AKTIF = 1 AND EKRAN = 1 AND EKRAN_ANAHTAR_OZET IS NOT NULL`)).recordset[0];
+    return y ? { yerId: Number(y.YER_ID), ad: temiz(y.AD), ozet: temiz(y.EKRAN_ANAHTAR_OZET) } : null;
   }
 
   /** Anahtardan hazırlık yeri (KDS girişi / her istek) */

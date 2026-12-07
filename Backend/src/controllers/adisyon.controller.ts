@@ -7,7 +7,7 @@ import { AdisyonTanimSqlRepository } from "../models/adisyonTanimSql.repository.
 import { AdisyonTanimlarSqlRepository as T } from "../models/adisyonTanimlarSql.repository.js";
 import { kullaniciYetkisi } from "../services/yetki/kullaniciYetkisi.js";
 import { AdisyonKimlik, AdisyonSqlRepository as A } from "../models/adisyonSql.repository.js";
-import { olaylaraAbone } from "../services/adisyon/adisyonOlay.service.js";
+import { olaylaraAbone, saglikSatiri } from "../services/adisyon/adisyonOlay.service.js";
 import { AdisyonMutfakSqlRepository as MF } from "../models/adisyonMutfakSql.repository.js";
 import { FirmaSqlRepository } from "../models/admin/firmaSql.repository.js";
 import { KurulumLisansService } from "../services/kurulum/kurulumLisans.service.js";
@@ -20,6 +20,7 @@ import { SEVIYE, YETKILER, yetkiKumesi } from "../services/adisyon/adisyonHesap.
 import { kullaniciKartVeznesi } from "../services/yetki/fisVeznesi.js";
 import { bankaHesabiDenetle } from "../services/yetki/fisIcerikYetkisi.js";
 import { MisafirService } from "../services/adisyon/misafir.service.js";
+import { HizliCariService } from "../services/hizliCari/hizliCari.service.js";
 
 /** Adisyon uçları (docs/TICARI_ADISYON_YOL_HARITASI.md, D1–D10) */
 export const baglam = (req: Request): DbBaglam => ({ dbServer: req.user?.dbServer, dbName: req.user?.dbName });
@@ -29,6 +30,15 @@ export const kullanici = (req: Request): number | undefined => {
   return Number.isFinite(id) && id > 0 ? id : undefined;
 };
 export const yoneticiMi = async (req: Request): Promise<boolean> => (await kullaniciYetkisi(req)).yonetici;
+/** Bağlantının / kodun müşteri nosu: bulutta oturumun firmasından, kurulumda lisanstan (bilinmiyorsa ekran sorar) */
+async function oturumMusteriNo(req: Request): Promise<string | null> {
+  try {
+    if (env.KURULUM_MODU) return (await KurulumLisansService.durum()).musteriNo ?? null;
+    if ((req.user as any)?.firmaId) return (await FirmaSqlRepository.idIleBul(Number((req.user as any).firmaId)))?.musteriNo ?? null;
+  } catch { /* yönetim veritabanı yok */ }
+  return null;
+}
+
 export const kimlik = (req: Request, alan = "id"): number => {
   const id = Number(req.params[alan]);
   if (!Number.isInteger(id) || id <= 0) throw ApiError.badRequest("Geçersiz kayıt numarası.");
@@ -154,6 +164,9 @@ export const AdisyonController = {
   hesapIste: sar(async (req) => HS.hesapIste(baglam(req), kimlik(req), await pcKimlikTam(req), { kuyruk: req.body?.kuyruk !== false })),
   odemeEkle: sar(async (req) => HS.odemeEkle(baglam(req), kimlik(req), await tahsilatGirdisi(req, true), await pcKimlikTam(req))),
   odemeSil: sar(async (req) => HS.odemeSil(baglam(req), kimlik(req), await pcKimlikTam(req))),
+  // Ödemede kısa yoldan cari (§17 İ2, S15–S18): tahsilat yapabilen herkes; telefon gövdede (M14)
+  cariTelefonla: sar(async (req) => HizliCariService.telefonla(req, req.body?.telefon)),
+  cariHizliAc: sar(async (req) => HizliCariService.ac(req, req.body || {})),
   kapat: sar(async (req) => HS.kapat(baglam(req), kimlik(req), await tahsilatGirdisi(req), await pcKimlikTam(req))),
   urunleOde: sar(async (req) => HS.urunleOde(baglam(req), kimlik(req), await tahsilatGirdisi(req), await pcKimlikTam(req))),
   urunTasi: sar(async (req) => IS.urunTasi(baglam(req), kimlik(req), req.body?.kalemler, { masaId: req.body?.masaId ?? null, adisyonId: req.body?.adisyonId ?? null, istekId: req.body?.istekId }, await pcKimlikTam(req))),
@@ -168,15 +181,12 @@ export const AdisyonController = {
   kalemServis: sar(async (req) => MF.servis(baglam(req), req.body?.kalemIdler)),
   ekranAnahtari: sar(async (req) => {
     const r = await MF.ekranAnahtari(baglam(req), kimlik(req));
-    // Bağlantının müşteri nosu: bulutta oturumun firmasından, kurulumda lisanstan (bilinmiyorsa ekran sorar)
-    let musteriNo: string | null = null;
-    try {
-      if (env.KURULUM_MODU) musteriNo = (await KurulumLisansService.durum()).musteriNo ?? null;
-      else if ((req.user as any)?.firmaId) musteriNo = (await FirmaSqlRepository.idIleBul(Number((req.user as any).firmaId)))?.musteriNo ?? null;
-    } catch { /* yönetim veritabanı yok */ }
-    return { ...r, musteriNo };
+    return { ...r, musteriNo: await oturumMusteriNo(req) };
   }),
   ekranAnahtariSil: sar(async (req) => MF.ekranAnahtariSil(baglam(req), kimlik(req))),
+  /** Kodla bağlama (§17 İ7): tablet /mutfak'ta müşteri no + 8 haneli kod yazar (iPhone / iPad'de yüklü simgenin belleği ayrı) */
+  ekranKodu: sar(async (req) => ({ ...(await MF.ekranKodu(baglam(req), kimlik(req))), musteriNo: await oturumMusteriNo(req) })),
+  mutfakDurumu: sar(async (req) => MF.mutfakDurumu(baglam(req))),
   /**
    * Canlı olay akışı (SSE, TA22). Jeton Authorization başlığında (adres satırında değil); ekran fetch akışıyla okur.
    * İlk mesaj "hazir": aracı sunucu akışı tamponluyorsa gelmez, ekran yoklamaya geçer.
@@ -190,7 +200,8 @@ export const AdisyonController = {
     let kapali = false;
     const yaz = (s: string) => { if (!kapali) { try { res.write(s); } catch { /* bağlantı kapandı */ } } };
     let birak: (() => void) | null = null;
-    const ping = setInterval(() => yaz(": ping\n\n"), 15000);
+    // Nabız + akış sağlığı (§17 İ7 M6): olay okuyucusu hata veriyorsa ekran yoklamaya geçer
+    const ping = setInterval(() => yaz(`: ping\n\n${saglikSatiri(baglam(req))}`), 15000);
     req.on("close", () => { kapali = true; clearInterval(ping); birak?.(); });
     try {
       const a = await olaylaraAbone(baglam(req), (olaylar) => yaz(`data: ${JSON.stringify(olaylar)}\n\n`));

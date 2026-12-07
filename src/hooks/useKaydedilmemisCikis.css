@@ -1,0 +1,5 @@
+/* §17 İ6: kaydetmeden çıkış uyarısı başka bir pencerenin (Stok Kartı) üstünde açıldığında alttaki pencere de kararsın.
+   react-bootstrap iç içe pencerelerde ikinci karartmayı (1050) birinci pencerenin (1055) altında bırakır; yalnız bu kanca uyarıyı
+   açıkken (body sınıfı) ve yalnız uyarı penceresi (Yusuf'un SayfaCikisUyarisiModal başlığı) için katman yükseltilir. */
+body.kaydedilmemis-cikis-acik > .modal-backdrop.show:has(+ .modal.show .modal-header.bg-warning-subtle.border-bottom) { z-index: 1060; }
+body.kaydedilmemis-cikis-acik > .modal.show:has(.modal-header.bg-warning-subtle.border-bottom) { z-index: 1065; }

@@ -68,6 +68,8 @@ router.delete("/tanim/garson/:id", adisyonYonetici, C.garsonSil);
 router.get("/olaylar", C.olaylar);
 router.get("/masalar", C.masalar);
 router.get("/menu", C.menu);
+// Ürün görseli (§17 İ1): menüdeki `resim` sürümüyle ?v=
+router.get("/urun/:id/resim", Q.urunGorseli);
 router.get("/kayit/:id", C.getir);
 router.post("/siparis", C.siparis);
 router.put("/kayit/:id/kisi", C.kisi);
@@ -102,6 +104,9 @@ router.post("/kayit/:id/hesap-iste", C.hesapIste);
 router.post("/kayit/:id/misafir-pin", C.misafirPin);
 router.post("/kayit/:id/odeme", C.odemeEkle);
 router.delete("/odeme/:id", C.odemeSil);
+// Ödemede kısa yoldan cari (§17 İ2): telefonla bul / ad + telefonla aç (aynı telefonla ikinci cari açılmaz)
+router.post("/cari/telefon", C.cariTelefonla);
+router.post("/cari/hizli", C.cariHizliAc);
 router.post("/kayit/:id/kapat", C.kapat);
 router.post("/kayit/:id/urun-ode", C.urunleOde);
 router.post("/kayit/:id/secim-tutari", C.secimTutari);
@@ -120,5 +125,7 @@ router.get("/mutfak/siparisler", C.mutfakSiparisler);
 router.post("/mutfak/hazir", C.mutfakHazir);
 router.post("/tanim/yer/:id/ekran-anahtari", adisyonYonetici, C.ekranAnahtari);
 router.delete("/tanim/yer/:id/ekran-anahtari", adisyonYonetici, C.ekranAnahtariSil);
+router.post("/tanim/yer/:id/ekran-kodu", adisyonYonetici, C.ekranKodu);
+router.get("/tanim/mutfak-durumu", C.mutfakDurumu);
 
 export default router;

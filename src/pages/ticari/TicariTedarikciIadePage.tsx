@@ -12,6 +12,7 @@ import { girisSatirHesapla, yuvarla2 } from "../../../Backend/src/services/ticar
 import { StokKartSecici } from "./StokKartSecici";
 import { stokBarkodCoz } from "./stokBarkod";
 import { YETKI_YOK_MESAJI, useTicariYetki } from "./useTicariYetki";
+import { useKaydedilmemisCikis } from "../../hooks/useKaydedilmemisCikis";
 
 /**
  * Ticari › Tedarikçiye İade (docs/TICARI_ADISYON_YOL_HARITASI.md, TA13). Giriş fişinden (satır başına kalan kadar, giriş fiyatıyla)
@@ -47,6 +48,9 @@ export const TicariTedarikciIadePage: React.FC = () => {
   const [cariSecici, setCariSecici] = useState(false);
   const [kayitlar, setKayitlar] = useState<TedarikciIadeListeSatiri[] | null>(null);
   const okutRef = useRef<HTMLInputElement>(null);
+
+  // §17 İ6: kaydedilmemiş iadeyle çıkış (iade miktarı, serbest satır, serbestte tedarikçi, belge no ya da açıklama; kayıttan sonra sorulmaz)
+  const cikis = useKaydedilmemisCikis("", !sonuc && (Object.values(iadeMiktar).some((v) => sayi(v) > 0) || serbest.length > 0 || (mod === "serbest" && !!cari) || !!belgeNo.trim() || !!aciklama.trim()));
 
   const girisAc = async (id: number) => {
     try {
@@ -249,7 +253,7 @@ export const TicariTedarikciIadePage: React.FC = () => {
         columns={[{ header: "No", render: (x) => x.fisNo, highlight: true }, { header: "Tarih", render: (x) => new Date(x.tarih).toLocaleDateString("tr-TR") },
           { header: "Tedarikçi", render: (x) => x.cariAd || <span className="text-muted">yok</span> }, { header: "Belge", render: (x) => x.belgeNo || "" }, { header: "Tutar", align: "right", render: (x) => para(x.genelToplam) }]}
         filterFn={(x, t) => `${x.fisNo} ${x.cariAd || ""} ${x.belgeNo || ""}`.toLocaleLowerCase("tr-TR").includes(t.toLocaleLowerCase("tr-TR"))}
-        onSelect={(x) => { setGirisler(null); void girisAc(x.stokGirisId); }} />
+        onSelect={(x) => { setGirisler(null); cikis.sor(() => void girisAc(x.stokGirisId)); }} />
       <LookupModal<CariKartItem> show={cariSecici} onHide={() => setCariSecici(false)} title="Tedarikçi seç" items={cariler || []} isLoading={!cariler}
         columns={[{ header: "Kod", width: "120px", render: (x) => x.kod, highlight: true }, { header: "Ad", render: (x) => x.ad }]}
         filterFn={(x, t) => `${x.kod} ${x.ad}`.toLocaleLowerCase("tr-TR").includes(t.toLocaleLowerCase("tr-TR"))}
@@ -258,7 +262,8 @@ export const TicariTedarikciIadePage: React.FC = () => {
         columns={[{ header: "No", render: (x) => x.iadeNo }, { header: "Tarih", render: (x) => new Date(x.tarih).toLocaleDateString("tr-TR") }, { header: "Tedarikçi", render: (x) => x.cariAd },
           { header: "Giriş", render: (x) => x.girisNo || "serbest" }, { header: "Tutar", align: "right", render: (x) => para(x.genelToplam) }]}
         filterFn={(x, t) => `${x.iadeNo} ${x.cariAd} ${x.girisNo || ""}`.toLocaleLowerCase("tr-TR").includes(t.toLocaleLowerCase("tr-TR"))}
-        onSelect={(x) => { setKayitlar(null); navigate(`/ticari/tedarikci-iade?id=${x.iadeId}`); }} />
+        onSelect={(x) => { setKayitlar(null); cikis.sor(() => navigate(`/ticari/tedarikci-iade?id=${x.iadeId}`)); }} />
+      {cikis.pencere}
     </div>
   );
 };

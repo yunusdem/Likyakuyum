@@ -479,6 +479,7 @@ const DashboardLayout: React.FC = () => {
 };
 
 import { FastLookupCache } from "./services/fastLookupCache";
+import { personelOturumsuzSayfa } from "./utils/personelOturumsuz";
 
 interface AppProps {
   isErpSite?: boolean;
@@ -496,7 +497,8 @@ export default function App({ isErpSite: isErpSiteProp }: AppProps = {}) {
 
   useEffect(() => {
     // Pre-warm lookup cache in background so all pages open in 0ms
-    FastLookupCache.preloadAll();
+    // §17 İ5 S9-a (Yavuz): garson / mutfak / misafir / menü adreslerinde arka plan yüklemesi yok (ana programın oturumunu kullanmazlar)
+    if (!personelOturumsuzSayfa()) FastLookupCache.preloadAll();
   }, []);
 
   return (

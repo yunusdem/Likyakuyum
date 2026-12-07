@@ -1,5 +1,6 @@
 import { apiClient } from "./apiClient";
 import type { HizliSatisModul } from "../../Backend/src/services/hizliSatis/hizliSatisKural";
+import type { HizliCariSonuc } from "../../Backend/src/services/hizliCari/hizliCariKural";
 
 /** Hızlı Satış istemcisi (docs/HIZLI_SATIS_YOL_HARITASI.md): buton düzeni, ayarlar, fiş işareti */
 
@@ -120,6 +121,13 @@ export const HizliSatisService = {
   /** TCKN/VKN ile alıcı: firmanın kayıtları, sonra GİB (H13). Bulunamazsa { kaynak: null, mesaj } */
   async aliciSorgula(no: string): Promise<AliciSorguSonucu> {
     return (await apiClient.get(`/hizli-satis/alici/${encodeURIComponent(no)}`)).data;
+  },
+  /** §17 İ2: Ticari Cari ödemesinde kısa yoldan cari — telefonla bul / ad + telefonla aç */
+  async cariTelefonla(telefon: string): Promise<HizliCariSonuc> {
+    return (await apiClient.post("/hizli-satis/cari/telefon", { telefon })).data;
+  },
+  async cariHizliAc(g: { ad: string; telefon: string }): Promise<HizliCariSonuc> {
+    return (await apiClient.post("/hizli-satis/cari/hizli", g)).data;
   },
   /** Hızlı satıştan kaydedilen fişler (son `gun` gün) */
   async fisler(modul: HizliSatisModul, gun = 1): Promise<HizliSatisFisi[]> {

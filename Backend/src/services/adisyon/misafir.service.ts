@@ -215,6 +215,18 @@ export const MisafirService = {
   },
 
   /** Misafir menüsü: tartılı / fiyatsız ürün yok; barkod, ürün kodu, reçete bilgisi dönmez */
+  /**
+   * Ürün görseli izni (§17 İ1): Restorant › Ayarlar'da görseller açık ve ürün masada satılan etkin kart. Görselin kendisi
+   * QrMenuService.urunGorseli ile (rota dosyasında; bu servis QR menü servisinden çağrıldığı için döngü olmasın).
+   */
+  async gorselIzni(b: MisafirBaglam, stokKartId: number) {
+    const pool = await havuz(b.ctx);
+    if (!(await AdisyonTanimSqlRepository.ayarlar(b.ctx, pool)).urunGorseli) throw ApiError.notFound("Görsel yok.");
+    const r = await pool.request().input("I", sql.Int, stokKartId)
+      .query(`SELECT 1 AS V FROM dbo.TODVZ_STOK_KART WHERE STOK_KART_ID = @I AND AKTIF = 1 AND ISNULL(MASADA_SATILIR, 0) = 1`);
+    if (!r.recordset.length) throw ApiError.notFound("Görsel yok.");
+  },
+
   async menu(b: MisafirBaglam) {
     const m: any = await A.menu(b.ctx, b.bolgeId);
     return { ...m, urunler: (m.urunler || []).filter((u: any) => !u.tartili && u.fiyat !== null).map((u: any) => ({ ...u, kod: "", barkodlar: [], receteli: false })) };

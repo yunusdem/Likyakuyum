@@ -3,6 +3,8 @@ import { AuthService, LoginCredentials } from "../services/authService";
 import { UserProfileDto } from "../services/userService";
 import { SessionExpiredModal } from "../components/auth/SessionExpiredModal";
 import { profiliGorunumeGoreHazirla } from "../config/kullaniciGorunum";
+// §17 İ5 S9-a (Yavuz): garson / mutfak / misafir / menü adreslerinde ana programın oturum penceresi, alan yönlendirmesi ve yoklaması çalışmaz
+import { personelOturumsuzSayfa, personelOturumsuzYol } from "../utils/personelOturumsuz";
 
 /** Profildeki kart yetkisi alanları (yetkiProfilden): değişince profil yenilenir */
 const YETKI_ALANLARI = [
@@ -48,7 +50,7 @@ const sonNeden = (): OturumKapanmaNedeni | null => {
  * Gizli sekme sormaz; öne gelince hemen sorar. Personel oturumu taşımayan sayfalarda (giriş, garson, misafir, mutfak) sorulmaz.
  */
 const YOKLAMA_MS = 15_000;
-const YOKLAMA_DISI = ["/login", "/sign-in", "/garson", "/misafir", "/mutfak"];
+const YOKLAMA_DISI = ["/login", "/sign-in"];
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Kullanıcı görünümü (docs/KULLANICI_GORUNUM_YOL_HARITASI.md, G2): profil ekrana her gelişinde etkin modül listesine indirilir
@@ -64,7 +66,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const triggerSessionExpired = useCallback((neden?: OturumKapanmaNedeni | null) => {
     // Only show if not already on the login page
-    if (!window.location.pathname.includes("/login")) {
+    if (!window.location.pathname.includes("/login") && !personelOturumsuzSayfa()) {
       setKapanmaNedeni(neden ?? sonNeden());
       setIsSessionExpiredModalOpen(true);
     }
@@ -81,6 +83,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const initAuth = async () => {
       const token = AuthService.getToken();
+      // §17 İ5: garson / mutfak sayfası ana programın jetonunu sunucuya sormaz (düşmüş oturum giriş ekranına atmasın)
+      if (personelOturumsuzSayfa()) {
+        setUser(token ? AuthService.getUser() : null);
+        setIsLoading(false);
+        return;
+      }
       if (!token) {
         setUser(null);
         setIsLoading(false);
@@ -121,7 +129,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (e.key === "kuyumcu_erp_access_token" && !e.newValue && user) {
         // Token was removed externally or cleared
         triggerSessionExpired();
-      } else if (e.key === "kuyumcu_erp_active_db" && e.oldValue && e.newValue && e.oldValue !== e.newValue && user) {
+      } else if (e.key === "kuyumcu_erp_active_db" && e.oldValue && e.newValue && e.oldValue !== e.newValue && user && !personelOturumsuzSayfa()) {
         // Başka sekmede alan değiştirildi (ya da başka alana girildi): jeton ortak olduğu için bu sekme artık o alanda
         // çalışır. Eski alanın ekranı açık kalıp yeni alana kayıt yazmasın diye sekme yeni alanda baştan açılır.
         window.location.assign("/dashboard");
@@ -155,7 +163,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     let son = 0;
     const yenile = async () => {
-      if (!AuthService.isAuthenticated() || Date.now() - son < 10_000) return;
+      if (!AuthService.isAuthenticated() || personelOturumsuzSayfa() || Date.now() - son < 10_000) return;
       son = Date.now();
       try {
         const profil = await AuthService.getMe();
@@ -195,7 +203,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const yokla = () => {
       if (document.visibilityState !== "visible" || !AuthService.isAuthenticated()) return;
       const yol = window.location.pathname.toLowerCase();
-      if (YOKLAMA_DISI.some((d) => yol === d || yol.startsWith(`${d}/`))) return;
+      if (YOKLAMA_DISI.some((d) => yol === d || yol.startsWith(`${d}/`)) || personelOturumsuzYol(yol)) return;
       AuthService.oturumYokla().catch(() => undefined); // 401 apiClient'ta işlenir; ağ hatası sessiz
     };
     const gorunurluk = () => { if (document.visibilityState === "visible") yokla(); };

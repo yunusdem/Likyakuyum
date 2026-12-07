@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Badge, Button, ButtonGroup, Card, Col, Form, Modal, Row, Spinner } from "react-bootstrap";
 import {
-  IconCheck, IconCopy, IconDeviceFloppy, IconExternalLink, IconEye, IconFileTypePdf, IconPhoto, IconPhotoOff, IconPhotoPlus, IconQrcode,
+  IconCheck, IconCopy, IconCrop, IconDeviceFloppy, IconExternalLink, IconEye, IconFileTypePdf, IconPhoto, IconPhotoOff, IconPhotoPlus, IconQrcode,
   IconRefresh, IconSearch, IconToolsKitchen2, IconTrash, IconDownload, IconWand, IconStar, IconStarFilled, IconArrowUp, IconArrowDown, IconListNumbers,
 } from "@tabler/icons-react";
 import QRCode from "qrcode";
@@ -9,6 +9,8 @@ import { useToast } from "../../context/ToastContext";
 import { AdisyonService, BolgeTanim } from "../../services/adisyonService";
 import { QrMenuDurumu, QrMenuGrubu, QrMenuService, QrMenuUrunu, QrmGorunum } from "../../services/qrMenuService";
 import { resimKucult } from "../../utils/resimKucult";
+import { UrunResimKirpModal } from "../../components/urunResim/UrunResimKirpModal";
+import { kaynakDosyaHatasi } from "../../utils/urunResimKirp";
 import {
   QRM_BASLIK_AZAMI, QRM_NOT_AZAMI, QRM_RENKLER, QRM_RENK_ADLARI, acikTon, aramaMetni, basHarf, menuAdresi, paraYazisi,
 } from "../../../Backend/src/services/adisyon/qrMenuKural";
@@ -371,12 +373,27 @@ const UrunlerPenceresi: React.FC<{ show: boolean; kapat: () => void; urunler: Qr
     const r = await QrMenuService.urunResmi(u.stokKartId, veri);
     guncelle(u.stokKartId, { resim: r.resim, resimBayt: veri ? Math.floor(((veri.split(",")[1] || "").length * 3) / 4) : 0 });
   };
+  // §17 İ1 (S22–S23): seçilen görsel kırpma penceresinde açılır (4:3, sürükle / büyüt); kırpılan 1000×750 görsel kaydedilir
+  const [kirp, setKirp] = useState<{ u: QrMenuUrunu; kaynak: string } | null>(null);
   const gorselSec = async (u: QrMenuUrunu) => {
-    const f = await dosyaSec();
+    const f = await dosyaSec("image/png,image/jpeg,image/webp,image/gif,image/bmp");
     if (!f) return;
+    const h = kaynakDosyaHatasi(f.type, f.size);
+    if (h) { showError(h); return; }
+    try { setKirp({ u, kaynak: await blobDataUrl(f) }); } catch (e: any) { showError(e?.message || "Dosya okunamadı."); }
+  };
+  /** Var olan görseli yeniden kırp / konumla */
+  const gorselKirp = async (u: QrMenuUrunu) => {
+    if (!u.resim) return;
     isaretle(u.stokKartId, true);
-    try { await resimYaz(u, await resimKucult(f, MENU_RESIM_PIKSEL, MENU_RESIM_KALITE)); showSuccess(`${u.ad}: görsel kaydedildi.`); }
-    catch (e: any) { showError(e?.message || "Görsel kaydedilemedi."); }
+    try { setKirp({ u, kaynak: await QrMenuService.resimBlob(u.stokKartId, u.resim) }); } catch (e: any) { showError(e?.message || "Görsel açılamadı."); }
+    finally { isaretle(u.stokKartId, false); }
+  };
+  const kirpKaydet = async (url: string) => {
+    if (!kirp) return;
+    const u = kirp.u;
+    isaretle(u.stokKartId, true);
+    try { await resimYaz(u, url); showSuccess(`${u.ad}: görsel kaydedildi.`); setKirp(null); }
     finally { isaretle(u.stokKartId, false); }
   };
   const kucult = async (u: QrMenuUrunu) => {
@@ -471,6 +488,7 @@ const UrunlerPenceresi: React.FC<{ show: boolean; kapat: () => void; urunler: Qr
                       <Form.Check type="switch" id={`qrm-g-${u.stokKartId}`} className="small mb-0" label={u.gizli ? "Gizli" : "Menüde"} checked={!u.gizli} disabled={fiyatsiz} onChange={(e) => void gizle(u, !e.target.checked)} />
                       <div className="d-flex gap-1">
                         <Button size="sm" variant="outline-secondary" className="py-0 px-1" title={u.resim ? "Görseli değiştir" : "Görsel ekle"} disabled={yukleniyor} onClick={() => void gorselSec(u)}><IconPhotoPlus size={15} /></Button>
+                        {u.resim && <Button size="sm" variant="outline-secondary" className="py-0 px-1" title="Görseli kırp / yeniden konumla" aria-label={`${u.ad}: görseli kırp`} disabled={yukleniyor} onClick={() => void gorselKirp(u)}><IconCrop size={15} /></Button>}
                         {u.resim && <Button size="sm" variant="outline-danger" className="py-0 px-1" title="Görseli kaldır" disabled={yukleniyor}
                           onClick={() => { if (window.confirm(`${u.ad}: görsel kaldırılsın mı? (Stok kartındaki resim de kalkar.)`)) { isaretle(u.stokKartId, true); resimYaz(u, null).catch((e) => showError(e?.message || "Kaldırılamadı.")).finally(() => isaretle(u.stokKartId, false)); } }}><IconTrash size={15} /></Button>}
                       </div>
@@ -484,9 +502,10 @@ const UrunlerPenceresi: React.FC<{ show: boolean; kapat: () => void; urunler: Qr
         )}
       </Modal.Body>
       <Modal.Footer className="py-2 small text-muted justify-content-between">
-        <span>Görsel, ürünün stok kartı resmidir; Stok Kartı penceresinde de görünür. Yüklenen görsel 1000 piksele küçültülür.</span>
+        <span>Görsel, ürünün stok kartı resmidir; Stok Kartı penceresinde, masa ekranında ve garson telefonunda da görünür. Yüklenen görsel 4:3 kırpılır (1000×750).</span>
         <Button size="sm" variant="secondary" onClick={() => { durdur.current = true; kapat(); }}>Kapat</Button>
       </Modal.Footer>
+      <UrunResimKirpModal show={!!kirp} kaynak={kirp?.kaynak ?? null} baslik={kirp ? `${kirp.u.ad}: görseli kırp` : "Görseli kırp"} onKapat={() => setKirp(null)} onKaydet={kirpKaydet} />
     </Modal>
   );
 };

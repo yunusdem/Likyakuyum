@@ -28,8 +28,8 @@ export interface OdemeSecenekleri {
   pos: { id: number; ad: string }[];
   /** Banka hesapları (havale / EFT; PC) */
   banka: { id: number; ad: string }[];
-  /** Cari (veresiye) seçici (PC) */
-  cariSec?: () => Promise<{ id: number; ad: string } | null>;
+  /** Cari (veresiye) seçici (PC); varsayilan: paket / gel-al müşterisi kısa yoldan cari kutularına gelir (§17 İ2 S17) */
+  cariSec?: (varsayilan?: { ad?: string | null; telefon?: string | null } | null) => Promise<{ id: number; ad: string } | null>;
 }
 export type TahsilatTuru = "kapat" | "urun" | "ara";
 
@@ -163,7 +163,7 @@ export const OdemeModal: React.FC<{
     const bos = kalanSatir > 0.004 ? kalanSatir : 0;
     let ek: Partial<Satir> = {};
     if (arac === 1) {
-      const c = await secenekler.cariSec?.();
+      const c = await secenekler.cariSec?.(adisyon?.musteriAd || adisyon?.musteriTel ? { ad: adisyon.musteriAd, telefon: adisyon.musteriTel } : null);
       if (!c) return;
       ek = { cariKartId: c.id, ad: c.ad };
     }

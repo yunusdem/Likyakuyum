@@ -10,6 +10,7 @@ import { EfaturaAlimSecimi, EfaturaGelenSatiri, EfaturaOnizleme, StokKart, Ticar
 import { birimCarpani } from "../../../Backend/src/services/ticari/efaturaBirim";
 import { StokKartSecici } from "./StokKartSecici";
 import { YETKI_YOK_MESAJI, useTicariYetki } from "./useTicariYetki";
+import { useKaydedilmemisCikis } from "../../hooks/useKaydedilmemisCikis";
 
 /**
  * Ticari › e-Faturadan Stok Girişi (docs/TICARI_ADISYON_YOL_HARITASI.md, TA14). Kaynak: e-Belge gelen kutusu (ICE'den yalnız okunur)
@@ -40,6 +41,9 @@ export const TicariEfaturaGirisPage: React.FC = () => {
   const [cariler, setCariler] = useState<CariKartItem[] | null>(null);
   const [sonuc, setSonuc] = useState<{ fisNo: string; stokGirisId: number; fark: number; yeniKartSayisi: number; uyari: string | null } | null>(null);
   const dosyaRef = useRef<HTMLInputElement>(null);
+  // §17 İ6: önizlemede yapılan eşleştirme (kart, çarpan, atla, SKT / parti, tedarikçi) stoğa alınmadan çıkışta sorulur; açılan faturanın
+  // önerisi kaydedilmiş hâl sayılır (yalnız açıp bakmak sorulmaz)
+  const cikis = useKaydedilmemisCikis(JSON.stringify([cari?.id ?? null, secim]), !!o && !sonuc && !o.alindi, { bazli: true });
 
   const gelenYukle = () => { setGelen(null); TicariService.efGelenListe({}).then(setGelen).catch((e) => { setGelen([]); showError(e?.message || "Gelen kutusu okunamadı."); }); };
   useEffect(() => { gelenYukle(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -55,6 +59,7 @@ export const TicariEfaturaGirisPage: React.FC = () => {
       hatirla: s.oneri.kaynak !== "ad",
       skt: s.skt || "", partiNo: s.partiNo || "",
     } as Secim])));
+    cikis.kaydedildi();
   };
   const gelenAc = async (uuid: string) => {
     setYukleniyor(true);
@@ -120,7 +125,7 @@ export const TicariEfaturaGirisPage: React.FC = () => {
                 <thead><tr><th>Fatura</th><th>Satıcı</th><th className="text-end">Tutar</th><th /></tr></thead>
                 <tbody>
                   {(gelen || []).map((g) => (
-                    <tr key={g.uuid} role="button" onClick={() => gelenAc(g.uuid)} className={kaynak?.uuid === g.uuid ? "table-active" : ""}>
+                    <tr key={g.uuid} role="button" onClick={() => cikis.sor(() => void gelenAc(g.uuid))} className={kaynak?.uuid === g.uuid ? "table-active" : ""}>
                       <td>{g.belgeNo}<div className="text-muted">{g.tarih ? new Date(g.tarih).toLocaleDateString("tr-TR") : ""}</div></td>
                       <td>{g.saticiUnvan}<div className="text-muted">{g.saticiVkn}</div></td>
                       <td className="text-end">{g.tutar !== null ? `${para(g.tutar)} ${g.paraBirimi}` : ""}</td>
@@ -133,7 +138,7 @@ export const TicariEfaturaGirisPage: React.FC = () => {
               </Table>
             ) : (
               <Card.Body>
-                <Form.Control ref={dosyaRef} type="file" accept=".xml,text/xml,application/xml" aria-label="UBL XML dosyası" onChange={(e) => dosyaSecildi((e.target as HTMLInputElement).files?.[0])} />
+                <Form.Control ref={dosyaRef} type="file" accept=".xml,text/xml,application/xml" aria-label="UBL XML dosyası" onChange={(e) => { const g = e.target as HTMLInputElement; const f = g.files?.[0]; g.value = ""; cikis.sor(() => void dosyaSecildi(f)); }} />
                 <div className="small text-muted mt-2">Tedarikçinin gönderdiği e-Fatura UBL (XML) dosyası. Fatura bilgileri ve kalemler dosyadan okunur.</div>
               </Card.Body>
             )}
@@ -217,6 +222,7 @@ export const TicariEfaturaGirisPage: React.FC = () => {
         columns={[{ header: "Kod", width: "120px", render: (x) => x.kod, highlight: true }, { header: "Ad", render: (x) => x.ad }, { header: "VKN", render: (x) => x.vergiKimlikNo || "" }]}
         filterFn={(x, t) => `${x.kod} ${x.ad} ${x.vergiKimlikNo || ""}`.toLocaleLowerCase("tr-TR").includes(t.toLocaleLowerCase("tr-TR"))}
         onSelect={(x) => { setCariSecici(false); setCari({ id: x.id, kod: x.kod, ad: x.ad }); }} />
+      {cikis.pencere}
     </div>
   );
 };

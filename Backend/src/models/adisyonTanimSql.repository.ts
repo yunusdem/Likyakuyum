@@ -6,6 +6,7 @@ import { firmaDbAnahtari } from "../services/admin/firmaBaglanti.service.js";
 import { FirmaSqlRepository } from "./admin/firmaSql.repository.js";
 import { LisansSqlRepository } from "./admin/lisansSql.repository.js";
 import { logger } from "../utils/logger.js";
+import { mutfakUyarisiTemizle } from "../services/adisyon/mutfakYonlendirme.js";
 
 /**
  * Adisyon tanımları (docs/TICARI_ADISYON_YOL_HARITASI.md, D1–D2): ayarlar; bölge / masa, hazırlık yeri, seçenek / porsiyon, garson
@@ -35,16 +36,28 @@ export interface AdisyonAyarlari {
    */
   siparisYazici: string | null;
   adisyonYazici: string | null;
+  /**
+   * Varsayılan mutfak ekranı (§17 İ7, S6): ürün grubu hiçbir hazırlık yerine bağlı değilse (ve grupta "hiçbir ekrana gitmez" seçilmemişse)
+   * sipariş bu yerin mutfak ekranına düşer. Fişin yazıcısı değişmez (eski kural: grup yazıcısı → varsayılan sipariş yazıcısı). Boş = yok.
+   */
+  varsayilanMutfakYeri: number | null;
+  /**
+   * Ürün görselleri (§17 İ1, S25): masa ekranının ürün düğmelerinde, garson telefonunda ve misafir siparişinde stok kartı görseli
+   * gösterilir. Varsayılan açık; kapalıyken menü görsel sürümü vermez (ekranlar bugünkü gibi yazılı).
+   */
+  urunGorseli: boolean;
 }
 
 /** Ürün grubunun sipariş yazıcısı ayar satırı (§15 RD13; şema eklenmedi): "GRUP_YAZICI:<grup>" = yazıcı adı, "-" = yazdırma yok, satır yoksa varsayılan */
 export const GRUP_YAZICI_ONEKI = "GRUP_YAZICI:";
 export const YAZDIRMA_YOK = "-";
+/** Ürün grubu bilerek hiçbir mutfak ekranına gitmez (§17 İ7; içecek gibi): "GRUP_YER_YOK:<grup>" = EVET. Varsayılan mutfak ekranı bu grubu almaz. */
+export const GRUP_YER_YOK_ONEKI = "GRUP_YER_YOK:";
 /** Kasada paket / gel-al açabilen kullanıcı (§16 PK6): "PAKET_KULLANICI:<kullanıcı>" = EVET; liste kurulunca "PAKET_KULLANICI_KURULDU" (PK7) */
 export const PAKET_KULLANICI_ONEKI = "PAKET_KULLANICI:";
 const PAKET_KURULDU = "PAKET_KULLANICI_KURULDU";
 
-const VARSAYILAN: AdisyonAyarlari = { kdvVarsayilan: 10, servisAcik: false, servisOrani: 10, stokTakibi: true, birimKodu: "AD", vezneId: null, posCihaziId: null, misafirSiparis: false, siparisYazici: null, adisyonYazici: null };
+const VARSAYILAN: AdisyonAyarlari = { kdvVarsayilan: 10, servisAcik: false, servisOrani: 10, stokTakibi: true, birimKodu: "AD", vezneId: null, posCihaziId: null, misafirSiparis: false, siparisYazici: null, adisyonYazici: null, varsayilanMutfakYeri: null, urunGorseli: true };
 const GECERLI_KDV = [0, 1, 10, 20];
 
 export class AdisyonTanimSqlRepository {
@@ -72,6 +85,8 @@ export class AdisyonTanimSqlRepository {
       misafirSiparis: evet("MISAFIR_SIPARIS", VARSAYILAN.misafirSiparis),
       siparisYazici: m.get("SIPARIS_YAZICI") || null,
       adisyonYazici: m.get("ADISYON_YAZICI") || null,
+      varsayilanMutfakYeri: sayi("VARSAYILAN_MUTFAK_YERI", VARSAYILAN.varsayilanMutfakYeri),
+      urunGorseli: evet("URUN_GORSELI", VARSAYILAN.urunGorseli),
     };
   }
 
@@ -89,6 +104,7 @@ export class AdisyonTanimSqlRepository {
     }
     if (g.stokTakibi !== undefined) yaz.push(["STOK_TAKIBI", g.stokTakibi ? "EVET" : "HAYIR"]);
     if (g.misafirSiparis !== undefined) yaz.push(["MISAFIR_SIPARIS", g.misafirSiparis ? "EVET" : "HAYIR"]);
+    if (g.urunGorseli !== undefined) yaz.push(["URUN_GORSELI", g.urunGorseli ? "EVET" : "HAYIR"]);
     // Yazıcı adı (Windows yazıcı adı; boş = yok). Denetim: en çok 200 karakter, denetim karakteri yok
     for (const [alan, anahtar] of [["siparisYazici", "SIPARIS_YAZICI"], ["adisyonYazici", "ADISYON_YAZICI"]] as const) {
       if (g[alan] === undefined) continue;
@@ -116,6 +132,21 @@ export class AdisyonTanimSqlRepository {
       }
       yaz.push(["POS_CIHAZI_ID", v === null ? "" : String(v)]);
     }
+    if (g.varsayilanMutfakYeri !== undefined) {
+      const v = g.varsayilanMutfakYeri === null || String(g.varsayilanMutfakYeri) === "" ? null : Number(g.varsayilanMutfakYeri);
+      if (v !== null) {
+        if (!Number.isInteger(v) || v <= 0) throw ApiError.badRequest("Varsayılan mutfak ekranı geçersiz.");
+        const r = await pool.request().input("Y", sql.Int, v).query(`SELECT AKTIF, EKRAN FROM dbo.TODVZ_ADISYON_HAZIRLIK WHERE YER_ID = @Y;
+          SELECT DEGER FROM dbo.TODVZ_ADISYON_AYAR WHERE ANAHTAR = 'VARSAYILAN_MUTFAK_YERI';`);
+        const rs = r.recordsets as any[];
+        const y = rs[0][0];
+        // Değişmediyse denetlenmez: yer sonradan pasif olduysa öbür ayarların kaydı engellenmesin (sipariş zaten geçersiz yeri yok sayar)
+        const ayni = temiz(rs[1][0]?.DEGER) === String(v);
+        if (!y && !ayni) throw ApiError.badRequest("Seçilen hazırlık yeri bulunamadı.");
+        if (y && (!y.AKTIF || !y.EKRAN) && !ayni) throw ApiError.badRequest("Varsayılan mutfak ekranı, mutfak ekranı açık ve etkin bir hazırlık yeri olmalı.");
+      }
+      yaz.push(["VARSAYILAN_MUTFAK_YERI", v === null ? "" : String(v)]);
+    }
     const tx = new sql.Transaction(pool);
     await tx.begin();
     try {
@@ -129,6 +160,7 @@ export class AdisyonTanimSqlRepository {
       await tx.rollback().catch(() => undefined);
       throw e;
     }
+    if (g.varsayilanMutfakYeri !== undefined) mutfakUyarisiTemizle();
     return this.ayarlar(ctx);
   }
 

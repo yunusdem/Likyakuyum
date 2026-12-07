@@ -8,6 +8,7 @@ import { para } from "../../services/ticariService";
 import { KALEM_DURUM } from "../../../Backend/src/services/adisyon/adisyonHesap";
 import { UrunSecimModal } from "./UrunSecimModal";
 import { BekleyenKalem, bekleyeneEkle, yeniIstekId } from "./adisyonBekleyen";
+import { UrunGorseli } from "../../components/urunResim/UrunGorseli";
 
 /** Misafir siparişinin sınırları (sunucuyla aynı: misafir.service.ts) */
 const EN_COK_SATIR = 20, EN_COK_ADET = 20;
@@ -166,8 +167,10 @@ export const MisafirPage: React.FC = () => {
             </div>
             {!urunler.length && <div className="text-muted small p-2">Bu grupta ürün yok.</div>}
             {urunler.map((u) => (
-              <div key={u.stokKartId} className="d-flex align-items-center bg-white border rounded-3 p-2 mb-2">
-                <div className="flex-grow-1"><div className="fw-semibold">{u.ad}</div><div className="small text-muted">{para(Number(u.fiyat))}{u.porsiyonlar.length > 1 ? " · porsiyon seçilir" : ""}</div></div>
+              <div key={u.stokKartId} className="d-flex align-items-center gap-2 bg-white border rounded-3 p-2 mb-2">
+                {/* §17 İ1 S25: görselli üründe küçük görsel solda */}
+                {u.resim ? <UrunGorseli onek="m" stokKartId={u.stokKartId} surum={u.resim} getir={MisafirService.urunGorseli} className="urun-gorseli-misafir" /> : null}
+                <div className="flex-grow-1" style={{ minWidth: 0 }}><div className="fw-semibold">{u.ad}</div><div className="small text-muted">{para(Number(u.fiyat))}{u.porsiyonlar.length > 1 ? " · porsiyon seçilir" : ""}</div></div>
                 <Button variant="danger" aria-label={`${u.ad} ekle`} onClick={() => ekle(u)}><IconPlus size={18} /></Button>
               </div>
             ))}
