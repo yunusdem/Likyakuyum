@@ -6,7 +6,8 @@
  * gönderilemez. Piyasadaki uygulama (Sebat Döviz'in GİB'e giden isimli / isimsiz alım-satım belgeleri, 12.11.2026):
  *   - kimlik yok        → TCKN 11111111111, MUSTERITURU GERCEKKISI
  *   - ünvan yok         → "İSİM BEYAN EDİLMEMİŞTİR"; Person adı "İSİM BEYAN", soyadı "EDİLMEMİŞTİR"
- *   - adres yok         → müessesenin kendi adresi (sokak, ilçe, il, ülke)
+ *   - adres yok         → müessesenin kendi adresi (sokak, ilçe, il, ülke); kimliksiz ve isimsiz müşteride her zaman
+ *                         (karttaki yarım adres, ilçe kutusunda posta kodu gibi parçalar belgeye gitmez)
  *   - uyruk yok         → TR (yalnız Türk TCKN'sinde; yabancı kimlik no 99… tahmin edilmez, ön kontrol durdurur)
  * İsimli müşteride Person adı/soyadı boşsa ünvan bölünür: son kelime soyad, öncesi ad (örnekteki gibi).
  * Yalnız pasaportlu (yabancı) müşteriye kimlik uydurulmaz; pasaport numarasıyla gider.
@@ -98,10 +99,34 @@ export function edovizMusteriKimligi(b) {
     let sehir = temiz(b.Customer_CityName);
     let ulke = temiz(b.Customer_CountryName);
     const fAdres = temiz(b.Supplier_StreetName), fIlce = temiz(b.Supplier_CitySubdivisionName), fSehir = temiz(b.Supplier_CityName);
+    const esit = (x, y) => x.toLocaleUpperCase("tr-TR") === y.toLocaleUpperCase("tr-TR");
+    const ayni = (x, y) => !!x && esit(x, y);
     // Görünüm boş adres parçalarını birleştirip "  No:  Kapı No:" gibi içi boş bir metin verebiliyor: boş sayılır
     if (!adres.replace(/(Kapı\s*No|No)\s*:?/gi, "").replace(/[\s:.,/-]/g, ""))
         adres = "";
-    if (!adres && !ilce && !sehir) {
+    // İlçe / il kutusunda yalnız rakam (posta kodu 09270, plaka 09) il-ilçe adı değildir: boş sayılır (canlı DSS2026000007641 "09270/ DİDİM")
+    if (/^[\d\s./-]*$/.test(ilce))
+        ilce = "";
+    if (/^[\d\s./-]*$/.test(sehir))
+        sehir = "";
+    // İl kutusuna müessesenin ilçesi yazılmış (il "DİDİM", müessese Didim / Aydın): o ilçedir, il müessesenin ili
+    if (ayni(sehir, fIlce) && !ayni(sehir, fSehir) && (!ilce || ayni(ilce, fIlce))) {
+        ilce = sehir;
+        sehir = fSehir;
+        tamamlanan.push("İl/ilçe");
+    }
+    // Kimliği ve adı beyan edilmemiş müşteri (11111111111, İSİM BEYAN EDİLMEMİŞTİR): kartında ne yazarsa yazsın belgede müessesenin
+    // adresi (Sebat'ın isimsiz belgeleri ve GİB örneği gibi); karttaki yarım adres parçaları müşterinin adresi değildir.
+    const isimsizKimliksiz = vknTckn === KIMLIKSIZ_TCKN && !pasaportNo && isimBeyanEdilmemisMi(unvan);
+    if (isimsizKimliksiz && (fAdres || fIlce || fSehir) && (!esit(adres, fAdres) || !esit(ilce, fIlce) || !esit(sehir, fSehir))) {
+        adres = fAdres;
+        ilce = fIlce;
+        sehir = fSehir;
+        ulke = temiz(b.Supplier_CountryName) || ulke;
+        if (!tamamlanan.includes("Adres"))
+            tamamlanan.push("Adres");
+    }
+    else if (!adres && !ilce && !sehir) {
         if (fAdres || fIlce || fSehir) {
             adres = fAdres;
             ilce = fIlce;

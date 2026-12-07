@@ -15,7 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import sql from "mssql";
-import { XMLParser } from "fast-xml-parser";
+import { XMLParser, XMLValidator } from "fast-xml-parser";
 import {
   buildEDovizInnerXml,
   edovizSurum2Ubl,
@@ -33,6 +33,7 @@ import {
   wsdlEDovizSurumu,
 } from "../src/services/ice/ice.edovizSurum.js";
 import { dovizGirdisi } from "../src/services/ebelgeKaynak.service.js";
+import { edovizMusteriKimligi } from "../src/services/belge/edovizMusteri.js";
 
 (sql.ConnectionPool.prototype as any).connect = () => {
   throw new Error("TEST: gerçek SQL yasak");
@@ -718,4 +719,79 @@ test("Altın + boş bilgiler (07.12.2026, dövizdeki XML mantığı): kimliksiz 
     const birimler = [...edovizSurum2Ubl(g).matchAll(/currencyID="([^"]*)"|<cbc:(?:Source|Target)CurrencyCode>([^<]*)</g)].map((m) => m[1] ?? m[2]);
     assert.ok(birimler.length > 0 && birimler.every((b) => b === "XAU_24G" || b === "TRY"), `${ad}: ${[...new Set(birimler)].join(",")}`);
   }
+});
+
+/* ---------- Canlı DSS2026000007641 (07.12.2026): "224 Ayar Gram Altın", birim fiyat 6.289,31, müşteri adresi "09270/ DİDİM" ---------- */
+
+const satirOf = (c: any) => c.CreditNoteLine;
+
+test("Altın belge satırı: fişteki gerçek miktar birimiyle (CreditedQuantity GRM / C62) ve TL birim fiyat (Price); toplamlar aynı, dövizde satır yalnız ID", () => {
+  const vakalar: [string, Record<string, any>, string, string, string][] = [
+    // [ad, başlık, miktar, birim, birim fiyat]
+    ["satım 71 gr / 450.500 TL (belgede 71,18)", altinSatim(), "71", "GRM", "6345.07"],
+    ["satım 2 gr / 12.550 TL (canlı DSS2026000007641)", altinSatim({ MIKTAR: 2, KUR: 6275, PaymentExchangeRate: 2 / 12550, PayableAmount: 12550,
+      LineExtensionAmount: 2, TaxExclusiveAmount: 12550, TaxInclusiveAmount: 12550, TaxableAmount: 12550 }), "2", "GRM", "6275.00"],
+    ["alım 2,5 gr × 6.230", altinAlim({ MIKTAR: 2.5, PayableAmount: 2.5, LineExtensionAmount: 15575, TaxExclusiveAmount: 15575,
+      TaxInclusiveAmount: 15575 }), "2.5", "GRM", "6230.00"],
+    ["alım 3 çeyrek × 10.500", altinAlim({ PARA_KODU: "CEY", CurrencyCode: "XAU_22C", PARA_ADI: "ÇEYREK ALTIN", MIKTAR: 3, KUR: 10500,
+      PaymentExchangeRate: 10500, PayableAmount: 3, LineExtensionAmount: 31500, TaxExclusiveAmount: 31500, TaxInclusiveAmount: 31500 }), "3", "C62", "10500.00"],
+  ];
+  for (const [ad, baslik, miktar, birim, fiyat] of vakalar) {
+    const g = girdi(baslik);
+    assert.deepEqual(edovizSurum2OnKontrol(g).hatalar, [], ad);
+    const s = satirOf(ubl(g));
+    assert.equal(metinOf(s.ID), "1", ad);
+    assert.deepEqual([metinOf(s.CreditedQuantity), s.CreditedQuantity["@unitCode"]], [miktar, birim], ad);
+    assert.deepEqual([metinOf(s.Price.PriceAmount), s.Price.PriceAmount["@currencyID"]], [fiyat, "TRY"], ad);
+  }
+  // Satır yalnız görünüm içindir: GİB kuralına bağlı toplamlar değişmez (71 gr satımda belgedeki maden tutarı yine 71,18)
+  const t = ubl(girdi(altinSatim())).LegalMonetaryTotal;
+  assert.deepEqual([metinOf(t.LineExtensionAmount), metinOf(t.PayableAmount)], ["71.18", "450500.00"]);
+  // Satır şema sırasında: ID, CreditedQuantity, Price (UBL 2.1 CreditNoteLine)
+  assert.match(edovizSurum2Ubl(girdi(altinSatim())), /<cac:CreditNoteLine><cbc:ID>1<\/cbc:ID><cbc:CreditedQuantity unitCode="GRM">71<\/cbc:CreditedQuantity><cac:Price><cbc:PriceAmount currencyID="TRY">6345\.07<\/cbc:PriceAmount><\/cac:Price><\/cac:CreditNoteLine><\/CreditNote>$/);
+  // Döviz belgesi GİB örneğindeki gibi: tek boş satır
+  assert.match(edovizSurum2Ubl(girdi(satimBaslik())), /<cac:CreditNoteLine><cbc:ID>1<\/cbc:ID><\/cac:CreditNoteLine><\/CreditNote>$/);
+});
+
+test("Altın görünüm şablonu (belgeye gömülen XSLT): miktar ve birim fiyat belge satırından; küsuratsız '###.##0' ve '(ADET)' kalmadı; döviz kısmı GİB'in", () => {
+  const kok = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../belge/xslt");
+  for (const ad of ["edovizAlim.xslt", "edovizSatim.xslt"]) {
+    const x = fs.readFileSync(path.join(kok, ad), "utf8");
+    assert.equal(XMLValidator.validate(x), true, `${ad} bozuk XML`);
+    assert.ok(x.includes("/n1:CreditNote/cac:CreditNoteLine/cbc:CreditedQuantity"), `${ad}: miktar satırdan okunmuyor`);
+    assert.ok(x.includes("format-number($satirMiktar, '###.##0,###', 'european')"), `${ad}: miktar küsuratlı değil`);
+    assert.equal((x.match(/string\(\/n1:CreditNote\/cac:CreditNoteLine\/cac:Price\/cbc:PriceAmount\) != ''/g) || []).length, 2, `${ad}: iki Birim Fiyatı hücresi`);
+    assert.ok(!/format-number\(\., '###\.##0', 'european'\)/.test(x), `${ad}: GİB'in küsuratsız miktar biçimi kalmış`);
+    assert.ok(!x.includes("(ADET)"), `${ad}: "(ADET)" etiketi kalmış`);
+    // Döviz tutarlarını basan GİB şablonu (Curr_Type) aynen duruyor
+    assert.ok(/<xsl:template name="Curr_Type">\s*<xsl:value-of select="format-number\(\., '###\.##0,00', 'european'\)"\/>/.test(x), `${ad}: Curr_Type değişmiş`);
+  }
+});
+
+test("Kimliksiz müşterinin kartındaki yarım adres (ilçe '09270', il 'DİDİM') belgeye gitmez: müessese adresi; isimli müşteride rakam il/ilçe sayılmaz", () => {
+  const muessese = { Supplier_StreetName: "YENI MAH KAHRAMANLAR APT NO 80", Supplier_CitySubdivisionName: "DİDİM", Supplier_CityName: "AYDIN" };
+  // Canlı DSS2026000007641: kimliksiz, isimsiz; ilçe kutusunda posta kodu, il kutusunda ilçe
+  for (const [ad, ek] of [
+    ["ilçe 09270, il DİDİM", { Customer_CitySubdivisionName: "09270", Customer_CityName: "DİDİM" }],
+    ["yalnız sokak", { Customer_StreetName: "Atatürk Cad." }],
+    ["başka il", { Customer_StreetName: "Kordon", Customer_CitySubdivisionName: "Konak", Customer_CityName: "İzmir" }],
+  ] as const) {
+    const m = edovizMusteriKimligi({ ...KIMLIKSIZ, ...muessese, ...ek });
+    assert.deepEqual([m.vknTckn, m.unvan, m.adres, m.ilce, m.sehir, m.ulke],
+      ["11111111111", "İSİM BEYAN EDİLMEMİŞTİR", "YENI MAH KAHRAMANLAR APT NO 80", "DİDİM", "AYDIN", "Türkiye"], ad);
+    assert.ok(m.tamamlanan.includes("Adres"), ad);
+  }
+  // UBL'de de: müşteri adresi müessesenin
+  const c = ubl(girdi(altinSatim({ ...KIMLIKSIZ, ...muessese, Customer_CitySubdivisionName: "09270", Customer_CityName: "DİDİM" })));
+  const a = c.AccountingCustomerParty.Party.PostalAddress;
+  assert.deepEqual([a.StreetName, a.CitySubdivisionName, a.CityName], ["YENI MAH KAHRAMANLAR APT NO 80", "DİDİM", "AYDIN"]);
+  // İsimli müşteri: sokak korunur; il kutusundaki müessese ilçesi ilçeye, il müesseseden; rakam ilçe boş sayılır
+  const isimli = { Customer_PartyIdentification_ID: "10000000146", Customer_PartyName: "AHMET YILMAZ", Customer_Person_FirstName: "AHMET",
+    Customer_Person_FamilyName: "YILMAZ", Customer_StreetName: "Çamlık Mah. 5. Sok. No:3" };
+  const m1 = edovizMusteriKimligi({ ...isimli, ...muessese, Customer_CitySubdivisionName: "09270", Customer_CityName: "DİDİM" });
+  assert.deepEqual([m1.adres, m1.ilce, m1.sehir], ["Çamlık Mah. 5. Sok. No:3", "DİDİM", "AYDIN"]);
+  const m2 = edovizMusteriKimligi({ ...isimli, ...muessese, Customer_CitySubdivisionName: "35000", Customer_CityName: "İZMİR" });
+  assert.deepEqual([m2.adres, m2.ilce, m2.sehir], ["Çamlık Mah. 5. Sok. No:3", "MERKEZ", "İZMİR"]);
+  const m3 = edovizMusteriKimligi({ ...isimli, ...muessese, Customer_CitySubdivisionName: "Bornova", Customer_CityName: "İzmir" });
+  assert.deepEqual([m3.adres, m3.ilce, m3.sehir, m3.tamamlanan.includes("İl/ilçe")], ["Çamlık Mah. 5. Sok. No:3", "Bornova", "İzmir", false]);
 });

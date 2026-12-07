@@ -17,7 +17,11 @@ import { tutarYaziyla } from "../../ebelgeKaynakPdf.js";
  */
 const XSLT_KLASORU = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../belge/xslt");
 const xsltOnbellek = new Map();
-/** GİB paketindeki alim.xslt / satim.xslt'nin değişmemiş kopyaları (Backend/belge/xslt), Base64. */
+/**
+ * GİB paketindeki alim.xslt / satim.xslt'nin kopyaları (Backend/belge/xslt), Base64. Değişiklik yalnız kıymetli maden satırları:
+ * miktar CreditNoteLine/CreditedQuantity'den küsuratıyla ve birimiyle ("2,5 gr (24 Ayar Gram Altın)"), birim fiyat
+ * CreditNoteLine/Price'tan TL (satır yoksa GİB'in eski hesabı); "(ADET)" etiketten kalktı. Döviz belgesinin görünümü aynen GİB'in.
+ */
 export const edovizXsltBase64 = (alim) => {
     const ad = alim ? "edovizAlim.xslt" : "edovizSatim.xslt";
     const hazir = xsltOnbellek.get(ad);
@@ -113,6 +117,24 @@ export const standartNotlar = (g, s) => {
                 : ""));
     }
     return n;
+};
+/** Kıymetli maden birimi: gram altın ve külçe gram (UN/ECE GRM), sikke altın (çeyrek, yarım, tam, iki buçukluk, beşlik) adet (C62). */
+export const madenBirimKodu = (kod) => (/^XAU_22/i.test(String(kod || "").trim()) ? "C62" : "GRM");
+/**
+ * Belge satırı. Döviz belgesinde GİB örneğindeki gibi yalnız ID (şemadan geçmek için tek boş satır). Kıymetli madende fişteki
+ * gerçek miktar (CreditedQuantity, birimiyle) ve TL birim fiyat (Price): toplamlardaki maden tutarı GİB kuralı yüzünden kurdan
+ * türetilir (satımda 6 ondalıklı TL → maden kuru: 71 gr / 450.500 TL belgede 71,18 gr, birim fiyat 1 ÷ kur 6.329,11) ve GİB
+ * XSLT'si miktarı küsuratsız, ad bitişik basıyordu (2 gr satış "2 24 Ayar Gram Altın" → "224", DSS2026000007641). Belgenin
+ * görünüm şablonu (Backend/belge/xslt) miktarı ve birim fiyatı bu satırdan okur. GİB şematronunda satır kuralı yok.
+ */
+const satirXml = (g) => {
+    const miktar = Number(g.tutar.miktar), fiyat = Number(g.tutar.tlKarsilikKuru);
+    if (!madenMi(g) || !(miktar > 0))
+        return `<cac:CreditNoteLine><cbc:ID>1</cbc:ID></cac:CreditNoteLine>`;
+    return (`<cac:CreditNoteLine><cbc:ID>1</cbc:ID>` +
+        `<cbc:CreditedQuantity unitCode="${madenBirimKodu(g.tutar.kod)}">${Number(miktar.toFixed(3))}</cbc:CreditedQuantity>` +
+        (fiyat > 0 ? `<cac:Price><cbc:PriceAmount currencyID="TRY">${tutar(fiyat)}</cbc:PriceAmount></cac:Price>` : "") +
+        `</cac:CreditNoteLine>`);
 };
 const iletisimXml = (telefon, eposta) => dolu(telefon) || dolu(eposta) ? `<cac:Contact>${etiket("cbc:Telephone", telefon)}${etiket("cbc:ElectronicMail", eposta)}</cac:Contact>` : "";
 const kisiXml = (ad, soyad, uyruk) => `<cac:Person>${etiket("cbc:FirstName", ad)}${etiket("cbc:FamilyName", soyad)}${etiket("cbc:NationalityID", uyruk)}</cac:Person>`;
@@ -263,7 +285,6 @@ export const edovizUblXml = (g, s) => {
         odemeKuru +
         vergi +
         toplamlar +
-        // GİB örneğindeki gibi: şemadan geçmek için tek boş satır
-        `<cac:CreditNoteLine><cbc:ID>1</cbc:ID></cac:CreditNoteLine>` +
+        satirXml(g) +
         `</CreditNote>`);
 };

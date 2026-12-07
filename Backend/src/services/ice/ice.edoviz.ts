@@ -510,7 +510,7 @@ export const edovizSurum2OnKontrol = (g: EDovizGirdi): { hatalar: string[]; uyar
   // maden miktarı TL × kur'dan gelir ve satılan miktardan biraz sapabilir (71 gr / 450.500 TL → 71,18). Durdurmaz; gerçek miktar
   // belge notunda yazılıdır (edovizBuilder standartNotlar).
   if (maden && !alim && kur > 0 && Math.abs(karsilik - Number(g.tutar.miktar)) >= 0.005) {
-    uyarilar.push(`Belgedeki maden miktarı ${karsilik}, fişte ${g.tutar.miktar} (GİB 6 ondalık kur kuralı); gerçek miktar belge notunda.`);
+    uyarilar.push(`Belgedeki maden miktarı ${karsilik}, fişte ${g.tutar.miktar} (GİB 6 ondalık kur kuralı); belgenin görünümünde ve notunda fişteki miktar ve birim fiyat yazar.`);
   }
   return { hatalar, uyarilar };
 };

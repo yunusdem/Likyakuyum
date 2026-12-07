@@ -859,7 +859,7 @@
                         <td/>
                         <td id="lineTableBudgetTd" width="150px">
                           <span style="font-weight:bold; ">
-                            <xsl:text>Kıymetli Madenin Miktarı / Birimi(ADET)</xsl:text>
+                            <xsl:text>Kıymetli Madenin Miktarı / Birimi</xsl:text>
                           </span>
                         </td>
                         <td id="lineTableBudgetTd" style="width:82px; " align="right">
@@ -877,11 +877,20 @@
                           </span>
                         </td>
                         <td id="lineTableBudgetTd" style="width:81px; " align="right">
-                          <xsl:for-each select="//n1:CreditNote/cac:PricingExchangeRate">
-                            <xsl:value-of
-                              select="format-number(1 div cbc:CalculationRate, '###.##0,00', 'european')"
-                            /> <xsl:text> TL</xsl:text>
-                          </xsl:for-each>
+                          <xsl:choose>
+                            <!-- LİKYA: kıymetli maden birim fiyatı belge satırından (CreditNoteLine/Price, TL); satır yoksa GİB'in kurdan hesabı -->
+                            <xsl:when test="string(/n1:CreditNote/cac:CreditNoteLine/cac:Price/cbc:PriceAmount) != ''">
+                              <xsl:value-of select="format-number(/n1:CreditNote/cac:CreditNoteLine/cac:Price/cbc:PriceAmount, '###.##0,00', 'european')"/>
+                              <xsl:text> TL</xsl:text>
+                            </xsl:when>
+                            <xsl:otherwise>
+                              <xsl:for-each select="//n1:CreditNote/cac:PricingExchangeRate">
+                                <xsl:value-of
+                                  select="format-number(1 div cbc:CalculationRate, '###.##0,00', 'european')"
+                                /> <xsl:text> TL</xsl:text>
+                              </xsl:for-each>
+                            </xsl:otherwise>
+                          </xsl:choose>
                         </td>
                       </tr>
                       <tr id="budgetContainerTr">
@@ -955,7 +964,7 @@
                         <td/>
                         <td id="lineTableBudgetTd" width="150px">
                           <span style="font-weight:bold; ">
-                            <xsl:text>Kıymetli Madenin Miktarı / Birimi(ADET)</xsl:text>
+                            <xsl:text>Kıymetli Madenin Miktarı / Birimi</xsl:text>
                           </span>
                         </td>
                         <td id="lineTableBudgetTd" style="width:82px; " align="right">
@@ -973,11 +982,20 @@
                           </span>
                         </td>
                         <td id="lineTableBudgetTd" style="width:81px; " align="right">
-                          <xsl:for-each select="//n1:CreditNote/cac:PaymentExchangeRate">
-                            <xsl:value-of
-                              select="format-number(1 div cbc:CalculationRate, '###.##0,00', 'european')"
-                            />
-                          </xsl:for-each>
+                          <xsl:choose>
+                            <!-- LİKYA: kıymetli maden birim fiyatı belge satırından (CreditNoteLine/Price, TL); satır yoksa GİB'in kurdan hesabı -->
+                            <xsl:when test="string(/n1:CreditNote/cac:CreditNoteLine/cac:Price/cbc:PriceAmount) != ''">
+                              <xsl:value-of select="format-number(/n1:CreditNote/cac:CreditNoteLine/cac:Price/cbc:PriceAmount, '###.##0,00', 'european')"/>
+                              <xsl:text> TL</xsl:text>
+                            </xsl:when>
+                            <xsl:otherwise>
+                              <xsl:for-each select="//n1:CreditNote/cac:PaymentExchangeRate">
+                                <xsl:value-of
+                                  select="format-number(1 div cbc:CalculationRate, '###.##0,00', 'european')"
+                                />
+                              </xsl:for-each>
+                            </xsl:otherwise>
+                          </xsl:choose>
                         </td>
                       </tr>
                       <tr id="budgetContainerTr">
@@ -1492,36 +1510,52 @@
   </xsl:template>
   
   <xsl:template name="Currency_Type">
-    <xsl:value-of select="format-number(., '###.##0', 'european')"/>
+    <!-- LİKYA değişikliği (GİB kopyasından farklar: bu şablon, maden "Birim Fiyatı" hücreleri, miktar etiketindeki ADET).
+         Kıymetli maden miktarı: fişteki gerçek miktar belge satırında (CreditNoteLine/CreditedQuantity) küsuratıyla; satır yoksa toplamdaki tutar iki ondalıkla. Birim ve maden adı ayrı yazılır:
+         "2 gr (24 Ayar Gram Altın)". GİB'in '###.##0' biçimi küsuratı atıyor, adı bitişik basıyordu ("2 24 Ayar…" = "224"). -->
+    <xsl:variable name="satirMiktar" select="/n1:CreditNote/cac:CreditNoteLine/cbc:CreditedQuantity"/>
+    <xsl:choose>
+      <xsl:when test="string($satirMiktar) != ''">
+        <xsl:value-of select="format-number($satirMiktar, '###.##0,###', 'european')"/>
+      </xsl:when>
+      <xsl:otherwise>
+        <xsl:value-of select="format-number(., '###.##0,##', 'european')"/>
+      </xsl:otherwise>
+    </xsl:choose>
     <xsl:if test="@currencyID">
       <xsl:text> </xsl:text>
+      <xsl:variable name="birim">
+        <xsl:choose>
+          <xsl:when test="$satirMiktar/@unitCode = 'GRM'">gr</xsl:when>
+          <xsl:when test="$satirMiktar/@unitCode = 'C62'">adet</xsl:when>
+          <xsl:when test="starts-with(@currencyID, 'XAU_22') or starts-with(@currencyID, '22')">adet</xsl:when>
+          <xsl:when test="starts-with(@currencyID, 'XAU_24G') or starts-with(@currencyID, '24G')">gr</xsl:when>
+        </xsl:choose>
+      </xsl:variable>
+      <xsl:variable name="ad">
+        <xsl:choose>
+          <xsl:when test="@currencyID = 'XAU_22C' or @currencyID = '22C_XAU'">Çeyrek Altın</xsl:when>
+          <xsl:when test="@currencyID = 'XAU_22Y' or @currencyID = '22Y_XAU'">Yarım Altın</xsl:when>
+          <xsl:when test="@currencyID = 'XAU_22T' or @currencyID = '22T_XAU'">Tam Altın</xsl:when>
+          <xsl:when test="@currencyID = 'XAU_22I' or @currencyID = '22I_XAU'">İki Buçukluk Altın</xsl:when>
+          <xsl:when test="@currencyID = 'XAU_22B' or @currencyID = '22B_XAU'">Beşlik Altın</xsl:when>
+          <xsl:when test="@currencyID = 'XAU_24G' or @currencyID = '24G_XAU'">24 Ayar Gram Altın</xsl:when>
+          <xsl:when test="@currencyID = 'XAU_24G_1000' or @currencyID = '24G_1000_XAU'">Külçe Altın</xsl:when>
+          <xsl:otherwise><xsl:value-of select="@currencyID"/></xsl:otherwise>
+        </xsl:choose>
+      </xsl:variable>
       <xsl:choose>
         <xsl:when test="@currencyID = 'TRL' or @currencyID = 'TRY'">
           <xsl:text>TL</xsl:text>
         </xsl:when>
-        <xsl:when test="@currencyID = 'XAU_22C' or @currencyID = '22C_XAU'">
-          <xsl:text>Çeyrek Altın</xsl:text>
-        </xsl:when>
-        <xsl:when test="@currencyID = 'XAU_22Y' or @currencyID = '22Y_XAU'">
-          <xsl:text>Yarım Altın</xsl:text>
-        </xsl:when>
-        <xsl:when test="@currencyID = 'XAU_22T' or @currencyID = '22T_XAU'">
-          <xsl:text>Tam Altın</xsl:text>
-        </xsl:when>
-        <xsl:when test="@currencyID = 'XAU_22I' or @currencyID = '22I_XAU'">
-          <xsl:text>İki Buçukluk Altın</xsl:text>
-        </xsl:when>
-        <xsl:when test="@currencyID = 'XAU_22B' or @currencyID = '22B_XAU'">
-          <xsl:text>Beşlik Altın</xsl:text>
-        </xsl:when>
-        <xsl:when test="@currencyID = 'XAU_24G' or @currencyID = '24G_XAU'">
-          <xsl:text>24 Ayar Gram Altın</xsl:text>
-        </xsl:when>
-        <xsl:when test="@currencyID = 'XAU_24G_1000' or @currencyID = '24G_1000_XAU'">
-          <xsl:text>Külçe Altın</xsl:text>
+        <xsl:when test="string($birim) != ''">
+          <xsl:value-of select="$birim"/>
+          <xsl:text> (</xsl:text>
+          <xsl:value-of select="$ad"/>
+          <xsl:text>)</xsl:text>
         </xsl:when>
         <xsl:otherwise>
-          <xsl:value-of select="@currencyID"/>
+          <xsl:value-of select="$ad"/>
         </xsl:otherwise>
       </xsl:choose>
     </xsl:if>
