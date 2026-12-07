@@ -27,6 +27,7 @@ import {
   IconClock,
   IconChevronRight,
   IconChevronLeft,
+  IconShieldCheck,
 } from "@tabler/icons-react";
 import { Container, ListGroup, Button } from "react-bootstrap";
 
@@ -34,8 +35,6 @@ import { Container, ListGroup, Button } from "react-bootstrap";
 import UserMenu from "./UserMenu";
 import DestekZil from "components/destek/DestekZil";
 import { AlanRozeti } from "components/alan/AlanDegistir";
-import MasakModal from "components/masak/MasakModal";
-import MasakMenu from "components/masak/MasakMenu";
 import { TvKatalogMenuSecimModal } from "components/katalog/TvKatalogMenuSecimModal";
 import { useAuth } from "../../context/AuthContext";
 import { UST_KISAYOLLAR, modulAcikMi } from "../../config/modulKatalogu";
@@ -170,7 +169,6 @@ const Header: React.FC<HeaderProps> = ({ isHeaderNav: isHeaderNavProp }) => {
   // Kullanıcı görünümü (docs/KULLANICI_GORUNUM_YOL_HARITASI.md, G3): Kullanıcı Tanımları'nda kapatılan kontrol düğmeleri çizilmez
   const { kontrolAcik } = useKullaniciGorunum();
   const katalogAcik = useUrunOzellikleri().etiket && anaMenuAcik(yetki, "etiket") && kontrolAcik("kontrol:katalog");
-  const [isMasakModalOpen, setIsMasakModalOpen] = useState<boolean>(false);
   const [isTvMenuModalOpen, setIsTvMenuModalOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const { handleCollapsed, collapsed } = useMenu();
@@ -327,6 +325,7 @@ const Header: React.FC<HeaderProps> = ({ isHeaderNav: isHeaderNavProp }) => {
             -webkit-font-smoothing: antialiased !important;
             -moz-osx-font-smoothing: grayscale !important;
             text-rendering: optimizeLegibility !important;
+            min-height: 48px;
           }
           .header-quick-actions-desktop::-webkit-scrollbar,
           .header-quick-actions-mobile::-webkit-scrollbar {
@@ -425,7 +424,7 @@ const Header: React.FC<HeaderProps> = ({ isHeaderNav: isHeaderNavProp }) => {
             }
           }
         `}</style>
-        <Container fluid className="px-2 px-lg-3 py-0.5">
+        <Container fluid className="px-2 px-lg-3" style={{ paddingTop: "6px", paddingBottom: "6px" }}>
           <div className="d-flex align-items-center justify-content-between w-100 flex-nowrap" style={{ minWidth: 0 }}>
             {/* Left Area: Toggle & Title / Desktop Quick Actions */}
             <div className="d-flex align-items-center gap-1 gap-lg-2 flex-grow-1 min-w-0 overflow-hidden me-2" style={{ minWidth: 0 }}>
@@ -556,11 +555,34 @@ const Header: React.FC<HeaderProps> = ({ isHeaderNav: isHeaderNavProp }) => {
                   </Link>
                 ))}
 
-                {/* MASAK Quick Action Dropdown */}
+                {/* MASAK Sorgulama */}
                 {masakAcik && (
-                  <div className="flex-shrink-0">
-                    <MasakMenu onUpdate={() => setIsMasakModalOpen(true)} />
-                  </div>
+                  <Link
+                    to="/ayarlar/masak-dondurulanlar"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateWithDashboardHop("/ayarlar/masak-dondurulanlar");
+                    }}
+                    className="d-flex flex-column align-items-center justify-content-center text-decoration-none px-1 px-xl-1.5 py-0.5 rounded-2 quick-action-btn flex-shrink-0"
+                    title="MASAK Sorgulama"
+                  >
+                    <span className="d-flex align-items-center justify-content-center" style={{ marginBottom: "1px" }}>
+                      <IconShieldCheck size={16} strokeWidth={2.4} style={{ color: "#dc2626" }} />
+                    </span>
+                    <span
+                      className="quick-action-title-text"
+                      style={{
+                        fontSize: "11px",
+                        fontWeight: 700,
+                        color: "#dc2626",
+                        lineHeight: 1.15,
+                        whiteSpace: "nowrap",
+                        letterSpacing: "-0.15px",
+                      }}
+                    >
+                      MASAK
+                    </span>
+                  </Link>
                 )}
 
                 {/* Piyasa */}
@@ -771,9 +793,18 @@ const Header: React.FC<HeaderProps> = ({ isHeaderNav: isHeaderNavProp }) => {
               ))}
 
               {masakAcik && (
-                <div className="flex-shrink-0">
-                  <MasakMenu mobile onUpdate={() => setIsMasakModalOpen(true)} />
-                </div>
+                <Link
+                  to="/ayarlar/masak-dondurulanlar"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateWithDashboardHop("/ayarlar/masak-dondurulanlar");
+                  }}
+                  className="d-flex align-items-center gap-1 text-decoration-none px-2 py-1 rounded-pill bg-light border text-nowrap quick-action-mobile-pill flex-shrink-0"
+                  title="MASAK Sorgulama"
+                >
+                  <IconShieldCheck size={15} strokeWidth={2.4} style={{ color: "#dc2626" }} />
+                  <span style={{ fontSize: "11px", fontWeight: 700, color: "#dc2626" }}>MASAK</span>
+                </Link>
               )}
 
               {piyasaAcik && (
@@ -824,12 +855,6 @@ const Header: React.FC<HeaderProps> = ({ isHeaderNav: isHeaderNavProp }) => {
           </div>
         </Container>
       </header>
-
-      {/* MASAK Detailed Modal */}
-      <MasakModal
-        show={isMasakModalOpen}
-        onHide={() => setIsMasakModalOpen(false)}
-      />
 
       {/* Katalog & TV Menü Seçim Modalı */}
       <TvKatalogMenuSecimModal

@@ -4977,29 +4977,18 @@ export const DovizFisiPage: React.FC = () => {
       if (!detayCinsiyet || !detayCinsiyet.trim()) missingFields.push("Cinsiyet");
       if (!detayMeslek && !detayMeslekId && !detayMeslekUnvani.trim()) missingFields.push("Meslek / Meslek Ünvanı");
 
-      const compDef = companyDefinitionsRef.current || companyDefinitions || CompanyService.cachedDefinitions;
-      const isYasaklama = Boolean(compDef?.VERGI_SINIRI_ASILINCA_YASAKLA);
-
-      if (isYasaklama) {
-        if (missingFields.length > 0) {
-          setMasakMissingFields(missingFields);
-          setShowMasakMissingModal(true);
-          return;
-        }
-      } else {
-        // Vergi sınırı tanımlarında değer yok ise (veya döviz büfesi tanımı):
-        // Limit aşımında uyarı verilir ve eksik kimlik bilgileri varsa girilmesi istenir. Fiş girişi yasaklanmaz ve kaydedilebilir.
-        if (missingFields.length > 0 && !forceMasakApprove) {
-          setMasakMissingFields(missingFields);
-          setIsPendingDirectPrint(andDirectPrint);
-          setPendingPrinter(targetPrinter || null);
-          setPendingCopies(targetCopies || 1);
-          setShowMasakConfirmModal(true);
-          return;
-        }
+      // MASAK sınırı (5000 USD / döviz / TL / altın / TC-VKN) aşıldığında eksik detay bilgileri varsa
+      // "Yine de Kaydet" yapılamaz; tüm zorunlu detay bilgilerinin girilmesi gerekir.
+      if (missingFields.length > 0) {
+        setMasakMissingFields(missingFields);
+        setIsPendingDirectPrint(false);
+        setShowMasakMissingModal(true);
+        return;
       }
 
-      // Kullanıcıdan MASAK limit onayı al
+      setMasakMissingFields([]);
+
+      // Tüm zorunlu detaylar doldurulduğunda kullanıcıdan MASAK limit onayı al
       if (!forceMasakApprove) {
         setIsPendingDirectPrint(andDirectPrint);
         setPendingPrinter(targetPrinter || null);
@@ -11284,21 +11273,11 @@ export const DovizFisiPage: React.FC = () => {
           <h6 className="fw-bold mb-2">
             İşlem MASAK {masakLimitLabel} Aşmaktadır!
           </h6>
-          {masakMissingFields && masakMissingFields.length > 0 && (
-            <div className="alert alert-warning py-1 px-3 small mb-2 text-start">
-              <strong>Eksik Kimlik Bilgileri:</strong>
-              <ul className="mb-0 ps-3 mt-1">
-                {masakMissingFields.map((f, i) => (
-                  <li key={i}>{f}</li>
-                ))}
-              </ul>
-            </div>
-          )}
           <p className="small text-muted mb-3">
             Müşteri kimlik ve adres bilgileri mevzuat gereğince işlemle birlikte kayıt altına alınacaktır.
           </p>
           <div className="alert alert-warning py-2 small mb-0 fw-semibold">
-            Fişi yine de kaydetmek istiyor musunuz?
+            Bilgiler eksiksiz doldurulmuştur. Fişi onaylayıp kaydetmek istiyor musunuz?
           </div>
         </Modal.Body>
         <Modal.Footer className="py-2 justify-content-center">
@@ -11316,7 +11295,7 @@ export const DovizFisiPage: React.FC = () => {
               handleToolbarSave(true, dogrudanYazdir, pendingPrinter, pendingCopies);
             }}
           >
-            Yine de Kaydet
+            Onayla ve Kaydet
           </Button>
         </Modal.Footer>
       </Modal>

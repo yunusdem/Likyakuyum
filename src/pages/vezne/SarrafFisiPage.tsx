@@ -486,12 +486,16 @@ const recomputeOdemeRow = (r: OdemeRow, defaultHasKuru: number = 0, changedField
         tutar = "";
       }
     }
+    const zHasGram =
+      isZiynet && base > 0 && effectiveMilyem > 0
+        ? parseFloat((base * effectiveMilyem).toFixed(4))
+        : "";
     return {
       ...r,
       adet: dovizZiynetGirisSekli === 1 ? "" : (r.adet !== "" && r.adet !== undefined ? r.adet : (miktar > 0 ? miktar : "")),
       miktar: dovizZiynetGirisSekli === 1 ? (r.miktar !== "" && r.miktar !== undefined ? r.miktar : (adet > 0 ? adet : "")) : "",
-      milyem: "",
-      hasGram: "",
+      milyem: isZiynet ? (r.milyem ?? "") : "",
+      hasGram: isZiynet ? zHasGram : "",
       tutar,
       kur: isKurFixed ? "" : kurVal,
     };
@@ -508,10 +512,11 @@ const recomputeOdemeRow = (r: OdemeRow, defaultHasKuru: number = 0, changedField
   }
   let kurOut = isKurFixed ? "" : (changedField === "kur" ? r.kur : (kur !== "" ? kur : (defaultHasKuru > 0 ? defaultHasKuru : "")));
   const effHas = parseDecimal(hasGram) > 0 ? parseDecimal(hasGram) : base;
+  const odemeMult = userAltinSekli === 1 ? (base > 0 ? base : effHas) : effHas;
   if (changedField === "tutar") {
     const tutarNum = parseDecimal(r.tutar);
-    if (tutarNum > 0 && effHas > 0 && !isKurFixed) {
-      kurOut = parseFloat((tutarNum / effHas).toFixed(4));
+    if (tutarNum > 0 && odemeMult > 0 && !isKurFixed) {
+      kurOut = parseFloat((tutarNum / odemeMult).toFixed(4));
       tutar = r.tutar;
     } else if (tutarNum === 0 || r.tutar === "") {
       tutar = "";
@@ -519,8 +524,8 @@ const recomputeOdemeRow = (r: OdemeRow, defaultHasKuru: number = 0, changedField
     }
   } else {
     const mKur = kurNum > 0 ? kurNum : (defaultHasKuru > 0 ? defaultHasKuru : 1);
-    if (effHas > 0 && mKur > 0) {
-      tutar = parseFloat((effHas * mKur).toFixed(2));
+    if (odemeMult > 0 && mKur > 0) {
+      tutar = parseFloat((odemeMult * mKur).toFixed(2));
     }
   }
 
@@ -540,6 +545,25 @@ export const formatIscilikGirisDegeri = (val: any, _iscilikGirisSekli: number = 
     return "0" + strVal.replace(".", ",");
   }
   return strVal;
+};
+
+const formatKurDisplay = (val: string | number | undefined | null): string => {
+  if (val === undefined || val === null || val === "") return "";
+  if (typeof val === "number") {
+    return isNaN(val)
+      ? ""
+      : val.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  }
+  const s = String(val).trim();
+  if (!s) return "";
+  if (s.includes(",")) return formatMiktar(s);
+  if (s.includes(".")) {
+    const parts = s.split(".");
+    if (parts.length === 2 && parts[1].length !== 3) {
+      return formatMiktar(`${parts[0]},${parts[1]}`);
+    }
+  }
+  return formatMiktar(s);
 };
 
 export const handleNumericFormattedChange = (
@@ -643,12 +667,18 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
       }
       tutar = sabitTutariKoru(r, kur, tutar);
     }
+    const rawMilyemZ = parseDecimal(r.milyem);
+    const effMilyemZ = rawMilyemZ > 100 ? rawMilyemZ / 1000 : rawMilyemZ;
+    const zHasGram =
+      isZiynet && base > 0 && effMilyemZ > 0
+        ? parseFloat((base * effMilyemZ).toFixed(4))
+        : "";
     return {
       ...r,
       adet: dovizZiynetGirisSekli === 1 ? "" : (r.adet !== "" && r.adet !== undefined ? r.adet : (miktar > 0 ? miktar : "")),
       miktar: dovizZiynetGirisSekli === 1 ? (r.miktar !== "" && r.miktar !== undefined ? r.miktar : (adet > 0 ? adet : "")) : "",
-      milyem: "",
-      hasGram: "",
+      milyem: isZiynet ? (r.milyem ?? "") : "",
+      hasGram: isZiynet ? zHasGram : "",
       iscilikToplam: "",
       tlTutar: tutar !== "" ? tutar : "",
       iscilikHesaplamaSekli: 0,
@@ -866,8 +896,9 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
   }
 
   // TL Tutar, Kur ve Toplam Tutar hesabı
+  // Ürün Kuru modunda (userAltinSekli === 1) miktar/adet * Ürün Kuru; Has Kuru modunda (0) hasGram * Has Kuru
   const hasNum = parseDecimal(hasGram);
-  const hasDivisor = hasNum > 0 ? hasNum : (base > 0 ? base : 0);
+  const calcMultiplier = userAltinSekli === 1 ? (base > 0 ? base : hasNum) : (hasNum > 0 ? hasNum : base);
   const iscTopVal = parseDecimal(iscilikToplam);
   let tlTutar: number | string = "";
   let tutar: number | string = r.tutar;
@@ -877,8 +908,8 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
     if (tutarNum > 0) {
       const netTl = tutarNum > iscTopVal ? parseFloat((tutarNum - iscTopVal).toFixed(2)) : tutarNum;
       tlTutar = netTl;
-      if (hasDivisor > 0) {
-        kur = parseFloat((netTl / hasDivisor).toFixed(4));
+      if (calcMultiplier > 0) {
+        kur = parseFloat((netTl / calcMultiplier).toFixed(4));
       }
       tutar = r.tutar;
     } else if (tutarNum === 0 || r.tutar === "") {
@@ -888,10 +919,8 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
     }
   } else {
     const effectiveKur = parseDecimal(kur);
-    if (hasNum > 0 && effectiveKur > 0) {
-      tlTutar = parseFloat((hasNum * effectiveKur).toFixed(2));
-    } else if (base > 0 && effectiveKur > 0) {
-      tlTutar = parseFloat((base * effectiveKur).toFixed(2));
+    if (calcMultiplier > 0 && effectiveKur > 0) {
+      tlTutar = parseFloat((calcMultiplier * effectiveKur).toFixed(2));
     } else if (r.tlTutar !== "" && parseDecimal(r.tlTutar) > 0) {
       tlTutar = parseDecimal(r.tlTutar);
     }
@@ -1981,7 +2010,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   // Kalemler tablosunda pasif / veri girilemeyen ve içinde veri bulunmayan kolonları otomatik gizle
   const activeGridCols = useMemo<Record<keyof typeof defaultColVisibility, boolean>>(() => {
     const rowHasProduct = (r: GridRow) =>
-      Boolean((r.urunKodu && r.urunKodu.trim() !== "") || (r.urunAdi && r.urunAdi.trim() !== "") || r.urunId > 0 || (r.kur && Number(r.kur) > 0));
+      Boolean((r.urunKodu && r.urunKodu.trim() !== "") || (r.urunAdi && r.urunAdi.trim() !== "") || r.urunId > 0 || (r.kur && parseDecimal(r.kur) > 0));
     const filledRows = lines.filter(rowHasProduct);
     const targetRows = filledRows.length > 0 ? filledRows : lines;
 
@@ -2004,15 +2033,13 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       return !isPassive || parseDecimal(r.miktar) > 0;
     });
     const hasActiveMilyem = targetRows.some((r) => {
-      const { isPara, isZiynet } = getFlags(r);
-      const isDisabled = isPara || (isZiynet && userAltinHesaplamaSekli === 1);
-      if (isDisabled) return false;
+      const { isPara } = getFlags(r);
+      if (isPara) return false;
       return Boolean(milyemAcik) || parseDecimal(r.milyem) > 0;
     });
     const hasHasGramData = targetRows.some((r) => {
-      const { isPara, isZiynet } = getFlags(r);
-      const isDisabled = isPara || (isZiynet && userAltinHesaplamaSekli === 1);
-      return !isDisabled && parseDecimal(r.hasGram) > 0;
+      const { isPara } = getFlags(r);
+      return !isPara && parseDecimal(r.hasGram) > 0;
     });
     const hasTlTutarData = lines.some((r) => parseDecimal(r.tlTutar) > 0);
     const hasIscilikActive = targetRows.some((r) => !getFlags(r).isParaOrZiynet);
@@ -2023,10 +2050,13 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     const hasIscilikKdvTutari = targetRows.some(
       (r) => !getFlags(r).isParaOrZiynet && (!isKdvDisabled || parseDecimal(r.iscilikKdvTutari) > 0)
     );
+    const isUrunKuruModu = userAltinHesaplamaSekli === 1;
+    const hasNonParaFilled = filledRows.some((r) => !getFlags(r).isPara);
     const hasHasKuruData =
-      filledRows.some((r) => !getFlags(r).isPara) &&
+      !isUrunKuruModu &&
+      hasNonParaFilled &&
       (parseDecimal(altinHasKuru) > 0 || parseDecimal(gumusHasKuru) > 0);
-    const hasUrunKuruData = filledRows.length > 0;
+    const hasUrunKuruData = isUrunKuruModu && hasNonParaFilled;
 
     return {
       urunAdi: true,
@@ -2042,8 +2072,8 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       iscilikKdvOrani: hasIscilikKdvOrani,
       iscilikKdvTutari: hasIscilikKdvTutari,
       iscilikToplam: hasIscilikActive,
-      hasKuru: hasHasKuruData,
-      urunKuru: hasUrunKuruData,
+      hasKuru: false,
+      urunKuru: false,
       kur: true,
       tutar: true,
     };
@@ -2066,8 +2096,8 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       iscilikKdvOrani: resolve("iscilikKdvOrani"),
       iscilikKdvTutari: resolve("iscilikKdvTutari"),
       iscilikToplam: resolve("iscilikToplam"),
-      hasKuru: resolve("hasKuru"),
-      urunKuru: resolve("urunKuru"),
+      hasKuru: false,
+      urunKuru: false,
       kur: resolve("kur"),
       tutar: resolve("tutar"),
     };
@@ -5399,52 +5429,6 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     return { alis: 0, satis: 0, ref: 0 };
   }, [kurSatirlar, tip, altinHasKuru, gumusHasKuru, getHasKurAlisSatis]);
 
-  // Tabloda seçilen / tıklanan ürünün kuru (Has Kuru yanındaki Ürün Kuru kutusunda gösterilir)
-  const selectedProductKur = useMemo(() => {
-    let targetUrun: any = null;
-    let targetTip: 0 | 1 = tip;
-    let fallbackRowKur = 0;
-
-    if (lastActiveTable === "odeme") {
-      const oRow = activeOdemeRowIndex >= 0 && activeOdemeRowIndex < odemeRows.length ? odemeRows[activeOdemeRowIndex] : null;
-      if (oRow && (oRow.paraKodu || oRow.paraAdi)) {
-        const code = (oRow.paraKodu || "").trim().toLowerCase();
-        const name = (oRow.paraAdi || "").trim().toLowerCase();
-        targetUrun = urunList.find((u) => (code && u.kod.trim().toLowerCase() === code) || (name && u.ad.trim().toLowerCase() === name)) || {
-          paraId: oRow.paraId,
-          kod: oRow.paraKodu,
-          ad: oRow.paraAdi,
-          urunTipi: oRow.urunTipi,
-        };
-        targetTip = tip === 0 ? 1 : 0;
-        fallbackRowKur = parseDecimal(oRow.kur);
-      }
-    }
-
-    if (!targetUrun) {
-      const kRow = activeRowIndex >= 0 && activeRowIndex < lines.length ? lines[activeRowIndex] : null;
-      if (kRow && (kRow.urunKodu || kRow.urunAdi)) {
-        const code = (kRow.urunKodu || "").trim().toLowerCase();
-        const name = (kRow.urunAdi || "").trim().toLowerCase();
-        targetUrun = urunList.find((u) => (code && u.kod.trim().toLowerCase() === code) || (name && u.ad.trim().toLowerCase() === name)) || {
-          paraId: kRow.urunId,
-          kod: kRow.urunKodu,
-          ad: kRow.urunAdi,
-          urunTipi: kRow.urunTipi,
-        };
-        targetTip = tip;
-        fallbackRowKur = parseDecimal(kRow.kur);
-      }
-    }
-
-    if (!targetUrun) return "";
-
-    const ownRate = getProductOwnRate(targetUrun, targetTip);
-    if (ownRate > 0) return String(ownRate);
-    if (fallbackRowKur > 0) return String(fallbackRowKur);
-    return "";
-  }, [lastActiveTable, activeRowIndex, activeOdemeRowIndex, lines, odemeRows, urunList, tip, getProductOwnRate]);
-
   // e-Banka'dan fiş kesiliyorsa banka tutarı (TL); miktarı boş ürün satırında miktar bu tutarın kalanından hesaplanır
   const ebHedefRef = useRef(0);
   // e-Banka'dan açılan fiş (kesim ya da Düzenle) ve Düzenle'de açılan fişin no'su; ebFis kancasından her çizimde yazılır
@@ -5498,8 +5482,8 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         ? ""
         : (Number(item.gramaj) > 0 ? formatMiktar(Number(item.gramaj) * numAdet) : (parseDecimal(r.miktar) > 0 ? r.miktar : ""));
       const iscilikiMiktari = isParaOrZiynet ? "" : (item.iscilik && Number(item.iscilik) > 0 ? Number(item.iscilik) : (r.iscilikiMiktari || ""));
-      const milyem = (isPara || (isZiynet && userAltinHesaplamaSekli === 1)) ? "" : (autoMilyem !== "" ? autoMilyem : (r.milyem || ""));
-      const refMilyem = (isPara || (isZiynet && userAltinHesaplamaSekli === 1)) ? "" : (autoMilyem !== "" ? autoMilyem : (Number(item.hasOrani) > 0 ? Number(item.hasOrani) : (Number(item.alisMilyem) > 0 ? Number(item.alisMilyem) : (r.refMilyem || ""))));
+      const milyem = isPara ? "" : (autoMilyem !== "" ? autoMilyem : (r.milyem || ""));
+      const refMilyem = isPara ? "" : (autoMilyem !== "" ? autoMilyem : (Number(item.hasOrani) > 0 ? Number(item.hasOrani) : (Number(item.alisMilyem) > 0 ? Number(item.alisMilyem) : (r.refMilyem || ""))));
       const effMilyemVal = parseDecimal(milyem);
       const katsayi = isZiynetWithHas && effMilyemVal > 0 ? (effMilyemVal > 100 ? effMilyemVal / 1000 : effMilyemVal) : 0;
       const hasGram = isZiynetWithHas && katsayi > 0
@@ -5601,8 +5585,8 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       const miktar = isParaOrZiynet
         ? ""
         : (Number(item.gramaj) > 0 ? formatMiktar(Number(item.gramaj) * numAdet) : (parseDecimal(r.miktar) > 0 ? r.miktar : ""));
-      const milyem = (isPara || (isZiynet && userAltinHesaplamaSekli === 1)) ? "" : (autoMilyem !== "" ? autoMilyem : (r.milyem || ""));
-      const refMilyem = (isPara || (isZiynet && userAltinHesaplamaSekli === 1)) ? "" : (autoMilyem !== "" ? autoMilyem : (Number(item.hasOrani) > 0 ? Number(item.hasOrani) : (Number(item.alisMilyem) > 0 ? Number(item.alisMilyem) : (r.refMilyem || ""))));
+      const milyem = isPara ? "" : (autoMilyem !== "" ? autoMilyem : (r.milyem || ""));
+      const refMilyem = isPara ? "" : (autoMilyem !== "" ? autoMilyem : (Number(item.hasOrani) > 0 ? Number(item.hasOrani) : (Number(item.alisMilyem) > 0 ? Number(item.alisMilyem) : (r.refMilyem || ""))));
       const effMilyemVal = parseDecimal(milyem);
       const katsayi = isZiynetWithHas && effMilyemVal > 0 ? (effMilyemVal > 100 ? effMilyemVal / 1000 : effMilyemVal) : 0;
       const hasGram = isZiynetWithHas && katsayi > 0
@@ -6181,7 +6165,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         }
       }
       if (field === "kur") {
-        const kurVal = parseDecimal(val);
+        let kurVal = parseDecimal(val);
         if (kurVal > 0) {
           const matchedUrun = urunList.find((item) => (r.urunId && item.id === r.urunId) || (r.urunKodu && item.kod.trim().toLowerCase() === r.urunKodu.trim().toLowerCase()));
           const u = matchedUrun || { paraId: r.urunId, id: r.urunId, kod: r.urunKodu, ad: r.urunAdi, urunTipi: r.urunTipi };
@@ -6190,12 +6174,13 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           if (gise) {
             const res = kurDegeriniSinirla(kYetkiRef.current, gise, kurVal, 4);
             if (res.degisti) {
-              val = res.kur;
+              kurVal = res.kur;
               if (res.mesaj) {
                 pendingWarnMsg = res.mesaj;
               }
             }
           }
+          val = kurVal.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
         }
       }
       const effTipi = resolveEffectiveUrunTipi({ urunTipi: r.urunTipi, kod: r.urunKodu, ad: r.urunAdi });
@@ -6233,7 +6218,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   // Row update
   const updateRow = useCallback((rowId: string, field: keyof GridRow, value: any) => {
     let sanitizedValue = value;
-    if (field === "adet" || field === "miktar") {
+    if (field === "adet" || field === "miktar" || field === "kur") {
       sanitizedValue = formatMiktar(value);
     } else if (field === "tutar") {
       sanitizedValue = formatTutarInput(value);
@@ -6246,7 +6231,6 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       field === "iscilikKdvOrani" ||
       field === "iscilikKdvTutari" ||
       field === "iscilikToplam" ||
-      field === "kur" ||
       field === "karat"
     ) {
       sanitizedValue = onlyDecimal(String(value));
@@ -6378,7 +6362,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         }
       }
       if (field === "kur") {
-        const kurVal = parseDecimal(val);
+        let kurVal = parseDecimal(val);
         if (kurVal > 0) {
           const matchedUrun = urunList.find((item) => (r.paraId && (item.id === r.paraId || item.paraId === r.paraId)) || (r.paraKodu && item.kod.trim().toLowerCase() === r.paraKodu.trim().toLowerCase()));
           const u = matchedUrun || { paraId: r.paraId, id: r.paraId ?? undefined, kod: r.paraKodu, ad: r.paraAdi, urunTipi: r.urunTipi };
@@ -6387,10 +6371,11 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           if (gise) {
             const res = kurDegeriniSinirla(kYetkiRef.current, gise, kurVal, 4);
             if (res.degisti) {
-              val = res.kur;
+              kurVal = res.kur;
               if (res.mesaj) pendingWarnMsg = res.mesaj;
             }
           }
+          val = kurVal.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
         }
       }
       if (field === "tutar") {
@@ -6419,14 +6404,13 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     });
 
     let sanitizedValue = value;
-    if (field === "adet" || field === "miktar") {
+    if (field === "adet" || field === "miktar" || field === "kur") {
       sanitizedValue = formatMiktar(value);
     } else if (field === "tutar") {
       sanitizedValue = formatTutarInput(value);
     } else if (
       field === "milyem" ||
-      field === "hasGram" ||
-      field === "kur"
+      field === "hasGram"
     ) {
       sanitizedValue = onlyDecimal(String(value));
     }
@@ -7474,7 +7458,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       if (col === "kur" && !isKurAllowed) return true;
       // Tutar kuru türetir: kur yetkisi yoksa Tutar da kilitli (Döviz'deki gibi; ortak alan denetimi 19.11.2026, #7)
       if (col === "tutar" && !isKurAllowed) return true;
-      if (col === "milyem" && !milyemAcik) return true;
+      if (col === "milyem" && (!milyemAcik || userAltinHesaplamaSekli === 1)) return true;
       const currentRow = lines[rIdx];
       const effTipi = currentRow ? resolveEffectiveUrunTipi({ urunTipi: currentRow.urunTipi, kod: currentRow.urunKodu, ad: currentRow.urunAdi }) : 1;
       const isPara = effTipi === 0 && Boolean(currentRow && currentRow.urunKodu && currentRow.urunKodu.trim());
@@ -7482,7 +7466,16 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       const isParaOrZiynet = isPara || isZiynet;
       if (isParaOrZiynet) {
         const pzQuantityPassiveCol = userDovizZiynetGirisSekli === 1 ? "adet" : "miktar";
-        if (col === pzQuantityPassiveCol || col === "milyem" || col === "iscilikHesaplamaSekli" || col === "iscilikiMiktari" || col === "iscilikTutari" || col === "iscilikKdvOrani" || col === "iscilikKdvTutari" || col === "iscilikToplam") {
+        if (
+          col === pzQuantityPassiveCol ||
+          (col === "milyem" && isPara) ||
+          col === "iscilikHesaplamaSekli" ||
+          col === "iscilikiMiktari" ||
+          col === "iscilikTutari" ||
+          col === "iscilikKdvOrani" ||
+          col === "iscilikKdvTutari" ||
+          col === "iscilikToplam"
+        ) {
           return true;
         }
       }
@@ -7553,7 +7546,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           applyProductToRow(rowId, exactMatch);
           const effT = resolveEffectiveUrunTipi({ urunTipi: exactMatch.urunTipi, kod: exactMatch.kod, ad: exactMatch.ad });
           const isPZ = effT === 0 || isZiynetProduct(exactMatch);
-          const targetCol = isPZ ? (userDovizZiynetGirisSekli === 1 ? "miktar" : "adet") : "miktar";
+          const targetCol: GridColKey = isPZ
+            ? (userDovizZiynetGirisSekli === 1 ? "miktar" : "adet")
+            : (effectiveColVisibility.adet !== false ? "adet" : "miktar");
           requestAnimationFrame(() => focusGridCell(rowId, targetCol, "select"));
           return;
         }
@@ -7576,7 +7571,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           applyProductToRow(rowId, matches[0]);
           const effT = resolveEffectiveUrunTipi({ urunTipi: matches[0].urunTipi, kod: matches[0].kod, ad: matches[0].ad });
           const isPZ = effT === 0 || isZiynetProduct(matches[0]);
-          const targetCol = isPZ ? (userDovizZiynetGirisSekli === 1 ? "miktar" : "adet") : "miktar";
+          const targetCol: GridColKey = isPZ
+            ? (userDovizZiynetGirisSekli === 1 ? "miktar" : "adet")
+            : (effectiveColVisibility.adet !== false ? "adet" : "miktar");
           requestAnimationFrame(() => focusGridCell(rowId, targetCol, "select"));
           return;
         } else {
@@ -7596,6 +7593,10 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
       if (colKey === "adet" || (colKey === "miktar" && isParaOrZiynet && userDovizZiynetGirisSekli === 1)) {
         if (isParaOrZiynet) {
+          if (isZiynet && !isColPassive("milyem")) {
+            focusGridCell(rowId, "milyem", "select");
+            return;
+          }
           const kurYetkisiVar = kurDegistirilebilir(kYetkiRef.current);
           if (kurYetkisiVar && effectiveColVisibility.kur !== false) {
             focusGridCell(rowId, "kur", "select");
@@ -7802,7 +7803,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         }
       }
     }
-  }, [lines, urunList, updateRow, altinHasKuru, applyProductToRow, openUrunModal, handleAddSarrafRow, isAnyModalOpen, kurAcik, milyemAcik, normalizeRowOnBlur]);
+  }, [lines, urunList, updateRow, altinHasKuru, applyProductToRow, openUrunModal, handleAddSarrafRow, isAnyModalOpen, kurAcik, milyemAcik, normalizeRowOnBlur, userAltinHesaplamaSekli, userDovizZiynetGirisSekli, effectiveColVisibility]);
 
   const handleOdemeGridKeyDown = useCallback((
     e: React.KeyboardEvent<HTMLElement>,
@@ -7837,7 +7838,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
     const isOdemeColPassive = (col: OdemeColKey, rIdx: number = rowIndex) => {
       if (col === "hasGram" || col === "tutar") return true;
-      if (col === "milyem" && !milyemAcik) return true;
+      if (col === "milyem" && (!milyemAcik || userAltinHesaplamaSekli === 1)) return true;
       const currentRow = odemeRows[rIdx];
       if (!currentRow) return true;
       const tur = currentRow.odemeAraciTuru ?? 0;
@@ -9322,20 +9323,20 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                           if (isGumus || isAltin || isZiynet) {
                             if (userAltinHesaplamaSekli === 1) {
                               const autoKur = getKurForProduct(found, newTip);
-                              curKur = isDuzeltmeMode ? (Number(r.kur) || autoKur) : (autoKur > 0 ? autoKur : Number(r.kur) || 0);
+                              curKur = isDuzeltmeMode ? (parseDecimal(r.kur) || autoKur) : (autoKur > 0 ? autoKur : parseDecimal(r.kur) || 0);
                             } else {
-                              curKur = isDuzeltmeMode ? (Number(r.kur) || Number(altinHasKuru) || newHasKuru) : (Number(altinHasKuru) || newHasKuru);
+                              curKur = isDuzeltmeMode ? (parseDecimal(r.kur) || Number(altinHasKuru) || newHasKuru) : (Number(altinHasKuru) || newHasKuru);
                             }
                           } else {
                             const autoKur = getKurForProduct(found, newTip);
-                            curKur = isDuzeltmeMode ? (Number(r.kur) || autoKur) : (autoKur > 0 ? autoKur : Number(r.kur) || 0);
+                            curKur = isDuzeltmeMode ? (parseDecimal(r.kur) || autoKur) : (autoKur > 0 ? autoKur : parseDecimal(r.kur) || 0);
                           }
 
                           const autoMilyem = getMilyemForProduct(found, newTip);
                           const updated = {
                             ...r,
                             kur: curKur > 0 ? curKur : r.kur,
-                            milyem: (isPara || (isZiynet && userAltinHesaplamaSekli === 1)) ? "" : (autoMilyem !== "" ? autoMilyem : r.milyem),
+                            milyem: isPara ? "" : (autoMilyem !== "" ? autoMilyem : r.milyem),
                           };
                           return recomputeRow(updated, (isAltin || isGumus || isZiynet) ? curKur : 0, undefined, userIscilikGirisSekli, isKdvDisabledRef.current, userDovizZiynetGirisSekli, userAltinHesaplamaSekli);
                         }));
@@ -9361,20 +9362,20 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                           if (isGumus || isAltin || isZiynet) {
                             if (userAltinHesaplamaSekli === 1) {
                               const autoKur = getKurForProduct(found, odemeTip);
-                              curKur = isDuzeltmeMode ? (Number(r.kur) || autoKur) : (autoKur > 0 ? autoKur : Number(r.kur) || 0);
+                              curKur = isDuzeltmeMode ? (parseDecimal(r.kur) || autoKur) : (autoKur > 0 ? autoKur : parseDecimal(r.kur) || 0);
                             } else {
-                              curKur = isDuzeltmeMode ? (Number(r.kur) || Number(altinHasKuru) || odemeHasKuru) : (Number(altinHasKuru) || odemeHasKuru);
+                              curKur = isDuzeltmeMode ? (parseDecimal(r.kur) || Number(altinHasKuru) || odemeHasKuru) : (Number(altinHasKuru) || odemeHasKuru);
                             }
                           } else {
                             const autoKur = getKurForProduct(found, odemeTip);
-                            curKur = isDuzeltmeMode ? (Number(r.kur) || autoKur) : (autoKur > 0 ? autoKur : Number(r.kur) || 0);
+                            curKur = isDuzeltmeMode ? (parseDecimal(r.kur) || autoKur) : (autoKur > 0 ? autoKur : parseDecimal(r.kur) || 0);
                           }
 
                           const autoMilyem = getMilyemForProduct(found, odemeTip);
                           const updated = {
                             ...r,
                             kur: isTL ? "" : (curKur > 0 ? curKur : r.kur),
-                            milyem: (isPara || (isZiynet && userAltinHesaplamaSekli === 1)) ? "" : (autoMilyem !== "" ? autoMilyem : r.milyem),
+                            milyem: isPara ? "" : (autoMilyem !== "" ? autoMilyem : r.milyem),
                           };
                           return recomputeOdemeRow(updated, (isAltin || isGumus || isZiynet) ? curKur : 0, undefined, userDovizZiynetGirisSekli, userAltinHesaplamaSekli);
                         }));
@@ -9414,20 +9415,20 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                             if (isGumus || isAltin || isZiynet) {
                               if (userAltinHesaplamaSekli === 1) {
                                 const autoKur = getKurForProduct(found, newTip);
-                                curKur = isDuzeltmeMode ? (Number(r.kur) || autoKur) : (autoKur > 0 ? autoKur : Number(r.kur) || 0);
+                                curKur = isDuzeltmeMode ? (parseDecimal(r.kur) || autoKur) : (autoKur > 0 ? autoKur : parseDecimal(r.kur) || 0);
                               } else {
-                                curKur = isDuzeltmeMode ? (Number(r.kur) || Number(altinHasKuru) || newHasKuru) : (Number(altinHasKuru) || newHasKuru);
+                                curKur = isDuzeltmeMode ? (parseDecimal(r.kur) || Number(altinHasKuru) || newHasKuru) : (Number(altinHasKuru) || newHasKuru);
                               }
                             } else {
                               const autoKur = getKurForProduct(found, newTip);
-                              curKur = isDuzeltmeMode ? (Number(r.kur) || autoKur) : (autoKur > 0 ? autoKur : Number(r.kur) || 0);
+                              curKur = isDuzeltmeMode ? (parseDecimal(r.kur) || autoKur) : (autoKur > 0 ? autoKur : parseDecimal(r.kur) || 0);
                             }
 
                             const autoMilyem = getMilyemForProduct(found, newTip);
                             const updated = {
                               ...r,
                               kur: curKur > 0 ? curKur : r.kur,
-                              milyem: (isPara || (isZiynet && userAltinHesaplamaSekli === 1)) ? "" : (autoMilyem !== "" ? autoMilyem : r.milyem),
+                              milyem: isPara ? "" : (autoMilyem !== "" ? autoMilyem : r.milyem),
                             };
                             return recomputeRow(updated, (isAltin || isGumus || isZiynet) ? curKur : 0, undefined, userIscilikGirisSekli, isKdvDisabledRef.current, userDovizZiynetGirisSekli, userAltinHesaplamaSekli);
                           }));
@@ -9453,20 +9454,20 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                             if (isGumus || isAltin || isZiynet) {
                               if (userAltinHesaplamaSekli === 1) {
                                 const autoKur = getKurForProduct(found, odemeTip);
-                                curKur = isDuzeltmeMode ? (Number(r.kur) || autoKur) : (autoKur > 0 ? autoKur : Number(r.kur) || 0);
+                                curKur = isDuzeltmeMode ? (parseDecimal(r.kur) || autoKur) : (autoKur > 0 ? autoKur : parseDecimal(r.kur) || 0);
                               } else {
-                                curKur = isDuzeltmeMode ? (Number(r.kur) || Number(altinHasKuru) || odemeHasKuru) : (Number(altinHasKuru) || odemeHasKuru);
+                                curKur = isDuzeltmeMode ? (parseDecimal(r.kur) || Number(altinHasKuru) || odemeHasKuru) : (Number(altinHasKuru) || odemeHasKuru);
                               }
                             } else {
                               const autoKur = getKurForProduct(found, odemeTip);
-                              curKur = isDuzeltmeMode ? (Number(r.kur) || autoKur) : (autoKur > 0 ? autoKur : Number(r.kur) || 0);
+                              curKur = isDuzeltmeMode ? (parseDecimal(r.kur) || autoKur) : (autoKur > 0 ? autoKur : parseDecimal(r.kur) || 0);
                             }
 
                             const autoMilyem = getMilyemForProduct(found, odemeTip);
                             const updated = {
                               ...r,
                               kur: isTL ? "" : (curKur > 0 ? curKur : r.kur),
-                              milyem: (isPara || (isZiynet && userAltinHesaplamaSekli === 1)) ? "" : (autoMilyem !== "" ? autoMilyem : r.milyem),
+                              milyem: isPara ? "" : (autoMilyem !== "" ? autoMilyem : r.milyem),
                             };
                             return recomputeOdemeRow(updated, (isAltin || isGumus || isZiynet) ? curKur : 0, undefined, userDovizZiynetGirisSekli, userAltinHesaplamaSekli);
                           }));
@@ -9879,21 +9880,6 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                     </InputGroup>
                   </div>
 
-                  {/* Ürün Kuru */}
-                  <div className="d-flex align-items-center gap-1">
-                    <label style={{ fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap" }} className="mb-0 text-secondary">Ürün Kuru</label>
-                    <Form.Control
-                      type="text"
-                      size="sm"
-                      value={selectedProductKur}
-                      readOnly
-                      tabIndex={-1}
-                      title="Tabloda seçilen / tıklanan ürünün kuru"
-                      className="font-monospace text-end bg-light"
-                      style={{ width: "95px" }}
-                    />
-                  </div>
-
                   {/* Has Kuru */}
                   <div className="d-flex align-items-center gap-1">
                     <label style={{ fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap" }} className="mb-0 text-secondary">Has Kuru</label>
@@ -10090,9 +10076,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                     { key: "iscilikKdvOrani", label: "İşçilik KDV (%)" },
                     { key: "iscilikKdvTutari", label: "İşçilik KDV Tutar" },
                     { key: "iscilikToplam", label: "İşçilik Toplam" },
-                    { key: "hasKuru", label: "Has Kuru" },
-                    { key: "urunKuru", label: "Ürün Kuru" },
-                    { key: "kur", label: "Kur" },
+                    { key: "kur", label: userAltinHesaplamaSekli === 1 ? "Ürün Kuru" : "Has Kuru" },
                     { key: "tutar", label: "Toplam Tutar" },
                   ] as { key: keyof typeof defaultColVisibility; label: string }[]).map(({ key, label }) => (
                     <Dropdown.Item
@@ -10138,15 +10122,17 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                     {effectiveColVisibility.iscilikKdvOrani && <th style={{ width: 80 }} className="text-center">İşçilik KDV (%)</th>}
                     {effectiveColVisibility.iscilikKdvTutari && <th style={{ width: 95 }} className="text-center">İşçilik KDV Tutar</th>}
                     {effectiveColVisibility.iscilikToplam && <th style={{ width: 95 }} className="text-center">İşçilik Toplam</th>}
-                    {effectiveColVisibility.hasKuru && <th style={{ width: 95 }} className="text-center">Has Kuru</th>}
-                    {effectiveColVisibility.urunKuru && <th style={{ width: 95 }} className="text-center">Ürün Kuru</th>}
-                    {effectiveColVisibility.kur && <th style={{ width: 105 }} className="text-center">Kur</th>}
+                    {effectiveColVisibility.kur && (
+                      <th style={{ width: 105 }} className="text-center">
+                        {userAltinHesaplamaSekli === 1 ? "Ürün Kuru" : "Has Kuru"}
+                      </th>
+                    )}
                     {effectiveColVisibility.tutar && <th style={{ width: 110 }} className="text-center">Toplam Tutar</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {lines.map((row, rowIndex) => {
-                    const hasProduct = Boolean((row.urunKodu && row.urunKodu.trim() !== "") || (row.urunAdi && row.urunAdi.trim() !== "") || row.urunId > 0 || (row.kur && Number(row.kur) > 0));
+                    const hasProduct = Boolean((row.urunKodu && row.urunKodu.trim() !== "") || (row.urunAdi && row.urunAdi.trim() !== "") || row.urunId > 0 || (row.kur && parseDecimal(row.kur) > 0));
                     const effTipi = resolveEffectiveUrunTipi({ urunTipi: row.urunTipi, kod: row.urunKodu, ad: row.urunAdi });
                     const isPara = effTipi === 0 && Boolean(row.urunKodu && row.urunKodu.trim());
                     const isZiynet = effTipi === 3 || isZiynetProduct({ urunTipi: row.urunTipi, kod: row.urunKodu, ad: row.urunAdi });
@@ -10172,7 +10158,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                       ? rawHasKur.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 4 })
                       : "";
                     const rowUrunKuruVal = (() => {
-                      if (!hasProduct) return "";
+                      if (!hasProduct || isPara) return "";
                       const rowCode = (row.urunKodu || "").trim().toLowerCase();
                       const rowName = (row.urunAdi || "").trim().toLowerCase();
                       const rowUrun = urunList.find((u) => (rowCode && u.kod.trim().toLowerCase() === rowCode) || (rowName && u.ad.trim().toLowerCase() === rowName)) || {
@@ -10401,30 +10387,36 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
                         {/* Milyem */}
                         {effectiveColVisibility.milyem && (() => {
-                          const isMilyemDisabled = isPara || (isZiynet && userAltinHesaplamaSekli === 1);
+                          const isMilyemHiddenVal = isPara;
+                          const isMilyemLocked = isPara || userAltinHesaplamaSekli === 1 || !milyemAcik;
+                          const milyemTitle = isPara
+                            ? "Döviz işlemlerinde milyem girilmez"
+                            : userAltinHesaplamaSekli === 1
+                              ? "Ürün kuru seçili olduğunda milyem değiştirilemez"
+                              : (!milyemAcik ? "Milyem değiştirme yetkiniz yok" : undefined);
                           return (
                             <td
                               style={{
-                                backgroundColor: (isMilyemDisabled || !milyemAcik) ? "#e9ecef" : undefined,
-                                cursor: (isMilyemDisabled || !milyemAcik) ? "not-allowed" : undefined,
+                                backgroundColor: isMilyemLocked ? "#e9ecef" : undefined,
+                                cursor: isMilyemLocked ? "not-allowed" : undefined,
                               }}
-                              title={isPara ? "Döviz işlemlerinde milyem girilmez" : (isZiynet && userAltinHesaplamaSekli === 1) ? "Ürün kuru seçili olduğunda milyem girilmez" : (!milyemAcik ? "Milyem değiştirme yetkiniz yok" : undefined)}
+                              title={milyemTitle}
                             >
                               <Form.Control
                                 ref={(el) => { rowInputRefs.current[`${row.id}_milyem`] = el; }}
                                 inputMode="decimal"
                                 data-decimal="true"
                                 size="sm"
-                                disabled={isMilyemDisabled || !milyemAcik}
-                                readOnly={isMilyemDisabled || !milyemAcik}
-                                tabIndex={isMilyemDisabled || !milyemAcik ? -1 : undefined}
-                                className={`text-end font-monospace ${(isMilyemDisabled || !milyemAcik) ? "text-muted" : ""}`}
-                                value={isMilyemDisabled ? "" : row.milyem}
-                                onChange={(e) => !isMilyemDisabled && milyemAcik && updateRow(row.id, "milyem", e.target.value)}
+                                disabled={isMilyemLocked}
+                                readOnly={isMilyemLocked}
+                                tabIndex={isMilyemLocked ? -1 : undefined}
+                                className={`text-end font-monospace ${isMilyemLocked ? "text-muted" : ""}`}
+                                value={isMilyemHiddenVal ? "" : row.milyem}
+                                onChange={(e) => !isMilyemLocked && updateRow(row.id, "milyem", e.target.value)}
                                 onKeyDown={(e) => handleGridKeyDown(e, rowIndex, "milyem", row.id)}
-                                onBlur={() => !isMilyemDisabled && milyemAcik && normalizeRowOnBlur(row.id, "milyem")}
+                                onBlur={() => !isMilyemLocked && normalizeRowOnBlur(row.id, "milyem")}
                                 onFocus={(e) => {
-                                  if (isMilyemDisabled || !milyemAcik) {
+                                  if (isMilyemLocked) {
                                     e.currentTarget.blur();
                                     return;
                                   }
@@ -10436,12 +10428,12 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                                 style={{
                                   fontSize: "11px",
                                   padding: "1px 4px",
-                                  backgroundColor: (isMilyemDisabled || !milyemAcik) ? "#e9ecef" : undefined,
-                                  cursor: (isMilyemDisabled || !milyemAcik) ? "not-allowed" : undefined,
-                                  pointerEvents: (isMilyemDisabled || !milyemAcik) ? "none" : undefined,
-                                  userSelect: (isMilyemDisabled || !milyemAcik) ? "none" : undefined,
+                                  backgroundColor: isMilyemLocked ? "#e9ecef" : undefined,
+                                  cursor: isMilyemLocked ? "not-allowed" : undefined,
+                                  pointerEvents: isMilyemLocked ? "none" : undefined,
+                                  userSelect: isMilyemLocked ? "none" : undefined,
                                 }}
-                                title={isPara ? "Döviz işlemlerinde milyem girilmez" : (isZiynet && userAltinHesaplamaSekli === 1) ? "Ürün kuru seçili olduğunda milyem girilmez" : (!milyemAcik ? "Milyem değiştirme yetkiniz yok" : undefined)}
+                                title={milyemTitle}
                               />
                             </td>
                           );
@@ -10449,7 +10441,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
                         {/* Has (Gr) - Pasif / Otomatik Hesaplanır */}
                         {effectiveColVisibility.hasGram && (() => {
-                          const isHasGramDisabled = isPara || (isZiynet && userAltinHesaplamaSekli === 1);
+                          const isHasGramDisabled = isPara;
                           return (
                             <td>
                               <Form.Control
@@ -10737,14 +10729,27 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                             <Form.Control
                               ref={(el) => { rowInputRefs.current[`${row.id}_kur`] = el; }}
                               inputMode="decimal"
+                              data-decimal="true"
                               size="sm"
                               className={`text-end font-monospace ${isKurMissing ? "text-danger fw-bold" : ""}`}
-                              value={row.kur}
-                              onChange={(e) => kurAcik && updateRow(row.id, "kur", e.target.value)}
+                              value={formatKurDisplay(row.kur)}
+                              onChange={(e) => {
+                                if (kurAcik) {
+                                  const input = e.currentTarget as HTMLInputElement;
+                                  handleNumericFormattedChange(input, (val) => updateRow(row.id, "kur", val));
+                                }
+                              }}
                               disabled={!kurAcik}
                               readOnly={!kurAcik}
                               tabIndex={!kurAcik ? -1 : undefined}
-                              onKeyDown={(e) => handleGridKeyDown(e, rowIndex, "kur", row.id)}
+                              onKeyDown={(e) => {
+                                if (kurAcik) {
+                                  handleNumericDotKeyDown(e, (val) => updateRow(row.id, "kur", val));
+                                }
+                                if (!e.defaultPrevented) {
+                                  handleGridKeyDown(e, rowIndex, "kur", row.id);
+                                }
+                              }}
                               onBlur={() => normalizeRowOnBlur(row.id, "kur")}
                               onFocus={handleKalemRowFocus}
                               style={{
@@ -10889,7 +10894,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                             )) ||
                             (oRow.paraAdi && (oRow.paraAdi.toUpperCase().includes("İSKONTO") || oRow.paraAdi.toUpperCase().includes("ISKONTO")))
                           );
-                          const hasPayment = Boolean((oRow.paraKodu && oRow.paraKodu.trim() !== "") || (oRow.paraAdi && oRow.paraAdi.trim() !== "") || (oRow.odemeAraciTuru !== 0 && oRow.odemeAraciTuru !== undefined) || (oRow.cariKod && oRow.cariKod.trim() !== "") || (oRow.kur && Number(oRow.kur) > 0));
+                          const hasPayment = Boolean((oRow.paraKodu && oRow.paraKodu.trim() !== "") || (oRow.paraAdi && oRow.paraAdi.trim() !== "") || (oRow.odemeAraciTuru !== 0 && oRow.odemeAraciTuru !== undefined) || (oRow.cariKod && oRow.cariKod.trim() !== "") || (oRow.kur && parseDecimal(oRow.kur) > 0));
                           const isOdemeZiynet = oRow.urunTipi === 3 || isZiynetProduct({ urunTipi: oRow.urunTipi, kod: oRow.paraKodu, ad: oRow.paraAdi });
                           const isOdemePara = Boolean(
                             !isOdemeZiynet && !isOdemeIskonto && (
@@ -11525,7 +11530,13 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
                               {/* Milyem */}
                               {(() => {
-                                const isOdemeMilyemDisabled = isOdemePara || (isOdemeZiynet && userAltinHesaplamaSekli === 1);
+                                const isOdemeMilyemHiddenVal = isOdemePara;
+                                const isOdemeMilyemLocked = isOdemePara || userAltinHesaplamaSekli === 1 || !milyemAcik;
+                                const odemeMilyemTitle = isOdemePara
+                                  ? "Döviz işlemlerinde milyem girilmez"
+                                  : userAltinHesaplamaSekli === 1
+                                    ? "Ürün kuru seçili olduğunda milyem değiştirilemez"
+                                    : (!milyemAcik ? "Milyem değiştirme yetkiniz yok" : undefined);
                                 return (
                                   <td>
                                     <Form.Control
@@ -11533,18 +11544,22 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                                       inputMode="decimal"
                                       data-decimal="true"
                                       size="sm"
-                                      disabled={isOdemeMilyemDisabled || !milyemAcik}
-                                      readOnly={isOdemeMilyemDisabled || !milyemAcik}
-                                      tabIndex={isOdemeMilyemDisabled || !milyemAcik ? -1 : undefined}
-                                      className={`text-end font-monospace ${(isOdemeMilyemDisabled || !milyemAcik) ? "text-muted" : ""}`}
-                                      value={isOdemeMilyemDisabled ? "" : oRow.milyem}
-                                      onChange={(e) => !isOdemeMilyemDisabled && milyemAcik && updateOdemeRow(oRow.id, "milyem", e.target.value)}
+                                      disabled={isOdemeMilyemLocked}
+                                      readOnly={isOdemeMilyemLocked}
+                                      tabIndex={isOdemeMilyemLocked ? -1 : undefined}
+                                      className={`text-end font-monospace ${isOdemeMilyemLocked ? "text-muted" : ""}`}
+                                      value={isOdemeMilyemHiddenVal ? "" : oRow.milyem}
+                                      onChange={(e) => !isOdemeMilyemLocked && updateOdemeRow(oRow.id, "milyem", e.target.value)}
                                       onKeyDown={(e) => handleOdemeGridKeyDown(e, rowIndex, "milyem", oRow.id)}
                                       onBlur={() => {
-                                        if (!isOdemeMilyemDisabled) normalizeOdemeRowOnBlur(oRow.id, "milyem");
+                                        if (!isOdemeMilyemLocked) normalizeOdemeRowOnBlur(oRow.id, "milyem");
                                       }}
                                       onFocus={() => {
                                         handleOdemeRowFocus();
+                                        if (isOdemeMilyemLocked) {
+                                          odemeInputRefs.current[`${oRow.id}_milyem`]?.blur();
+                                          return;
+                                        }
                                         if (!oRow.refMilyem && oRow.milyem && parseDecimal(oRow.milyem) > 0) {
                                           oRow.refMilyem = oRow.milyem;
                                         }
@@ -11552,10 +11567,10 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                                       style={{
                                         fontSize: "11px",
                                         padding: "1px 4px",
-                                        backgroundColor: (isOdemeMilyemDisabled || !milyemAcik) ? "#e9ecef" : undefined,
-                                        cursor: (isOdemeMilyemDisabled || !milyemAcik) ? "not-allowed" : undefined,
+                                        backgroundColor: isOdemeMilyemLocked ? "#e9ecef" : undefined,
+                                        cursor: isOdemeMilyemLocked ? "not-allowed" : undefined,
                                       }}
-                                      title={isOdemePara ? "Döviz işlemlerinde milyem girilmez" : (isOdemeZiynet && userAltinHesaplamaSekli === 1) ? "Ürün kuru seçili olduğunda milyem girilmez" : (!milyemAcik ? "Milyem değiştirme yetkiniz yok" : undefined)}
+                                      title={odemeMilyemTitle}
                                     />
                                   </td>
                                 );
@@ -11563,7 +11578,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
                               {/* Has Gr - Pasif / Otomatik Hesaplanır */}
                               {(() => {
-                                const isOdemeHasGramDisabled = isOdemePara || (isOdemeZiynet && userAltinHesaplamaSekli === 1);
+                                const isOdemeHasGramDisabled = isOdemePara;
                                 return (
                                   <td>
                                     <Form.Control
@@ -11587,6 +11602,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                                 <Form.Control
                                   ref={(el) => { odemeInputRefs.current[`${oRow.id}_kur`] = el; }}
                                   inputMode="decimal"
+                                  data-decimal="true"
                                   size="sm"
                                   readOnly={isOdemeKurDisabled}
                                   disabled={isOdemeKurDisabled}
@@ -11595,11 +11611,23 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                                   value={
                                     isOdemeIskonto || isOdemeTL
                                       ? ""
-                                      : (oRow.kur !== undefined && oRow.kur !== null ? oRow.kur : "")
+                                      : formatKurDisplay(oRow.kur)
                                   }
                                   placeholder={isOdemeIskonto || isOdemeTL ? "-" : "Kur"}
-                                  onChange={(e) => !isOdemeKurDisabled && updateOdemeRow(oRow.id, "kur", e.target.value)}
-                                  onKeyDown={(e) => handleOdemeGridKeyDown(e, rowIndex, "kur", oRow.id)}
+                                  onChange={(e) => {
+                                    if (!isOdemeKurDisabled) {
+                                      const input = e.currentTarget as HTMLInputElement;
+                                      handleNumericFormattedChange(input, (val) => updateOdemeRow(oRow.id, "kur", val));
+                                    }
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (!isOdemeKurDisabled) {
+                                      handleNumericDotKeyDown(e, (val) => updateOdemeRow(oRow.id, "kur", val));
+                                    }
+                                    if (!e.defaultPrevented) {
+                                      handleOdemeGridKeyDown(e, rowIndex, "kur", oRow.id);
+                                    }
+                                  }}
                                   onBlur={() => !isOdemeKurDisabled && normalizeOdemeRowOnBlur(oRow.id, "kur")}
                                   onFocus={handleOdemeRowFocus}
                                   style={{
@@ -12152,7 +12180,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
             applyProductToRow(targetKalemRowId, item);
             const effT = resolveEffectiveUrunTipi({ urunTipi: item.urunTipi, kod: item.kod || (item as any).urunKodu, ad: item.ad || (item as any).urunAdi });
             const isPZ = effT === 0 || isZiynetProduct(item);
-            const targetCol = isPZ ? (userDovizZiynetGirisSekli === 1 ? "miktar" : "adet") : "miktar";
+            const targetCol: GridColKey = isPZ
+              ? (userDovizZiynetGirisSekli === 1 ? "miktar" : "adet")
+              : (effectiveColVisibility.adet !== false ? "adet" : "miktar");
             setTimeout(() => {
               focusGridCell(targetKalemRowId, targetCol, "select");
             }, 30);

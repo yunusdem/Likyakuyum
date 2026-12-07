@@ -6270,21 +6270,22 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
     const isGayriResmi = activeStat && Number(activeStat.fisDizaynTipi) === 1;
 
     if (isMasakLimitExceeded) {
-      if (!bypassMasakWarning) {
-        const isMissingInfo =
-          !cleanVkn ||
-          cleanVkn === "11111111111" ||
-          isAnonymousCustomerName(aliciUnvan) ||
-          !adres.trim();
+      const isMissingInfo =
+        !cleanVkn ||
+        cleanVkn === "11111111111" ||
+        isAnonymousCustomerName(aliciUnvan) ||
+        !adres.trim();
 
+      if (isMissingInfo) {
         setPendingSaveWithPrint(withPrint);
-        if (isMissingInfo) {
-          setShowMasakLimitWarningModal(true);
-          return;
-        } else {
-          setShowMasakConfirmModal(true);
-          return;
-        }
+        setShowMasakLimitWarningModal(true);
+        return;
+      }
+
+      if (!bypassMasakWarning) {
+        setPendingSaveWithPrint(withPrint);
+        setShowMasakConfirmModal(true);
+        return;
       }
     }
 
@@ -10020,7 +10021,7 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
               <span className="text-secondary">•</span>
               <span
                 className="user-select-none badge bg-danger text-white px-2 py-1 d-inline-flex align-items-center gap-1 fw-bold"
-                onClick={() => setShowMasakConfirmModal(true)}
+                onClick={() => setShowMasakLimitWarningModal(true)}
                 style={{ cursor: "pointer", fontSize: "11px" }}
                 title={`MASAK Bildirim Sınırı Aşıldı: ${masakLimitLabel}`}
               >
@@ -10467,7 +10468,7 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
             Müşteri kimlik ve adres bilgileri mevzuat gereğince işlemle birlikte kayıt altına alınacaktır.
           </p>
           <div className="alert alert-warning py-2 small mb-0 fw-semibold">
-            Fişi yine de kaydetmek istiyor musunuz?
+            Bilgiler eksiksiz doldurulmuştur. Fişi onaylayıp kaydetmek istiyor musunuz?
           </div>
         </Modal.Body>
         <Modal.Footer className="py-2 justify-content-center">
@@ -10483,7 +10484,7 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
               void handleCompleteSale(pendingSaveWithPrint, true, true);
             }}
           >
-            Yine de Kaydet
+            Onayla ve Kaydet
           </Button>
         </Modal.Footer>
       </Modal>
