@@ -2418,15 +2418,38 @@ export const DovizFisiPage: React.FC = () => {
     return () => unsubscribe();
   }, [tip, kurTuru, isDuzeltmeMode, resolveCurrencyRate]);
 
-  // Satırın dolu olup olmadığını kontrol eder (Para seçilmiş, miktar > 0 ve kur > 0 olmalıdır; TL için kur aranmaz)
-  const isRowFilled = useCallback((row?: GridLineItem): boolean => {
-    if (!row) return false;
-    const hasPara = Boolean(row.paraId || (row.paraKodu && row.paraKodu.trim() !== ""));
-    const miktarNum = parseMiktar(row.miktar) || parseMiktar(row.adet);
+  // Satırda eksik olan ilk zorunlu kolonu döndürür (eksik yoksa null)
+  const getDovizRowMissingCol = useCallback((row?: GridLineItem): "kod" | "adet" | "miktar" | "kur" | null => {
+    if (!row) return "kod";
+    const hasPara = Boolean(
+      row.paraKodu &&
+      row.paraKodu.trim() !== "" &&
+      (row.paraId || (row.paraAdi && row.paraAdi.trim() !== ""))
+    );
+    if (!hasPara) return "kod";
+
+    const isPZ = isDovizOrZiynetItem(row.paraKodu, row.paraAdi, row.urunTipi);
+    if (isPZ) {
+      if (userDovizZiynetGirisSekli === 0) {
+        if (!row.adet || parseMiktar(row.adet) <= 0) return "adet";
+      } else {
+        if (!row.miktar || parseMiktar(row.miktar) <= 0) return "miktar";
+      }
+    } else {
+      if (!row.miktar || parseMiktar(row.miktar) <= 0) return "miktar";
+    }
+
     const isTL = row.paraKodu?.trim().toUpperCase() === "TL" || row.paraKodu?.trim().toUpperCase() === "TRY" || row.paraKodu?.trim().toUpperCase() === "TRL";
     const kurNum = parseKur(row.kur);
-    return hasPara && miktarNum > 0 && (isTL || kurNum > 0);
-  }, []);
+    if (!isTL && kurNum <= 0) return "kur";
+
+    return null;
+  }, [userDovizZiynetGirisSekli]);
+
+  // Satırın dolu olup olmadığını kontrol eder (Para seçilmiş, aktif miktar/adet > 0 ve kur > 0 olmalıdır; TL için kur aranmaz)
+  const isRowFilled = useCallback((row?: GridLineItem): boolean => {
+    return getDovizRowMissingCol(row) === null;
+  }, [getDovizRowMissingCol]);
 
   // Satırın tamamen boş olup olmadığını kontrol eder
   const isRowCompletelyEmpty = useCallback((row?: GridLineItem): boolean => {
@@ -2574,20 +2597,15 @@ export const DovizFisiPage: React.FC = () => {
       focusGelisNedeni();
       return;
     }
-    const lastRow = lines[lines.length - 1];
-    if (!isRowFilled(lastRow)) {
-      if (lastRow) {
-        setInvalidRowIds((prev) => ({ ...prev, [lastRow.id]: true }));
-        if (!lastRow.paraId && !lastRow.paraKodu) {
-          focusCell(lines.length - 1, "kod", "select");
-        } else if ((!lastRow.miktar || parseMiktar(lastRow.miktar) <= 0) && (!lastRow.adet || parseMiktar(lastRow.adet) <= 0)) {
-          const isPZ = isDovizOrZiynetItem(lastRow.paraKodu, lastRow.paraAdi, lastRow.urunTipi);
-          const targetCol = isPZ && userDovizZiynetGirisSekli === 0 ? "adet" : "miktar";
-          focusCell(lines.length - 1, targetCol, "select");
-        } else {
-          focusCell(lines.length - 1, "kur", "select");
-        }
-      }
+    const incompleteIdx = lines.findIndex((r) => getDovizRowMissingCol(r) !== null);
+    if (incompleteIdx !== -1) {
+      const targetRow = lines[incompleteIdx];
+      const missingCol = getDovizRowMissingCol(targetRow) || "kod";
+      setInvalidRowIds((prev) => ({ ...prev, [targetRow.id]: true }));
+      setActiveRowIndex(incompleteIdx);
+      requestAnimationFrame(() => {
+        focusCell(incompleteIdx, missingCol, "select");
+      });
       return;
     }
     setLines((prev) => [...prev, createEmptyRow(prev.length + 1)]);
@@ -4461,7 +4479,17 @@ export const DovizFisiPage: React.FC = () => {
       }
 
       if (isLastVisibleCol) {
-        // Satırın son alanında Enter'a basıldı:
+        // Satırın son alanında Enter'a basıldı: zorunlu alan eksikse yeni satır açma, o alana odaklan
+        const currentMissingCol = getDovizRowMissingCol(lines[rowIndex]);
+        if (currentMissingCol) {
+          const curRow = lines[rowIndex];
+          if (curRow) setInvalidRowIds((prev) => ({ ...prev, [curRow.id]: true }));
+          setActiveRowIndex(rowIndex);
+          requestAnimationFrame(() => {
+            focusCell(rowIndex, currentMissingCol, "select");
+          });
+          return;
+        }
         if (rowIndex >= lines.length - 1) {
           const cokluSatirAcik = isCokluSatirIzinli || (isDuzeltmeMode && lines.length > 1);
           if (!cokluSatirAcik || isArbitrajActive) {
@@ -4580,6 +4608,16 @@ export const DovizFisiPage: React.FC = () => {
 
       if (isLastVisibleCol) {
         e.preventDefault();
+        const currentMissingCol = getDovizRowMissingCol(lines[rowIndex]);
+        if (currentMissingCol) {
+          const curRow = lines[rowIndex];
+          if (curRow) setInvalidRowIds((prev) => ({ ...prev, [curRow.id]: true }));
+          setActiveRowIndex(rowIndex);
+          requestAnimationFrame(() => {
+            focusCell(rowIndex, currentMissingCol, "select");
+          });
+          return;
+        }
         if (rowIndex >= lines.length - 1) {
           const cokluSatirAcik = isCokluSatirIzinli || (isDuzeltmeMode && lines.length > 1);
           if (!cokluSatirAcik || isArbitrajActive) {

@@ -5631,22 +5631,45 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     return false;
   }, []);
 
-  // Satırın geçerli şekilde doldurulup doldurulmadığını kontrol eder (Kalemler)
-  const isSarrafRowFilled = useCallback((r?: GridRow): boolean => {
-    if (!r) return false;
-    const hasCode = Boolean((r.urunKodu && r.urunKodu.trim() !== "") || (r.urunAdi && r.urunAdi.trim() !== "") || (r.urunId && r.urunId > 0));
-    if (!hasCode) return false;
+  // Satırda eksik olan ilk zorunlu kolonu döndürür (eksik yoksa null)
+  const getSarrafRowMissingCol = useCallback((r?: GridRow): GridColKey | null => {
+    if (!r) return "urunKodu";
+    const hasCode = Boolean(
+      r.urunKodu &&
+      r.urunKodu.trim() !== "" &&
+      ((r.urunAdi && r.urunAdi.trim() !== "") || (r.urunId && r.urunId > 0))
+    );
+    if (!hasCode) return "urunKodu";
 
-    const numAdet = parseDecimal(r.adet);
-    const numMiktar = parseDecimal(r.miktar);
-    const hasQuantity = numMiktar > 0 || numAdet > 0;
+    const effTipi = resolveEffectiveUrunTipi({ urunTipi: r.urunTipi, kod: r.urunKodu, ad: r.urunAdi });
+    const isZiynet = effTipi === 3 || isZiynetProduct({ urunTipi: r.urunTipi, kod: r.urunKodu, ad: r.urunAdi });
+    const isPara = effTipi === 0;
+    const isParaOrZiynet = isPara || isZiynet;
+
+    if (isParaOrZiynet) {
+      if (userDovizZiynetGirisSekli === 0) {
+        if (!r.adet || parseDecimal(r.adet) <= 0) return "adet";
+      } else {
+        if (!r.miktar || parseDecimal(r.miktar) <= 0) return "miktar";
+      }
+    } else {
+      // Altın / Gümüş: Miktar zorunludur (Adet 1 olsa bile Miktar boşsa kırmızı uyarı verir)
+      if (!r.miktar || parseDecimal(r.miktar) <= 0) return "miktar";
+    }
 
     const numKur = parseDecimal(r.kur);
     const numTutar = parseDecimal(r.tutar);
-    const hasKurOrTutar = numKur > 0 || numTutar > 0;
+    if (numKur <= 0 && numTutar <= 0) {
+      return kurAcik ? "kur" : "miktar";
+    }
 
-    return hasCode && hasQuantity && hasKurOrTutar;
-  }, []);
+    return null;
+  }, [userDovizZiynetGirisSekli, kurAcik]);
+
+  // Satırın geçerli şekilde doldurulup doldurulmadığını kontrol eder (Kalemler)
+  const isSarrafRowFilled = useCallback((r?: GridRow): boolean => {
+    return getSarrafRowMissingCol(r) === null;
+  }, [getSarrafRowMissingCol]);
 
   // Boş satırları otomatik temizler (Kalemler - İlk satır daima korunur)
   const cleanupEmptyRows = useCallback((keepActiveIndex?: number | null) => {
@@ -6693,30 +6716,19 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     }
     const currentLines = linesRef.current;
     if (currentLines.length > 0) {
-      const lastRow = currentLines[currentLines.length - 1];
-      if (!isSarrafRowFilled(lastRow)) {
-        setActiveRowIndex(currentLines.length - 1);
-        setInvalidRowIds((prev) => ({ ...prev, [lastRow.id]: true }));
-        const effTipi = resolveEffectiveUrunTipi({ urunTipi: lastRow.urunTipi, kod: lastRow.urunKodu, ad: lastRow.urunAdi });
-        const isZiynet = effTipi === 3 || isZiynetProduct({ urunTipi: lastRow.urunTipi, kod: lastRow.urunKodu, ad: lastRow.urunAdi });
-        const isPara = effTipi === 0;
-        const isParaOrZiynet = isPara || isZiynet;
-        const isMiktarActive = (!isParaOrZiynet) || (isParaOrZiynet && userDovizZiynetGirisSekli === 1);
-        if (!lastRow.urunKodu || !lastRow.urunKodu.trim()) {
-          requestAnimationFrame(() => focusGridCell(lastRow.id, "urunKodu", "select"));
-        } else if (isParaOrZiynet && userDovizZiynetGirisSekli === 0 && (!lastRow.adet || parseDecimal(lastRow.adet) <= 0)) {
-          requestAnimationFrame(() => focusGridCell(lastRow.id, "adet", "select"));
-        } else if (isMiktarActive && (!lastRow.miktar || parseDecimal(lastRow.miktar) <= 0)) {
-          requestAnimationFrame(() => focusGridCell(lastRow.id, "miktar", "select"));
-        } else {
-          requestAnimationFrame(() => focusGridCell(lastRow.id, kurAcik ? "kur" : "iscilikiMiktari", "select"));
-        }
+      const incompleteIdx = currentLines.findIndex((r) => getSarrafRowMissingCol(r) !== null);
+      if (incompleteIdx !== -1) {
+        const targetRow = currentLines[incompleteIdx];
+        const missingCol = getSarrafRowMissingCol(targetRow) || "urunKodu";
+        setActiveRowIndex(incompleteIdx);
+        setInvalidRowIds((prev) => ({ ...prev, [targetRow.id]: true }));
+        requestAnimationFrame(() => focusGridCell(targetRow.id, missingCol, "select"));
         return false;
       }
     }
     const newRow = createEmptyRow(currentLines.length + 1);
     setLines((prev) => {
-      if (prev.length > 0 && !isSarrafRowFilled(prev[prev.length - 1])) {
+      if (prev.length > 0 && prev.some((r) => getSarrafRowMissingCol(r) !== null)) {
         return prev;
       }
       return [...prev, newRow];
@@ -6724,7 +6736,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     setActiveRowIndex(currentLines.length);
     requestAnimationFrame(() => focusGridCell(newRow.id, "urunKodu", "select"));
     return true;
-  }, [isSarrafRowFilled, focusGridCell, isCokluSatirIzinli, kurAcik, companyDefinitions, showNotif, userDovizZiynetGirisSekli]);
+  }, [getSarrafRowMissingCol, focusGridCell, isCokluSatirIzinli, companyDefinitions, showNotif]);
 
   const handleAddOdemeRow = useCallback((afterIndex?: number) => {
     const currentOdemeRows = odemeRowsRef.current;
