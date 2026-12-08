@@ -1491,24 +1491,42 @@ export class DovizFisSqlRepository {
       DECLARE @ONEK VARCHAR(30) = NULL;
       DECLARE @ONUNE_SIFIR_KOY TINYINT = 1;
 
-      IF OBJECT_ID('TODVZ_ISTATISTIK') IS NOT NULL AND @ISTATISTIK_ID IS NOT NULL AND OBJECT_ID('TODVZ_TANIM') IS NOT NULL
+      IF OBJECT_ID('TODVZ_ISTATISTIK') IS NOT NULL AND @ISTATISTIK_ID IS NOT NULL
       BEGIN
         SELECT TOP 1
-          @FIS_DIZAYN_TIPI = ISNULL(IST.FIS_DIZAYN_TIPI, 0),
-          @E_DOVIZ_FIS_BASLANGIC_TARIHI = CASE ISNULL(IST.FIS_DIZAYN_TIPI, 0) + 1
-            WHEN 1 THEN T.E_DOVIZ_FIS_BASLANGIC_TARIHI_1
-            WHEN 2 THEN T.E_DOVIZ_FIS_BASLANGIC_TARIHI_2
-            WHEN 3 THEN T.E_DOVIZ_FIS_BASLANGIC_TARIHI_3
-            WHEN 4 THEN T.E_DOVIZ_FIS_BASLANGIC_TARIHI_4
-          END
-        FROM TODVZ_TANIM T, TODVZ_ISTATISTIK IST
-        WHERE IST.ISTATISTIK_ID = @ISTATISTIK_ID;
+          @FIS_DIZAYN_TIPI = ISNULL(FIS_DIZAYN_TIPI, 0)
+        FROM TODVZ_ISTATISTIK
+        WHERE ISTATISTIK_ID = @ISTATISTIK_ID;
+
+        IF OBJECT_ID('TODVZ_TANIM') IS NOT NULL
+        BEGIN
+          SELECT TOP 1
+            @E_DOVIZ_FIS_BASLANGIC_TARIHI = CASE ISNULL(@FIS_DIZAYN_TIPI, 0) + 1
+              WHEN 1 THEN T.E_DOVIZ_FIS_BASLANGIC_TARIHI_1
+              WHEN 2 THEN T.E_DOVIZ_FIS_BASLANGIC_TARIHI_2
+              WHEN 3 THEN T.E_DOVIZ_FIS_BASLANGIC_TARIHI_3
+              WHEN 4 THEN T.E_DOVIZ_FIS_BASLANGIC_TARIHI_4
+            END
+          FROM TODVZ_TANIM T;
+        END;
       END;
 
-      -- 1) SERI_NO üretimi (G- Numaratörler: Alış #1..#4 -> TUR 0..3, Satış #1..#4 -> TUR 4..7; 10 hane)
+      -- 1) SERI_NO üretimi (G- Numaratörler: Alış #1..#4 -> TUR 0..3, Satış #1..#4 -> TUR 4..7; 10 hane; öne 0 konduysa ilk hane fiş dizayn tipi)
       IF @NEED_SERI = 1
       BEGIN
         DECLARE @SERI_TUR INT = @LEG_TIP * 4 + ISNULL(@FIS_DIZAYN_TIPI, 0);
+        IF OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @SERI_TUR)
+        BEGIN
+          IF EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @LEG_TIP * 4)
+            SET @SERI_TUR = @LEG_TIP * 4;
+          ELSE
+          BEGIN
+            SELECT TOP 1 @SERI_TUR = TUR
+            FROM TODVZ_NUMERATOR
+            WHERE TUR BETWEEN (@LEG_TIP * 4) AND (@LEG_TIP * 4 + 3)
+            ORDER BY TUR ASC;
+          END;
+        END;
         DECLARE @SERI_YAZICI_ID INT = NULL;
         IF OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL
         BEGIN
@@ -1533,6 +1551,22 @@ export class DovizFisSqlRepository {
             END TRY
             BEGIN CATCH
             END CATCH;
+          END;
+        END;
+
+        IF @OUT_SERI IS NOT NULL AND LEN(LTRIM(RTRIM(@OUT_SERI))) > 0 AND @ONUNE_SIFIR_KOY = 1
+        BEGIN
+          SET @OUT_SERI = LTRIM(RTRIM(@OUT_SERI));
+          DECLARE @AS_ONEK VARCHAR(50) = LTRIM(RTRIM(ISNULL(@ONEK, '')));
+          DECLARE @AS_NUM VARCHAR(50) = CASE
+            WHEN LEN(@AS_ONEK) > 0 AND LEFT(@OUT_SERI, LEN(@AS_ONEK)) = @AS_ONEK
+              THEN SUBSTRING(@OUT_SERI, LEN(@AS_ONEK) + 1, 50)
+            ELSE @OUT_SERI
+          END;
+          IF LEN(@AS_NUM) > 1 AND LEFT(@AS_NUM, 1) = '0'
+          BEGIN
+            SET @AS_NUM = CAST(ISNULL(@FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@AS_NUM, 2, 50);
+            SET @OUT_SERI = LEFT(@AS_ONEK + @AS_NUM, 30);
           END;
         END;
 
@@ -1573,6 +1607,21 @@ export class DovizFisSqlRepository {
             END TRY
             BEGIN CATCH
             END CATCH;
+            IF @OUT_SERI IS NOT NULL AND LEN(LTRIM(RTRIM(@OUT_SERI))) > 0 AND @ONUNE_SIFIR_KOY = 1
+            BEGIN
+              SET @OUT_SERI = LTRIM(RTRIM(@OUT_SERI));
+              DECLARE @ASR_ONEK VARCHAR(50) = LTRIM(RTRIM(ISNULL(@ONEK, '')));
+              DECLARE @ASR_NUM VARCHAR(50) = CASE
+                WHEN LEN(@ASR_ONEK) > 0 AND LEFT(@OUT_SERI, LEN(@ASR_ONEK)) = @ASR_ONEK
+                  THEN SUBSTRING(@OUT_SERI, LEN(@ASR_ONEK) + 1, 50)
+                ELSE @OUT_SERI
+              END;
+              IF LEN(@ASR_NUM) > 1 AND LEFT(@ASR_NUM, 1) = '0'
+              BEGIN
+                SET @ASR_NUM = CAST(ISNULL(@FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@ASR_NUM, 2, 50);
+                SET @OUT_SERI = LEFT(@ASR_ONEK + @ASR_NUM, 30);
+              END;
+            END;
           END;
           IF @OUT_SERI IS NULL OR LEN(LTRIM(RTRIM(@OUT_SERI))) = 0 OR @OUT_SERI = @PREV_S
           BEGIN
@@ -1592,25 +1641,24 @@ export class DovizFisSqlRepository {
         END;
       END;
 
-      -- 2) BELGE_NO üretimi (G- Numaratörler: e-Alış #1..#4 -> TUR 14..17, e-Satış #1..#4 -> TUR 18..21; 16 hane)
+      -- 2) BELGE_NO üretimi (G- Numaratörler: e-Alış #1..#4 -> TUR 14..17, e-Satış #1..#4 -> TUR 18..21; 16 hane; öne 0 konduysa ilk hane fiş dizayn tipi)
       IF @NEED_BELGE = 1
       BEGIN
         DECLARE @ARB_EBELGE_TUR INT = 14 + @LEG_TIP * 4 + ISNULL(@FIS_DIZAYN_TIPI, 0);
-        DECLARE @BELGE_TUR INT;
+        DECLARE @ARB_EBELGE_BASE INT = 14 + @LEG_TIP * 4;
+        DECLARE @BELGE_TUR INT = @ARB_EBELGE_TUR;
         DECLARE @BELGE_YAZICI_ID INT = NULL;
-        IF OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL AND EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @ARB_EBELGE_TUR)
+        IF OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL
         BEGIN
-          SET @BELGE_TUR = @ARB_EBELGE_TUR;
-          SET @BELGE_YAZICI_ID = NULL;
-        END
-        ELSE IF @E_DOVIZ_FIS_BASLANGIC_TARIHI IS NOT NULL AND @TARIH >= @E_DOVIZ_FIS_BASLANGIC_TARIHI
-        BEGIN
-          SET @BELGE_TUR = @ARB_EBELGE_TUR;
-          SET @BELGE_YAZICI_ID = NULL;
-        END
-        ELSE
-        BEGIN
-          SET @BELGE_TUR = CASE @LEG_TIP WHEN 0 THEN 8 ELSE 9 END;
+          IF NOT EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @ARB_EBELGE_TUR)
+          BEGIN
+            IF EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @ARB_EBELGE_BASE)
+              SET @BELGE_TUR = @ARB_EBELGE_BASE;
+            ELSE IF EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR BETWEEN (14 + @LEG_TIP * 4) AND (17 + @LEG_TIP * 4))
+              SELECT TOP 1 @BELGE_TUR = TUR FROM TODVZ_NUMERATOR WHERE TUR BETWEEN (14 + @LEG_TIP * 4) AND (17 + @LEG_TIP * 4) ORDER BY TUR ASC;
+            ELSE
+              SET @BELGE_TUR = CASE @LEG_TIP WHEN 0 THEN 8 ELSE 9 END;
+          END;
         END;
 
         IF OBJECT_ID('SODVZ_NUMERATOR_URET') IS NOT NULL
@@ -1629,6 +1677,22 @@ export class DovizFisSqlRepository {
             END TRY
             BEGIN CATCH
             END CATCH;
+          END;
+        END;
+
+        IF @OUT_BELGE IS NOT NULL AND LEN(LTRIM(RTRIM(@OUT_BELGE))) > 0 AND @ONUNE_SIFIR_KOY = 1
+        BEGIN
+          SET @OUT_BELGE = LTRIM(RTRIM(@OUT_BELGE));
+          DECLARE @AB_ONEK VARCHAR(50) = LTRIM(RTRIM(ISNULL(@ONEK, '')));
+          DECLARE @AB_NUM VARCHAR(50) = CASE
+            WHEN LEN(@AB_ONEK) > 0 AND LEFT(@OUT_BELGE, LEN(@AB_ONEK)) = @AB_ONEK
+              THEN SUBSTRING(@OUT_BELGE, LEN(@AB_ONEK) + 1, 50)
+            ELSE @OUT_BELGE
+          END;
+          IF LEN(@AB_NUM) > 1 AND LEFT(@AB_NUM, 1) = '0'
+          BEGIN
+            SET @AB_NUM = CAST(ISNULL(@FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@AB_NUM, 2, 50);
+            SET @OUT_BELGE = LEFT(@AB_ONEK + @AB_NUM, 50);
           END;
         END;
 
@@ -1669,6 +1733,21 @@ export class DovizFisSqlRepository {
             END TRY
             BEGIN CATCH
             END CATCH;
+            IF @OUT_BELGE IS NOT NULL AND LEN(LTRIM(RTRIM(@OUT_BELGE))) > 0 AND @ONUNE_SIFIR_KOY = 1
+            BEGIN
+              SET @OUT_BELGE = LTRIM(RTRIM(@OUT_BELGE));
+              DECLARE @ABR_ONEK VARCHAR(50) = LTRIM(RTRIM(ISNULL(@ONEK, '')));
+              DECLARE @ABR_NUM VARCHAR(50) = CASE
+                WHEN LEN(@ABR_ONEK) > 0 AND LEFT(@OUT_BELGE, LEN(@ABR_ONEK)) = @ABR_ONEK
+                  THEN SUBSTRING(@OUT_BELGE, LEN(@ABR_ONEK) + 1, 50)
+                ELSE @OUT_BELGE
+              END;
+              IF LEN(@ABR_NUM) > 1 AND LEFT(@ABR_NUM, 1) = '0'
+              BEGIN
+                SET @ABR_NUM = CAST(ISNULL(@FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@ABR_NUM, 2, 50);
+                SET @OUT_BELGE = LEFT(@ABR_ONEK + @ABR_NUM, 50);
+              END;
+            END;
           END;
           IF @OUT_BELGE IS NULL OR LEN(LTRIM(RTRIM(@OUT_BELGE))) = 0 OR @OUT_BELGE = @PREV_B
           BEGIN
