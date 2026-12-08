@@ -75,9 +75,12 @@ export class DovizFisController {
         bankaHesabiDenetle(yetki, [], req.body.bankaHesabiId, ...satirlar.map((s) => s?.bankaHesabiId));
         komisyonDenetle(yetki, satirlar);
         await dovizKurDenetle(req, yetki, req.body);
+        const isResetNumbers = Boolean(req.body?.resetNumbers);
         const payload = {
             ...req.body,
-            ...(nolar && { seriNo: nolar.SERI_NO ?? null, belgeNo: nolar.BELGE_NO ?? null }),
+            ...(isResetNumbers
+                ? { seriNo: null, belgeNo: null, resetNumbers: true }
+                : (nolar && { seriNo: nolar.SERI_NO ?? null, belgeNo: nolar.BELGE_NO ?? null })),
             kullaniciId,
             vezneId,
             cariKartId: (req.body.cariKartId && Number(req.body.cariKartId) > 0) ? Number(req.body.cariKartId) : null,

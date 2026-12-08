@@ -3063,6 +3063,24 @@ export class DovizFisSqlRepository {
                         logger.warn("TODVZ_FIS para üstü yazılamadı:", puErr);
                     }
                 }
+                const isResetNumbers = Boolean(dto?.resetNumbers);
+                if (isResetNumbers && savedFisId > 0) {
+                    try {
+                        await pool.request()
+                            .input("RST_FIS_ID", sql.Int, savedFisId)
+                            .query(`
+                  IF COL_LENGTH('dbo.TODVZ_FIS', 'ETTN') IS NOT NULL
+                    EXEC sp_executesql N'UPDATE [dbo].[TODVZ_FIS] SET ETTN = NEWID() WHERE FIS_ID = @I', N'@I INT', @I = @RST_FIS_ID;
+                  IF COL_LENGTH('dbo.TODVZ_FIS', 'GUID') IS NOT NULL
+                    EXEC sp_executesql N'UPDATE [dbo].[TODVZ_FIS] SET GUID = NEWID() WHERE FIS_ID = @I', N'@I INT', @I = @RST_FIS_ID;
+                  IF COL_LENGTH('dbo.TODVZ_FIS_SATIRI', 'E_BELGE_DURUMU') IS NOT NULL
+                    EXEC sp_executesql N'UPDATE [dbo].[TODVZ_FIS_SATIRI] SET E_BELGE_DURUMU = 0, E_BELGE_HATA_ACIKLAMASI = NULL WHERE FIS_ID = @I', N'@I INT', @I = @RST_FIS_ID;
+                `);
+                    }
+                    catch (rstErr) {
+                        logger.warn("resetNumbers GUID/ETTN güncelleme uyarısı:", rstErr);
+                    }
+                }
                 // Arbitraj Satırları Yönetimi (Müstakil TODVZ_FIS_ARBITRAJ tablosu)
                 if (Array.isArray(dto.arbitrajSatirlar)) {
                     try {
@@ -3075,17 +3093,19 @@ export class DovizFisSqlRepository {
                         const mainBelgeNo = String(mainDocRow?.BELGE_NO || "").trim();
                         const mainIstatistikId = mainDocRow?.ISTATISTIK_ID ? Number(mainDocRow.ISTATISTIK_ID) : (dto.istatistikId ? Number(dto.istatistikId) : null);
                         const mainTarih = mainDocRow?.TARIH || dto.tarih || new Date();
-                        // Güncelleme durumunda mevcut arbitraj satırlarının seri/belge numaralarını koru (gereksiz numeratör tüketimini önle)
-                        const existingArbRes = await pool.request()
-                            .input("EX_FIS_ID", sql.Int, savedFisId)
-                            .query(`SELECT SATIR_NO, SERI_NO, BELGE_NO, ETTN FROM [dbo].[TODVZ_FIS_ARBITRAJ] WHERE FIS_ID = @EX_FIS_ID ORDER BY SATIR_NO ASC`);
+                        // Güncelleme durumunda mevcut arbitraj satırlarının seri/belge numaralarını koru (resetNumbers değilse)
                         const existingArbBySatir = new Map();
-                        for (const row of existingArbRes.recordset || []) {
-                            existingArbBySatir.set(Number(row.SATIR_NO) || 1, {
-                                seriNo: String(row.SERI_NO || "").trim(),
-                                belgeNo: String(row.BELGE_NO || "").trim(),
-                                ettn: String(row.ETTN || "").trim(),
-                            });
+                        if (!isResetNumbers) {
+                            const existingArbRes = await pool.request()
+                                .input("EX_FIS_ID", sql.Int, savedFisId)
+                                .query(`SELECT SATIR_NO, SERI_NO, BELGE_NO, ETTN FROM [dbo].[TODVZ_FIS_ARBITRAJ] WHERE FIS_ID = @EX_FIS_ID ORDER BY SATIR_NO ASC`);
+                            for (const row of existingArbRes.recordset || []) {
+                                existingArbBySatir.set(Number(row.SATIR_NO) || 1, {
+                                    seriNo: String(row.SERI_NO || "").trim(),
+                                    belgeNo: String(row.BELGE_NO || "").trim(),
+                                    ettn: String(row.ETTN || "").trim(),
+                                });
+                            }
                         }
                         // Önce bu fişe ait mevcut arbitraj satırlarını temizle
                         const delArbReq = pool.request();
