@@ -56,7 +56,8 @@ export const KurKaynakService = {
 
   /** Firma Tanımları › Kur Kaynağı'nda seçili kaynaktan çeker (komisyon uygulanmış, kaydetmez) */
   async cek(): Promise<KurKaynakSonucu> {
-    const res = await apiClient.request<KurKaynakSonucu>("/kur/kaynak", { method: "GET" });
+    // Sunucu TCMB'yi 10'ar sn ile 3 kez dener (en çok ~31 sn); varsayılan 15 sn yetmez
+    const res = await apiClient.request<KurKaynakSonucu>("/kur/kaynak", { method: "GET", timeoutMs: 40000 });
     return res.data!;
   },
 

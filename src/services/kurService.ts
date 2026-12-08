@@ -222,6 +222,7 @@ export class KurService {
       >
     >("/kur/tcmb", {
       method: "GET",
+      timeoutMs: 40000,
     });
     return res.data || {};
   }

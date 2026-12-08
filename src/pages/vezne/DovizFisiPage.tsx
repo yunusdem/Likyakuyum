@@ -731,6 +731,7 @@ export const DovizFisiPage: React.FC = () => {
   // Empty inputs by default
   const [seriNo, setSeriNo] = useState<string>("");
   const [belgeNo, setBelgeNo] = useState<string>("");
+  const resetNumbersFlagRef = useRef<boolean>(false);
   const [unvan, setUnvan] = useState<string>(DEFAULT_CUSTOMER_NAME);
   const [cariKod, setCariKod] = useState<string>("");
   const [cariKartId, setCariKartId] = useState<number | null>(null);
@@ -1303,6 +1304,7 @@ export const DovizFisiPage: React.FC = () => {
     setSaat(`${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`);
     setSeriNo("");
     setBelgeNo("");
+    resetNumbersFlagRef.current = false;
     setUnvan(DEFAULT_CUSTOMER_NAME);
     setCariKod("");
     setCariKartId(null);
@@ -1716,6 +1718,7 @@ export const DovizFisiPage: React.FC = () => {
       setSaat(fis.zaman || "17:50");
       setSeriNo(fis.seriNo || "");
       setBelgeNo(fis.belgeNo || "");
+      resetNumbersFlagRef.current = false;
       setUnvan(fis.unvan || DEFAULT_CUSTOMER_NAME);
       setCariKartId(fis.cariKartId);
       const matchedCari = (fis as any).cariKod || (cariList.find((c) => c.id === fis.cariKartId)?.kod) || "";
@@ -2704,15 +2707,56 @@ export const DovizFisiPage: React.FC = () => {
       if (isLocked) return;
       handleAddRow();
     };
+    const handleResetNumbers = () => {
+      if (!isDuzeltmeMode) return;
+      if (isLocked) {
+        setNotification({
+          type: "warning",
+          message: "Kilitli / GİB'e gönderilmiş fişte numaralar sıfırlanamaz.",
+        });
+        return;
+      }
+      resetNumbersFlagRef.current = true;
+      setSeriNo("");
+      setBelgeNo("");
+      setLines((prev) => prev.map((r) => ({ ...r, seriNo: "", belgeNo: "", ettn: "" })));
+      setSavedArbitrajInfo((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          seriNo: "",
+          belgeNo: "",
+          result: prev.result
+            ? {
+                ...prev.result,
+                seriNo: "",
+                belgeNo: "",
+                lines: (prev.result.lines || []).map((s) => ({
+                  ...s,
+                  seriNo: "",
+                  belgeNo: "",
+                  ettn: "",
+                })),
+              }
+            : prev.result,
+        };
+      });
+      setNotification({
+        type: "info",
+        message: "Seri No, Belge No ve GUID (ETTN) sıfırlandı. Kaydettiğinizde yeni numaralar ve yeni GUID atanacaktır.",
+      });
+    };
     window.addEventListener("erp-grid-row-kapat", handleGridKapat);
     window.addEventListener("erp-grid-row-delete", handleGridDelete);
     window.addEventListener("erp-grid-row-add", handleGridAdd);
+    window.addEventListener("erp-doviz-reset-numbers", handleResetNumbers);
     return () => {
       window.removeEventListener("erp-grid-row-kapat", handleGridKapat);
       window.removeEventListener("erp-grid-row-delete", handleGridDelete);
       window.removeEventListener("erp-grid-row-add", handleGridAdd);
+      window.removeEventListener("erp-doviz-reset-numbers", handleResetNumbers);
     };
-  }, [isLocked, handleRemoveLine, handleAddRow, lines]);
+  }, [isLocked, isDuzeltmeMode, handleRemoveLine, handleAddRow, lines]);
 
   // Bildirimlerin belli süre sonra otomatik kaybolması ve odağın Fiş Tipinde kalması
   useEffect(() => {
@@ -5342,15 +5386,17 @@ export const DovizFisiPage: React.FC = () => {
               kmv: Number(parseDecimal(l.kmv || "0")) || 0,
               kdvOrani: 0,
               kdv: 0,
-              seriNo: l.seriNo || undefined,
-              belgeNo: l.belgeNo || undefined,
-              ettn: l.ettn || undefined,
+              seriNo: resetNumbersFlagRef.current ? undefined : (l.seriNo || undefined),
+              belgeNo: resetNumbersFlagRef.current ? undefined : (l.belgeNo || undefined),
+              ettn: resetNumbersFlagRef.current ? undefined : (l.ettn || undefined),
             };
           }),
           arbitrajSatirlar: validArbToSave,
+          ...(resetNumbersFlagRef.current ? { resetNumbers: true } : {}),
         };
 
         const saved = await DovizFisService.saveFis(payload);
+        resetNumbersFlagRef.current = false;
         vezneSync.notifyVezneChanged({ source: "doviz", fisId: saved.fisId });
 
       await fetchVezneBalances(vezneId);
