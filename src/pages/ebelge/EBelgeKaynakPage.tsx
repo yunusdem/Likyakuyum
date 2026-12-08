@@ -60,7 +60,6 @@ const iptalAyrinti = (k: EbelgeKaynakSatiri) => IPTAL_ROZETLERI[k.durum] && k.du
   : Number(k.fisIptal) === 1 && !String(k.durum || '').startsWith('IPTAL') ? 'Fiş iptal edildi' : '';
 /** Satırın nedeni (kısa satırda, tamamı tıklayınca): kayıtlı hata, yoksa engel; gönderilmiş belgenin "gönderilmiş" engeli yazılmaz */
 const satirNedeni = (k: EbelgeKaynakSatiri, g: GorunenDurum) => g === 'GONDERILDI' ? '' : String(k.hata || k.engel || '').trim();
-const iptalDurumuMu = (durum: string) => String(durum || '').startsWith('IPTAL');
 /** Tablo yüksekliği ilk 10 satıra göre (K2): daha fazlası içeride kayar, başlık sabit kalır */
 const GORUNEN_SATIR = 10;
 function useOnSatirYuksekligi(deps: unknown[]) {
@@ -102,7 +101,7 @@ export default function EBelgeKaynakPage() {
   const [kayitlar, setKayitlar] = useState<EbelgeKaynakSatiri[]>([]);
   // Sayfalama yok (K2): süzgece uyan bütün fişler (sunucu en çok 2.000 verir; kesildi ise tarih aralığı daraltılmalı)
   const [toplam, setToplam] = useState(0); const [kesildi, setKesildi] = useState(false);
-  // Gönder / Sil ilerlemesi (K2: "12 / 50") ve tıklanıp tamamı açılan nedenler (K3)
+  // Gönder ilerlemesi (K2: "12 / 50") ve tıklanıp tamamı açılan nedenler (K3)
   const [ilerleme, setIlerleme] = useState<{ islem: string; bitti: number; toplam: number } | null>(null);
   const [acik, setAcik] = useState<Record<string, boolean>>({});
   // e-Banka > Tahsilat / Ödeme Mutabakatı'ndaki "Fatura kes" bu ekranı ?kaynak=&tarih=&ara= ile açar; parametre yoksa davranış değişmez
@@ -184,46 +183,13 @@ export default function EBelgeKaynakPage() {
     setIlerleme(null);
     await yukle();
   };
-  // GİB'e gitmemiş (Gönderildi rozeti olmayan) fiş listeden silinebilir; kesin karar sunucuda (gönderilmiş / kuyruktaki fiş reddedilir).
-  // Döviz, sarraf ve perakende fişi silinmez, iptal edilir: zaten iptal edilmiş ya da e-Belge iptali süren fiş seçilemez
-  // (docs/EBELGE_IPTAL_YOL_HARITASI.md K14: GİB'e iptal bildirimi gereken fiş kendi ekranından iptal edilir; sunucu reddeder)
-  const silinebilir = (k: EbelgeKaynakSatiri) => k.kaynak === 'DOVIZ'
-    ? Number(k.fisIptal) !== 1 && ['GONDERILMEDI', 'HATA'].includes(k.durum)
-    : Number(k.fisIptal) !== 1 && !iptalDurumuMu(k.durum) && k.durum !== 'GONDERILDI';
-  const sil = async () => {
-    const silinecekler = kayitlar.filter(r => silinebilir(r) && secili.includes(key(r)));
-    if (!silinecekler.length) return;
-    const dovizVar = silinecekler.some(r => r.kaynak === 'DOVIZ');
-    const kuyumVar = silinecekler.some(r => r.kaynak === 'SARRAF' || r.kaynak === 'PERAKENDE');
-    if (!window.confirm(`${silinecekler.length} fiş silinecek (${silinecekler.map(r => r.belgeNo).slice(0, 5).join(', ')}${silinecekler.length > 5 ? ', …' : ''}). Fişler kaynak kayıtlarıyla birlikte silinir; GİB'e gönderilmiş fiş silinmez.${dovizVar ? ' Döviz fişleri silinmez, iptal edilir; numaraları listede "İptal — gönderilecek" olarak kalır.' : ''}${kuyumVar ? ' Sarraf ve perakende fişleri silinmez, iptal edilir; listede "Fiş iptal edildi" olarak kalır. e-Arşiv gönderimi gereken perakende satışı fişin kendi ekranından İptal Et ile iptal edilir.' : ''} Devam edilsin mi?`)) return;
-    setBusy(true); setHata(''); setSonuclar({});
-    for (const [i, k] of silinecekler.entries()) {
-      setIlerleme({ islem: 'Siliniyor', bitti: i, toplam: silinecekler.length });
-      setSonuclar(o => ({ ...o, [key(k)]: { no: k.belgeNo, durum: 'Siliniyor', mesaj: '' } }));
-      try {
-        const sonuc = await ebelgeService.kaynakSil(k);
-        // POS ile tahsil edilmiş sarraf fişi: çekim "iade bekliyor" oldu, tutar cihazdan iade edilmeli (POS K14; fiş ekranındaki uyarıyla aynı)
-        const iade = sonuc?.iade;
-        const mesaj = iade && iade.iadeBekleyenAdet > 0
-          ? `POS ile tahsil edilen ${Number(iade.iadeBekleyenTutar || 0).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL (${iade.iadeBekleyenAdet} işlem) cihazdan iade edilmeli; kayıt POS'ta "iade bekliyor" olarak işaretlendi.`
-          : '';
-        setSonuclar(o => ({ ...o, [key(k)]: sonuc?.iptal
-          ? { no: k.belgeNo, durum: 'İptal edildi', mesaj: sonuc.ebelgeIptal?.mesaj && sonuc.ebelgeIptal.mesaj !== 'Fiş iptal edildi.' ? sonuc.ebelgeIptal.mesaj : k.kaynak === 'DOVIZ' ? 'Döviz fişi iptal edildi.' : 'Fiş iptal edildi.' }
-          : { no: k.belgeNo, durum: 'Silindi', mesaj } }));
-      }
-      catch (e: any) { setSonuclar(o => ({ ...o, [key(k)]: { no: k.belgeNo, durum: 'Silinemedi', mesaj: e.message || 'Fiş silinemedi.' } })); }
-    }
-    setIlerleme(null);
-    await yukle();
-  };
+  // "Seçilenleri sil" kaldırıldı (docs/KAYNAK_GAYRI_RESMI.md G5): fiş silme / iptal fişin kendi ekranından; burada yalnız gönderilebilir fiş seçilir
   const secilebilir = kayitlar.filter(k => k.secilebilir);
-  const isaretlenebilir = kayitlar.filter(k => k.secilebilir || silinebilir(k));
   const seciliGidecek = secilebilir.filter(k => secili.includes(key(k))).length;
-  const seciliSilinecek = kayitlar.filter(k => silinebilir(k) && secili.includes(key(k))).length;
-  // Üstteki özet (K3): son Gönder / Sil sonuçları ve gönderilmeyen fişlerin nedenleri, aynı yazılar bir kez ve sayısıyla
-  const sonucGruplari = useMemo(() => grupla(Object.values(sonuclar).filter(x => x.durum !== 'Gönderiliyor' && x.durum !== 'Siliniyor'),
+  // Üstteki özet (K3): son Gönder sonuçları ve gönderilmeyen fişlerin nedenleri, aynı yazılar bir kez ve sayısıyla
+  const sonucGruplari = useMemo(() => grupla(Object.values(sonuclar).filter(x => x.durum !== 'Gönderiliyor'),
     // Başarılı sonuçların yazısı belgeye göre değişebilir: yalnız sonuca göre sayılır
-    x => ['Gönderildi', 'Silindi', 'İptal edildi', 'İptal ediliyor'].includes(x.durum) && !x.mesaj.includes('cihazdan iade') ? `${x.durum}\u0001` : `${x.durum}\u0001${x.mesaj}`)
+    x => ['Gönderildi', 'İptal edildi', 'İptal ediliyor'].includes(x.durum) ? `${x.durum}\u0001` : `${x.durum}\u0001${x.mesaj}`)
     .map(g => { const [durum, mesaj] = g.metin.split('\u0001'); return { durum, mesaj, adet: g.adet }; }), [sonuclar]);
   const gonderilmeyenler = useMemo(() => kayitlar.filter(k => gorunenDurum(k) === 'GONDERILMEDI'), [kayitlar]);
   const nedenGruplari = useMemo(() => grupla(gonderilmeyenler, k => satirNedeni(k, 'GONDERILMEDI')), [gonderilmeyenler]);
@@ -246,11 +212,10 @@ export default function EBelgeKaynakPage() {
     </fieldset></Form></Card.Body></Card>
     <Card><Card.Body>
       <div className="d-flex flex-wrap gap-2 align-items-center mb-2">
-        <Button size="sm" disabled={busy || !isaretlenebilir.length} onClick={() => setSecili(isaretlenebilir.map(key))}>Tümünü seç</Button>
+        <Button size="sm" disabled={busy || !secilebilir.length} onClick={() => setSecili(secilebilir.map(key))}>Tümünü seç</Button>
         <Button size="sm" variant="outline-secondary" disabled={busy || !secili.length} onClick={() => setSecili([])}>Seçimi kaldır</Button>
         <Button size="sm" disabled={busy || !seciliGidecek} onClick={gonder}>Gönder</Button>
-        <Button size="sm" variant="danger" disabled={busy || !seciliSilinecek} onClick={sil} title="Seçili fişlerden GİB'e gönderilmemiş olanları siler; döviz, sarraf ve perakende fişlerini iptal eder">Seçilenleri sil</Button>
-        <span className="small">{secili.length} seçili{secili.length ? ` · ${seciliGidecek} gönderilebilir · ${seciliSilinecek} silinebilir` : ''}</span>
+        <span className="small">{secili.length} seçili</span>
         {ilerleme && <span className="small fw-semibold kaynak-ilerleme" role="status">{ilerleme.islem}… {ilerleme.bitti} / {ilerleme.toplam}</span>}
       </div>
       {kesildi && <Alert variant="warning" className="py-2 small">Süzgece uyan {toplam.toLocaleString('tr-TR')} kayıt var; en yeni {kayitlar.length.toLocaleString('tr-TR')} kayıt gösteriliyor. Hepsini görmek için tarih aralığını daraltın.</Alert>}
@@ -263,7 +228,7 @@ export default function EBelgeKaynakPage() {
         <tbody>{kayitlar.map(k => { const g = gorunenDurum(k); const rozet = GORUNEN_ROZET[g]; const ayrinti = g === 'IPTAL' ? iptalAyrinti(k) : ''; const metin = satirNedeni(k, g); const sonuc = sonuclar[key(k)];
           // Son işlemin yazısı satırın kalıcı nedeninde zaten varsa (ön kontrol hatası) ikinci kez yazılmaz
           const sonucMesaji = sonuc && sonuc.mesaj && !metin.includes(sonuc.mesaj) ? sonuc.mesaj : ''; return <tr key={key(k)}>
-          <td title={k.engel || undefined}><Form.Check aria-label={`${k.belgeNo} seç`} disabled={busy || !(k.secilebilir || silinebilir(k))} checked={secili.includes(key(k))} onChange={e => {
+          <td title={k.engel || undefined}><Form.Check aria-label={`${k.belgeNo} seç`} disabled={busy || !k.secilebilir} checked={secili.includes(key(k))} onChange={e => {
             setSecili(o => e.target.checked ? [...o,key(k)] : o.filter(id => id!==key(k)));
           }} /></td><td>{k.kaynak === 'DOVIZ' ? <Link to={`/vezne/doviz-fisi-duzeltme?id=${k.belgeId}`} title="Döviz fişini aç">{k.belgeNo}</Link> : <Button className="p-0 text-start" variant="link" disabled={busy} onClick={() => detayAc(k)}>{k.belgeNo}</Button>}</td><td><Button className="p-0 text-nowrap" variant="link" disabled={busy} title="PDF önizlemesini aç" onClick={() => pdfAc(k)}>{tarihYaz(k.tarih)}</Button></td><td>{k.unvan}</td><td className="text-nowrap">{ebelgeTutar(k.tutar,k.paraBirimi)}</td><td>{turAdi(k)}</td>
           <td className="kaynak-aciklama"><div className="d-flex flex-wrap align-items-center column-gap-2">

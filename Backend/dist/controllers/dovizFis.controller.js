@@ -75,9 +75,12 @@ export class DovizFisController {
         bankaHesabiDenetle(yetki, [], req.body.bankaHesabiId, ...satirlar.map((s) => s?.bankaHesabiId));
         komisyonDenetle(yetki, satirlar);
         await dovizKurDenetle(req, yetki, req.body);
+        const isResetNumbers = Boolean(req.body?.resetNumbers);
         const payload = {
             ...req.body,
-            ...(nolar && { seriNo: nolar.SERI_NO ?? null, belgeNo: nolar.BELGE_NO ?? null }),
+            ...(isResetNumbers
+                ? { seriNo: null, belgeNo: null, resetNumbers: true }
+                : (nolar && { seriNo: nolar.SERI_NO ?? null, belgeNo: nolar.BELGE_NO ?? null })),
             kullaniciId,
             vezneId,
             cariKartId: (req.body.cariKartId && Number(req.body.cariKartId) > 0) ? Number(req.body.cariKartId) : null,
@@ -102,7 +105,7 @@ export class DovizFisController {
     });
     /**
      * DELETE /api/v1/doviz-fis/:id
-     * Döviz fişleri silinmez, iptal edilir.
+     * Fiş dizayn tipi 1 olan fişleri kalıcı olarak siler (iptal olanlar dahil), diğerlerini iptal eder.
      */
     static deleteFis = asyncHandler(async (req, res) => {
         const dbContext = DovizFisController.getDbContext(req);
@@ -111,8 +114,8 @@ export class DovizFisController {
         const kullaniciId = u?.userId || u?.id || 1;
         await kayitErisimi(req, "doviz", id, { isDelete: true });
         await DovizFisService.deleteFis(id, dbContext, kullaniciId);
-        notifyVezneBakiyeDegisti({ type: "doviz_iptal", id });
-        return ApiResponse.ok(res, "Döviz fişi başarıyla iptal edildi.", { fisId: id, iptal: true });
+        notifyVezneBakiyeDegisti({ type: "doviz_sil", id });
+        return ApiResponse.ok(res, "Döviz fişi başarıyla silindi.", { fisId: id, deleted: true });
     });
     /**
      * GET /api/v1/doviz-fis/vezne-bakiye/:vezneId

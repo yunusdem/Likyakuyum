@@ -1,5 +1,4 @@
 import sql from "mssql";
-import { getDbPool } from "../config/mssql.config.js";
 import { ApiError } from "../utils/ApiError.js";
 
 /**
@@ -50,24 +49,3 @@ export async function gibeGonderildiyseEngelle(pool: sql.ConnectionPool, evrakTu
 export const EVRAK_TURU_SARRAF = 0;
 export const EVRAK_TURU_PERAKENDE = 98;
 export const EVRAK_TURU_DOVIZ = 99;
-
-export type KaynakSilTuru = "sarraf" | "doviz" | "perakende" | "ticari";
-/** Kaynak kimliğinden silinecek fişin türü; Perakende ve Ticari aynı tabloda (FIS_KAYNAGI 1 = Ticari) */
-export async function kaynakSilTuru(k: { evrakTuru: number; belgeId: number }, ctx?: { dbServer?: string; dbName?: string }): Promise<KaynakSilTuru> {
-  const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
-  const yok = ApiError.notFound("Fiş bulunamadı; daha önce silinmiş olabilir.");
-  // Eski silme yordamları olmayan fişte hata vermez: kayıt burada denetlenir ki ekran "silindi" demesin
-  if (k.evrakTuru === EVRAK_TURU_SARRAF) {
-    if (!(await pool.request().input("ID", sql.Int, k.belgeId).query(`SELECT 1 AS V FROM dbo.TODVZ_SARRAF_FISI WHERE SARRAF_FISI_ID = @ID`)).recordset.length) throw yok;
-    return "sarraf";
-  }
-  if (k.evrakTuru === EVRAK_TURU_DOVIZ) {
-    if (!(await pool.request().input("ID", sql.Int, k.belgeId).query(`SELECT 1 AS V FROM dbo.TODVZ_FIS WHERE FIS_ID = @ID`)).recordset.length) throw yok;
-    return "doviz";
-  }
-  if (k.evrakTuru !== EVRAK_TURU_PERAKENDE) throw ApiError.badRequest("Bilinmeyen kaynak belge türü.");
-  const r = await pool.request().input("ID", sql.Int, k.belgeId)
-    .query(`SELECT ISNULL(FIS_KAYNAGI, 0) AS K FROM dbo.TODVZ_FATURA WHERE FATURA_ID = @ID`);
-  if (!r.recordset.length) throw yok;
-  return Number(r.recordset[0].K) === 1 ? "ticari" : "perakende";
-}

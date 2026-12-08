@@ -519,6 +519,7 @@ export const DovizFisiPage: React.FC = () => {
   // Modals
   const [showSearchModal, setShowSearchModal] = useState<boolean>(false);
   const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState<boolean>(false);
+  const [deleteModalMode, setDeleteModalMode] = useState<"delete" | "iptal" | "choose">("iptal");
   const [showPrintModal, setShowPrintModal] = useState<boolean>(false);
   const [showCerceveSozlesmeModal, setShowCerceveSozlesmeModal] = useState<boolean>(false);
   const [taniYaziciPrompt, setTaniYaziciPrompt] = useState<{
@@ -731,6 +732,7 @@ export const DovizFisiPage: React.FC = () => {
   // Empty inputs by default
   const [seriNo, setSeriNo] = useState<string>("");
   const [belgeNo, setBelgeNo] = useState<string>("");
+  const resetNumbersFlagRef = useRef<boolean>(false);
   const [unvan, setUnvan] = useState<string>(DEFAULT_CUSTOMER_NAME);
   const [cariKod, setCariKod] = useState<string>("");
   const [cariKartId, setCariKartId] = useState<number | null>(null);
@@ -1303,6 +1305,7 @@ export const DovizFisiPage: React.FC = () => {
     setSaat(`${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`);
     setSeriNo("");
     setBelgeNo("");
+    resetNumbersFlagRef.current = false;
     setUnvan(DEFAULT_CUSTOMER_NAME);
     setCariKod("");
     setCariKartId(null);
@@ -1716,6 +1719,7 @@ export const DovizFisiPage: React.FC = () => {
       setSaat(fis.zaman || "17:50");
       setSeriNo(fis.seriNo || "");
       setBelgeNo(fis.belgeNo || "");
+      resetNumbersFlagRef.current = false;
       setUnvan(fis.unvan || DEFAULT_CUSTOMER_NAME);
       setCariKartId(fis.cariKartId);
       const matchedCari = (fis as any).cariKod || (cariList.find((c) => c.id === fis.cariKartId)?.kod) || "";
@@ -2704,15 +2708,56 @@ export const DovizFisiPage: React.FC = () => {
       if (isLocked) return;
       handleAddRow();
     };
+    const handleResetNumbers = () => {
+      if (!isDuzeltmeMode) return;
+      if (isLocked) {
+        setNotification({
+          type: "warning",
+          message: "Kilitli / GİB'e gönderilmiş fişte numaralar sıfırlanamaz.",
+        });
+        return;
+      }
+      resetNumbersFlagRef.current = true;
+      setSeriNo("");
+      setBelgeNo("");
+      setLines((prev) => prev.map((r) => ({ ...r, seriNo: "", belgeNo: "", ettn: "" })));
+      setSavedArbitrajInfo((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          seriNo: "",
+          belgeNo: "",
+          result: prev.result
+            ? {
+                ...prev.result,
+                seriNo: "",
+                belgeNo: "",
+                lines: (prev.result.lines || []).map((s) => ({
+                  ...s,
+                  seriNo: "",
+                  belgeNo: "",
+                  ettn: "",
+                })),
+              }
+            : prev.result,
+        };
+      });
+      setNotification({
+        type: "info",
+        message: "Seri No, Belge No ve GUID (ETTN) sıfırlandı. Kaydettiğinizde yeni numaralar ve yeni GUID atanacaktır.",
+      });
+    };
     window.addEventListener("erp-grid-row-kapat", handleGridKapat);
     window.addEventListener("erp-grid-row-delete", handleGridDelete);
     window.addEventListener("erp-grid-row-add", handleGridAdd);
+    window.addEventListener("erp-doviz-reset-numbers", handleResetNumbers);
     return () => {
       window.removeEventListener("erp-grid-row-kapat", handleGridKapat);
       window.removeEventListener("erp-grid-row-delete", handleGridDelete);
       window.removeEventListener("erp-grid-row-add", handleGridAdd);
+      window.removeEventListener("erp-doviz-reset-numbers", handleResetNumbers);
     };
-  }, [isLocked, handleRemoveLine, handleAddRow, lines]);
+  }, [isLocked, isDuzeltmeMode, handleRemoveLine, handleAddRow, lines]);
 
   // Bildirimlerin belli süre sonra otomatik kaybolması ve odağın Fiş Tipinde kalması
   useEffect(() => {
@@ -5342,15 +5387,17 @@ export const DovizFisiPage: React.FC = () => {
               kmv: Number(parseDecimal(l.kmv || "0")) || 0,
               kdvOrani: 0,
               kdv: 0,
-              seriNo: l.seriNo || undefined,
-              belgeNo: l.belgeNo || undefined,
-              ettn: l.ettn || undefined,
+              seriNo: resetNumbersFlagRef.current ? undefined : (l.seriNo || undefined),
+              belgeNo: resetNumbersFlagRef.current ? undefined : (l.belgeNo || undefined),
+              ettn: resetNumbersFlagRef.current ? undefined : (l.ettn || undefined),
             };
           }),
           arbitrajSatirlar: validArbToSave,
+          ...(resetNumbersFlagRef.current ? { resetNumbers: true } : {}),
         };
 
         const saved = await DovizFisService.saveFis(payload);
+        resetNumbersFlagRef.current = false;
         vezneSync.notifyVezneChanged({ source: "doviz", fisId: saved.fisId });
 
       await fetchVezneBalances(vezneId);
@@ -5671,11 +5718,11 @@ export const DovizFisiPage: React.FC = () => {
   );
   const isSilmeModeForFis = isDuzeltmeMode && activeFisDizaynTipiForF2 === 1;
 
-  const handleToolbarIptal = async () => {
+  const handleOpenDeleteOrIptal = (requestedMode: "delete" | "iptal" | "choose") => {
     if (isRecordLockedByUser) {
       setNotification({
         type: "warning",
-        message: isSilmeModeForFis
+        message: requestedMode === "delete"
           ? "Bu fiş başka bir kullanıcıya aittir; silinemez."
           : "Bu fiş başka bir kullanıcıya aittir; iptal edilemez.",
       });
@@ -5684,11 +5731,11 @@ export const DovizFisiPage: React.FC = () => {
     if (!fisId) {
       setNotification({
         type: "warning",
-        message: isSilmeModeForFis ? "Silinecek kayıt seçili değil." : "İptal edilecek kayıt seçili değil.",
+        message: requestedMode === "delete" ? "Silinecek kayıt seçili değil." : "İptal edilecek kayıt seçili değil.",
       });
       return;
     }
-    if (!isSilmeModeForFis) {
+    if (requestedMode === "iptal") {
       if (iptal) {
         setNotification({
           type: "warning",
@@ -5701,19 +5748,22 @@ export const DovizFisiPage: React.FC = () => {
         return;
       }
     }
+    setDeleteModalMode(requestedMode);
     setShowDeleteConfirmModal(true);
   };
 
-  const confirmExecuteIptal = async () => {
+  const confirmExecuteAction = async (action: "delete" | "iptal") => {
     setShowDeleteConfirmModal(false);
     if (!fisId) return;
 
-    if (isSilmeModeForFis) {
+    if (action === "delete") {
       try {
         await DovizFisService.deleteFis(fisId);
         setNotification({
           type: "success",
-          message: "Döviz fişi silindi ve tutarları vezneden düşüldü.",
+          message: iptal
+            ? "İptal edilmiş döviz fişi kalıcı olarak silindi."
+            : "Döviz fişi kalıcı olarak silindi ve tutarları vezneden düşüldü.",
         });
         vezneSync.notifyVezneChanged({ source: "doviz_sil", fisId });
         await fetchVezneBalances(vezneId);
@@ -5733,6 +5783,14 @@ export const DovizFisiPage: React.FC = () => {
           message: "Fiş silinirken hata oluştu: " + (err?.message || err),
         });
       }
+      return;
+    }
+
+    if (iptal) {
+      setNotification({
+        type: "warning",
+        message: "Bu döviz fişi zaten iptal edilmiş.",
+      });
       return;
     }
 
@@ -7057,7 +7115,7 @@ export const DovizFisiPage: React.FC = () => {
         e.stopPropagation();
         if (isDuzeltmeMode && !isRecordLockedByUser) {
           closeAllModals();
-          handleToolbarIptal();
+          handleOpenDeleteOrIptal(isSilmeModeForFis ? "choose" : "iptal");
         }
       } else if (isF3) {
         e.preventDefault();
@@ -7319,17 +7377,25 @@ export const DovizFisiPage: React.FC = () => {
   const fisColumns: LookupColumn<DovizFisListItem>[] = [
     {
       header: "Tip",
-      width: "125px",
+      width: "160px",
       render: (item) => {
         const isArb = Boolean(
           item.isArbitraj ||
           (item.gelisNedeni && item.gelisNedeni.toLowerCase().includes("arbitraj")) ||
           item.arbitrajId
         );
+        const isIptal = Boolean(item.iptal);
         return (
-          <Badge bg={item.tip === 1 ? "success" : "danger"}>
-            {isArb ? `ARBİTRAJ (${item.tip === 1 ? "SATIŞ" : "ALIŞ"})` : (item.tip === 1 ? "SATIŞ" : "ALIŞ")}
-          </Badge>
+          <div className="d-flex align-items-center gap-1 flex-wrap">
+            <Badge bg={isIptal ? "secondary" : (item.tip === 1 ? "success" : "danger")}>
+              {isArb ? `ARBİTRAJ (${item.tip === 1 ? "SATIŞ" : "ALIŞ"})` : (item.tip === 1 ? "SATIŞ" : "ALIŞ")}
+            </Badge>
+            {isIptal && (
+              <Badge bg="danger" className="fw-bold">
+                İPTAL
+              </Badge>
+            )}
+          </div>
         );
       },
     },
@@ -7341,23 +7407,39 @@ export const DovizFisiPage: React.FC = () => {
     {
       header: "Seri No",
       width: "120px",
-      render: (item) => item.seriNo || "-",
+      render: (item) => (
+        <span className={item.iptal ? "text-decoration-line-through text-danger fw-semibold" : undefined}>
+          {item.seriNo || "-"}
+        </span>
+      ),
     },
     {
       header: "Belge No",
       width: "150px",
-      render: (item) => item.belgeNo || "-",
+      render: (item) => (
+        <span className={item.iptal ? "text-decoration-line-through text-danger fw-semibold" : undefined}>
+          {item.belgeNo || "-"}
+        </span>
+      ),
     },
     {
       header: "Ünvan",
-      render: (item) => item.unvan || "-",
+      render: (item) => (
+        <span className={item.iptal ? "text-danger fw-semibold" : undefined}>
+          {item.unvan || "-"}
+          {item.iptal ? " (İPTAL)" : ""}
+        </span>
+      ),
     },
     {
       header: "Toplam Tutar",
       align: "right",
       width: "130px",
-      render: (item) =>
-        item.toplamTutar != null ? `${Number(item.toplamTutar).toLocaleString("tr-TR", { minimumFractionDigits: 2 })} TL` : "-",
+      render: (item) => (
+        <span className={item.iptal ? "text-decoration-line-through text-danger fw-semibold" : undefined}>
+          {item.toplamTutar != null ? `${Number(item.toplamTutar).toLocaleString("tr-TR", { minimumFractionDigits: 2 })} TL` : "-"}
+        </span>
+      ),
     },
   ];
 
@@ -7562,11 +7644,27 @@ export const DovizFisiPage: React.FC = () => {
         onDirectPrint={handleOpenPrintPreview}
         onPreview={handleOpenPrintPreview}
         onSearch={isDuzeltmeMode ? openFisSecimModal : undefined}
-        onDelete={isDuzeltmeMode && !isRecordLockedByUser ? handleToolbarIptal : undefined}
+        onDelete={
+          isDuzeltmeMode && !isRecordLockedByUser
+            ? () => handleOpenDeleteOrIptal(isSilmeModeForFis ? "delete" : "iptal")
+            : undefined
+        }
+        onCancel={
+          isDuzeltmeMode && !isRecordLockedByUser && isSilmeModeForFis
+            ? () => handleOpenDeleteOrIptal("iptal")
+            : undefined
+        }
+        onF2={
+          isDuzeltmeMode && !isRecordLockedByUser
+            ? () => handleOpenDeleteOrIptal(isSilmeModeForFis ? "choose" : "iptal")
+            : undefined
+        }
         hideSearch={!isDuzeltmeMode}
         hideDelete={!isDuzeltmeMode || isRecordLockedByUser}
-        deleteTitle={isSilmeModeForFis ? "Fişi Sil (F2)" : "Fişi İptal Et (F2)"}
+        deleteTitle={isSilmeModeForFis ? "Fişi Sil" : "Fişi İptal Et (F2)"}
         deleteIcon={isSilmeModeForFis ? undefined : <IconBan size={20} color="#dc2626" stroke={2} />}
+        cancelTitle="Fişi İptal Et"
+        cancelIcon={<IconBan size={20} color="#d97706" stroke={2} />}
         onFirst={handleFirst}
         onPrev={handlePrev}
         onNext={handleNext}
@@ -10166,6 +10264,7 @@ export const DovizFisiPage: React.FC = () => {
         tipler={DOVIZ_DURBUN_TIPLERI}
         etiketler={{ urun: "Döviz / maden", tutar: "Toplam tutar (TL)" }}
         searchPlaceholder="Seri / belge no, ünvan veya VKN ile arayın..."
+        getRowClassName={(item) => (Boolean(item.iptal) ? "lookup-danger-row" : "")}
         onSelect={(item) => {
           setShowSearchModal(false);
           if (!isDuzeltmeMode) {
@@ -11345,30 +11444,73 @@ export const DovizFisiPage: React.FC = () => {
         <Modal.Header closeButton className="py-2.5 bg-light">
           <Modal.Title className="fs-6 fw-bold text-danger d-flex align-items-center gap-2">
             <IconAlertTriangle size={18} />
-            {isSilmeModeForFis ? "Fiş Silme Onayı" : "Fiş İptal Onayı"}
+            {deleteModalMode === "choose"
+              ? "Fiş İşlemi Seçin (F2)"
+              : deleteModalMode === "delete"
+                ? "Fiş Silme Onayı"
+                : "Fiş İptal Onayı"}
           </Modal.Title>
         </Modal.Header>
         <Modal.Body className="py-3 text-center">
-          <p className="mb-2">
-            <strong>#{belgeNo || fisId}</strong> numaralı döviz fişi{" "}
-            <strong>{isSilmeModeForFis ? "kalıcı olarak silinecek" : "iptal edilecek"}</strong> ve tutarları vezne bakiyesinden düşülecektir.
-          </p>
-          {!isSilmeModeForFis && (gibeGonderildi || ebelgeIptalKilidi) && (
-            <p className="mb-2 small text-muted">
-              Fişin e-Döviz belgesi GİB'e gönderildiği için önce GİB'e iptal bildirimi gider; kabul edilince fiş iptal edilir.
-            </p>
+          {deleteModalMode === "choose" ? (
+            <>
+              <p className="mb-2">
+                <strong>#{belgeNo || fisId}</strong> numaralı döviz fişi için hangi işlemi yapmak istiyorsunuz?
+              </p>
+              {iptal && (
+                <p className="mb-2 small text-danger fw-semibold">
+                  Bu fiş zaten iptal edilmiş; isterseniz kalıcı olarak silebilirsiniz.
+                </p>
+              )}
+              <p className="mb-0 small text-muted">
+                <strong>İptal Et</strong> fişi kayıtlı tutar ve iptal işaretler; <strong>Kalıcı Sil</strong> fişi tamamen siler.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="mb-2">
+                <strong>#{belgeNo || fisId}</strong> numaralı döviz fişi{" "}
+                <strong>{deleteModalMode === "delete" ? "kalıcı olarak silinecek" : "iptal edilecek"}</strong>
+                {deleteModalMode === "delete" && iptal
+                  ? " (fiş zaten iptal olduğu için bakiye tekrar düşülmez)."
+                  : " ve tutarları vezne bakiyesinden düşülecektir."}
+              </p>
+              {deleteModalMode === "iptal" && (gibeGonderildi || ebelgeIptalKilidi) && (
+                <p className="mb-2 small text-muted">
+                  Fişin e-Döviz belgesi GİB'e gönderildiği için önce GİB'e iptal bildirimi gider; kabul edilince fiş iptal edilir.
+                </p>
+              )}
+              <p className="mb-0 fw-semibold text-danger">
+                {deleteModalMode === "delete" ? "Fiş kalıcı olarak silinsin mi?" : "Fiş iptal edilsin mi?"}
+              </p>
+            </>
           )}
-          <p className="mb-0 fw-semibold text-danger">
-            {isSilmeModeForFis ? "Fiş silinsin mi?" : "Fiş iptal edilsin mi?"}
-          </p>
         </Modal.Body>
-        <Modal.Footer className="py-2 bg-light d-flex justify-content-between">
+        <Modal.Footer className="py-2 bg-light d-flex justify-content-between gap-2">
           <Button variant="secondary" size="sm" onClick={() => setShowDeleteConfirmModal(false)}>
             Vazgeç
           </Button>
-          <Button variant="danger" size="sm" onClick={confirmExecuteIptal}>
-            {isSilmeModeForFis ? "Evet, Sil" : "Evet, İptal Et"}
-          </Button>
+          {deleteModalMode === "choose" ? (
+            <div className="d-flex gap-2">
+              {!iptal && (
+                <Button variant="warning" size="sm" className="fw-semibold" onClick={() => confirmExecuteAction("iptal")}>
+                  İptal Et
+                </Button>
+              )}
+              <Button variant="danger" size="sm" className="fw-semibold" onClick={() => confirmExecuteAction("delete")}>
+                Kalıcı Sil
+              </Button>
+            </div>
+          ) : (
+            <Button
+              variant={deleteModalMode === "delete" ? "danger" : "warning"}
+              size="sm"
+              className="fw-semibold"
+              onClick={() => confirmExecuteAction(deleteModalMode)}
+            >
+              {deleteModalMode === "delete" ? "Evet, Sil" : "Evet, İptal Et"}
+            </Button>
+          )}
         </Modal.Footer>
       </Modal>
       )}

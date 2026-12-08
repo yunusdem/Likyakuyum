@@ -1725,6 +1725,366 @@ export const PanoPage: React.FC = () => {
                 </div>
               </div>
             )}
+
+            {/* =========================================================================
+                TEMA 5: ESKİ TİP LED MATRIX TABELA (Yeşil/Kırmızı, Kırmızı/Yeşil, Kehribar, Mavi)
+               ========================================================================= */}
+            {activeTheme.layout === "led-matrix" && (
+              <div
+                className="d-flex flex-column w-100 flex-grow-1 p-2 p-md-3 overflow-hidden"
+                style={{
+                  backgroundColor: activeTheme.bg,
+                  backgroundImage: "radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px)",
+                  backgroundSize: "6px 6px",
+                }}
+              >
+                <div
+                  className="d-flex flex-column flex-grow-1 rounded-2 overflow-hidden"
+                  style={{
+                    border: `3px solid ${activeTheme.borderColor}`,
+                    boxShadow: `0 0 18px ${activeTheme.borderColor}40, inset 0 0 24px rgba(0,0,0,0.9)`,
+                    backgroundColor: "rgba(3, 5, 8, 0.92)",
+                  }}
+                >
+                  {/* LED Üst Başlık */}
+                  <div
+                    className="text-center py-2 px-3 font-digital-title fw-bold text-uppercase"
+                    style={{
+                      borderBottom: `2px solid ${activeTheme.borderColor}`,
+                      color: activeTheme.headerTextColor || activeTheme.codeColor,
+                      fontSize: "clamp(1.3rem, 2.5vw, 2.6rem)",
+                      letterSpacing: "4px",
+                      textShadow: `0 0 12px ${activeTheme.headerTextColor || activeTheme.codeColor}99`,
+                    }}
+                  >
+                    {activePano?.firmaAdi || "CHANGE EXCHANGE"}
+                  </div>
+
+                  {/* Sütun Başlıkları (ALIŞ-BUY / SATIŞ-SELL) */}
+                  <div
+                    className="d-flex align-items-center px-3 px-md-4 py-1.5 font-digital-title fw-bold text-uppercase"
+                    style={{
+                      borderBottom: `1px solid ${activeTheme.borderColor}66`,
+                      color: activeTheme.labelColor || activeTheme.codeColor,
+                      fontSize: "clamp(0.95rem, 1.5vw, 1.55rem)",
+                      letterSpacing: "2px",
+                      textShadow: `0 0 8px ${activeTheme.labelColor || activeTheme.codeColor}88`,
+                    }}
+                  >
+                    <div style={{ width: "32%" }}>PARA / CURRENCY</div>
+                    <div style={{ width: "34%", textAlign: "right" }}>
+                      {activePano?.alisKuruBasligi || "ALIŞ - BUY"}
+                    </div>
+                    <div style={{ width: "34%", textAlign: "right" }}>
+                      {activePano?.satisKuruBasligi || "SATIŞ - SELL"}
+                    </div>
+                  </div>
+
+                  {/* LED Satırlar */}
+                  <div className="d-flex flex-column flex-grow-1 overflow-auto">
+                    {(activePano?.satirlar || []).filter((s) => s.gorunur).map((satir, idx) => {
+                      const itemKod = (satir.gorunecekAd || satir.kod || satir.ad || "").toUpperCase();
+                      const alisStr = formatSarrafRate(satir.dovizAlis);
+                      const satisStr = formatSarrafRate(satir.dovizSatis);
+                      const isFlashed = flashedItems[satir.kod || ""];
+
+                      return (
+                        <div
+                          key={satir.paraId || idx}
+                          className={`d-flex align-items-center px-3 px-md-4 py-1 flex-grow-1 ${
+                            isFlashed ? (isFlashed === "up" ? "flash-up" : "flash-down") : ""
+                          }`}
+                          style={{
+                            borderBottom: `1px dashed ${activeTheme.borderColor}2a`,
+                            backgroundColor: idx % 2 === 0 ? "rgba(0,0,0,0.4)" : "rgba(255,255,255,0.015)",
+                          }}
+                        >
+                          <div
+                            className="d-flex align-items-center gap-2 font-digital-title fw-bold"
+                            style={{
+                              width: "32%",
+                              color: activeTheme.codeColor,
+                              fontSize: "clamp(1.3rem, 2.5vw, 2.8rem)",
+                              letterSpacing: "2px",
+                              textShadow: `0 0 10px ${activeTheme.codeColor}99`,
+                            }}
+                          >
+                            {activeTheme.id === "led-classic-buy-sell" && renderProductIcon(satir.kod, satir.ad)}
+                            <span>{itemKod}</span>
+                          </div>
+                          <div
+                            className="font-digital-number fw-bold"
+                            style={{
+                              width: "34%",
+                              textAlign: "right",
+                              color: activeTheme.alisTextColor,
+                              fontSize: "clamp(1.6rem, 3.1vw, 3.4rem)",
+                              letterSpacing: "2px",
+                              textShadow: `0 0 12px ${activeTheme.alisTextColor}bb, 0 0 24px ${activeTheme.alisTextColor}55`,
+                            }}
+                          >
+                            {alisStr}
+                          </div>
+                          <div
+                            className="font-digital-number fw-bold"
+                            style={{
+                              width: "34%",
+                              textAlign: "right",
+                              color: activeTheme.satisTextColor,
+                              fontSize: "clamp(1.6rem, 3.1vw, 3.4rem)",
+                              letterSpacing: "2px",
+                              textShadow: `0 0 12px ${activeTheme.satisTextColor}bb, 0 0 24px ${activeTheme.satisTextColor}55`,
+                            }}
+                          >
+                            {satisStr}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* =========================================================================
+                TEMA 6: ESKİ TİP 7-SEGMENT CHANGE OFFICE TABELASI (Kırmızı Dijital Kutular)
+               ========================================================================= */}
+            {activeTheme.layout === "led-change-office" && (() => {
+              const visibleRows = (activePano?.satirlar || []).filter((s) => s.gorunur);
+              const majorCodes = ["USD", "EUR", "GBP"];
+              const topMajor = majorCodes
+                .map((c) => visibleRows.find((r) => (r.kod || "").toUpperCase() === c))
+                .filter(Boolean) as typeof visibleRows;
+              const topRows = topMajor.length > 0 ? topMajor : visibleRows.slice(0, 3);
+              const topIds = new Set(topRows.map((r) => r.paraId));
+              const bottomRows = visibleRows.filter((r) => !topIds.has(r.paraId));
+
+              const render7SegBox = (value: string, large = false) => (
+                <div
+                  className="position-relative font-digital-number fw-bold text-end rounded-1 w-100"
+                  style={{
+                    backgroundColor: "#140404",
+                    border: "1.5px solid #451010",
+                    boxShadow: "inset 0 0 12px rgba(0,0,0,0.95)",
+                    fontSize: large ? "clamp(0.95rem, 2.2vw, 2.75rem)" : "clamp(0.82rem, 1.3vw, 1.55rem)",
+                    lineHeight: 1.15,
+                    letterSpacing: large ? "clamp(0.5px, 0.14vw, 2px)" : "clamp(0.4px, 0.08vw, 1.2px)",
+                    padding: large ? "clamp(4px, 0.6vw, 10px) clamp(6px, 0.9vw, 14px)" : "4px clamp(5px, 0.6vw, 10px)",
+                    minWidth: 0,
+                    overflow: "hidden",
+                    whiteSpace: "nowrap",
+                    boxSizing: "border-box",
+                  }}
+                >
+                  {/* Sönük 88.8888 arka segment izi */}
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      position: "absolute",
+                      right: large ? "clamp(6px, 0.9vw, 14px)" : "clamp(5px, 0.6vw, 10px)",
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      color: "rgba(255, 25, 25, 0.14)",
+                      pointerEvents: "none",
+                      userSelect: "none",
+                    }}
+                  >
+                    88.8888
+                  </span>
+                  <span
+                    style={{
+                      position: "relative",
+                      color: "#ff1e1e",
+                      textShadow: "0 0 10px rgba(255, 30, 30, 0.95), 0 0 22px rgba(220, 38, 38, 0.5)",
+                    }}
+                  >
+                    {value}
+                  </span>
+                </div>
+              );
+
+              return (
+                <div className="d-flex flex-column w-100 flex-grow-1 p-2 p-md-3 overflow-auto" style={{ backgroundColor: "#000000" }}>
+                  <div
+                    className="d-flex flex-column flex-grow-1 rounded-3 p-2 p-md-3"
+                    style={{
+                      border: "3px solid #e2e8f0",
+                      backgroundColor: "#050505",
+                      boxShadow: "inset 0 0 24px rgba(0,0,0,1)",
+                      minHeight: 0,
+                    }}
+                  >
+                    {/* Küçük/Orta ekranlar için üst kompakt CHANGE OFFICE başlığı */}
+                    <div
+                      className="d-flex d-xl-none align-items-center justify-content-center gap-3 pb-2 mb-2"
+                      style={{ borderBottom: "1px solid rgba(226,232,240,0.28)", color: "#ffffff" }}
+                    >
+                      <span className="fw-bold" style={{ fontSize: "clamp(1.05rem, 2.5vw, 1.5rem)", letterSpacing: "3px" }}>
+                        ₺$€
+                      </span>
+                      <span className="font-digital-title fw-bold" style={{ fontSize: "clamp(0.95rem, 2.2vw, 1.35rem)", letterSpacing: "2px" }}>
+                        CHANGE OFFICE
+                      </span>
+                      <span className="fw-bold" style={{ fontSize: "clamp(1.05rem, 2.5vw, 1.5rem)", letterSpacing: "3px" }}>
+                        ₺$€
+                      </span>
+                    </div>
+
+                    {/* Üst Blok: Geniş ekranda Sol & Sağ ₺$€ CHANGE OFFICE + Ortada Büyük 3 Ana Kur */}
+                    <div
+                      className="d-flex align-items-stretch gap-2 gap-xl-3 pb-2 pb-md-3 flex-shrink-0"
+                      style={{ borderBottom: "1.5px solid rgba(226,232,240,0.35)" }}
+                    >
+                      {/* Sol Emblem (sadece xl ve üstü ekranlarda) */}
+                      <div
+                        className="d-none d-xl-flex flex-column align-items-center justify-content-center px-3 py-2 rounded-3 text-center flex-shrink-0"
+                        style={{
+                          border: "2px solid #e2e8f0",
+                          width: "clamp(135px, 12vw, 180px)",
+                          color: "#ffffff",
+                        }}
+                      >
+                        <div className="fw-bold" style={{ fontSize: "clamp(1.5rem, 2.2vw, 2.4rem)", letterSpacing: "4px" }}>
+                          ₺$€
+                        </div>
+                        <div className="font-digital-title fw-bold mt-1" style={{ fontSize: "clamp(0.9rem, 1.1vw, 1.25rem)", letterSpacing: "2px" }}>
+                          CHANGE
+                        </div>
+                        <div className="font-digital-title fw-bold" style={{ fontSize: "clamp(0.9rem, 1.1vw, 1.25rem)", letterSpacing: "2px" }}>
+                          OFFICE
+                        </div>
+                      </div>
+
+                      {/* Ortadaki Ana Kurlar (USD / EUR / GBP) - Çakışmasız CSS Grid */}
+                      <div className="d-flex flex-column flex-grow-1 justify-content-center gap-2" style={{ minWidth: 0 }}>
+                        <div
+                          className="font-digital-title fw-bold text-uppercase"
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "minmax(110px, 1.15fr) minmax(0, 1fr) minmax(0, 1fr)",
+                            gap: "clamp(6px, 1vw, 14px)",
+                            alignItems: "center",
+                            color: "#e2e8f0",
+                            fontSize: "clamp(0.68rem, 1.05vw, 1.1rem)",
+                            letterSpacing: "1px",
+                          }}
+                        >
+                          <div />
+                          <div className="text-center">{activePano?.alisKuruBasligi || "ALIŞ • BUYING"}</div>
+                          <div className="text-center">{activePano?.satisKuruBasligi || "SATIŞ • SELLING"}</div>
+                        </div>
+                        {topRows.map((satir, idx) => {
+                          const kod = (satir.gorunecekAd || satir.kod || "").toUpperCase();
+                          const sym = kod === "USD" ? "$" : kod === "EUR" ? "€" : kod === "GBP" ? "£" : "";
+                          return (
+                            <div
+                              key={satir.paraId || idx}
+                              style={{
+                                display: "grid",
+                                gridTemplateColumns: "minmax(110px, 1.15fr) minmax(0, 1fr) minmax(0, 1fr)",
+                                gap: "clamp(6px, 1vw, 14px)",
+                                alignItems: "center",
+                              }}
+                            >
+                              <div
+                                className="font-digital-title fw-bold text-white d-flex align-items-center gap-1 gap-sm-2"
+                                style={{
+                                  fontSize: "clamp(0.85rem, 1.65vw, 1.95rem)",
+                                  letterSpacing: "0.8px",
+                                  lineHeight: 1.15,
+                                  minWidth: 0,
+                                  wordBreak: "break-word",
+                                }}
+                              >
+                                {sym && <span className="text-secondary flex-shrink-0">{sym}</span>}
+                                <span>{kod}</span>
+                              </div>
+                              <div style={{ minWidth: 0 }}>
+                                {render7SegBox(formatSarrafRate(satir.dovizAlis), true)}
+                              </div>
+                              <div style={{ minWidth: 0 }}>
+                                {render7SegBox(formatSarrafRate(satir.dovizSatis), true)}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Sağ Emblem (sadece xl ve üstü ekranlarda) */}
+                      <div
+                        className="d-none d-xl-flex flex-column align-items-center justify-content-center px-3 py-2 rounded-3 text-center flex-shrink-0"
+                        style={{
+                          border: "2px solid #e2e8f0",
+                          width: "clamp(135px, 12vw, 180px)",
+                          color: "#ffffff",
+                        }}
+                      >
+                        <div className="fw-bold" style={{ fontSize: "clamp(1.5rem, 2.2vw, 2.4rem)", letterSpacing: "4px" }}>
+                          ₺$€
+                        </div>
+                        <div className="font-digital-title fw-bold mt-1" style={{ fontSize: "clamp(0.9rem, 1.1vw, 1.25rem)", letterSpacing: "2px" }}>
+                          CHANGE
+                        </div>
+                        <div className="font-digital-title fw-bold" style={{ fontSize: "clamp(0.9rem, 1.1vw, 1.25rem)", letterSpacing: "2px" }}>
+                          OFFICE
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Alt Blok: Diğer Kurlar (Responsive 1-3 Sütunlu Kırmızı Dijital LED Izgarası) */}
+                    {bottomRows.length > 0 && (
+                      <div
+                        className="pt-2 pt-md-3 flex-grow-1 overflow-auto align-content-start"
+                        style={{
+                          display: "grid",
+                          gap: "clamp(6px, 0.8vw, 12px)",
+                          gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 350px), 1fr))",
+                          minHeight: 0,
+                        }}
+                      >
+                        {bottomRows.map((satir, idx) => {
+                          const kod = (satir.gorunecekAd || satir.kod || "").toUpperCase();
+                          return (
+                            <div
+                              key={satir.paraId || idx}
+                              className="px-2 py-1.5 rounded-1"
+                              style={{
+                                display: "grid",
+                                gridTemplateColumns: "minmax(100px, 1.2fr) minmax(0, 1fr) minmax(0, 1fr)",
+                                alignItems: "center",
+                                gap: "8px",
+                                backgroundColor: "rgba(255,255,255,0.03)",
+                                border: "1px solid rgba(255,255,255,0.1)",
+                                minWidth: 0,
+                              }}
+                            >
+                              <div
+                                className="d-flex align-items-center gap-1.5 font-digital-title fw-bold text-white"
+                                style={{
+                                  fontSize: "clamp(0.78rem, 1.05vw, 1.2rem)",
+                                  lineHeight: 1.15,
+                                  minWidth: 0,
+                                  wordBreak: "break-word",
+                                }}
+                              >
+                                <span className="flex-shrink-0">{renderProductIcon(satir.kod, satir.ad)}</span>
+                                <span>{kod}</span>
+                              </div>
+                              <div style={{ minWidth: 0 }}>
+                                {render7SegBox(formatSarrafRate(satir.dovizAlis), false)}
+                              </div>
+                              <div style={{ minWidth: 0 }}>
+                                {render7SegBox(formatSarrafRate(satir.dovizSatis), false)}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </>
         )}
       </Container>

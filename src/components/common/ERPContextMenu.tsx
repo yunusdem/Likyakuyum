@@ -27,6 +27,8 @@ interface ContextMenuState {
   ekran?: string | null;
   /** sağ tıklanan yer bir tablo hücresi mi */
   tabloda?: boolean;
+  /** Döviz Fişi Düzeltme sayfasında mı */
+  isDovizDuzeltme?: boolean;
   tableActionHandler?: {
     onDeleteRow?: (rowId: string) => void;
     onAddRow?: () => void;
@@ -111,6 +113,7 @@ export const ERPContextMenu: React.FC = () => {
         tableType,
         ekran: ekranAdi(target),
         tabloda: !!target.closest("td"),
+        isDovizDuzeltme: window.location.pathname.includes("/vezne/doviz-fisi-duzeltme"),
       });
     };
 
@@ -155,6 +158,8 @@ export const ERPContextMenu: React.FC = () => {
       window.dispatchEvent(
         new CustomEvent("erp-grid-row-add", { detail: { rowId: menu.rowId, tableType: menu.tableType } })
       );
+    } else if (actionKey === "doviz-reset-numbers") {
+      window.dispatchEvent(new CustomEvent("erp-doviz-reset-numbers"));
     } else if (actionKey === "refresh") {
       window.location.reload();
     } else if (actionKey === "new-record") {
@@ -257,6 +262,16 @@ export const ERPContextMenu: React.FC = () => {
         <IconDeviceFloppy size={16} className="text-primary" />
         <span>Kaydet (F1)</span>
       </button>
+      {menu.isDovizDuzeltme && (
+        <button
+          type="button"
+          className="erp-context-menu-item text-warning-emphasis fw-semibold"
+          onClick={() => handleAction("doviz-reset-numbers")}
+        >
+          <IconRefresh size={16} className="text-warning" />
+          <span>Numaraları Sıfırla</span>
+        </button>
+      )}
       <button
         type="button"
         className="erp-context-menu-item"
