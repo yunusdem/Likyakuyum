@@ -84,6 +84,8 @@ export interface RaporKolon {
   hiza?: "left" | "right" | "center";
   bicim?: RaporBicim;
   toplam?: boolean;           // genel toplam ve grup alt toplamında toplanır
+  /** Toplamda işaret alanı: satırın bu alanı −1 ise değer toplama eksi girer (alış − satış / giriş − çıkış neti); satırda görünen değer değişmez (raporMotor toplamDegeri) */
+  toplamIsareti?: string;
   /** false → PDF'te basılmaz (ekran grid'i ve Excel'de kalır). PDF kısa ve öz tutulur (yönetici isteği 12.09.2026). */
   pdf?: boolean;
   /** KMT gösterimi (kâr-zarar): K = kur, M = miktar, T = TL kolonu. `kmt` parametresi seçilince yalnızca o gruptaki ve etiketsiz kolonlar kalır. */

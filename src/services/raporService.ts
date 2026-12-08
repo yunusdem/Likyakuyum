@@ -19,7 +19,13 @@ export interface RaporNet { arti: string; eksi: string; etiket?: string; artiHar
 export interface RaporGrup { anahtar: string; baslik: string; altToplam?: boolean; altBaslik?: string; genelToplam?: boolean; toplamEtiketi?: string; net?: RaporNet }
 /** Alt tablo (satırın ya da grubun altındaki iç tablo) */
 export interface RaporAltTablo { baslik?: string; kolonlar: RaporKolon[]; toplamEtiketi?: string }
-export interface RaporKolon { anahtar: string; baslik: string; g: number; hiza?: "left" | "right" | "center"; bicim?: RaporBicim; toplam?: boolean; pdf?: boolean; kmt?: "K" | "M" | "T" }
+export interface RaporKolon { anahtar: string; baslik: string; g: number; hiza?: "left" | "right" | "center"; bicim?: RaporBicim; toplam?: boolean; toplamIsareti?: string; pdf?: boolean; kmt?: "K" | "M" | "T" }
+/** Satırın toplam satırlarına giren değeri: kolon `toplamIsareti` taşıyorsa ve satırın o alanı eksiyse değer eksi girer (alış − satış / giriş − çıkış neti);
+ *  satırda görünen değer değişmez. Sunucudaki PDF / Excel kuralıyla aynı (Backend/src/services/rapor/raporMotor.ts toplamDegeri). */
+export const raporToplamDegeri = (r: Record<string, any>, k: Pick<RaporKolon, "anahtar" | "toplamIsareti">): number => {
+  const v = Number(r[k.anahtar]) || 0;
+  return k.toplamIsareti && Number(r[k.toplamIsareti]) < 0 ? -v : v;
+};
 export interface RaporTanim {
   kod: string; ad: string; aciklama?: string; kagit: "A4" | "A4-yatay";
   parametreler: RaporParametre[]; kolonlar: RaporKolon[];

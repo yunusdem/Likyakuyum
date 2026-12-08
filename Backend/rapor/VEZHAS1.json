@@ -99,7 +99,8 @@
       "baslik": "Has karşılığı",
       "g": 1.9,
       "bicim": "sayi4",
-      "toplam": true
+      "toplam": true,
+      "toplamIsareti": "isaret"
     },
     {
       "anahtar": "belgeNo",
@@ -133,6 +134,7 @@
       "g": 2,
       "bicim": "sayi",
       "toplam": true,
+      "toplamIsareti": "isaret",
       "pdf": false
     },
     {
@@ -164,6 +166,7 @@
       "g": 2,
       "bicim": "sayi",
       "toplam": true,
+      "toplamIsareti": "isaret",
       "pdf": false
     },
     {
@@ -180,6 +183,7 @@
       "g": 2,
       "bicim": "sayi",
       "toplam": true,
+      "toplamIsareti": "isaret",
       "kosul": "kurIkisi"
     }
   ],

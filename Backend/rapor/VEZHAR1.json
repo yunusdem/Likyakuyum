@@ -224,6 +224,7 @@
       "g": 2,
       "bicim": "sayi",
       "toplam": true,
+      "toplamIsareti": "isaret",
       "pdf": false
     },
     {
@@ -255,6 +256,7 @@
       "g": 2,
       "bicim": "sayi",
       "toplam": true,
+      "toplamIsareti": "isaret",
       "pdf": false
     },
     {
@@ -271,6 +273,7 @@
       "g": 2,
       "bicim": "sayi",
       "toplam": true,
+      "toplamIsareti": "isaret",
       "kosul": "kurIkisi"
     }
   ],

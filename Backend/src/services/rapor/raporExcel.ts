@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import type { RaporTanim, RaporFirma, RaporKolon, RaporGrup, RaporAltTablo, RaporEkTablo } from "./raporTanim.js";
-import { bicimle, bolumlereAyir, baslikMetni, etkinGruplar, genelToplamVar, netMetni, veriSatirlari } from "./raporMotor.js";
+import { bicimle, bolumlereAyir, baslikMetni, etkinGruplar, genelToplamVar, netMetni, toplamDegeri, veriSatirlari } from "./raporMotor.js";
 import { raporIsiCalistir } from "./raporIsHavuzu.js";
 
 /**
@@ -66,7 +66,7 @@ export async function raporExcelUret(p: RaporExcelGirdi): Promise<Buffer> {
   const toplam = (satirlar: Record<string, any>[], etiket: string) => {
     const t: Record<string, any> = {}; let etiketli = false;
     for (const k of kolonlar) {
-      if (k.toplam) t[k.anahtar] = satirlar.reduce((s, x) => s + (Number(x[k.anahtar]) || 0), 0);
+      if (k.toplam) t[k.anahtar] = satirlar.reduce((s, x) => s + toplamDegeri(x, k), 0);
       else if (!etiketli && ![...SAYISAL, "tarih", "tarihSaat", "saat"].includes(k.bicim || "")) { t[k.anahtar] = etiket; etiketli = true; }
     }
     if (!etiketli) t[kolonlar[0].anahtar] = etiket;
@@ -105,7 +105,7 @@ export async function raporExcelUret(p: RaporExcelGirdi): Promise<Buffer> {
       const row = ws.getRow(r++); let etiketli = false;
       ks.forEach((k, i) => {
         const c = row.getCell(i + 2);
-        if (k.toplam) hucreYaz(c, altSatirlar.reduce((t, s) => t + (Number(s[k.anahtar]) || 0), 0), k, true);
+        if (k.toplam) hucreYaz(c, altSatirlar.reduce((t, s) => t + toplamDegeri(s, k), 0), k, true);
         else if (!etiketli && !SAYISAL.includes(k.bicim || "")) { c.value = alt.toplamEtiketi || "Toplam"; c.numFmt = "@"; c.font = { size: 9, bold: true }; c.alignment = { horizontal: "left" }; etiketli = true; }
       });
     }
@@ -170,7 +170,7 @@ export async function raporExcelUret(p: RaporExcelGirdi): Promise<Buffer> {
       row.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE4E8EE" } };
     }
     if (oz.kolonlar.some(k => k.toplam)) { const t: Record<string, any> = { [oz.kolonlar[0].anahtar]: "TOPLAM" };
-      for (const k of oz.kolonlar) if (k.toplam) t[k.anahtar] = p.ozetSatirlar.reduce((a, x) => a + (Number(x[k.anahtar]) || 0), 0); yaz2(t, true); }
+      for (const k of oz.kolonlar) if (k.toplam) t[k.anahtar] = p.ozetSatirlar.reduce((a, x) => a + toplamDegeri(x, k), 0); yaz2(t, true); }
   }
 
   // Ek tablolar (iptal edilen fişler) ayrı sayfada: kendi kolonları, Döviz / Kuyum / Ticari başlık satırları ve toplam
@@ -225,7 +225,7 @@ function ekTabloSayfasi(wb: ExcelJS.Workbook, adlar: Set<string>, raporAdi: stri
   if (ks.some(k => k.toplam)) {
     const veri = veriSatirlari(et.satirlar), t: Record<string, any> = {};
     const etiketYeri = ks.find(k => !k.toplam && !say(k.bicim) && !["tarih", "tarihSaat", "saat"].includes(k.bicim || "")) || ks[0];
-    for (const k of ks) if (k.toplam) t[k.anahtar] = veri.reduce((a, x) => a + (Number(x[k.anahtar]) || 0), 0);
+    for (const k of ks) if (k.toplam) t[k.anahtar] = veri.reduce((a, x) => a + toplamDegeri(x, k), 0);
     t[etiketYeri.anahtar] = `${et.toplamEtiketi || "Toplam"} (${veri.length} satır)`;
     yaz(t, true);
   }

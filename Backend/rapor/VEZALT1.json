@@ -84,14 +84,16 @@
       "baslik": "Adet",
       "g": 0.8,
       "bicim": "tam",
-      "toplam": true
+      "toplam": true,
+      "toplamIsareti": "isaret"
     },
     {
       "anahtar": "miktar",
       "baslik": "Miktar (gr)",
       "g": 1.5,
       "bicim": "sayi",
-      "toplam": true
+      "toplam": true,
+      "toplamIsareti": "isaret"
     },
     {
       "anahtar": "milyem",
@@ -105,7 +107,8 @@
       "baslik": "Has gram",
       "g": 1.6,
       "bicim": "sayi4",
-      "toplam": true
+      "toplam": true,
+      "toplamIsareti": "isaret"
     },
     {
       "anahtar": "sekil",
@@ -150,7 +153,8 @@
       "baslik": "Tutar (TL)",
       "g": 1.9,
       "bicim": "sayi",
-      "toplam": true
+      "toplam": true,
+      "toplamIsareti": "isaret"
     },
     {
       "anahtar": "kaydeden",

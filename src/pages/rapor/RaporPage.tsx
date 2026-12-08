@@ -6,7 +6,7 @@ import { CashDeskService, type VezneItem } from "../../services/cashDeskService"
 import { ProductDefinitionService, type ProductItem } from "../../services/productDefinitionService";
 import { CariService, type CariKartItem } from "../../services/cariService";
 import {
-  RAPOR_MENU, RaporService, raporBicimle, raporSayisalMi,
+  RAPOR_MENU, RaporService, raporBicimle, raporSayisalMi, raporToplamDegeri,
   type RaporParametre, type RaporParametreDegerleri, type RaporSecimKaydi, type RaporSecimKaynagi, type RaporTanim, type RaporVeri,
   type RaporNet, type RaporGrup, type RaporAltTablo,
 } from "../../services/raporService";
@@ -489,7 +489,7 @@ export const RaporPage: React.FC<RaporPageProps> = ({ yol: propYol, isModal, onC
     const veriOlan = (s: Record<string, any>[]) => s.filter(x => x._stil !== "baslik");
     const baslikMetni = (s: Record<string, any>) => String(s._baslik ?? kolonlar.map(k => s[k.anahtar]).find(v => v !== null && v !== undefined && v !== "") ?? "");
     const toplamli = kolonlar.some(k => k.toplam);
-    const toplam = (s: Record<string, any>[]) => { const t: Record<string, any> = {}; for (const k of kolonlar) if (k.toplam) t[k.anahtar] = s.reduce((a, r) => a + (Number(r[k.anahtar]) || 0), 0); return t; };
+    const toplam = (s: Record<string, any>[]) => { const t: Record<string, any> = {}; for (const k of kolonlar) if (k.toplam) t[k.anahtar] = s.reduce((a, r) => a + raporToplamDegeri(r, k), 0); return t; };
     const cikti: G[] = [];
     const veriSatiri = (s: Record<string, any>) => {
       if (s._stil === "baslik") { cikti.push({ tur: "altBaslik", satir: s, etiket: baslikMetni(s) }); return; }
@@ -671,7 +671,7 @@ export const RaporPage: React.FC<RaporPageProps> = ({ yol: propYol, isModal, onC
                                 ? <tr key={si} className="table-secondary fw-bold"><td colSpan={ak.length}>{String(s._baslik ?? ak.map(k => s[k.anahtar]).find(v => v !== null && v !== undefined && v !== "") ?? "")}</td></tr>
                                 : <tr key={si}>{ak.map(k => <td key={k.anahtar} className={hz(k)}>{raporBicimle(s[k.anahtar], k.bicim)}</td>)}</tr>)}
                               {ak.some(k => k.toplam) && <tr className="fw-bold table-light">{ak.map((k, ki) => <td key={k.anahtar} className={hz(k)}>
-                                {k.toplam ? raporBicimle(as.filter(s => s._stil !== "baslik").reduce((t, s) => t + (Number(s[k.anahtar]) || 0), 0), k.bicim) : ki === etiketYeri ? (g.alt!.tanim.toplamEtiketi || "Toplam") : ""}</td>)}</tr>}
+                                {k.toplam ? raporBicimle(as.filter(s => s._stil !== "baslik").reduce((t, s) => t + raporToplamDegeri(s, k), 0), k.bicim) : ki === etiketYeri ? (g.alt!.tanim.toplamEtiketi || "Toplam") : ""}</td>)}</tr>}
                             </tbody>
                           </Table></td></tr>; }
                       const kalin = g.tur !== "satir";
@@ -718,7 +718,7 @@ export const RaporPage: React.FC<RaporPageProps> = ({ yol: propYol, isModal, onC
                     <tbody>
                       {ozS.map((s, i) => <tr key={i} className={s._stil === "baslik" ? "table-secondary fw-bold" : undefined}>{oz.kolonlar.map(k => <td key={k.anahtar} className={hizala(k)}>{raporBicimle(s[k.anahtar], k.bicim)}</td>)}</tr>)}
                       {oz.kolonlar.some(k => k.toplam) && <tr className="table-primary fw-bold">{oz.kolonlar.map((k, ki) => <td key={k.anahtar} className={hizala(k)}>
-                        {k.toplam ? raporBicimle(ozS.reduce((a, r) => a + (Number(r[k.anahtar]) || 0), 0), k.bicim) : ki === 0 ? "TOPLAM" : ""}</td>)}</tr>}
+                        {k.toplam ? raporBicimle(ozS.reduce((a, r) => a + raporToplamDegeri(r, k), 0), k.bicim) : ki === 0 ? "TOPLAM" : ""}</td>)}</tr>}
                     </tbody>
                   </Table></div>
                 </div>; })()}
@@ -736,7 +736,7 @@ export const RaporPage: React.FC<RaporPageProps> = ({ yol: propYol, isModal, onC
                         ? <tr key={i} className="table-secondary fw-bold"><td colSpan={et.kolonlar.length}>{s._baslik ?? ""}</td></tr>
                         : <tr key={i}>{et.kolonlar.map(k => <td key={k.anahtar} className={hizala(k)}>{raporBicimle(s[k.anahtar], k.bicim)}</td>)}</tr>)}
                       {et.kolonlar.some(k => k.toplam) && <tr className="table-primary fw-bold">{et.kolonlar.map((k, ki) => <td key={k.anahtar} className={hizala(k)}>
-                        {k.toplam ? raporBicimle(veriS.reduce((a, r) => a + (Number(r[k.anahtar]) || 0), 0), k.bicim) : ki === (etiketYeri < 0 ? 0 : etiketYeri) ? `${et.toplamEtiketi || "Toplam"} (${veriS.length})` : ""}</td>)}</tr>}
+                        {k.toplam ? raporBicimle(veriS.reduce((a, r) => a + raporToplamDegeri(r, k), 0), k.bicim) : ki === (etiketYeri < 0 ? 0 : etiketYeri) ? `${et.toplamEtiketi || "Toplam"} (${veriS.length})` : ""}</td>)}</tr>}
                     </tbody>
                   </Table></div>
                 </div>; })}

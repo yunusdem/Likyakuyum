@@ -1,7 +1,7 @@
 import { SarrafFisiPrintModalProps } from "../pages/vezne/SarrafFisiPrintModal";
 import { PerakendeFaturaModel } from "../services/perakendeService";
 import { DovizFisiPrintModalProps } from "../pages/vezne/DovizFisiPrintModal";
-import { RaporKolon, RaporTanim, RaporVeri, raporBicimle } from "../services/raporService";
+import { RaporKolon, RaporTanim, RaporVeri, raporBicimle, raporToplamDegeri } from "../services/raporService";
 
 /**
  * Telefon numarasını WhatsApp formatına temizler (boşlukları, parantezleri, vb. kaldırır, 90 ile başlatır)
@@ -662,7 +662,7 @@ export function buildRaporWhatsAppMessage(params: RaporWhatsAppParams): string {
     lines.push("━━━━━━━━━━━━━━━━━━━━");
     lines.push("📈 *GENEL TOPLAMLAR:*");
     toplamKolonlar.forEach((k) => {
-      const top = veri.satirlar.reduce((acc, r) => acc + (Number(r[k.anahtar]) || 0), 0);
+      const top = veri.satirlar.reduce((acc, r) => acc + raporToplamDegeri(r, k), 0);
       const bicimli = raporBicimle(top, k.bicim);
       lines.push(`• *${k.baslik}:* ${bicimli}`);
     });

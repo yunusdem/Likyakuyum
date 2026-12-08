@@ -159,7 +159,10 @@ export const VEZNE_TEMEL_SORGULARI: Record<string, Sorgu> = {
       .map((r: any) => { const id = Number(r.paraId), giris = Number(r.giris) || 0, cikis = Number(r.cikis) || 0, miktar = giris || cikis;
         const secilenKur = kur.kurlar.get(id) ?? 0, ks = kur.satisKurlari.get(id) ?? 0, belgeli = FIS_BELGELERI.includes(Number(r.belgeTipi));
         const ortak = { ...r, belgeTipi: VEZNE_BELGE[Number(r.belgeTipi)] || "", yon: giris ? "<<" : ">>", tip: belgeli ? (Number(r.fisTip) === 1 ? "Satış" : "Alış") : "", giris, cikis,
-          belgeNo: r.belgeNo || r.aciklama, vezneBaslik: `${r.vezneKod} — ${r.vezneAd}` };
+          belgeNo: r.belgeNo || r.aciklama, vezneBaslik: `${r.vezneKod} — ${r.vezneAd}`,
+          // Tutar / seçilen kurla TL / satış kuruyla TL toplamları net (giriş − çıkış): çıkış satırı toplama eksi girer, satırda pozitif görünür
+          // (tanımda toplamIsareti). Komisyon ve BSMV her iki yönde alınır, brüt toplanır.
+          isaret: giris ? 1 : -1 };
         // Fişin ödeme ayağı (döviz fişinin TL ödemesi, sarraf fişinin vezneden ödemesi): satırların karşılığıdır; miktar ve "seçilen kurla TL" kolonlarına yazılırsa aynı fiş iki kez toplanır
         if (Number(r.ayak) === 1) return { ...ortak, aciklama: `${r.aciklama} — ödeme`, miktar: null, kur: null, tutar: 0, komisyon: 0, bmv: 0, secilenKur: null, secilenTl: 0, kurSatis: null, tlSatis: 0 };
         return { ...ortak, miktar, kur: Number(r.kur) || 0, tutar: Number(r.tutar) || 0, komisyon: Number(r.komisyon) || 0, bmv: Number(r.bmv) || 0,
@@ -235,6 +238,9 @@ export const VEZNE_TEMEL_SORGULARI: Record<string, Sorgu> = {
           vezneBaslik: `${r.vezneKod} — ${r.vezneAd}`,
           milyem,
           hasKarsiligi,
+          // Has karşılığı (özetteki Net Has ile aynı) ve TL kolonlarının toplamı net (giriş − çıkış): çıkış satırı toplama eksi girer, satırda pozitif
+          // görünür (tanımda toplamIsareti). Komisyon ve BSMV brüt toplanır.
+          isaret: giris ? 1 : -1,
         };
         if (Number(r.ayak) === 1) return { ...ortak, aciklama: `${r.aciklama} — ödeme`, miktar: null, kur: null, tutar: 0, komisyon: 0, bmv: 0, secilenKur: null, secilenTl: 0, kurSatis: null, tlSatis: 0 };
         return {
@@ -392,6 +398,9 @@ export const VEZNE_TEMEL_SORGULARI: Record<string, Sorgu> = {
           ...r,
           vezneBaslik: `${r.vezneKod} — ${r.vezneAd}`,
           tip: Number(r.tipKod) === 1 ? "Satış" : "Alış",
+          // Alış vezneye giriş, satış çıkış (kaynak.ts vezne hareketleriyle aynı yön): adet / gram / has / tutar toplamları alış − satış (tanımda toplamIsareti);
+          // satırda değer pozitif görünür. İşçilik toplamı ALTISC1 gibi brüttür
+          isaret: Number(r.tipKod) === 1 ? -1 : 1,
           adet: Number(r.adet) || 0,
           miktar,
           milyem: Number(r.milyem) || 0,
@@ -422,14 +431,16 @@ export const VEZNE_TEMEL_SORGULARI: Record<string, Sorgu> = {
     const urunler = [...oz.values()];
     const ozet: Satir[] = paraBasliklariEkle(urunler, { grupla: o => pg.grup(o), alan: "cins" });
     if (urunler.length > 1) {
+      // Genel toplam net: alış − satış (ana tablonun toplamıyla aynı kural); işçilik brüt
+      const net = (a: string) => urunler.reduce((s, o) => s + (o.tip === "Satış" ? -1 : 1) * (o[a] || 0), 0);
       ozet.push({ cins: "Toplam", _baslik: "Toplam", _stil: "baslik" }, {
         cins: "GENEL TOPLAM",
         tip: "",
-        adet: urunler.reduce((s, o) => s + (o.adet || 0), 0),
-        miktar: urunler.reduce((s, o) => s + (o.miktar || 0), 0),
-        hasGram: urunler.reduce((s, o) => s + (o.hasGram || 0), 0),
+        adet: net("adet"),
+        miktar: net("miktar"),
+        hasGram: net("hasGram"),
         iscilikTutari: urunler.reduce((s, o) => s + (o.iscilikTutari || 0), 0),
-        tutar: urunler.reduce((s, o) => s + (o.tutar || 0), 0),
+        tutar: net("tutar"),
       });
     }
 
