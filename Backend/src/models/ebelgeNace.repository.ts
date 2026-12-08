@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { DbContext } from "./ebelgeSql.repository.js";
@@ -13,7 +14,7 @@ export interface NaceKaydi {
   oranlar: number[];
 }
 
-const hazirlanan = new Set<string>();
+const hazirlanan = hazirlikKumesi();
 
 export class EbelgeNaceRepository {
   private static async pool(ctx?: DbContext) {

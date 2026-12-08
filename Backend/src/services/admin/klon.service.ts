@@ -106,7 +106,116 @@ const sqlHataMetni = (err: any, ctx: { dbName: string; dbUser: string; sablon: s
   return msg.slice(0, 300);
 };
 
-const sablonYolu = (): Promise<string> => AyarSqlRepository.oku("SABLON_YEDEK_DOSYASI");
+export const sablonYolu = (): Promise<string> => AyarSqlRepository.oku("SABLON_YEDEK_DOSYASI");
+
+/**
+ * Şablon veritabanının (LIKYA_SABLON) sahibi klon hesabı olmalı: yedeğin içindeki dbo kimliği o hesaba bağlı kalır; değilse geri
+ * yüklenen veritabanına bu hesap giremez ve silemez (yarım kalırdı). master üzerinde, klon hesabıyla çağrılır.
+ */
+export const sablonSahibiniDenetle = async (pool: sql.ConnectionPool): Promise<void> => {
+  const sablonSahibi = await pool.request().query(`SELECT SUSER_SNAME(owner_sid) AS SAHIP FROM sys.databases WHERE name = N'LIKYA_SABLON'`);
+  const sahipAdi = sablonSahibi.recordset[0]?.SAHIP;
+  if (sahipAdi && String(sahipAdi).toLowerCase() !== env.KLON_DB_USER.toLowerCase()) {
+    throw ApiError.badRequest(
+      `Şablonun (LIKYA_SABLON) sahibi ${sahipAdi}; ${env.KLON_DB_USER} olmalı. Sunucuda docs/sql/SABLON_SAHIPLIGI.sql betiği çalıştırılmalı.`
+    );
+  }
+};
+
+/**
+ * Şablon yedeğini `dbName` adıyla geri yükler (dosyalar sunucunun varsayılan klasörüne `dosyaAdi`.mdf / _log.ldf), sahibini doğrular ve
+ * AUTO_CLOSE'u kapatır. master üzerinde, klon hesabıyla çağrılır. Veritabanı açıldıysa (hata sonradan çıksa da) `acildi` çağrılır.
+ */
+export const sablondanGeriYukle = async (
+  pool: sql.ConnectionPool,
+  d: { dbName: string; sablon: string; dosyaAdi?: string; acildi?: () => void }
+): Promise<void> => {
+  const dosyaAdi = d.dosyaAdi || d.dbName;
+  const yollar = (
+    await pool.request().query(`SELECT CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS nvarchar(260)) AS VERI,
+                                       CAST(SERVERPROPERTY('InstanceDefaultLogPath') AS nvarchar(260)) AS LOG`)
+  ).recordset[0];
+  const dosyalar = await pool.request().input("yol", sql.NVarChar(400), d.sablon).query(`RESTORE FILELISTONLY FROM DISK = @yol`);
+  let veriSira = 0;
+  const move = (dosyalar.recordset as any[])
+    .map((f) => {
+      const log = String(f.Type).toUpperCase() === "L";
+      const hedef = log ? `${yollar.LOG}${dosyaAdi}_log.ldf` : `${yollar.VERI}${dosyaAdi}${veriSira++ === 0 ? ".mdf" : `_${veriSira}.ndf`}`;
+      return `MOVE ${nm(String(f.LogicalName))} TO ${nm(hedef)}`;
+    })
+    .join(", ");
+  if (!move) throw new Error("Şablon yedeğinde dosya bulunamadı.");
+
+  await pool
+    .request()
+    .input("yol", sql.NVarChar(400), d.sablon)
+    .query(`RESTORE DATABASE ${kd(d.dbName)} FROM DISK = @yol WITH RECOVERY, ${move}`);
+  d.acildi?.();
+
+  // Sahibi likya_klon olmalı: sonra yalnız bu hesap silebilsin ve şablondaki hiçbir kullanıcı taşınmamış olsun
+  const sahip = await pool
+    .request()
+    .input("db", sql.NVarChar(128), d.dbName)
+    .query(`SELECT SUSER_SNAME(owner_sid) AS SAHIP FROM sys.databases WHERE name = @db`);
+  if (String(sahip.recordset[0]?.SAHIP || "").toLowerCase() !== env.KLON_DB_USER.toLowerCase()) {
+    throw new Error("Yeni veritabanının sahibi doğrulanamadı.");
+  }
+
+  // SQL Express'te geri yüklenen veritabanı AUTO_CLOSE açık gelir: son bağlantı kapanınca kapanır, sonraki girişte
+  // yeniden açılıp kurtarma çalıştırır; yoğunlukta girişler düşer (01.12.2026 kesintisi). Firma veritabanı açık kalmalı.
+  await pool
+    .request()
+    .batch(`ALTER DATABASE ${kd(d.dbName)} SET AUTO_CLOSE OFF WITH NO_WAIT;`)
+    .catch((err: any) => logger.warn(`[KLON] ${d.dbName} AUTO_CLOSE kapatılamadı: ${err?.message || err}`));
+};
+
+/** Klon hesabı yeni veritabanına girebiliyor mu (şablonun sahibi yanlışsa giremez). */
+export const yeniVeritabaninaGir = async (dbName: string): Promise<void> => {
+  const havuz = await klonHavuzu(dbName).catch((err: any) => {
+    if (String(err?.message || "").includes("Login failed")) {
+      throw ApiError.badRequest(
+        `Klonlama hesabı yeni veritabanına (${dbName}) giremedi; şablonun sahibi ${env.KLON_DB_USER} olmalı (docs/sql/SABLON_SAHIPLIGI.sql).`
+      );
+    }
+    throw err;
+  });
+  havuz.close().catch(() => undefined);
+};
+
+/**
+ * Şablondan yeni açılmış veritabanını firmaya hazırlar (klon hesabıyla, o veritabanında): şema göçleri, şablon ürünlerinin
+ * temizliği, firma girişine db_owner yetkisi, firma bilgileri (TODVZ_TANIM).
+ */
+export const yeniVeritabaniniHazirla = async (
+  pool: sql.ConnectionPool,
+  d: { dbUser: string; unvan: string; vknTckn?: string | null; adres?: string | null; telefon?: string | null; eposta?: string | null }
+): Promise<{ goc: { onceki: number; sonraki: number; uygulanan: string[] }; urunTemizligi: UrunTemizligi }> => {
+  // Şablon yedeği yalnız canlı sürüm yayınında yenilenir; arada eklenen göçler (ör. kullanıcı kartı kolonları) yedekte yoktur.
+  // Firma, çalışan kodun beklediği şemayla açılsın: ilk kullanıcı kaydı eksik kolonda düşmesin (30.11.2026, OZKAN001).
+  // Veritabanının sahibi klon hesabı olduğundan DDL yetkisi vardır; bir göç hata verirse oluşturma tamamen geri alınır.
+  const goc = await semaGocUygula(pool);
+  // Şablonda kalmış kaynak firma ürünleri yeni firmaya geçmesin: hiç fişi yokken vezne eksi başlıyordu (04.12.2026, sablonTemizligi.ts).
+  // Şablon yedeği eski olsa da (yayından önce açılan firma, eski exe paketi) firma temiz açılır.
+  const urunTemizligi = await sablonUrunleriniTemizle(pool);
+  await pool.request().batch(`CREATE USER ${kd(d.dbUser)} FOR LOGIN ${kd(d.dbUser)}; ALTER ROLE [db_owner] ADD MEMBER ${kd(d.dbUser)};`);
+  await pool
+    .request()
+    .input("unvan", sql.NVarChar(200), d.unvan.trim())
+    .input("vkn", sql.NVarChar(20), (d.vknTckn || "").trim())
+    .input("adres", sql.NVarChar(500), (d.adres || "").trim())
+    .input("telefon", sql.NVarChar(30), (d.telefon || "").trim())
+    .input("eposta", sql.NVarChar(150), (d.eposta || "").trim())
+    .query(`
+      IF OBJECT_ID('dbo.TODVZ_TANIM') IS NOT NULL
+        UPDATE dbo.TODVZ_TANIM SET
+          FIRMA_ADI       = LEFT(@unvan,   COL_LENGTH('dbo.TODVZ_TANIM', 'FIRMA_ADI')),
+          VERGI_KIMLIK_NO = LEFT(@vkn,     COL_LENGTH('dbo.TODVZ_TANIM', 'VERGI_KIMLIK_NO')),
+          ADRES           = LEFT(@adres,   COL_LENGTH('dbo.TODVZ_TANIM', 'ADRES')),
+          TELEFON         = LEFT(@telefon, COL_LENGTH('dbo.TODVZ_TANIM', 'TELEFON')),
+          EPOSTA          = LEFT(@eposta,  COL_LENGTH('dbo.TODVZ_TANIM', 'EPOSTA'));
+    `);
+  return { goc, urunTemizligi };
+};
 
 export class KlonService {
   public static durum(): { klonAcik: boolean; sunucu: string } {
@@ -163,57 +272,14 @@ export class KlonService {
           .request()
           .input("db", sql.NVarChar(128), dbName)
           .input("giris", sql.NVarChar(128), dbUser)
-          .query(`SELECT DB_ID(@db) AS DBID, SUSER_ID(@giris) AS GIRIS,
-                         CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS nvarchar(260)) AS VERI,
-                         CAST(SERVERPROPERTY('InstanceDefaultLogPath') AS nvarchar(260)) AS LOG`);
+          .query(`SELECT DB_ID(@db) AS DBID, SUSER_ID(@giris) AS GIRIS`);
         const r = on.recordset[0];
         // Şablonun sahibi likya_klon değilse geri yüklenen veritabanına bu hesap giremez ve silemez (yarım kalırdı)
-        const sablonSahibi = await pool
-          .request()
-          .query(`SELECT SUSER_SNAME(owner_sid) AS SAHIP FROM sys.databases WHERE name = N'LIKYA_SABLON'`);
-        const sahipAdi = sablonSahibi.recordset[0]?.SAHIP;
-        if (sahipAdi && String(sahipAdi).toLowerCase() !== env.KLON_DB_USER.toLowerCase()) {
-          throw ApiError.badRequest(
-            `Şablonun (LIKYA_SABLON) sahibi ${sahipAdi}; ${env.KLON_DB_USER} olmalı. Sunucuda docs/sql/SABLON_SAHIPLIGI.sql betiği çalıştırılmalı.`
-          );
-        }
+        await sablonSahibiniDenetle(pool);
         if (r.DBID !== null) throw ApiError.conflict(`${dbName} adlı bir veritabanı sunucuda zaten var.`);
         if (r.GIRIS !== null) throw ApiError.conflict(`${dbUser} adlı bir SQL girişi sunucuda zaten var.`);
 
-        const dosyalar = await pool.request().input("yol", sql.NVarChar(400), sablon).query(`RESTORE FILELISTONLY FROM DISK = @yol`);
-        let veriSira = 0;
-        const move = (dosyalar.recordset as any[])
-          .map((f) => {
-            const log = String(f.Type).toUpperCase() === "L";
-            const hedef = log
-              ? `${r.LOG}${dbName}_log.ldf`
-              : `${r.VERI}${dbName}${veriSira++ === 0 ? ".mdf" : `_${veriSira}.ndf`}`;
-            return `MOVE ${nm(String(f.LogicalName))} TO ${nm(hedef)}`;
-          })
-          .join(", ");
-        if (!move) throw new Error("Şablon yedeğinde dosya bulunamadı.");
-
-        await pool
-          .request()
-          .input("yol", sql.NVarChar(400), sablon)
-          .query(`RESTORE DATABASE ${kd(dbName)} FROM DISK = @yol WITH RECOVERY, ${move}`);
-        dbAcildi = true;
-
-        // Sahibi likya_klon olmalı: sonra yalnız bu hesap silebilsin ve şablondaki hiçbir kullanıcı taşınmamış olsun
-        const sahip = await pool
-          .request()
-          .input("db", sql.NVarChar(128), dbName)
-          .query(`SELECT SUSER_SNAME(owner_sid) AS SAHIP FROM sys.databases WHERE name = @db`);
-        if (String(sahip.recordset[0]?.SAHIP || "").toLowerCase() !== env.KLON_DB_USER.toLowerCase()) {
-          throw new Error("Yeni veritabanının sahibi doğrulanamadı.");
-        }
-
-        // SQL Express'te geri yüklenen veritabanı AUTO_CLOSE açık gelir: son bağlantı kapanınca kapanır, sonraki girişte
-        // yeniden açılıp kurtarma çalıştırır; yoğunlukta girişler düşer (01.12.2026 kesintisi). Firma veritabanı açık kalmalı.
-        await pool
-          .request()
-          .batch(`ALTER DATABASE ${kd(dbName)} SET AUTO_CLOSE OFF WITH NO_WAIT;`)
-          .catch((err: any) => logger.warn(`[KLON] ${dbName} AUTO_CLOSE kapatılamadı: ${err?.message || err}`));
+        await sablondanGeriYukle(pool, { dbName, sablon, acildi: () => (dbAcildi = true) });
 
         await pool.request().batch(
           `CREATE LOGIN ${kd(dbUser)} WITH PASSWORD = ${nm(dbSifre)}, CHECK_POLICY = ON, CHECK_EXPIRATION = OFF, DEFAULT_DATABASE = ${kd(dbName)};`
@@ -221,43 +287,12 @@ export class KlonService {
         girisAcildi = true;
       });
 
-      // 2) Yeni veritabanında: firma girişine yetki + firma bilgilerini TODVZ_TANIM'a yaz
-      const yeniDbHavuzu = await klonHavuzu(dbName).catch((err: any) => {
-        if (String(err?.message || "").includes("Login failed")) {
-          throw ApiError.badRequest(
-            `Klonlama hesabı yeni veritabanına (${dbName}) giremedi; şablonun sahibi ${env.KLON_DB_USER} olmalı (docs/sql/SABLON_SAHIPLIGI.sql).`
-          );
-        }
-        throw err;
-      });
-      yeniDbHavuzu.close().catch(() => undefined);
+      // 2) Yeni veritabanında: şema göçleri + şablon ürün temizliği + firma girişine yetki + firma bilgileri (TODVZ_TANIM)
+      await yeniVeritabaninaGir(dbName);
       let goc: { onceki: number; sonraki: number; uygulanan: string[] } = { onceki: 0, sonraki: 0, uygulanan: [] };
       let urunTemizligi: UrunTemizligi = [];
       await klonIle(dbName, async (pool) => {
-        // Şablon yedeği yalnız canlı sürüm yayınında yenilenir; arada eklenen göçler (ör. kullanıcı kartı kolonları) yedekte yoktur.
-        // Firma, çalışan kodun beklediği şemayla açılsın: ilk kullanıcı kaydı eksik kolonda düşmesin (30.11.2026, OZKAN001).
-        // Veritabanının sahibi klon hesabı olduğundan DDL yetkisi vardır; bir göç hata verirse oluşturma tamamen geri alınır.
-        goc = await semaGocUygula(pool);
-        // Şablonda kalmış kaynak firma ürünleri yeni firmaya geçmesin: hiç fişi yokken vezne eksi başlıyordu (04.12.2026, sablonTemizligi.ts).
-        // Şablon yedeği eski olsa da (yayından önce açılan firma, eski exe paketi) firma temiz açılır.
-        urunTemizligi = await sablonUrunleriniTemizle(pool);
-        await pool.request().batch(`CREATE USER ${kd(dbUser)} FOR LOGIN ${kd(dbUser)}; ALTER ROLE [db_owner] ADD MEMBER ${kd(dbUser)};`);
-        await pool
-          .request()
-          .input("unvan", sql.NVarChar(200), girdi.unvan.trim())
-          .input("vkn", sql.NVarChar(20), (girdi.vknTckn || "").trim())
-          .input("adres", sql.NVarChar(500), (girdi.adres || "").trim())
-          .input("telefon", sql.NVarChar(30), (girdi.telefon || "").trim())
-          .input("eposta", sql.NVarChar(150), (girdi.eposta || "").trim())
-          .query(`
-            IF OBJECT_ID('dbo.TODVZ_TANIM') IS NOT NULL
-              UPDATE dbo.TODVZ_TANIM SET
-                FIRMA_ADI       = LEFT(@unvan,   COL_LENGTH('dbo.TODVZ_TANIM', 'FIRMA_ADI')),
-                VERGI_KIMLIK_NO = LEFT(@vkn,     COL_LENGTH('dbo.TODVZ_TANIM', 'VERGI_KIMLIK_NO')),
-                ADRES           = LEFT(@adres,   COL_LENGTH('dbo.TODVZ_TANIM', 'ADRES')),
-                TELEFON         = LEFT(@telefon, COL_LENGTH('dbo.TODVZ_TANIM', 'TELEFON')),
-                EPOSTA          = LEFT(@eposta,  COL_LENGTH('dbo.TODVZ_TANIM', 'EPOSTA'));
-          `);
+        ({ goc, urunTemizligi } = await yeniVeritabaniniHazirla(pool, { ...girdi, dbUser }));
       });
 
       // 3) Firmanın kendi girişiyle bağlanılabildiğini doğrula

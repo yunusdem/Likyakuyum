@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { logger } from "../utils/logger.js";
 import { VEZNE_HAREKET_KOLONLARI, belgeTablolari, vezneHareketleriSql } from "../services/rapor/kaynak.js";
@@ -10,7 +11,7 @@ import { VEZNE_HAREKET_KOLONLARI, belgeTablolari, vezneHareketleriSql } from "..
  * Raporlar bu kayıtları "Bakiye düzeltme" vezne hareketi olarak okur (kaynak.ts, belge 8): anlık bakiye = belgelerden hesaplanan bakiye.
  * MIKTAR işaretlidir: artı vezneye giriş, eksi çıkış. TARIH iş günüdür (saat yok).
  */
-const kurulanlar = new Set<string>();
+const kurulanlar = hazirlikKumesi();
 
 export class VezneBakiyeDuzeltmeSqlRepository {
   /** Tablo yoksa kurar ve açılış farkını bir kez yazar. Aynı veritabanı için süreç boyunca bir kez çalışır. */

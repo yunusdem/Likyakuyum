@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { DbContext } from "./ebelgeSql.repository.js";
@@ -19,7 +20,7 @@ export interface YerelTaslakKaydet {
   tutar?: number | null; paraBirimi?: string | null; icerik: unknown;
 }
 
-const hazirlanan = new Set<string>();
+const hazirlanan = hazirlikKumesi();
 const OZET = `ID id, RTRIM(BELGE_TURU) belgeTuru, BELGE_NO belgeNo, ALICI_VKN aliciVkn, ALICI_UNVAN aliciUnvan,
   TUTAR tutar, PARA_BIRIMI paraBirimi, OLUSTURAN olusturan, OLUSTURMA_TARIHI olusturmaTarihi, GUNCELLEME_TARIHI guncellemeTarihi`;
 

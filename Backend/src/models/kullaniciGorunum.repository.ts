@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool, getPoolKey } from "../config/mssql.config.js";
 
@@ -22,7 +23,7 @@ BEGIN
   );
 END;`;
 
-const hazirHavuzlar = new Set<string>();
+const hazirHavuzlar = hazirlikKumesi();
 
 export class KullaniciGorunumRepository {
   private static async pool(ctx?: DbContext): Promise<sql.ConnectionPool> {

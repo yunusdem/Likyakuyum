@@ -46,6 +46,27 @@ export class AdminLogSqlRepository {
     return t ? new Date(t).toISOString() : null;
   }
 
+  /**
+   * sonIslemZamani gibi; ayrıca gerçek UTC zamanı. TARIH sunucunun yerel saatiyle (GETDATE) yazılır ve sürücü onu UTC sayar; JS'te
+   * new Date().toISOString() ile yazılmış zamanlarla (ör. aktarım raporu) kıyas için `utc` kullanılır, öteki işlem kayıtlarıyla `yerel`.
+   */
+  public static async sonIslemZamanlari(
+    islem: AdminIslem,
+    hedefTur: string,
+    hedefId: string | number
+  ): Promise<{ yerel: string; utc: string } | null> {
+    const pool = await getAdminPool();
+    const r = await pool
+      .request()
+      .input("islem", sql.VarChar(40), islem)
+      .input("hedefTur", sql.VarChar(20), hedefTur)
+      .input("hedefId", sql.VarChar(50), String(hedefId))
+      .query(`SELECT TOP 1 TARIH, DATEADD(MINUTE, DATEDIFF(MINUTE, GETDATE(), GETUTCDATE()), TARIH) AS UTC
+              FROM dbo.ADM_ISLEM_LOG WHERE ISLEM = @islem AND HEDEF_TUR = @hedefTur AND HEDEF_ID = @hedefId ORDER BY LOG_ID DESC`);
+    const x = r.recordset[0];
+    return x?.TARIH ? { yerel: new Date(x.TARIH).toISOString(), utc: new Date(x.UTC).toISOString() } : null;
+  }
+
   /** Denetim izi. eski/yeni değerler JSON'a çevrilir; çağıran buraya şifre/hash KOYMAMALIDIR. */
   public static async islemLogu(kayit: {
     adminId: number | null;

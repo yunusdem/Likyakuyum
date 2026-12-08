@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { logger } from "../utils/logger.js";
@@ -158,7 +159,7 @@ export interface EbelgeLogKaydi {
  * (bkz. banknotSql.repository.ts / kurSql.repository.ts).
  */
 export class EbelgeSqlRepository {
-  private static ensuredKeys = new Set<string>();
+  private static ensuredKeys = hazirlikKumesi();
 
   public static async ensureTablesExist(pool: sql.ConnectionPool): Promise<void> {
     const cfg = (pool as any).config || {};

@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool, getPoolKey } from "../config/mssql.config.js";
 import { logger } from "../utils/logger.js";
@@ -35,7 +36,7 @@ export type VezneSayimDbContext = { dbServer?: string; dbName?: string };
 
 export class VezneParaSayimSqlRepository {
   /** Tabloları denetlenmiş veritabanları (sunucu:port:veritabanı) */
-  private static kurulanlar = new Set<string>();
+  private static kurulanlar = hazirlikKumesi();
 
   public static async ensureTablesAndProcedures(ctx?: VezneSayimDbContext): Promise<void> {
     const anahtar = getPoolKey(ctx?.dbServer, ctx?.dbName);

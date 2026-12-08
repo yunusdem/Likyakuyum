@@ -152,6 +152,25 @@ export interface FirmaDto {
   bildirilenKullaniciSayisi: number | null;
 }
 
+/** "Şimdi Kalıcı Sil" onay penceresi */
+export interface SifirlamaBilgisi {
+  sifirlanamazNedeni: string | null;
+  kalacakKullanicilar: { kullaniciAdi: string; adSoyad: string | null }[];
+  silinecekKullanicilar: { kullaniciAdi: string; adSoyad: string | null }[];
+  /** GİB'e gönderilmiş e-belge; null = okunamadı */
+  gonderilenEBelge: number | null;
+  mobilErisim: number;
+}
+
+export interface SifirlamaSonucu {
+  firma: FirmaDto;
+  yedekDosya: string;
+  kalanKullanicilar: string[];
+  silinenKullanicilar: string[];
+  notlar: string[];
+  sureSn: number;
+}
+
 export interface FirmaGirdi {
   firmaKodu: string;
   /** Firmanın müşteri numarası (ör. D20AC0001); benzersiz */
@@ -775,6 +794,8 @@ export const adminApi = {
   firmaSilmeDurumu: (firmaId: number) => istek<{ silinemezNedeni: string | null }>("GET", `/firmalar/${firmaId}/silme-durumu`),
   firmaSil: (firmaId: number, onay: string) => istek<FirmaDto>("POST", `/firmalar/${firmaId}/sil`, { onay }),
   firmaSilmeyiGeriAl: (firmaId: number) => istek<FirmaDto>("POST", `/firmalar/${firmaId}/sil/geri-al`),
+  firmaSifirlamaBilgisi: (firmaId: number) => istek<SifirlamaBilgisi>("GET", `/firmalar/${firmaId}/sifirlama-bilgisi`),
+  firmaSifirla: (firmaId: number, onay: string) => istek<SifirlamaSonucu>("POST", `/firmalar/${firmaId}/sifirla`, { onay }),
   firmaBulutEkle: (veri: BulutFirmaGirdi) =>
     istek<{ firma: FirmaDto; ilkKullanici: { kullaniciAdi: string; geciciSifre: string } }>("POST", "/firmalar/bulut", veri),
   firmaGuncelle: (firmaId: number, veri: FirmaGirdi) => istek<FirmaDto>("PUT", `/firmalar/${firmaId}`, veri),

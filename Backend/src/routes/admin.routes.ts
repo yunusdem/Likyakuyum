@@ -114,6 +114,8 @@ router.post("/firmalar/:id/yedek/baglanti", validate(adminIdSchema), FirmaContro
 router.get("/firmalar/:id/silme-durumu", validate(adminIdSchema), FirmaController.silmeDurumu);
 router.post("/firmalar/:id/sil", validate(firmaSilSchema), FirmaController.sil);
 router.post("/firmalar/:id/sil/geri-al", validate(adminIdSchema), FirmaController.silmeyiGeriAl);
+router.get("/firmalar/:id/sifirlama-bilgisi", validate(adminIdSchema), FirmaController.sifirlamaBilgisi);
+router.post("/firmalar/:id/sifirla", validate(firmaSilSchema), FirmaController.sifirla);
 router.get("/firmalar/:id", validate(adminIdSchema), FirmaController.getir);
 router.put("/firmalar/:id", validate(firmaGuncelleSchema), FirmaController.guncelle);
 router.put("/firmalar/:id/durum", validate(firmaDurumSchema), FirmaController.durum);

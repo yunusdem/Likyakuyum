@@ -165,6 +165,30 @@ export class KullaniciSqlRepository {
     return r.rowsAffected[0] || 0;
   }
 
+  /**
+   * Firmanın verilen merkez hesaplarını siler (firma sıfırlamada yönetici dışındakiler, docs/FIRMA_SIFIRLAMA_YOL_HARITASI.md K1).
+   * Hesaba yabancı anahtarla bağlı tablo yok; oturum / destek kayıtları kullanıcı adını ayrıca tuttuğu için geçmiş okunur kalır.
+   * Şifre kasasındaki kayıtları (admin "Şifreler") da silinir: silinen hesabın şifresi saklanmasın.
+   */
+  public static async firmaKullanicilariniSil(firmaId: number, kullaniciIdler: number[]): Promise<number> {
+    const idler = [...new Set(kullaniciIdler.filter((x) => Number.isInteger(x) && x > 0))];
+    if (!idler.length) return 0;
+    const pool = await getAdminPool();
+    // idler yukarıda tamsayıya süzüldü; liste doğrudan yazılır (STRING_SPLIT eski uyumluluk düzeyinde yok)
+    const liste = idler.join(",");
+    const r = await pool.request().input("f", sql.Int, firmaId).query(`
+      SET XACT_ABORT ON;
+      BEGIN TRAN;
+      IF OBJECT_ID('dbo.ADM_SIFRE_KASASI') IS NOT NULL
+        EXEC sp_executesql N'DELETE S FROM dbo.ADM_SIFRE_KASASI S JOIN dbo.ADM_KULLANICI K ON K.KULLANICI_ID = S.KAYIT_ID
+                              WHERE S.TUR = ''FIRMA'' AND K.FIRMA_ID = @f AND K.KULLANICI_ID IN (${liste})', N'@f INT', @f = @f;
+      DELETE FROM dbo.ADM_KULLANICI WHERE FIRMA_ID = @f AND KULLANICI_ID IN (${liste});
+      DECLARE @n INT = @@ROWCOUNT;
+      COMMIT;
+      SELECT @n AS N;`);
+    return Number(r.recordset[0]?.N) || 0;
+  }
+
   public static async sifreGuncelle(kullaniciId: number, sifreHash: string, sifreDegismeli: boolean): Promise<void> {
     const pool = await getAdminPool();
     await pool
