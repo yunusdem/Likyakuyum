@@ -7,6 +7,7 @@ import { logger } from "../utils/logger.js";
 import { PERAKENDE_EVRAK_TURU } from "../services/ebelgePerakende.js";
 import { PerakendeSqlRepository } from "./perakendeSql.repository.js";
 import { PosEntegrasyonSqlRepository } from "./posEntegrasyonSql.repository.js";
+import { gibeGonderildiMi } from "./ebelgeGonderimKilidi.js";
 
 export type KaynakKimlik = { evrakTuru: number; belgeId: number; belgeTuru: number; belgeNo?: string };
 /** Perakende fişi (TODVZ_FATURA) — docs/PERAKENDE_EBELGE_YOL_HARITASI.md P11 */
@@ -83,6 +84,24 @@ export function kaynakGorunenDurum(k: { durum?: string | null; fisIptal?: number
 }
 /** Kaynak listesinde dönen en çok satır (K2): fazlası için tarih aralığı daraltılır */
 export const KAYNAK_LISTE_SINIRI = 2000;
+/**
+ * Gayri resmi fiş (docs/KAYNAK_GAYRI_RESMI.md G1): fişin istatistik kodunun Fiş Dizayn Tipi 1. e-Belgeye konu değildir: Kaynak
+ * listesine gelmez, hazırlanmaz, gönderilmez (G2). Programın öteki yerlerindeki kuralla aynı (ISNULL(IST.FIS_DIZAYN_TIPI,0) <> 1).
+ */
+export const GAYRI_RESMI_DIZAYN_TIPI = 1;
+export const GAYRI_RESMI_ENGELI = 'Gayri resmi fiş (istatistik kodunun Fiş Dizayn Tipi 1): e-Belge gönderilmez.';
+/** Fişin istatistik kolonu verilir (ör. F.ISTATISTIK_ID); istatistiği olmayan fiş gayri resmi sayılmaz */
+export const gayriResmiSql = (istatistikKolonu: string) =>
+  `EXISTS (SELECT 1 FROM dbo.TODVZ_ISTATISTIK GRI WHERE GRI.ISTATISTIK_ID=${istatistikKolonu} AND GRI.FIS_DIZAYN_TIPI=${GAYRI_RESMI_DIZAYN_TIPI})`;
+/** GİB'e ulaşmış belgenin giden durumları (gönderilmiş / kuyrukta / iptal sürecinde): ebelgeGonderimKilidi.gibeGonderildiMi ile aynı */
+const GIB_GIDEN_DURUMLARI = "'GONDERILDI','KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR','IPTAL_EDILIYOR','IPTAL_BELIRSIZ','IPTAL'";
+/**
+ * Liste satırı kalır mı (G2, G3): gayri resmi değilse ya da belgesi GİB'e ulaşmışsa (bu değişiklikten önce gönderilmiş belgenin durumu
+ * ve iptali gözden kaybolmasın). "GİB'e ulaşmış" gibeGonderildiMi ile aynı: giden kaydı GIB_GIDEN_DURUMLARI'nda ya da kaynak kaydı
+ * gönderilmedi / hata / eski dönem dışında. G: satırın giden kaydı, R: kaynak kaydı (list sorgusundaki OUTER APPLY'lar).
+ */
+const listedeKalirSql = (istatistikKolonu: string) => `(NOT ${gayriResmiSql(istatistikKolonu)}
+          OR G.GONDERIM_DURUMU IN (${GIB_GIDEN_DURUMLARI}) OR ISNULL(R.DURUM,'GONDERILMEDI') NOT IN ('GONDERILMEDI','HATA','${ESKI_DONEM}'))`;
 /** Gönderilmeden (hazırlıkta) duran fişin kaynak kaydına yazılan hatanın öneki; hazırlık geçince bu kayıt silinir */
 export const ON_KONTROL_ONEKI = 'Ön kontrol: ';
 export class EbelgeKaynakRepository {
@@ -105,6 +124,11 @@ export class EbelgeKaynakRepository {
       BEGIN TRY
         ALTER TABLE dbo.TODVZ_SARRAF_FISI ADD [IPTAL] BIT NOT NULL CONSTRAINT DF_TODVZ_SARRAF_FISI_IPTAL DEFAULT (0);
       END TRY BEGIN CATCH IF ERROR_NUMBER() NOT IN (2705, 2714) THROW; END CATCH;
+      -- Sarraf fişinin istatistiği (gayri resmi süzgeci, docs/KAYNAK_GAYRI_RESMI.md G2; sarraf kaydı da ekler). Perakende'ninki ensureTablesAndProcedures'ta.
+      IF OBJECT_ID('dbo.TODVZ_SARRAF_FISI','U') IS NOT NULL AND COL_LENGTH('dbo.TODVZ_SARRAF_FISI','ISTATISTIK_ID') IS NULL
+      BEGIN TRY
+        ALTER TABLE dbo.TODVZ_SARRAF_FISI ADD [ISTATISTIK_ID] INT NULL;
+      END TRY BEGIN CATCH IF ERROR_NUMBER() <> 2705 THROW; END CATCH;
       IF OBJECT_ID('dbo.VODVZ_SARRAF_FISI','V') IS NULL
         THROW 50001, 'Sarraf fişi görünümü (VODVZ_SARRAF_FISI) bu veritabanında bulunamadı.', 1;
       IF OBJECT_ID('dbo.VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI','V') IS NULL
@@ -171,7 +195,9 @@ export class EbelgeKaynakRepository {
       WHERE (@kkKullanici IS NULL OR EXISTS (SELECT 1 FROM dbo.TODVZ_FIS KF WHERE KF.FIS_ID=D.BELGE_ID AND (KF.EKLEYEN_ID=@kkKullanici OR (@kkVezne>0 AND KF.VEZNE_ID=@kkVezne)))) AND ((@kaynak IS NULL AND @gD=1) OR @kaynak='DOVIZ')
         AND (@tur IS NULL OR D.FIS_TIPI=@tur)
         AND (@ilk IS NULL OR D.TARIH>=@ilk) AND (@son IS NULL OR D.TARIH<DATEADD(day,1,@son))
-        AND (D.BELGE_NO LIKE @arama OR D.UNVAN LIKE @arama);
+        AND (D.BELGE_NO LIKE @arama OR D.UNVAN LIKE @arama)
+        -- Gayri resmi döviz fişi gelmez (docs/KAYNAK_GAYRI_RESMI.md G2, G3); istatistik görünümde değil, fişin kendisinde
+        AND ${listedeKalirSql('(SELECT GRF.ISTATISTIK_ID FROM dbo.TODVZ_FIS GRF WHERE GRF.FIS_ID=D.BELGE_ID)')};
 
       -- Sarraf fişleri doğrudan tablodan (eski görünüm yalnız "e-Fatura" seçili ve e-belge başlangıç tarihi tanımlı
       -- fişleri veriyordu, numara olarak da fişin iç numarasını). Fiş, belge türü ve numara biçimi ne olursa olsun
@@ -205,7 +231,8 @@ export class EbelgeKaynakRepository {
       WHERE (@kkKullanici IS NULL OR S.EKLEYEN_ID=@kkKullanici OR (@kkVezne>0 AND S.VEZNE_ID=@kkVezne)) AND (@kaynak IS NULL OR (@kaynak='FATURA' AND S.kaynakTuru=1) OR (@kaynak='IRSALIYE' AND S.kaynakTuru=2) OR (@kaynak='GIDER' AND S.kaynakTuru=3))
         AND (@tur IS NULL OR S.kaynakTuru=@tur)
         AND (@ilk IS NULL OR S.TARIH>=@ilk) AND (@son IS NULL OR S.TARIH<DATEADD(day,1,@son))
-        AND (S.FIS_NO LIKE @arama OR S.IRSALIYE_NO LIKE @arama OR S.UNVAN LIKE @arama OR R.BELGE_NO LIKE @arama);
+        AND (S.FIS_NO LIKE @arama OR S.IRSALIYE_NO LIKE @arama OR S.UNVAN LIKE @arama OR R.BELGE_NO LIKE @arama)
+        AND ${listedeKalirSql('S.ISTATISTIK_ID')}; -- gayri resmi sarraf fişi gelmez (G2, G3)
 
       -- Perakende fişleri (docs/PERAKENDE_EBELGE_YOL_HARITASI.md): evrakTuru 98, belgeTuru = fiş tipi (0 alış, 1 satış, 2 iade).
       -- Durum yalnız bizim kayıtlarımızdan (giden kutusu / kaynak kaydı) gelir; eskiDurum 0 sayılır.
@@ -240,7 +267,8 @@ export class EbelgeKaynakRepository {
         AND NOT (ISNULL(F.FIS_KAYNAGI,0)=1 AND F.FATURA_TIPI=2) -- Ticari iade fişi (TA6) satış gibi gönderilmez; e-Gider Pusulası (iade) ile
         AND (@tur IS NULL OR F.FATURA_TIPI=@tur)
         AND (@ilk IS NULL OR F.TARIH>=@ilk) AND (@son IS NULL OR F.TARIH<DATEADD(day,1,@son))
-        AND (F.FATURA_NO LIKE @arama OR F.ALICI_UNVAN LIKE @arama);
+        AND (F.FATURA_NO LIKE @arama OR F.ALICI_UNVAN LIKE @arama)
+        AND ${listedeKalirSql('F.ISTATISTIK_ID')}; -- gayri resmi perakende / ticari fişi gelmez (G2, G3)
       -- Durum sınıfları (docs/KAYNAK_ALTIN_SIFRELER_YOL_HARITASI.md K1; kaynakGorunenDurum ile aynı): ESKI_DONEM; IPTAL = iptal
       -- durumları ya da iptal edilmiş fiş; GONDERILDI; BEKLEYEN = gönderilmemiş öteki her şey (Hazır + Gönderilmedi; ayrımı uygulamada).
       -- Sayfalama yok: süzgece uyan satırların en çok @sinir kadarı döner (K2), toplam her zaman tam sayıdır.
@@ -381,6 +409,25 @@ export class EbelgeKaynakRepository {
       IF COL_LENGTH('dbo.${tablo}', 'IPTAL') IS NULL SELECT CAST(0 AS int) AS IPTAL;
       ELSE EXEC sp_executesql N'SELECT CAST(ISNULL(IPTAL,0) AS int) AS IPTAL FROM dbo.${tablo} WHERE ${kolon}=@id', N'@id int', @id;`);
     if (Number(r.recordset?.[0]?.IPTAL) === 1) throw ApiError.badRequest("Fiş iptal edilmiş; e-Belgesi gönderilmez.");
+  }
+  /**
+   * Gayri resmi fişin e-Belgesi hazırlanmaz, gönderilmez (docs/KAYNAK_GAYRI_RESMI.md G2; liste süzgecinin sunucu karşılığı). Belgesi
+   * GİB'e daha önce ulaşmış fişte engel yok (G3, listede de görünür): döviz belgesinin iptal bildirimi gidebilsin; aynı belgenin yeniden
+   * gönderimi zaten öteki kilitlerle durur. GİB'e ulaşma: fişin kaynak / giden kayıtları (gibeGonderildiMi) ya da satırın belge numarası.
+   */
+  static async gayriResmiEngeli(k: KaynakKimlik, ctx?: DbContext) {
+    const fis = dovizMi(k) ? ["TODVZ_FIS", "FIS_ID"] : sarrafMi(k) ? ["TODVZ_SARRAF_FISI", "SARRAF_FISI_ID"] : perakendeMi(k) ? ["TODVZ_FATURA", "FATURA_ID"] : null;
+    if (!fis) return;
+    const pool = await this.pool(ctx);
+    const r = await pool.request().input("id", sql.Int, k.belgeId).input("no", sql.VarChar(40), String(k.belgeNo || "").trim()).query(`
+      SELECT CAST(CASE WHEN ${gayriResmiSql("X.ISTATISTIK_ID")} THEN 1 ELSE 0 END AS int) AS GR,
+        CAST(CASE WHEN @no<>'' AND EXISTS (SELECT 1 FROM dbo.TODVZ_EBELGE_GIDEN G WHERE G.BELGE_NO=@no AND G.GONDERIM_DURUMU IN (${GIB_GIDEN_DURUMLARI}))
+          THEN 1 ELSE 0 END AS int) AS GIB
+      FROM dbo.${fis[0]} X WHERE X.${fis[1]}=@id`);
+    const x = r.recordset?.[0];
+    if (Number(x?.GR) !== 1 || Number(x?.GIB) === 1) return;
+    if (await gibeGonderildiMi(pool, k.evrakTuru, k.belgeId)) return;
+    throw ApiError.badRequest(GAYRI_RESMI_ENGELI);
   }
   static async reserve(k: KaynakKimlik, belgeNo: string, ctx?: DbContext) {
     const pool = await this.pool(ctx);

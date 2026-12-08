@@ -13,9 +13,6 @@ import { EbelgeService } from "./ebelge.service.js";
 import { hesapla } from "./ice/ubl/invoiceBuilder.js";
 import { ApiError } from "../utils/ApiError.js";
 import { kaynakFisPdf, eDovizBelgePdf } from './ebelgeKaynakPdf.js';
-import { SarrafFisService } from "./sarrafFis.service.js";
-import { PerakendeService } from "./perakende.service.js";
-import { TicariSatisSqlRepository } from "../models/ticariSatisSql.repository.js";
 import { gibKiymetliMadenKodu, isKiymetliMadenIslem, isKiymetliMadenXmlKodu } from "./belge/kiymetliMaden.js";
 import { belgeTlKuru, edovizMusteriKimligi, usdKarsilikKuru } from "./belge/edovizMusteri.js";
 const temiz = (v) => String(v ?? "").trim();
@@ -225,18 +222,6 @@ export class EbelgeKaynakService {
     static async dovizIptal(uuid, _iptalTarihi, _kullanici, ctx) {
         await this.dovizGiden(uuid, ctx);
         throw ApiError.badRequest("e-Döviz iptali döviz fişinden yapılır: fişi açıp İptal Et'e basın.");
-    }
-    /**
-     * Kaynak listesinden "Seçilenleri sil" (döviz): fiş silinmez, iptal edilir. GİB'e gitmiş belgesi olan fişin iptali
-     * ICE bildirimi gerektirir ve yalnız fişin kendi ekranından yapılır (K14); burada engellenir.
-     */
-    static async dovizFisIptal(k, kullaniciId, ctx) {
-        const belgeler = await DovizFisIptalService.belgeler(k.belgeId, ctx);
-        if (belgeler.some((b) => b.hal !== "GONDERILMEDI")) {
-            throw ApiError.badRequest("Fişin GİB'e gönderilmiş ya da işlemdeki e-Döviz belgesi var; iptal döviz fişinin kendi ekranından yapılır (İptal Et).");
-        }
-        const r = await DovizFisIptalService.iptalEt(k.belgeId, ctx, kullaniciId);
-        return r?.ebelgeIptal ?? { durum: "YOK", mesaj: "Fiş iptal edildi.", belgeSayisi: 0 };
     }
     /** İptal edilmiş fişin bu satır belgesi (Kaynak listesindeki eşlemeyle) */
     static async iptalFisBelgesi(k, kaynak, ctx) {
@@ -533,26 +518,6 @@ export class EbelgeKaynakService {
         if (sarrafMi(k))
             return this.sarrafHazirla(k, kullanici, ctx);
         throw ApiError.badRequest("Bilinmeyen kaynak belge türü.");
-    }
-    /**
-     * Kaynak listesinden fiş silme: GİB'e gitmemiş fiş kendi ekranındaki silme yoluyla (vezne / stok / cari etkisi geri
-     * alınarak) silinir; gönderilmiş / kuyruktaki fiş her türde aynı kilitle (ebelgeGonderimKilidi) engellenir.
-     */
-    static async sil(k, tur, kullaniciId, ctx) {
-        // Sarraf: POS ile tahsil edilmiş çekimler "iade bekliyor" olur; adet / tutar ekrana döner ki kasiyer cihazdan iade etsin (POS K14,
-        // fişin kendi ekranındaki uyarıyla aynı; ortak alan denetimi 20.11.2026)
-        if (tur === "sarraf")
-            return SarrafFisService.deleteFis(k.belgeId, kullaniciId, ctx);
-        if (tur === "doviz") {
-            await this.dovizFisIptal(k, kullaniciId, ctx);
-            return null;
-        }
-        if (tur === "perakende") {
-            await PerakendeService.deleteInvoice(k.belgeId, ctx);
-            return null;
-        }
-        await TicariSatisSqlRepository.sil(k.belgeId, ctx);
-        return null;
     }
     static async gonder(k, parmakizi, senaryo, kullanici, ctx, kdvSifir = false) {
         if (dovizMi(k))

@@ -5,7 +5,7 @@ import { kuyumNotlari } from "./kuyumFatura.js";
 import { KDV_SIFIR_UYARISI, sarrafAliciVkn, sarrafFaturaGirdisi, sarrafFaturaOnizlemeSatirlari, sarrafGiderGirdisi, sarrafKaynakTuru, sarrafKdvVar, sarrafPerakendeBicimi, sarrafSatirKdvleri, sarrafToplam } from "./ebelgeSarraf.js";
 import { EDovizGirdi, edovizIptalTarihi, getEDovizCikti, getEDovizStatus, previewEDoviz } from "./ice/ice.edoviz.js";
 import { trTarihSaat } from "./ice/ubl/edovizBuilder.js";
-import { DovizFisIptalService, type EbelgeIptalOzeti } from "./dovizFisIptal.service.js";
+import { DovizFisIptalService } from "./dovizFisIptal.service.js";
 import type { ArdindanIptal } from "./ebelgeKuyruk.service.js";
 import type { IceGoruntu } from "./ice/ice.earsiv.js";
 import { logger } from "../utils/logger.js";
@@ -15,10 +15,6 @@ import { EbelgeService } from "./ebelge.service.js";
 import { hesapla, UblFaturaGirdi } from "./ice/ubl/invoiceBuilder.js";
 import { ApiError } from "../utils/ApiError.js";
 import { KaynakFisDetay, kaynakFisPdf, eDovizBelgePdf } from './ebelgeKaynakPdf.js';
-import { KaynakSilTuru } from "../models/ebelgeGonderimKilidi.js";
-import { SarrafFisService } from "./sarrafFis.service.js";
-import { PerakendeService } from "./perakende.service.js";
-import { TicariSatisSqlRepository } from "../models/ticariSatisSql.repository.js";
 import { gibKiymetliMadenKodu, isKiymetliMadenIslem, isKiymetliMadenXmlKodu } from "./belge/kiymetliMaden.js";
 import { belgeTlKuru, edovizMusteriKimligi, usdKarsilikKuru } from "./belge/edovizMusteri.js";
 
@@ -224,19 +220,6 @@ export class EbelgeKaynakService {
   static async dovizIptal(uuid: string, _iptalTarihi: Date, _kullanici: string, ctx?: DbContext): Promise<never> {
     await this.dovizGiden(uuid, ctx);
     throw ApiError.badRequest("e-Döviz iptali döviz fişinden yapılır: fişi açıp İptal Et'e basın.");
-  }
-
-  /**
-   * Kaynak listesinden "Seçilenleri sil" (döviz): fiş silinmez, iptal edilir. GİB'e gitmiş belgesi olan fişin iptali
-   * ICE bildirimi gerektirir ve yalnız fişin kendi ekranından yapılır (K14); burada engellenir.
-   */
-  static async dovizFisIptal(k: KaynakKimlik, kullaniciId: number, ctx?: DbContext): Promise<EbelgeIptalOzeti> {
-    const belgeler = await DovizFisIptalService.belgeler(k.belgeId, ctx);
-    if (belgeler.some((b) => b.hal !== "GONDERILMEDI")) {
-      throw ApiError.badRequest("Fişin GİB'e gönderilmiş ya da işlemdeki e-Döviz belgesi var; iptal döviz fişinin kendi ekranından yapılır (İptal Et).");
-    }
-    const r = await DovizFisIptalService.iptalEt(k.belgeId, ctx, kullaniciId);
-    return r?.ebelgeIptal ?? { durum: "YOK", mesaj: "Fiş iptal edildi.", belgeSayisi: 0 };
   }
 
   /** İptal edilmiş fişin bu satır belgesi (Kaynak listesindeki eşlemeyle) */
@@ -517,20 +500,6 @@ export class EbelgeKaynakService {
     if (sarrafMi(k)) return this.sarrafHazirla(k, kullanici, ctx);
     throw ApiError.badRequest("Bilinmeyen kaynak belge türü.");
   }
-  /**
-   * Kaynak listesinden fiş silme: GİB'e gitmemiş fiş kendi ekranındaki silme yoluyla (vezne / stok / cari etkisi geri
-   * alınarak) silinir; gönderilmiş / kuyruktaki fiş her türde aynı kilitle (ebelgeGonderimKilidi) engellenir.
-   */
-  static async sil(k: KaynakKimlik, tur: KaynakSilTuru, kullaniciId: number, ctx?: DbContext): Promise<{ iadeBekleyenAdet: number; iadeBekleyenTutar: number } | null> {
-    // Sarraf: POS ile tahsil edilmiş çekimler "iade bekliyor" olur; adet / tutar ekrana döner ki kasiyer cihazdan iade etsin (POS K14,
-    // fişin kendi ekranındaki uyarıyla aynı; ortak alan denetimi 20.11.2026)
-    if (tur === "sarraf") return SarrafFisService.deleteFis(k.belgeId, kullaniciId, ctx);
-    if (tur === "doviz") { await this.dovizFisIptal(k, kullaniciId, ctx); return null; }
-    if (tur === "perakende") { await PerakendeService.deleteInvoice(k.belgeId, ctx); return null; }
-    await TicariSatisSqlRepository.sil(k.belgeId, ctx);
-    return null;
-  }
-
   static async gonder(k: KaynakKimlik, parmakizi: string, senaryo: string, kullanici: string, ctx?: DbContext, kdvSifir = false) {
     if (dovizMi(k)) return this.dovizGonder(k, parmakizi, kullanici, ctx);
     if (perakendeMi(k)) return this.perakendeGonder(k, parmakizi, senaryo, kullanici, ctx, kdvSifir);

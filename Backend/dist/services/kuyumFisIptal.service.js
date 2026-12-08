@@ -1,7 +1,7 @@
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { EbelgeSqlRepository } from "../models/ebelgeSql.repository.js";
-import { EbelgeKaynakRepository, kaynakKimlikCoz } from "../models/ebelgeKaynak.repository.js";
+import { EbelgeKaynakRepository, gayriResmiSql, kaynakKimlikCoz } from "../models/ebelgeKaynak.repository.js";
 import { gibeGonderildiMi, EVRAK_TURU_PERAKENDE, EVRAK_TURU_SARRAF } from "../models/ebelgeGonderimKilidi.js";
 import { SarrafFisSqlRepository } from "../models/sarrafFisSql.repository.js";
 import { PerakendeSqlRepository } from "../models/perakendeSql.repository.js";
@@ -74,9 +74,6 @@ export function iptalKarari(f, secenek = {}) {
         case "IPTAL":
             return { is: "FIS", durum: "IPTAL", mesaj: `Fiş iptal edildi; ${belgeAdi(b.belgeTuru)}${no} GİB'de zaten iptal edilmişti.` };
         case "IPTAL_GEREK": {
-            if (secenek.kaynaktan) {
-                return { is: "ENGEL", kod: 400, mesaj: "Fişin GİB'e gönderilmiş belgesi var; fişi kendi ekranında açıp İptal Et ile iptal edin." };
-            }
             if (b.belgeTuru === "EArsiv")
                 return { is: "ICE_IPTAL" };
             if (b.belgeTuru === "EFatura") {
@@ -100,7 +97,8 @@ export function iptalKarari(f, secenek = {}) {
         case "GONDERILMEDI":
         default: {
             // ICE reddetmiş (giden HATA): geçerli belge yok
-            if (b.giden === "HATA" || f.tur === "sarraf")
+            // Gayri resmi fişin (istatistik Fiş Dizayn Tipi 1) e-Belgesi gönderilmez (docs/KAYNAK_GAYRI_RESMI.md G4): gönder + iptal yok
+            if (b.giden === "HATA" || f.tur === "sarraf" || f.gayriResmi)
                 return { is: "FIS", mesaj: "Fiş iptal edildi." };
             // Perakende: alış (e-Gider) ve iade; satışta belge türü alıcıya bağlı
             if (f.tip === 2)
@@ -113,13 +111,6 @@ export function iptalKarari(f, secenek = {}) {
             }
             if (secenek.ebelgeYok)
                 return { is: "FIS", mesaj: "Fiş iptal edildi." };
-            if (secenek.kaynaktan) {
-                return {
-                    is: "ENGEL",
-                    kod: 400,
-                    mesaj: "Perakende fişinin e-Belge numarası kayıtta verilmiş; fişi Perakende ekranında açıp İptal Et ile iptal edin (e-Arşiv belgesi gönderilip hemen iptal edilir, numara boş kalmaz).",
-                };
-            }
             if (vkn === NIHAI_TUKETICI)
                 return { is: "GONDER_IPTAL" };
             if (secenek.mukellef === undefined)
@@ -153,7 +144,7 @@ export class KuyumFisIptalService {
         const r = tur === "sarraf"
             ? await pool.request().input("ID", sql.Int, fisId).query(`
             SELECT CAST(ISNULL(S.IPTAL,0) AS int) IPTAL, S.TIP, RTRIM(S.VERGI_KIMLIK_NO) VKN, ISNULL(S.E_FATURA_DURUMU,0) ESKI_DURUM, A.ANAHTAR,
-                   G.*, R.*
+                   CAST(CASE WHEN ${gayriResmiSql("S.ISTATISTIK_ID")} THEN 1 ELSE 0 END AS int) GAYRI_RESMI, G.*, R.*
             FROM dbo.TODVZ_SARRAF_FISI S
             CROSS APPLY (SELECT CONCAT('0:',S.SARRAF_FISI_ID,':',CASE WHEN S.TIP=0 THEN 3 WHEN S.BELGE_TURU=2 THEN 2 ELSE 1 END) ANAHTAR) A
             ${giden(`G.KAYNAK_FIS_ID LIKE CONCAT('0:',S.SARRAF_FISI_ID,':%')`)}
@@ -161,7 +152,8 @@ export class KuyumFisIptalService {
             WHERE S.SARRAF_FISI_ID=@ID`)
             : await pool.request().input("ID", sql.Int, fisId).query(`
             SELECT CAST(ISNULL(F.IPTAL,0) AS int) IPTAL, F.FATURA_TIPI TIP, ISNULL(F.FIS_KAYNAGI,0) FIS_KAYNAGI, RTRIM(F.ALICI_VKN_TCKN) VKN,
-                   RTRIM(F.FATURA_NO) FATURA_NO, 0 ESKI_DURUM, A.ANAHTAR, G.*, R.*
+                   RTRIM(F.FATURA_NO) FATURA_NO, 0 ESKI_DURUM, A.ANAHTAR,
+                   CAST(CASE WHEN ${gayriResmiSql("F.ISTATISTIK_ID")} THEN 1 ELSE 0 END AS int) GAYRI_RESMI, G.*, R.*
             FROM dbo.TODVZ_FATURA F
             CROSS APPLY (SELECT CONCAT('98:',F.FATURA_ID,':',F.FATURA_TIPI) ANAHTAR) A
             ${giden(`G.KAYNAK_FIS_ID=A.ANAHTAR OR G.BELGE_NO=RTRIM(F.FATURA_NO) OR G.UUID=CAST(F.ETTN AS varchar(40))`)}
@@ -174,7 +166,8 @@ export class KuyumFisIptalService {
         // Perakende numarası kayıtta verilir: gönderilmemiş fişte belge no fişin numarası
         if (!belge.belgeNo && tur === "perakende")
             belge.belgeNo = temiz(x.FATURA_NO);
-        return { tur, id: fisId, iptal: Number(x.IPTAL) === 1, tip: Number(x.TIP), ticari: Number(x.FIS_KAYNAGI) === 1, vkn: temiz(x.VKN), belge };
+        return { tur, id: fisId, iptal: Number(x.IPTAL) === 1, tip: Number(x.TIP), ticari: Number(x.FIS_KAYNAGI) === 1, vkn: temiz(x.VKN), belge,
+            gayriResmi: Number(x.GAYRI_RESMI) === 1 };
     }
     /**
      * Fişi değiştirmeyi engelleyen durum (K13; ekran kilidinin sunucu karşılığı). null: değiştirilebilir.
@@ -214,11 +207,8 @@ export class KuyumFisIptalService {
             return { iptal: false, ebelgeKilidi: null };
         return { iptal: f.iptal, ebelgeKilidi: f.iptal ? null : await this.kilit(tur, fisId, ctx) };
     }
-    /**
-     * Fişi iptal eder. Ret ya da engelde hata fırlatır; fiş değişmez. `kaynaktan`: e-Belge › Kaynak › Sil (K14: ICE işi gerektiren
-     * fiş orada iptal edilmez, fişin kendi ekranına yönlendirilir).
-     */
-    static async iptalEt(tur, fisId, ctx, kullaniciId, secenek = {}) {
+    /** Fişi iptal eder. Ret ya da engelde hata fırlatır; fiş değişmez. */
+    static async iptalEt(tur, fisId, ctx, kullaniciId) {
         if (!fisId || isNaN(fisId))
             throw ApiError.badRequest("İptal edilecek fiş belirtilmelidir.");
         return fisKilidiyle(ctx, tur, fisId, async () => {
@@ -229,16 +219,16 @@ export class KuyumFisIptalService {
                 throw ApiError.badRequest(`Bu ${fisAdi(tur)} zaten iptal edilmiş.`);
             if (f.ticari)
                 throw ApiError.badRequest("Bu fiş Ticari Satış Fişi'dir; Ticari İşlemler ekranından iptal edin.");
-            let karar = iptalKarari(f, secenek);
+            let karar = iptalKarari(f);
             // e-Belge kullanmayan firma: gönderilmemiş perakende satışı için belge gönderilmez / mükellef sorulmaz
             if ((karar.is === "MUKELLEF_SOR" || karar.is === "GONDER_IPTAL") && !(await ebelgeAcik(ctx)))
-                karar = iptalKarari(f, { ...secenek, ebelgeYok: true });
+                karar = iptalKarari(f, { ebelgeYok: true });
             if (karar.is === "MUKELLEF_SOR") {
                 const m = await EbelgeService.mukellefSorgulaCanli(f.vkn, String(kullaniciId), ctx);
                 if (m.sorgulanamadi) {
                     throw ApiError.unprocessable(`Alıcının (${f.vkn}) e-Fatura mükellefiyeti sorgulanamadı; belge türü belirlenemediği için fiş iptal edilmedi. Biraz sonra yeniden deneyin.${m.mesaj ? ` (${m.mesaj})` : ""}`);
                 }
-                karar = iptalKarari(f, { ...secenek, mukellef: m.mukellefMi });
+                karar = iptalKarari(f, { mukellef: m.mukellefMi });
             }
             if (karar.is === "ENGEL")
                 throw karar.kod === 409 ? ApiError.conflict(karar.mesaj) : ApiError.badRequest(karar.mesaj);
