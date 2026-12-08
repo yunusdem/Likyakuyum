@@ -576,40 +576,83 @@ export class DovizFisSqlRepository {
             SELECT TOP 1 
               @FOUND_TUR = TUR,
               @FOUND_YAZICI = YAZICI_ID,
-              @ONEK = ISNULL(ONEK, ''),
+              @ONEK = LTRIM(RTRIM(ISNULL(ONEK, ''))),
               @BASLANGIC = ISNULL(BASLANGIC, 1),
               @BITIS = ISNULL(BITIS, 0),
-              @UZUNLUK = ISNULL(UZUNLUK, 10),
+              @UZUNLUK = CASE WHEN ISNULL(UZUNLUK, 0) > 0 THEN UZUNLUK WHEN @NUMERATOR_TURU BETWEEN 14 AND 21 THEN 16 ELSE 10 END,
               @ONUNE_SIFIR_KOY = ISNULL(ONUNE_SIFIR_KOY, 1)
             FROM [dbo].[TODVZ_NUMERATOR]
             WHERE TUR = @NUMERATOR_TURU
               AND (@YAZICI_ID IS NULL OR YAZICI_ID = @YAZICI_ID OR YAZICI_ID IS NULL OR YAZICI_ID = 0)
-            ORDER BY CASE WHEN YAZICI_ID = @YAZICI_ID THEN 0 WHEN YAZICI_ID IS NOT NULL THEN 1 ELSE 2 END;
+            ORDER BY CASE WHEN YAZICI_ID = @YAZICI_ID THEN 0 WHEN YAZICI_ID IS NOT NULL THEN 1 ELSE 2 END, YAZICI_ID DESC;
 
-            -- 2. Eğer bulunamadıysa ve e-belge türü ise (14-21), standart fallback türü dene (8 veya 9)
-            IF @FOUND_TUR IS NULL AND @NUMERATOR_TURU >= 14 AND @NUMERATOR_TURU <= 21
+            -- 2. Hedef tür tanımlı değilse aynı yönün #1 numaratörüne düş (Seri: 0/4, e-Belge: 14/18), sonra standart 8/9
+            IF @FOUND_TUR IS NULL AND @NUMERATOR_TURU IN (1, 2, 3, 5, 6, 7)
             BEGIN
-              DECLARE @FALLBACK_TUR INT = CASE WHEN @NUMERATOR_TURU <= 17 THEN 8 ELSE 9 END;
+              DECLARE @SERI_BASE_TUR INT = CASE WHEN @NUMERATOR_TURU <= 3 THEN 0 ELSE 4 END;
               SELECT TOP 1 
                 @FOUND_TUR = TUR,
                 @FOUND_YAZICI = YAZICI_ID,
-                @ONEK = ISNULL(ONEK, ''),
+                @ONEK = LTRIM(RTRIM(ISNULL(ONEK, ''))),
                 @BASLANGIC = ISNULL(BASLANGIC, 1),
                 @BITIS = ISNULL(BITIS, 0),
-                @UZUNLUK = ISNULL(UZUNLUK, 10),
+                @UZUNLUK = CASE WHEN ISNULL(UZUNLUK, 0) > 0 THEN UZUNLUK ELSE 10 END,
                 @ONUNE_SIFIR_KOY = ISNULL(ONUNE_SIFIR_KOY, 1)
               FROM [dbo].[TODVZ_NUMERATOR]
-              WHERE TUR = @FALLBACK_TUR
-              ORDER BY CASE WHEN YAZICI_ID = @YAZICI_ID THEN 0 WHEN YAZICI_ID IS NOT NULL THEN 1 ELSE 2 END;
+              WHERE TUR = @SERI_BASE_TUR
+              ORDER BY CASE WHEN YAZICI_ID = @YAZICI_ID THEN 0 WHEN YAZICI_ID IS NOT NULL THEN 1 ELSE 2 END, YAZICI_ID DESC;
+            END;
+
+            IF @FOUND_TUR IS NULL AND @NUMERATOR_TURU >= 14 AND @NUMERATOR_TURU <= 21
+            BEGIN
+              DECLARE @EBELGE_BASE_TUR INT = CASE WHEN @NUMERATOR_TURU <= 17 THEN 14 ELSE 18 END;
+              SELECT TOP 1 
+                @FOUND_TUR = TUR,
+                @FOUND_YAZICI = YAZICI_ID,
+                @ONEK = LTRIM(RTRIM(ISNULL(ONEK, ''))),
+                @BASLANGIC = ISNULL(BASLANGIC, 1),
+                @BITIS = ISNULL(BITIS, 0),
+                @UZUNLUK = CASE WHEN ISNULL(UZUNLUK, 0) > 0 THEN UZUNLUK ELSE 16 END,
+                @ONUNE_SIFIR_KOY = ISNULL(ONUNE_SIFIR_KOY, 1)
+              FROM [dbo].[TODVZ_NUMERATOR]
+              WHERE TUR = @EBELGE_BASE_TUR
+              ORDER BY CASE WHEN YAZICI_ID = @YAZICI_ID THEN 0 WHEN YAZICI_ID IS NOT NULL THEN 1 ELSE 2 END, YAZICI_ID DESC;
+
+              IF @FOUND_TUR IS NULL
+              BEGIN
+                DECLARE @FALLBACK_TUR INT = CASE WHEN @NUMERATOR_TURU <= 17 THEN 8 ELSE 9 END;
+                SELECT TOP 1 
+                  @FOUND_TUR = TUR,
+                  @FOUND_YAZICI = YAZICI_ID,
+                  @ONEK = LTRIM(RTRIM(ISNULL(ONEK, ''))),
+                  @BASLANGIC = ISNULL(BASLANGIC, 1),
+                  @BITIS = ISNULL(BITIS, 0),
+                  @UZUNLUK = CASE WHEN ISNULL(UZUNLUK, 0) > 0 THEN UZUNLUK ELSE 16 END,
+                  @ONUNE_SIFIR_KOY = ISNULL(ONUNE_SIFIR_KOY, 1)
+                FROM [dbo].[TODVZ_NUMERATOR]
+                WHERE TUR = @FALLBACK_TUR
+                ORDER BY CASE WHEN YAZICI_ID = @YAZICI_ID THEN 0 WHEN YAZICI_ID IS NOT NULL THEN 1 ELSE 2 END, YAZICI_ID DESC;
+              END;
+            END;
+
+            IF @FOUND_TUR IS NULL AND @NUMERATOR_TURU IN (8, 9)
+            BEGIN
+              DECLARE @STD_TO_EBELGE INT = CASE WHEN @NUMERATOR_TURU = 8 THEN 14 ELSE 18 END;
+              SELECT TOP 1 
+                @FOUND_TUR = TUR,
+                @FOUND_YAZICI = YAZICI_ID,
+                @ONEK = LTRIM(RTRIM(ISNULL(ONEK, ''))),
+                @BASLANGIC = ISNULL(BASLANGIC, 1),
+                @BITIS = ISNULL(BITIS, 0),
+                @UZUNLUK = CASE WHEN ISNULL(UZUNLUK, 0) > 0 THEN UZUNLUK ELSE 16 END,
+                @ONUNE_SIFIR_KOY = ISNULL(ONUNE_SIFIR_KOY, 1)
+              FROM [dbo].[TODVZ_NUMERATOR]
+              WHERE TUR = @STD_TO_EBELGE
+              ORDER BY CASE WHEN YAZICI_ID = @YAZICI_ID THEN 0 WHEN YAZICI_ID IS NOT NULL THEN 1 ELSE 2 END, YAZICI_ID DESC;
             END;
 
             IF @FOUND_TUR IS NOT NULL
             BEGIN
-              IF @BITIS > 0 AND @BASLANGIC > @BITIS
-              BEGIN
-                RETURN 1; -- Numaratör bitiş sayısını geçmiş
-              END;
-
               DECLARE @NUM_STR VARCHAR(50) = CAST(@BASLANGIC AS VARCHAR(50));
               DECLARE @REQ_PAD INT = @UZUNLUK - LEN(ISNULL(@ONEK, ''));
               IF @REQ_PAD < 1 SET @REQ_PAD = 1;
@@ -841,11 +884,7 @@ export class DovizFisSqlRepository {
               SET @SAYFA_SAYISI = @SATIR_SAYISI / @CIKTI_SATIR_SAYISI;
               IF @SATIR_SAYISI % @CIKTI_SATIR_SAYISI <> 0 SET @SAYFA_SAYISI = @SAYFA_SAYISI + 1;
 
-              -- İstatistik fiş dizayn tipine göre önek: Seri -> SAL0..SAL3 / SST0..SST3, Belge -> BAL0..BAL3 / BST0..BST3
-              DECLARE @SERI_DIZAYN_ONEK VARCHAR(10) = 'S' + CASE @TIP WHEN 0 THEN 'AL' ELSE 'ST' END + CAST(ISNULL(@FIS_DIZAYN_TIPI, 0) AS VARCHAR(5));
-              DECLARE @BELGE_DIZAYN_ONEK VARCHAR(10) = 'B' + CASE @TIP WHEN 0 THEN 'AL' ELSE 'ST' END + CAST(ISNULL(@FIS_DIZAYN_TIPI, 0) AS VARCHAR(5));
-
-              -- SERI NO ÜRETİMİ (Boş ise numeratörden veya son kayıttan otomatik ata)
+              -- SERI NO ÜRETİMİ (G- Numaratörler: Alış #1..#4 -> TUR 0..3, Satış #1..#4 -> TUR 4..7; 10 hane)
               IF (@SERI_NO IS NULL OR LEN(LTRIM(RTRIM(@SERI_NO))) = 0)
               BEGIN
                 SET @NUMERATOR_TURU = @TIP * 4 + ISNULL(@FIS_DIZAYN_TIPI, 0);
@@ -854,7 +893,8 @@ export class DovizFisSqlRepository {
                 BEGIN
                   SELECT TOP 1 @NUM_YAZICI_ID_SERI = YAZICI_ID
                   FROM TODVZ_NUMERATOR
-                  WHERE TUR = @NUMERATOR_TURU AND YAZICI_ID IS NOT NULL;
+                  WHERE TUR = @NUMERATOR_TURU AND YAZICI_ID IS NOT NULL
+                  ORDER BY YAZICI_ID DESC;
                 END;
 
                 IF OBJECT_ID('SODVZ_NUMERATOR_URET') IS NOT NULL
@@ -881,18 +921,21 @@ export class DovizFisSqlRepository {
                   GOTO UNDO;
                 END;
 
-                -- Numaratörden gelen değerin sayısal kısmını alıp SAL{dizayn} / SST{dizayn} öneği ile birleştir
-                IF @SERI_NO IS NOT NULL AND LEN(LTRIM(RTRIM(@SERI_NO))) > 0
+                -- Önüne 0 konulduysa ilk 0'ı fiş dizayn tipi (0,1,2,3) yap
+                IF @ONUNE_SIFIR_KOY = 1 AND @SERI_NO IS NOT NULL AND LEN(LTRIM(RTRIM(@SERI_NO))) > 0
                 BEGIN
-                  DECLARE @SERI_NUM_PART VARCHAR(50) = LTRIM(RTRIM(@SERI_NO));
-                  IF LEN(LTRIM(RTRIM(ISNULL(@ONEK, '')))) > 0 AND LEFT(@SERI_NUM_PART, LEN(LTRIM(RTRIM(@ONEK)))) = LTRIM(RTRIM(@ONEK))
-                    SET @SERI_NUM_PART = SUBSTRING(@SERI_NUM_PART, LEN(LTRIM(RTRIM(@ONEK))) + 1, 50);
-                  ELSE
-                  BEGIN
-                    WHILE LEN(@SERI_NUM_PART) > 0 AND LEFT(@SERI_NUM_PART, 1) NOT LIKE '[0-9]'
-                      SET @SERI_NUM_PART = SUBSTRING(@SERI_NUM_PART, 2, 50);
+                  DECLARE @SP_S_ONEK VARCHAR(50) = LTRIM(RTRIM(ISNULL(@ONEK, '')));
+                  DECLARE @SP_S_TRIM VARCHAR(50) = LTRIM(RTRIM(@SERI_NO));
+                  DECLARE @SP_S_NUM VARCHAR(50) = CASE
+                    WHEN LEN(@SP_S_ONEK) > 0 AND LEFT(@SP_S_TRIM, LEN(@SP_S_ONEK)) = @SP_S_ONEK
+                      THEN SUBSTRING(@SP_S_TRIM, LEN(@SP_S_ONEK) + 1, 50)
+                    ELSE @SP_S_TRIM
                   END;
-                  SET @SERI_NO = LEFT(@SERI_DIZAYN_ONEK + @SERI_NUM_PART, 20);
+                  IF LEN(@SP_S_NUM) > 1 AND LEFT(@SP_S_NUM, 1) = '0'
+                  BEGIN
+                    SET @SP_S_NUM = CAST(ISNULL(@FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@SP_S_NUM, 2, 50);
+                    SET @SERI_NO = LEFT(@SP_S_ONEK + @SP_S_NUM, 20);
+                  END;
                 END;
 
                 -- Numaratör tablosunda tanımlı değilse son seri nodan türet
@@ -901,21 +944,16 @@ export class DovizFisSqlRepository {
                   DECLARE @SON_KAYITLI_SERI VARCHAR(20) = NULL;
                   SELECT TOP 1 @SON_KAYITLI_SERI = SERI_NO 
                   FROM TODVZ_FIS 
-                  WHERE TIP = @TIP AND SERI_NO LIKE @SERI_DIZAYN_ONEK + '%'
+                  WHERE TIP = @TIP AND SERI_NO IS NOT NULL AND LEN(SERI_NO) > 0 
                   ORDER BY FIS_ID DESC;
 
-                  IF @SON_KAYITLI_SERI IS NOT NULL AND ISNUMERIC(SUBSTRING(RTRIM(@SON_KAYITLI_SERI), LEN(@SERI_DIZAYN_ONEK) + 1, 20)) = 1
+                  IF @SON_KAYITLI_SERI IS NOT NULL AND ISNUMERIC(RIGHT(RTRIM(@SON_KAYITLI_SERI), 6)) = 1
                   BEGIN
-                    DECLARE @SON_SERI_DIGITS VARCHAR(20) = SUBSTRING(RTRIM(@SON_KAYITLI_SERI), LEN(@SERI_DIZAYN_ONEK) + 1, 20);
-                    DECLARE @SON_SERI_DLEN INT = CASE WHEN LEN(@SON_SERI_DIGITS) > 0 THEN LEN(@SON_SERI_DIGITS) ELSE 7 END;
-                    DECLARE @SON_SERI_NEXT VARCHAR(20) = CAST(ISNULL(TRY_CAST(@SON_SERI_DIGITS AS BIGINT), 0) + 1 AS VARCHAR(20));
-                    IF LEN(@SON_SERI_NEXT) < @SON_SERI_DLEN
-                      SET @SON_SERI_NEXT = REPLICATE('0', @SON_SERI_DLEN - LEN(@SON_SERI_NEXT)) + @SON_SERI_NEXT;
-                    SET @SERI_NO = LEFT(@SERI_DIZAYN_ONEK + @SON_SERI_NEXT, 20);
+                    SET @SERI_NO = LEFT(RTRIM(@SON_KAYITLI_SERI), LEN(RTRIM(@SON_KAYITLI_SERI)) - 6) + RIGHT('000000' + CAST(ISNULL(TRY_CAST(RIGHT(RTRIM(@SON_KAYITLI_SERI), 6) AS INT), 0) + 1 AS VARCHAR(10)), 6);
                   END
                   ELSE
                   BEGIN
-                    SET @SERI_NO = LEFT(@SERI_DIZAYN_ONEK + RIGHT('0000000' + CAST(ISNULL((SELECT MAX(FIS_ID) FROM TODVZ_FIS), 0) + 1 AS VARCHAR(10)), 7), 20);
+                    SET @SERI_NO = CASE @TIP WHEN 0 THEN 'A' ELSE 'S' END + RIGHT('000000000' + CAST(ISNULL((SELECT MAX(FIS_ID) FROM TODVZ_FIS), 0) + 1 AS VARCHAR(10)), 9);
                   END;
                 END;
 
@@ -936,36 +974,45 @@ export class DovizFisSqlRepository {
                     END TRY
                     BEGIN CATCH
                     END CATCH;
-                    IF @SERI_NO IS NOT NULL AND LEN(LTRIM(RTRIM(@SERI_NO))) > 0
-                    BEGIN
-                      DECLARE @SP_RETRY_PART VARCHAR(50) = LTRIM(RTRIM(@SERI_NO));
-                      IF LEN(LTRIM(RTRIM(ISNULL(@ONEK, '')))) > 0 AND LEFT(@SP_RETRY_PART, LEN(LTRIM(RTRIM(@ONEK)))) = LTRIM(RTRIM(@ONEK))
-                        SET @SP_RETRY_PART = SUBSTRING(@SP_RETRY_PART, LEN(LTRIM(RTRIM(@ONEK))) + 1, 50);
-                      ELSE
-                      BEGIN
-                        WHILE LEN(@SP_RETRY_PART) > 0 AND LEFT(@SP_RETRY_PART, 1) NOT LIKE '[0-9]'
-                          SET @SP_RETRY_PART = SUBSTRING(@SP_RETRY_PART, 2, 50);
-                      END;
-                      SET @SERI_NO = LEFT(@SERI_DIZAYN_ONEK + @SP_RETRY_PART, 20);
-                    END;
                   END;
                   IF @SERI_NO IS NULL OR LEN(LTRIM(RTRIM(@SERI_NO))) = 0 OR @SERI_NO = @SP_PREV_SERI
                   BEGIN
-                    DECLARE @SP_INC_DIGITS VARCHAR(30) = SUBSTRING(RTRIM(@SP_PREV_SERI), LEN(@SERI_DIZAYN_ONEK) + 1, 30);
-                    DECLARE @SP_INC_DLEN INT = CASE WHEN LEN(@SP_INC_DIGITS) > 0 THEN LEN(@SP_INC_DIGITS) ELSE 7 END;
+                    DECLARE @SP_INC_DIGITS VARCHAR(30) = '';
+                    DECLARE @SP_INC_PREFIX VARCHAR(30) = '';
+                    DECLARE @SP_INC_I INT = 1;
+                    WHILE @SP_INC_I <= LEN(RTRIM(@SP_PREV_SERI))
+                    BEGIN
+                      DECLARE @SP_INC_CH CHAR(1) = SUBSTRING(RTRIM(@SP_PREV_SERI), @SP_INC_I, 1);
+                      IF @SP_INC_CH LIKE '[0-9]'
+                        SET @SP_INC_DIGITS = @SP_INC_DIGITS + @SP_INC_CH;
+                      ELSE IF LEN(@SP_INC_DIGITS) = 0
+                        SET @SP_INC_PREFIX = @SP_INC_PREFIX + @SP_INC_CH;
+                      SET @SP_INC_I = @SP_INC_I + 1;
+                    END;
+                    DECLARE @SP_INC_DLEN INT = CASE WHEN LEN(@SP_INC_DIGITS) > 0 THEN LEN(@SP_INC_DIGITS) ELSE 6 END;
                     DECLARE @SP_INC_NUM BIGINT = ISNULL(TRY_CAST(@SP_INC_DIGITS AS BIGINT), 0) + 1;
                     DECLARE @SP_INC_STR VARCHAR(30) = CAST(@SP_INC_NUM AS VARCHAR(30));
                     IF LEN(@SP_INC_STR) < @SP_INC_DLEN
                       SET @SP_INC_STR = REPLICATE('0', @SP_INC_DLEN - LEN(@SP_INC_STR)) + @SP_INC_STR;
-                    SET @SERI_NO = LEFT(@SERI_DIZAYN_ONEK + @SP_INC_STR, 20);
+                    SET @SERI_NO = LEFT(ISNULL(@SP_INC_PREFIX, '') + @SP_INC_STR, 20);
                   END;
                 END;
 
                 IF @SERI_NO IS NOT NULL
                 BEGIN
                   SET @SATIR_NO = 0;
-                  DECLARE @PREFIX_SERI VARCHAR(30) = @SERI_DIZAYN_ONEK;
-                  DECLARE @DIGITS_SERI VARCHAR(30) = SUBSTRING(RTRIM(@SERI_NO), LEN(@SERI_DIZAYN_ONEK) + 1, 30);
+                  DECLARE @DIGITS_SERI VARCHAR(30) = '';
+                  DECLARE @PREFIX_SERI VARCHAR(30) = '';
+                  DECLARE @P_IDX INT = 1;
+                  WHILE @P_IDX <= LEN(RTRIM(@SERI_NO))
+                  BEGIN
+                    DECLARE @CH_SERI CHAR(1) = SUBSTRING(RTRIM(@SERI_NO), @P_IDX, 1);
+                    IF @CH_SERI LIKE '[0-9]'
+                      SET @DIGITS_SERI = @DIGITS_SERI + @CH_SERI;
+                    ELSE IF LEN(@DIGITS_SERI) = 0
+                      SET @PREFIX_SERI = @PREFIX_SERI + @CH_SERI;
+                    SET @P_IDX = @P_IDX + 1;
+                  END;
 
                   DECLARE @SERI_DIGIT_LEN INT = LEN(@DIGITS_SERI);
                   IF @SERI_DIGIT_LEN > 0
@@ -983,17 +1030,23 @@ export class DovizFisSqlRepository {
                     DECLARE @RAW_SERI_STR VARCHAR(30) = CAST(@SAYAC AS VARCHAR(30));
                     IF @ONUNE_SIFIR_KOY = 1 AND LEN(@RAW_SERI_STR) < @SERI_DIGIT_LEN
                       SET @RAW_SERI_STR = REPLICATE('0', @SERI_DIGIT_LEN - LEN(@RAW_SERI_STR)) + @RAW_SERI_STR;
-                    SET @NO = LEFT(ISNULL(@PREFIX_SERI, '') + @RAW_SERI_STR, 20);
+                    SET @NO = ISNULL(@PREFIX_SERI, '') + @RAW_SERI_STR;
                   END;
                 END;
               END;
 
-              -- BELGE NO ÜRETİMİ
+              -- BELGE NO ÜRETİMİ (G- Numaratörler: e-Alış #1..#4 -> TUR 14..17, e-Satış #1..#4 -> TUR 18..21; 16 hane)
               IF (@BELGE_NO IS NULL OR LEN(LTRIM(RTRIM(@BELGE_NO))) = 0)
               BEGIN
-                IF @E_DOVIZ_FIS_BASLANGIC_TARIHI IS NOT NULL AND @TARIH >= @E_DOVIZ_FIS_BASLANGIC_TARIHI
+                DECLARE @SP_EBELGE_TUR INT = 14 + @TIP * 4 + ISNULL(@FIS_DIZAYN_TIPI, 0);
+                IF OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL AND EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @SP_EBELGE_TUR)
                 BEGIN
-                  SET @NUMERATOR_TURU = 14 + @TIP * 4 + ISNULL(@FIS_DIZAYN_TIPI, 0);
+                  SET @NUMERATOR_TURU = @SP_EBELGE_TUR;
+                  SET @YAZICI_ID = NULL;
+                END
+                ELSE IF @E_DOVIZ_FIS_BASLANGIC_TARIHI IS NOT NULL AND @TARIH >= @E_DOVIZ_FIS_BASLANGIC_TARIHI
+                BEGIN
+                  SET @NUMERATOR_TURU = @SP_EBELGE_TUR;
                   SET @YAZICI_ID = NULL;
                 END
                 ELSE SET @NUMERATOR_TURU = CASE @TIP WHEN 0 THEN 8 ELSE 9 END;
@@ -1024,25 +1077,38 @@ export class DovizFisSqlRepository {
                   GOTO UNDO;
                 END;
 
-                -- Numaratörden gelen değerin sayısal kısmını alıp BAL{dizayn} / BST{dizayn} öneği ile birleştir
-                IF @BELGE_NO IS NOT NULL AND LEN(LTRIM(RTRIM(@BELGE_NO))) > 0
+                -- Önüne 0 konulduysa ilk 0'ı fiş dizayn tipi (0,1,2,3) yap
+                IF @ONUNE_SIFIR_KOY = 1 AND @BELGE_NO IS NOT NULL AND LEN(LTRIM(RTRIM(@BELGE_NO))) > 0
                 BEGIN
-                  DECLARE @BELGE_NUM_PART VARCHAR(50) = LTRIM(RTRIM(@BELGE_NO));
-                  IF LEN(LTRIM(RTRIM(ISNULL(@ONEK, '')))) > 0 AND LEFT(@BELGE_NUM_PART, LEN(LTRIM(RTRIM(@ONEK)))) = LTRIM(RTRIM(@ONEK))
-                    SET @BELGE_NUM_PART = SUBSTRING(@BELGE_NUM_PART, LEN(LTRIM(RTRIM(@ONEK))) + 1, 50);
-                  ELSE
-                  BEGIN
-                    WHILE LEN(@BELGE_NUM_PART) > 0 AND LEFT(@BELGE_NUM_PART, 1) NOT LIKE '[0-9]'
-                      SET @BELGE_NUM_PART = SUBSTRING(@BELGE_NUM_PART, 2, 50);
+                  DECLARE @SP_B_ONEK VARCHAR(50) = LTRIM(RTRIM(ISNULL(@ONEK, '')));
+                  DECLARE @SP_B_TRIM VARCHAR(50) = LTRIM(RTRIM(@BELGE_NO));
+                  DECLARE @SP_B_NUM VARCHAR(50) = CASE
+                    WHEN LEN(@SP_B_ONEK) > 0 AND LEFT(@SP_B_TRIM, LEN(@SP_B_ONEK)) = @SP_B_ONEK
+                      THEN SUBSTRING(@SP_B_TRIM, LEN(@SP_B_ONEK) + 1, 50)
+                    ELSE @SP_B_TRIM
                   END;
-                  SET @BELGE_NO = LEFT(@BELGE_DIZAYN_ONEK + @BELGE_NUM_PART, 50);
+                  IF LEN(@SP_B_NUM) > 1 AND LEFT(@SP_B_NUM, 1) = '0'
+                  BEGIN
+                    SET @SP_B_NUM = CAST(ISNULL(@FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@SP_B_NUM, 2, 50);
+                    SET @BELGE_NO = LEFT(@SP_B_ONEK + @SP_B_NUM, 50);
+                  END;
                 END;
 
                 IF @BELGE_NO IS NOT NULL
                 BEGIN
                   SET @SATIR_NO = 0;
-                  DECLARE @PREFIX_BELGE VARCHAR(30) = @BELGE_DIZAYN_ONEK;
-                  DECLARE @DIGITS_BELGE VARCHAR(30) = SUBSTRING(RTRIM(@BELGE_NO), LEN(@BELGE_DIZAYN_ONEK) + 1, 30);
+                  DECLARE @DIGITS_BELGE VARCHAR(30) = '';
+                  DECLARE @PREFIX_BELGE VARCHAR(30) = '';
+                  DECLARE @B_IDX INT = 1;
+                  WHILE @B_IDX <= LEN(RTRIM(@BELGE_NO))
+                  BEGIN
+                    DECLARE @CH_B CHAR(1) = SUBSTRING(RTRIM(@BELGE_NO), @B_IDX, 1);
+                    IF @CH_B LIKE '[0-9]'
+                      SET @DIGITS_BELGE = @DIGITS_BELGE + @CH_B;
+                    ELSE IF LEN(@DIGITS_BELGE) = 0
+                      SET @PREFIX_BELGE = @PREFIX_BELGE + @CH_B;
+                    SET @B_IDX = @B_IDX + 1;
+                  END;
 
                   DECLARE @BELGE_DIGIT_LEN INT = LEN(@DIGITS_BELGE);
                   IF @BELGE_DIGIT_LEN > 0
@@ -1060,7 +1126,7 @@ export class DovizFisSqlRepository {
                     DECLARE @RAW_BELGE_STR VARCHAR(30) = CAST(@SAYAC AS VARCHAR(30));
                     IF @ONUNE_SIFIR_KOY = 1 AND LEN(@RAW_BELGE_STR) < @BELGE_DIGIT_LEN
                       SET @RAW_BELGE_STR = REPLICATE('0', @BELGE_DIGIT_LEN - LEN(@RAW_BELGE_STR)) + @RAW_BELGE_STR;
-                    SET @NO = LEFT(ISNULL(@PREFIX_BELGE, '') + @RAW_BELGE_STR, 50);
+                    SET @NO = ISNULL(@PREFIX_BELGE, '') + @RAW_BELGE_STR;
                   END;
                 END;
               END;
@@ -1439,10 +1505,7 @@ export class DovizFisSqlRepository {
         WHERE IST.ISTATISTIK_ID = @ISTATISTIK_ID;
       END;
 
-      DECLARE @ARB_SERI_ONEK VARCHAR(10) = 'S' + CASE @LEG_TIP WHEN 0 THEN 'AL' ELSE 'ST' END + CAST(ISNULL(@FIS_DIZAYN_TIPI, 0) AS VARCHAR(5));
-      DECLARE @ARB_BELGE_ONEK VARCHAR(10) = 'B' + CASE @LEG_TIP WHEN 0 THEN 'AL' ELSE 'ST' END + CAST(ISNULL(@FIS_DIZAYN_TIPI, 0) AS VARCHAR(5));
-
-      -- 1) SERI_NO üretimi (karşı bacak yönünün numeratöründen + SAL{dizayn}/SST{dizayn} öneği)
+      -- 1) SERI_NO üretimi (G- Numaratörler: Alış #1..#4 -> TUR 0..3, Satış #1..#4 -> TUR 4..7; 10 hane)
       IF @NEED_SERI = 1
       BEGIN
         DECLARE @SERI_TUR INT = @LEG_TIP * 4 + ISNULL(@FIS_DIZAYN_TIPI, 0);
@@ -1451,7 +1514,8 @@ export class DovizFisSqlRepository {
         BEGIN
           SELECT TOP 1 @SERI_YAZICI_ID = YAZICI_ID
           FROM TODVZ_NUMERATOR
-          WHERE TUR = @SERI_TUR AND YAZICI_ID IS NOT NULL;
+          WHERE TUR = @SERI_TUR AND YAZICI_ID IS NOT NULL
+          ORDER BY YAZICI_ID DESC;
         END;
 
         IF OBJECT_ID('SODVZ_NUMERATOR_URET') IS NOT NULL
@@ -1472,23 +1536,24 @@ export class DovizFisSqlRepository {
           END;
         END;
 
-        IF @OUT_SERI IS NOT NULL AND LEN(LTRIM(RTRIM(@OUT_SERI))) > 0
-        BEGIN
-          DECLARE @ARB_S_PART VARCHAR(50) = LTRIM(RTRIM(@OUT_SERI));
-          IF LEN(LTRIM(RTRIM(ISNULL(@ONEK, '')))) > 0 AND LEFT(@ARB_S_PART, LEN(LTRIM(RTRIM(@ONEK)))) = LTRIM(RTRIM(@ONEK))
-            SET @ARB_S_PART = SUBSTRING(@ARB_S_PART, LEN(LTRIM(RTRIM(@ONEK))) + 1, 50);
-          ELSE
-          BEGIN
-            WHILE LEN(@ARB_S_PART) > 0 AND LEFT(@ARB_S_PART, 1) NOT LIKE '[0-9]'
-              SET @ARB_S_PART = SUBSTRING(@ARB_S_PART, 2, 50);
-          END;
-          SET @OUT_SERI = LEFT(@ARB_SERI_ONEK + @ARB_S_PART, 30);
-        END;
-
         IF @OUT_SERI IS NULL OR LEN(LTRIM(RTRIM(@OUT_SERI))) = 0
         BEGIN
-          SET @OUT_SERI = LEFT(@ARB_SERI_ONEK +
-            RIGHT('0000000' + CAST(ISNULL((SELECT MAX(FIS_ID) FROM TODVZ_FIS), 0) + 1 AS VARCHAR(10)), 7), 30);
+          DECLARE @LAST_SERI VARCHAR(30) = NULL;
+          SELECT TOP 1 @LAST_SERI = SERI_NO
+          FROM TODVZ_FIS
+          WHERE TIP = @LEG_TIP AND SERI_NO IS NOT NULL AND LEN(LTRIM(RTRIM(SERI_NO))) > 0
+          ORDER BY FIS_ID DESC;
+
+          IF @LAST_SERI IS NOT NULL AND ISNUMERIC(RIGHT(RTRIM(@LAST_SERI), 6)) = 1
+          BEGIN
+            SET @OUT_SERI = LEFT(RTRIM(@LAST_SERI), LEN(RTRIM(@LAST_SERI)) - 6) +
+              RIGHT('000000' + CAST(ISNULL(TRY_CAST(RIGHT(RTRIM(@LAST_SERI), 6) AS INT), 0) + 1 AS VARCHAR(10)), 6);
+          END
+          ELSE
+          BEGIN
+            SET @OUT_SERI = CASE @LEG_TIP WHEN 0 THEN 'A' ELSE 'S' END +
+              RIGHT('000000000' + CAST(ISNULL((SELECT MAX(FIS_ID) FROM TODVZ_FIS), 0) + 1 AS VARCHAR(10)), 9);
+          END;
         END;
 
         -- Çakışma kontrolü (TODVZ_FIS ve TODVZ_FIS_ARBITRAJ)
@@ -1508,38 +1573,39 @@ export class DovizFisSqlRepository {
             END TRY
             BEGIN CATCH
             END CATCH;
-            IF @OUT_SERI IS NOT NULL AND LEN(LTRIM(RTRIM(@OUT_SERI))) > 0
-            BEGIN
-              DECLARE @ARB_SR_PART VARCHAR(50) = LTRIM(RTRIM(@OUT_SERI));
-              IF LEN(LTRIM(RTRIM(ISNULL(@ONEK, '')))) > 0 AND LEFT(@ARB_SR_PART, LEN(LTRIM(RTRIM(@ONEK)))) = LTRIM(RTRIM(@ONEK))
-                SET @ARB_SR_PART = SUBSTRING(@ARB_SR_PART, LEN(LTRIM(RTRIM(@ONEK))) + 1, 50);
-              ELSE
-              BEGIN
-                WHILE LEN(@ARB_SR_PART) > 0 AND LEFT(@ARB_SR_PART, 1) NOT LIKE '[0-9]'
-                  SET @ARB_SR_PART = SUBSTRING(@ARB_SR_PART, 2, 50);
-              END;
-              SET @OUT_SERI = LEFT(@ARB_SERI_ONEK + @ARB_SR_PART, 30);
-            END;
           END;
           IF @OUT_SERI IS NULL OR LEN(LTRIM(RTRIM(@OUT_SERI))) = 0 OR @OUT_SERI = @PREV_S
           BEGIN
-            DECLARE @SD VARCHAR(30) = SUBSTRING(RTRIM(@PREV_S), LEN(@ARB_SERI_ONEK) + 1, 30);
-            DECLARE @SDLEN INT = CASE WHEN LEN(@SD) > 0 THEN LEN(@SD) ELSE 7 END;
+            DECLARE @SD VARCHAR(30) = '', @SP VARCHAR(30) = '', @SI INT = 1;
+            WHILE @SI <= LEN(RTRIM(@PREV_S))
+            BEGIN
+              DECLARE @SC CHAR(1) = SUBSTRING(RTRIM(@PREV_S), @SI, 1);
+              IF @SC LIKE '[0-9]' SET @SD = @SD + @SC;
+              ELSE IF LEN(@SD) = 0 SET @SP = @SP + @SC;
+              SET @SI = @SI + 1;
+            END;
+            DECLARE @SDLEN INT = CASE WHEN LEN(@SD) > 0 THEN LEN(@SD) ELSE 6 END;
             DECLARE @SSTR VARCHAR(30) = CAST(ISNULL(TRY_CAST(@SD AS BIGINT), 0) + 1 AS VARCHAR(30));
             IF LEN(@SSTR) < @SDLEN SET @SSTR = REPLICATE('0', @SDLEN - LEN(@SSTR)) + @SSTR;
-            SET @OUT_SERI = LEFT(@ARB_SERI_ONEK + @SSTR, 30);
+            SET @OUT_SERI = LEFT(ISNULL(@SP, '') + @SSTR, 30);
           END;
         END;
       END;
 
-      -- 2) BELGE_NO üretimi (karşı bacak yönünün numeratöründen + BAL{dizayn}/BST{dizayn} öneği)
+      -- 2) BELGE_NO üretimi (G- Numaratörler: e-Alış #1..#4 -> TUR 14..17, e-Satış #1..#4 -> TUR 18..21; 16 hane)
       IF @NEED_BELGE = 1
       BEGIN
+        DECLARE @ARB_EBELGE_TUR INT = 14 + @LEG_TIP * 4 + ISNULL(@FIS_DIZAYN_TIPI, 0);
         DECLARE @BELGE_TUR INT;
         DECLARE @BELGE_YAZICI_ID INT = NULL;
-        IF @E_DOVIZ_FIS_BASLANGIC_TARIHI IS NOT NULL AND @TARIH >= @E_DOVIZ_FIS_BASLANGIC_TARIHI
+        IF OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL AND EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @ARB_EBELGE_TUR)
         BEGIN
-          SET @BELGE_TUR = 14 + @LEG_TIP * 4 + ISNULL(@FIS_DIZAYN_TIPI, 0);
+          SET @BELGE_TUR = @ARB_EBELGE_TUR;
+          SET @BELGE_YAZICI_ID = NULL;
+        END
+        ELSE IF @E_DOVIZ_FIS_BASLANGIC_TARIHI IS NOT NULL AND @TARIH >= @E_DOVIZ_FIS_BASLANGIC_TARIHI
+        BEGIN
+          SET @BELGE_TUR = @ARB_EBELGE_TUR;
           SET @BELGE_YAZICI_ID = NULL;
         END
         ELSE
@@ -1566,23 +1632,24 @@ export class DovizFisSqlRepository {
           END;
         END;
 
-        IF @OUT_BELGE IS NOT NULL AND LEN(LTRIM(RTRIM(@OUT_BELGE))) > 0
-        BEGIN
-          DECLARE @ARB_B_PART VARCHAR(50) = LTRIM(RTRIM(@OUT_BELGE));
-          IF LEN(LTRIM(RTRIM(ISNULL(@ONEK, '')))) > 0 AND LEFT(@ARB_B_PART, LEN(LTRIM(RTRIM(@ONEK)))) = LTRIM(RTRIM(@ONEK))
-            SET @ARB_B_PART = SUBSTRING(@ARB_B_PART, LEN(LTRIM(RTRIM(@ONEK))) + 1, 50);
-          ELSE
-          BEGIN
-            WHILE LEN(@ARB_B_PART) > 0 AND LEFT(@ARB_B_PART, 1) NOT LIKE '[0-9]'
-              SET @ARB_B_PART = SUBSTRING(@ARB_B_PART, 2, 50);
-          END;
-          SET @OUT_BELGE = LEFT(@ARB_BELGE_ONEK + @ARB_B_PART, 50);
-        END;
-
         IF @OUT_BELGE IS NULL OR LEN(LTRIM(RTRIM(@OUT_BELGE))) = 0
         BEGIN
-          SET @OUT_BELGE = LEFT(@ARB_BELGE_ONEK +
-            RIGHT('0000000' + CAST(ISNULL((SELECT MAX(FIS_ID) FROM TODVZ_FIS), 0) + 1 AS VARCHAR(10)), 7), 50);
+          DECLARE @LAST_BELGE VARCHAR(50) = NULL;
+          SELECT TOP 1 @LAST_BELGE = BELGE_NO
+          FROM TODVZ_FIS
+          WHERE TIP = @LEG_TIP AND BELGE_NO IS NOT NULL AND LEN(LTRIM(RTRIM(BELGE_NO))) > 0
+          ORDER BY FIS_ID DESC;
+
+          IF @LAST_BELGE IS NOT NULL AND ISNUMERIC(RIGHT(RTRIM(@LAST_BELGE), 6)) = 1
+          BEGIN
+            SET @OUT_BELGE = LEFT(RTRIM(@LAST_BELGE), LEN(RTRIM(@LAST_BELGE)) - 6) +
+              RIGHT('000000' + CAST(ISNULL(TRY_CAST(RIGHT(RTRIM(@LAST_BELGE), 6) AS INT), 0) + 1 AS VARCHAR(10)), 6);
+          END
+          ELSE
+          BEGIN
+            SET @OUT_BELGE = CASE @LEG_TIP WHEN 0 THEN 'EDA' ELSE 'EDS' END +
+              RIGHT('0000000000000' + CAST(ISNULL((SELECT MAX(FIS_ID) FROM TODVZ_FIS), 0) + 1 AS VARCHAR(10)), 13);
+          END;
         END;
 
         -- Çakışma kontrolü (TODVZ_FIS ve TODVZ_FIS_ARBITRAJ)
@@ -1602,26 +1669,21 @@ export class DovizFisSqlRepository {
             END TRY
             BEGIN CATCH
             END CATCH;
-            IF @OUT_BELGE IS NOT NULL AND LEN(LTRIM(RTRIM(@OUT_BELGE))) > 0
-            BEGIN
-              DECLARE @ARB_BR_PART VARCHAR(50) = LTRIM(RTRIM(@OUT_BELGE));
-              IF LEN(LTRIM(RTRIM(ISNULL(@ONEK, '')))) > 0 AND LEFT(@ARB_BR_PART, LEN(LTRIM(RTRIM(@ONEK)))) = LTRIM(RTRIM(@ONEK))
-                SET @ARB_BR_PART = SUBSTRING(@ARB_BR_PART, LEN(LTRIM(RTRIM(@ONEK))) + 1, 50);
-              ELSE
-              BEGIN
-                WHILE LEN(@ARB_BR_PART) > 0 AND LEFT(@ARB_BR_PART, 1) NOT LIKE '[0-9]'
-                  SET @ARB_BR_PART = SUBSTRING(@ARB_BR_PART, 2, 50);
-              END;
-              SET @OUT_BELGE = LEFT(@ARB_BELGE_ONEK + @ARB_BR_PART, 50);
-            END;
           END;
           IF @OUT_BELGE IS NULL OR LEN(LTRIM(RTRIM(@OUT_BELGE))) = 0 OR @OUT_BELGE = @PREV_B
           BEGIN
-            DECLARE @BD VARCHAR(30) = SUBSTRING(RTRIM(@PREV_B), LEN(@ARB_BELGE_ONEK) + 1, 30);
-            DECLARE @BDLEN INT = CASE WHEN LEN(@BD) > 0 THEN LEN(@BD) ELSE 7 END;
+            DECLARE @BD VARCHAR(30) = '', @BP VARCHAR(30) = '', @BI INT = 1;
+            WHILE @BI <= LEN(RTRIM(@PREV_B))
+            BEGIN
+              DECLARE @BC CHAR(1) = SUBSTRING(RTRIM(@PREV_B), @BI, 1);
+              IF @BC LIKE '[0-9]' SET @BD = @BD + @BC;
+              ELSE IF LEN(@BD) = 0 SET @BP = @BP + @BC;
+              SET @BI = @BI + 1;
+            END;
+            DECLARE @BDLEN INT = CASE WHEN LEN(@BD) > 0 THEN LEN(@BD) ELSE 13 END;
             DECLARE @BSTR VARCHAR(30) = CAST(ISNULL(TRY_CAST(@BD AS BIGINT), 0) + 1 AS VARCHAR(30));
             IF LEN(@BSTR) < @BDLEN SET @BSTR = REPLICATE('0', @BDLEN - LEN(@BSTR)) + @BSTR;
-            SET @OUT_BELGE = LEFT(@ARB_BELGE_ONEK + @BSTR, 50);
+            SET @OUT_BELGE = LEFT(ISNULL(@BP, '') + @BSTR, 50);
           END;
         END;
       END;
@@ -2366,9 +2428,7 @@ export class DovizFisSqlRepository {
           END
         END
 
-        -- 12.1. Fiş Seri No Otomatik Atama:
-        -- Seri No: S + (AL/ST) + FIS_DIZAYN_TIPI + numaratörden gelen sayısal değer (ör. SAL20000055 / SST20000055)
-        DECLARE @PRE_SERI_ONEK VARCHAR(10) = NULL;
+        -- 12.1. Fiş Seri No Otomatik Atama (G- Numaratörler: Alış #1..#4 -> TUR 0..3, Satış #1..#4 -> TUR 4..7; 10 hane)
         IF (@P_SERI_NO IS NULL OR LEN(LTRIM(RTRIM(@P_SERI_NO))) = 0)
         BEGIN
           DECLARE @CALC_FIS_DIZAYN_TIPI INT = 0;
@@ -2379,8 +2439,19 @@ export class DovizFisSqlRepository {
             WHERE ISTATISTIK_ID = @EFF_ISTATISTIK_ID;
           END;
 
-          SET @PRE_SERI_ONEK = 'S' + CASE WHEN @TIP = 0 THEN 'AL' ELSE 'ST' END + CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(5));
           DECLARE @CALC_NUM_TUR INT = @TIP * 4 + ISNULL(@CALC_FIS_DIZAYN_TIPI, 0);
+          IF OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @CALC_NUM_TUR)
+          BEGIN
+            IF EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @TIP * 4)
+              SET @CALC_NUM_TUR = @TIP * 4;
+            ELSE
+            BEGIN
+              SELECT TOP 1 @CALC_NUM_TUR = TUR
+              FROM TODVZ_NUMERATOR
+              WHERE TUR BETWEEN (@TIP * 4) AND (@TIP * 4 + 3)
+              ORDER BY TUR ASC;
+            END;
+          END;
           DECLARE @CALC_YAZICI_ID INT = NULL;
 
           -- TODVZ_NUMERATOR tablosundan bu türe ait yazıcı ID'sini bul (varsa atanmış yazıcıyı önceliklendir)
@@ -2394,7 +2465,8 @@ export class DovizFisSqlRepository {
                 WHEN @EFF_YAZICI_ID IS NOT NULL AND YAZICI_ID = @EFF_YAZICI_ID THEN 0
                 WHEN YAZICI_ID IS NOT NULL AND YAZICI_ID > 0 THEN 1
                 ELSE 2
-              END;
+              END,
+              YAZICI_ID DESC;
           END;
 
           DECLARE @GEN_SERI_NO VARCHAR(20) = NULL;
@@ -2426,7 +2498,7 @@ export class DovizFisSqlRepository {
             BEGIN
               DECLARE @BASE_TUR INT = @TIP * 4;
               DECLARE @BASE_YAZICI_ID INT = NULL;
-              SELECT TOP 1 @BASE_YAZICI_ID = YAZICI_ID FROM TODVZ_NUMERATOR WHERE TUR = @BASE_TUR ORDER BY CASE WHEN YAZICI_ID IS NOT NULL THEN 0 ELSE 1 END;
+              SELECT TOP 1 @BASE_YAZICI_ID = YAZICI_ID FROM TODVZ_NUMERATOR WHERE TUR = @BASE_TUR ORDER BY CASE WHEN YAZICI_ID IS NOT NULL THEN 0 ELSE 1 END, YAZICI_ID DESC;
               BEGIN TRY
                 EXEC @GEN_RET = SODVZ_NUMERATOR_URET @BASE_TUR, @GEN_SERI_NO OUTPUT, @BASE_YAZICI_ID, @ROW_COUNT, @GEN_ONEK OUTPUT, @GEN_SIFIR OUTPUT;
               END TRY
@@ -2435,40 +2507,66 @@ export class DovizFisSqlRepository {
             END;
           END;
 
-          -- 4. Eğer prosedürden başarıyla seri no üretildiyse sayısal kısmı alıp SAL{dizayn}/SST{dizayn} öneği ile birleştir
+          -- 4. Eğer prosedürden başarıyla seri no üretildiyse ata (G- Numaratörler öneki + 10 hane; öne 0 konduysa ilk hane fiş dizayn tipi)
           IF @GEN_SERI_NO IS NOT NULL AND LEN(LTRIM(RTRIM(@GEN_SERI_NO))) > 0
           BEGIN
-            DECLARE @GEN_S_PART VARCHAR(50) = LTRIM(RTRIM(@GEN_SERI_NO));
-            IF LEN(LTRIM(RTRIM(ISNULL(@GEN_ONEK, '')))) > 0 AND LEFT(@GEN_S_PART, LEN(LTRIM(RTRIM(@GEN_ONEK)))) = LTRIM(RTRIM(@GEN_ONEK))
-              SET @GEN_S_PART = SUBSTRING(@GEN_S_PART, LEN(LTRIM(RTRIM(@GEN_ONEK))) + 1, 50);
-            ELSE
+            SET @P_SERI_NO = LTRIM(RTRIM(@GEN_SERI_NO));
+            IF @GEN_SIFIR = 1
             BEGIN
-              WHILE LEN(@GEN_S_PART) > 0 AND LEFT(@GEN_S_PART, 1) NOT LIKE '[0-9]'
-                SET @GEN_S_PART = SUBSTRING(@GEN_S_PART, 2, 50);
+              DECLARE @GS_ONEK VARCHAR(50) = LTRIM(RTRIM(ISNULL(@GEN_ONEK, '')));
+              DECLARE @GS_NUM VARCHAR(50) = CASE
+                WHEN LEN(@GS_ONEK) > 0 AND LEFT(@P_SERI_NO, LEN(@GS_ONEK)) = @GS_ONEK
+                  THEN SUBSTRING(@P_SERI_NO, LEN(@GS_ONEK) + 1, 50)
+                ELSE @P_SERI_NO
+              END;
+              IF LEN(@GS_NUM) > 1 AND LEFT(@GS_NUM, 1) = '0'
+              BEGIN
+                SET @GS_NUM = CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@GS_NUM, 2, 50);
+                SET @P_SERI_NO = LEFT(@GS_ONEK + @GS_NUM, 20);
+              END;
             END;
-            SET @P_SERI_NO = LEFT(@PRE_SERI_ONEK + @GEN_S_PART, 20);
           END
           ELSE
           BEGIN
-            -- 5. Numaratör tablosunda bu tür hiç tanımlı değilse, aynı önekle son seri nodan devam et
+            -- 5. Numaratör tablosunda bu tür hiç tanımlı değilse, TODVZ_FIS tablosundaki son seri nodan devam et
             DECLARE @SON_SERI VARCHAR(20) = NULL;
             SELECT TOP 1 @SON_SERI = SERI_NO 
             FROM TODVZ_FIS 
-            WHERE TIP = @TIP AND SERI_NO LIKE @PRE_SERI_ONEK + '%'
+            WHERE TIP = @TIP AND SERI_NO IS NOT NULL AND LEN(SERI_NO) > 0
             ORDER BY FIS_ID DESC;
 
-            IF @SON_SERI IS NOT NULL AND ISNUMERIC(SUBSTRING(RTRIM(@SON_SERI), LEN(@PRE_SERI_ONEK) + 1, 20)) = 1
+            DECLARE @FALLBACK_ONEK VARCHAR(10) = CASE WHEN @TIP = 0 THEN 'A' ELSE 'S' END;
+            DECLARE @SON_NUM BIGINT = 0;
+            IF @SON_SERI IS NOT NULL
             BEGIN
-              DECLARE @DIGITS VARCHAR(30) = SUBSTRING(RTRIM(@SON_SERI), LEN(@PRE_SERI_ONEK) + 1, 20);
-              DECLARE @SON_NUM BIGINT = ISNULL(TRY_CAST(@DIGITS AS BIGINT), 0);
-              DECLARE @NEXT_SERI_STR VARCHAR(30) = CAST((@SON_NUM + 1) AS VARCHAR(30));
-              IF LEN(@NEXT_SERI_STR) < LEN(@DIGITS)
-                SET @NEXT_SERI_STR = REPLICATE('0', LEN(@DIGITS) - LEN(@NEXT_SERI_STR)) + @NEXT_SERI_STR;
-              SET @P_SERI_NO = LEFT(@PRE_SERI_ONEK + @NEXT_SERI_STR, 20);
+              DECLARE @DIGITS VARCHAR(30) = '';
+              DECLARE @SERI_PREFIX VARCHAR(30) = '';
+              DECLARE @POS INT = 1;
+              WHILE @POS <= LEN(@SON_SERI)
+              BEGIN
+                DECLARE @CH_S CHAR(1) = SUBSTRING(@SON_SERI, @POS, 1);
+                IF @CH_S LIKE '[0-9]'
+                  SET @DIGITS = @DIGITS + @CH_S;
+                ELSE IF LEN(@DIGITS) = 0
+                  SET @SERI_PREFIX = @SERI_PREFIX + @CH_S;
+                SET @POS = @POS + 1;
+              END;
+              IF LEN(@DIGITS) > 0
+              BEGIN
+                SET @SON_NUM = ISNULL(TRY_CAST(@DIGITS AS BIGINT), 0);
+                DECLARE @NEXT_SERI_STR VARCHAR(30) = CAST((@SON_NUM + 1) AS VARCHAR(30));
+                IF LEN(@NEXT_SERI_STR) < LEN(@DIGITS)
+                  SET @NEXT_SERI_STR = REPLICATE('0', LEN(@DIGITS) - LEN(@NEXT_SERI_STR)) + @NEXT_SERI_STR;
+                SET @P_SERI_NO = @SERI_PREFIX + @NEXT_SERI_STR;
+              END
+              ELSE
+              BEGIN
+                SET @P_SERI_NO = @FALLBACK_ONEK + '000000001';
+              END;
             END
             ELSE
             BEGIN
-              SET @P_SERI_NO = LEFT(@PRE_SERI_ONEK + '0000001', 20);
+              SET @P_SERI_NO = @FALLBACK_ONEK + '000000001';
             END;
           END;
 
@@ -2486,32 +2584,45 @@ export class DovizFisSqlRepository {
               END TRY
               BEGIN CATCH
               END CATCH;
-              IF @NEXT_GEN_SERI IS NOT NULL AND LEN(LTRIM(RTRIM(@NEXT_GEN_SERI))) > 0
-              BEGIN
-                DECLARE @GEN_SR_PART VARCHAR(50) = LTRIM(RTRIM(@NEXT_GEN_SERI));
-                IF LEN(LTRIM(RTRIM(ISNULL(@GEN_ONEK, '')))) > 0 AND LEFT(@GEN_SR_PART, LEN(LTRIM(RTRIM(@GEN_ONEK)))) = LTRIM(RTRIM(@GEN_ONEK))
-                  SET @GEN_SR_PART = SUBSTRING(@GEN_SR_PART, LEN(LTRIM(RTRIM(@GEN_ONEK))) + 1, 50);
-                ELSE
-                BEGIN
-                  WHILE LEN(@GEN_SR_PART) > 0 AND LEFT(@GEN_SR_PART, 1) NOT LIKE '[0-9]'
-                    SET @GEN_SR_PART = SUBSTRING(@GEN_SR_PART, 2, 50);
-                END;
-                SET @NEXT_GEN_SERI = LEFT(@PRE_SERI_ONEK + @GEN_SR_PART, 20);
-              END;
             END;
             IF @NEXT_GEN_SERI IS NOT NULL AND LEN(LTRIM(RTRIM(@NEXT_GEN_SERI))) > 0 AND LTRIM(RTRIM(@NEXT_GEN_SERI)) <> @PREV_AUTO_SERI
             BEGIN
               SET @P_SERI_NO = LTRIM(RTRIM(@NEXT_GEN_SERI));
+              IF @GEN_SIFIR = 1
+              BEGIN
+                DECLARE @GSR_ONEK VARCHAR(50) = LTRIM(RTRIM(ISNULL(@GEN_ONEK, '')));
+                DECLARE @GSR_NUM VARCHAR(50) = CASE
+                  WHEN LEN(@GSR_ONEK) > 0 AND LEFT(@P_SERI_NO, LEN(@GSR_ONEK)) = @GSR_ONEK
+                    THEN SUBSTRING(@P_SERI_NO, LEN(@GSR_ONEK) + 1, 50)
+                  ELSE @P_SERI_NO
+                END;
+                IF LEN(@GSR_NUM) > 1 AND LEFT(@GSR_NUM, 1) = '0'
+                BEGIN
+                  SET @GSR_NUM = CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@GSR_NUM, 2, 50);
+                  SET @P_SERI_NO = LEFT(@GSR_ONEK + @GSR_NUM, 20);
+                END;
+              END;
             END
             ELSE
             BEGIN
-              DECLARE @RS_DIGITS VARCHAR(30) = SUBSTRING(RTRIM(@PREV_AUTO_SERI), LEN(@PRE_SERI_ONEK) + 1, 30);
-              DECLARE @RS_DLEN INT = CASE WHEN LEN(@RS_DIGITS) > 0 THEN LEN(@RS_DIGITS) ELSE 7 END;
+              DECLARE @RS_DIGITS VARCHAR(30) = '';
+              DECLARE @RS_PREFIX VARCHAR(30) = '';
+              DECLARE @RS_I INT = 1;
+              WHILE @RS_I <= LEN(RTRIM(@PREV_AUTO_SERI))
+              BEGIN
+                DECLARE @RS_CH CHAR(1) = SUBSTRING(RTRIM(@PREV_AUTO_SERI), @RS_I, 1);
+                IF @RS_CH LIKE '[0-9]'
+                  SET @RS_DIGITS = @RS_DIGITS + @RS_CH;
+                ELSE IF LEN(@RS_DIGITS) = 0
+                  SET @RS_PREFIX = @RS_PREFIX + @RS_CH;
+                SET @RS_I = @RS_I + 1;
+              END;
+              DECLARE @RS_DLEN INT = CASE WHEN LEN(@RS_DIGITS) > 0 THEN LEN(@RS_DIGITS) ELSE 6 END;
               DECLARE @RS_NUM BIGINT = ISNULL(TRY_CAST(@RS_DIGITS AS BIGINT), 0) + 1;
               DECLARE @RS_STR VARCHAR(30) = CAST(@RS_NUM AS VARCHAR(30));
               IF LEN(@RS_STR) < @RS_DLEN
                 SET @RS_STR = REPLICATE('0', @RS_DLEN - LEN(@RS_STR)) + @RS_STR;
-              SET @P_SERI_NO = LEFT(@PRE_SERI_ONEK + @RS_STR, 20);
+              SET @P_SERI_NO = LEFT(ISNULL(@RS_PREFIX, '') + @RS_STR, 20);
             END;
           END;
         END;
@@ -2521,23 +2632,15 @@ export class DovizFisSqlRepository {
         BEGIN
           DECLARE @D_SERI VARCHAR(30) = '';
           DECLARE @PR_SERI VARCHAR(30) = '';
-          IF @PRE_SERI_ONEK IS NOT NULL AND LEFT(RTRIM(@P_SERI_NO), LEN(@PRE_SERI_ONEK)) = @PRE_SERI_ONEK
+          DECLARE @PS_IDX INT = 1;
+          WHILE @PS_IDX <= LEN(RTRIM(@P_SERI_NO))
           BEGIN
-            SET @PR_SERI = @PRE_SERI_ONEK;
-            SET @D_SERI = SUBSTRING(RTRIM(@P_SERI_NO), LEN(@PRE_SERI_ONEK) + 1, 30);
-          END
-          ELSE
-          BEGIN
-            DECLARE @PS_IDX INT = 1;
-            WHILE @PS_IDX <= LEN(RTRIM(@P_SERI_NO))
-            BEGIN
-              DECLARE @CHS CHAR(1) = SUBSTRING(RTRIM(@P_SERI_NO), @PS_IDX, 1);
-              IF @CHS LIKE '[0-9]'
-                SET @D_SERI = @D_SERI + @CHS;
-              ELSE IF LEN(@D_SERI) = 0
-                SET @PR_SERI = @PR_SERI + @CHS;
-              SET @PS_IDX = @PS_IDX + 1;
-            END;
+            DECLARE @CHS CHAR(1) = SUBSTRING(RTRIM(@P_SERI_NO), @PS_IDX, 1);
+            IF @CHS LIKE '[0-9]'
+              SET @D_SERI = @D_SERI + @CHS;
+            ELSE IF LEN(@D_SERI) = 0
+              SET @PR_SERI = @PR_SERI + @CHS;
+            SET @PS_IDX = @PS_IDX + 1;
           END;
 
           DECLARE @SERI_DLEN INT = LEN(@D_SERI);
@@ -2568,9 +2671,7 @@ export class DovizFisSqlRepository {
           END;
         END;
 
-        -- 12.2. Belge No Otomatik Atama:
-        -- Belge No: B + (AL/ST) + FIS_DIZAYN_TIPI + numaratörden gelen sayısal değer (ör. BAL2000000000044 / BST2000000000044)
-        DECLARE @PRE_BELGE_ONEK VARCHAR(10) = NULL;
+        -- 12.2. Belge No Otomatik Atama (G- Numaratörler: e-Alış #1..#4 -> TUR 14..17, e-Satış #1..#4 -> TUR 18..21; 16 hane)
         IF (@P_BELGE_NO IS NULL OR LEN(LTRIM(RTRIM(@P_BELGE_NO))) = 0)
         BEGIN
           DECLARE @CALC_BELGE_FIS_DIZAYN_TIPI INT = 0;
@@ -2581,19 +2682,23 @@ export class DovizFisSqlRepository {
             WHERE ISTATISTIK_ID = @EFF_ISTATISTIK_ID;
           END;
 
-          SET @PRE_BELGE_ONEK = 'B' + CASE WHEN @TIP = 0 THEN 'AL' ELSE 'ST' END + CAST(ISNULL(@CALC_BELGE_FIS_DIZAYN_TIPI, 0) AS VARCHAR(5));
-
           -- e-Döviz Fişi Belge No Numaratör Türü (Alış: 14..17, Satış: 18..21)
           DECLARE @E_BELGE_NUM_TUR INT = 14 + @TIP * 4 + ISNULL(@CALC_BELGE_FIS_DIZAYN_TIPI, 0);
+          DECLARE @E_BELGE_BASE_TUR INT = 14 + @TIP * 4;
           DECLARE @STD_BELGE_NUM_TUR INT = CASE WHEN @TIP = 0 THEN 8 ELSE 9 END;
           DECLARE @TARGET_BELGE_TUR INT = @E_BELGE_NUM_TUR;
 
-          -- Eğer e-döviz numaratörü tanımlı değilse veya standart belge no kullanılıyorsa fallback yap
+          -- Hedef e-belge numaratörü tanımlı değilse önce aynı yönün #1 e-belge numaratörüne (14/18), sonra diğer tanımlı e-belgeye, sonra 8/9'a düş
           IF OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL
           BEGIN
             IF NOT EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @E_BELGE_NUM_TUR)
             BEGIN
-              SET @TARGET_BELGE_TUR = @STD_BELGE_NUM_TUR;
+              IF EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @E_BELGE_BASE_TUR)
+                SET @TARGET_BELGE_TUR = @E_BELGE_BASE_TUR;
+              ELSE IF EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR BETWEEN (14 + @TIP * 4) AND (17 + @TIP * 4))
+                SELECT TOP 1 @TARGET_BELGE_TUR = TUR FROM TODVZ_NUMERATOR WHERE TUR BETWEEN (14 + @TIP * 4) AND (17 + @TIP * 4) ORDER BY TUR ASC;
+              ELSE
+                SET @TARGET_BELGE_TUR = @STD_BELGE_NUM_TUR;
             END;
           END;
 
@@ -2638,16 +2743,16 @@ export class DovizFisSqlRepository {
             DECLARE @NUM_ONEK VARCHAR(50) = NULL;
             DECLARE @NUM_BASLANGIC BIGINT = NULL;
             DECLARE @NUM_BITIS BIGINT = 0;
-            DECLARE @NUM_UZUNLUK INT = 10;
+            DECLARE @NUM_UZUNLUK INT = 16;
             DECLARE @NUM_SIFIR BIT = 1;
             DECLARE @FOUND_B_TUR INT = NULL;
 
             SELECT TOP 1 
               @FOUND_B_TUR = TUR,
-              @NUM_ONEK = ISNULL(ONEK, ''),
+              @NUM_ONEK = LTRIM(RTRIM(ISNULL(ONEK, ''))),
               @NUM_BASLANGIC = ISNULL(BASLANGIC, 1),
               @NUM_BITIS = ISNULL(BITIS, 0),
-              @NUM_UZUNLUK = ISNULL(UZUNLUK, 10),
+              @NUM_UZUNLUK = CASE WHEN ISNULL(UZUNLUK, 0) > 0 THEN UZUNLUK WHEN TUR BETWEEN 14 AND 21 THEN 16 ELSE 10 END,
               @NUM_SIFIR = ISNULL(ONUNE_SIFIR_KOY, 1)
             FROM TODVZ_NUMERATOR
             WHERE TUR IN (@TARGET_BELGE_TUR, @STD_BELGE_NUM_TUR, @E_BELGE_NUM_TUR)
@@ -2671,39 +2776,65 @@ export class DovizFisSqlRepository {
             END;
           END;
 
-          -- 5. Numaratörden gelen değerin sayısal kısmını alıp BAL{dizayn}/BST{dizayn} öneği ile birleştir
+          -- 5. Numaratörden gelen değeri doğrudan ata (G- Numaratörler öneki + 16 hane; öne 0 konduysa ilk hane fiş dizayn tipi)
           IF @GEN_BELGE_NO IS NOT NULL AND LEN(LTRIM(RTRIM(@GEN_BELGE_NO))) > 0
           BEGIN
-            DECLARE @GEN_B_PART VARCHAR(50) = LTRIM(RTRIM(@GEN_BELGE_NO));
-            IF LEN(LTRIM(RTRIM(ISNULL(@GEN_B_ONEK, '')))) > 0 AND LEFT(@GEN_B_PART, LEN(LTRIM(RTRIM(@GEN_B_ONEK)))) = LTRIM(RTRIM(@GEN_B_ONEK))
-              SET @GEN_B_PART = SUBSTRING(@GEN_B_PART, LEN(LTRIM(RTRIM(@GEN_B_ONEK))) + 1, 50);
-            ELSE
+            SET @P_BELGE_NO = LTRIM(RTRIM(@GEN_BELGE_NO));
+            IF @GEN_B_SIFIR = 1
             BEGIN
-              WHILE LEN(@GEN_B_PART) > 0 AND LEFT(@GEN_B_PART, 1) NOT LIKE '[0-9]'
-                SET @GEN_B_PART = SUBSTRING(@GEN_B_PART, 2, 50);
+              DECLARE @GB_ONEK VARCHAR(50) = LTRIM(RTRIM(ISNULL(@GEN_B_ONEK, '')));
+              DECLARE @GB_NUM VARCHAR(50) = CASE
+                WHEN LEN(@GB_ONEK) > 0 AND LEFT(@P_BELGE_NO, LEN(@GB_ONEK)) = @GB_ONEK
+                  THEN SUBSTRING(@P_BELGE_NO, LEN(@GB_ONEK) + 1, 50)
+                ELSE @P_BELGE_NO
+              END;
+              IF LEN(@GB_NUM) > 1 AND LEFT(@GB_NUM, 1) = '0'
+              BEGIN
+                SET @GB_NUM = CAST(ISNULL(@CALC_BELGE_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@GB_NUM, 2, 50);
+                SET @P_BELGE_NO = LEFT(@GB_ONEK + @GB_NUM, 50);
+              END;
             END;
-            SET @P_BELGE_NO = LEFT(@PRE_BELGE_ONEK + @GEN_B_PART, 50);
           END
           ELSE
           BEGIN
             DECLARE @SON_BELGE VARCHAR(50) = NULL;
             SELECT TOP 1 @SON_BELGE = BELGE_NO 
             FROM TODVZ_FIS 
-            WHERE TIP = @TIP AND BELGE_NO LIKE @PRE_BELGE_ONEK + '%'
+            WHERE TIP = @TIP AND BELGE_NO IS NOT NULL AND LEN(BELGE_NO) > 0
             ORDER BY FIS_ID DESC;
 
-            IF @SON_BELGE IS NOT NULL AND ISNUMERIC(SUBSTRING(RTRIM(@SON_BELGE), LEN(@PRE_BELGE_ONEK) + 1, 30)) = 1
+            DECLARE @FALLBACK_B_ONEK VARCHAR(10) = CASE WHEN @TIP = 0 THEN 'EDA' ELSE 'EDS' END;
+            DECLARE @SON_B_NUM BIGINT = 0;
+            IF @SON_BELGE IS NOT NULL
             BEGIN
-              DECLARE @B_DIGITS VARCHAR(30) = SUBSTRING(RTRIM(@SON_BELGE), LEN(@PRE_BELGE_ONEK) + 1, 30);
-              DECLARE @SON_B_NUM BIGINT = ISNULL(TRY_CAST(@B_DIGITS AS BIGINT), 0);
-              DECLARE @NEXT_B_STR VARCHAR(30) = CAST((@SON_B_NUM + 1) AS VARCHAR(30));
-              IF LEN(@NEXT_B_STR) < LEN(@B_DIGITS)
-                SET @NEXT_B_STR = REPLICATE('0', LEN(@B_DIGITS) - LEN(@NEXT_B_STR)) + @NEXT_B_STR;
-              SET @P_BELGE_NO = LEFT(@PRE_BELGE_ONEK + @NEXT_B_STR, 50);
+              DECLARE @B_DIGITS VARCHAR(30) = '';
+              DECLARE @B_PREFIX VARCHAR(30) = '';
+              DECLARE @B_POS INT = 1;
+              WHILE @B_POS <= LEN(@SON_BELGE)
+              BEGIN
+                DECLARE @B_CH CHAR(1) = SUBSTRING(@SON_BELGE, @B_POS, 1);
+                IF @B_CH LIKE '[0-9]'
+                  SET @B_DIGITS = @B_DIGITS + @B_CH;
+                ELSE IF LEN(@B_DIGITS) = 0
+                  SET @B_PREFIX = @B_PREFIX + @B_CH;
+                SET @B_POS = @B_POS + 1;
+              END;
+              IF LEN(@B_DIGITS) > 0
+              BEGIN
+                SET @SON_B_NUM = ISNULL(TRY_CAST(@B_DIGITS AS BIGINT), 0);
+                DECLARE @NEXT_B_STR VARCHAR(30) = CAST((@SON_B_NUM + 1) AS VARCHAR(30));
+                IF LEN(@NEXT_B_STR) < LEN(@B_DIGITS)
+                  SET @NEXT_B_STR = REPLICATE('0', LEN(@B_DIGITS) - LEN(@NEXT_B_STR)) + @NEXT_B_STR;
+                SET @P_BELGE_NO = @B_PREFIX + @NEXT_B_STR;
+              END
+              ELSE
+              BEGIN
+                SET @P_BELGE_NO = @FALLBACK_B_ONEK + '0000000000001';
+              END;
             END
             ELSE
             BEGIN
-              SET @P_BELGE_NO = LEFT(@PRE_BELGE_ONEK + '0000000000001', 50);
+              SET @P_BELGE_NO = @FALLBACK_B_ONEK + '0000000000001';
             END;
           END;
 
@@ -2721,32 +2852,45 @@ export class DovizFisSqlRepository {
               END TRY
               BEGIN CATCH
               END CATCH;
-              IF @NEXT_GEN_BELGE IS NOT NULL AND LEN(LTRIM(RTRIM(@NEXT_GEN_BELGE))) > 0
-              BEGIN
-                DECLARE @GEN_BR_PART VARCHAR(50) = LTRIM(RTRIM(@NEXT_GEN_BELGE));
-                IF LEN(LTRIM(RTRIM(ISNULL(@GEN_B_ONEK, '')))) > 0 AND LEFT(@GEN_BR_PART, LEN(LTRIM(RTRIM(@GEN_B_ONEK)))) = LTRIM(RTRIM(@GEN_B_ONEK))
-                  SET @GEN_BR_PART = SUBSTRING(@GEN_BR_PART, LEN(LTRIM(RTRIM(@GEN_B_ONEK))) + 1, 50);
-                ELSE
-                BEGIN
-                  WHILE LEN(@GEN_BR_PART) > 0 AND LEFT(@GEN_BR_PART, 1) NOT LIKE '[0-9]'
-                    SET @GEN_BR_PART = SUBSTRING(@GEN_BR_PART, 2, 50);
-                END;
-                SET @NEXT_GEN_BELGE = LEFT(@PRE_BELGE_ONEK + @GEN_BR_PART, 50);
-              END;
             END;
             IF @NEXT_GEN_BELGE IS NOT NULL AND LEN(LTRIM(RTRIM(@NEXT_GEN_BELGE))) > 0 AND LTRIM(RTRIM(@NEXT_GEN_BELGE)) <> @PREV_AUTO_BELGE
             BEGIN
               SET @P_BELGE_NO = LTRIM(RTRIM(@NEXT_GEN_BELGE));
+              IF @GEN_B_SIFIR = 1
+              BEGIN
+                DECLARE @GBR_ONEK VARCHAR(50) = LTRIM(RTRIM(ISNULL(@GEN_B_ONEK, '')));
+                DECLARE @GBR_NUM VARCHAR(50) = CASE
+                  WHEN LEN(@GBR_ONEK) > 0 AND LEFT(@P_BELGE_NO, LEN(@GBR_ONEK)) = @GBR_ONEK
+                    THEN SUBSTRING(@P_BELGE_NO, LEN(@GBR_ONEK) + 1, 50)
+                  ELSE @P_BELGE_NO
+                END;
+                IF LEN(@GBR_NUM) > 1 AND LEFT(@GBR_NUM, 1) = '0'
+                BEGIN
+                  SET @GBR_NUM = CAST(ISNULL(@CALC_BELGE_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@GBR_NUM, 2, 50);
+                  SET @P_BELGE_NO = LEFT(@GBR_ONEK + @GBR_NUM, 50);
+                END;
+              END;
             END
             ELSE
             BEGIN
-              DECLARE @RB_DIGITS VARCHAR(30) = SUBSTRING(RTRIM(@PREV_AUTO_BELGE), LEN(@PRE_BELGE_ONEK) + 1, 30);
-              DECLARE @RB_DLEN INT = CASE WHEN LEN(@RB_DIGITS) > 0 THEN LEN(@RB_DIGITS) ELSE 9 END;
+              DECLARE @RB_DIGITS VARCHAR(30) = '';
+              DECLARE @RB_PREFIX VARCHAR(30) = '';
+              DECLARE @RB_I INT = 1;
+              WHILE @RB_I <= LEN(RTRIM(@PREV_AUTO_BELGE))
+              BEGIN
+                DECLARE @RB_CH CHAR(1) = SUBSTRING(RTRIM(@PREV_AUTO_BELGE), @RB_I, 1);
+                IF @RB_CH LIKE '[0-9]'
+                  SET @RB_DIGITS = @RB_DIGITS + @RB_CH;
+                ELSE IF LEN(@RB_DIGITS) = 0
+                  SET @RB_PREFIX = @RB_PREFIX + @RB_CH;
+                SET @RB_I = @RB_I + 1;
+              END;
+              DECLARE @RB_DLEN INT = CASE WHEN LEN(@RB_DIGITS) > 0 THEN LEN(@RB_DIGITS) ELSE 13 END;
               DECLARE @RB_NUM BIGINT = ISNULL(TRY_CAST(@RB_DIGITS AS BIGINT), 0) + 1;
               DECLARE @RB_STR VARCHAR(30) = CAST(@RB_NUM AS VARCHAR(30));
               IF LEN(@RB_STR) < @RB_DLEN
                 SET @RB_STR = REPLICATE('0', @RB_DLEN - LEN(@RB_STR)) + @RB_STR;
-              SET @P_BELGE_NO = LEFT(@PRE_BELGE_ONEK + @RB_STR, 50);
+              SET @P_BELGE_NO = LEFT(ISNULL(@RB_PREFIX, '') + @RB_STR, 50);
             END;
           END;
         END;
@@ -2756,23 +2900,15 @@ export class DovizFisSqlRepository {
         BEGIN
           DECLARE @D_BELGE VARCHAR(30) = '';
           DECLARE @PR_BELGE VARCHAR(30) = '';
-          IF @PRE_BELGE_ONEK IS NOT NULL AND LEFT(RTRIM(@P_BELGE_NO), LEN(@PRE_BELGE_ONEK)) = @PRE_BELGE_ONEK
+          DECLARE @PB_IDX INT = 1;
+          WHILE @PB_IDX <= LEN(RTRIM(@P_BELGE_NO))
           BEGIN
-            SET @PR_BELGE = @PRE_BELGE_ONEK;
-            SET @D_BELGE = SUBSTRING(RTRIM(@P_BELGE_NO), LEN(@PRE_BELGE_ONEK) + 1, 30);
-          END
-          ELSE
-          BEGIN
-            DECLARE @PB_IDX INT = 1;
-            WHILE @PB_IDX <= LEN(RTRIM(@P_BELGE_NO))
-            BEGIN
-              DECLARE @CHB CHAR(1) = SUBSTRING(RTRIM(@P_BELGE_NO), @PB_IDX, 1);
-              IF @CHB LIKE '[0-9]'
-                SET @D_BELGE = @D_BELGE + @CHB;
-              ELSE IF LEN(@D_BELGE) = 0
-                SET @PR_BELGE = @PR_BELGE + @CHB;
-              SET @PB_IDX = @PB_IDX + 1;
-            END;
+            DECLARE @CHB CHAR(1) = SUBSTRING(RTRIM(@P_BELGE_NO), @PB_IDX, 1);
+            IF @CHB LIKE '[0-9]'
+              SET @D_BELGE = @D_BELGE + @CHB;
+            ELSE IF LEN(@D_BELGE) = 0
+              SET @PR_BELGE = @PR_BELGE + @CHB;
+            SET @PB_IDX = @PB_IDX + 1;
           END;
 
           DECLARE @BELGE_DLEN INT = LEN(@D_BELGE);
