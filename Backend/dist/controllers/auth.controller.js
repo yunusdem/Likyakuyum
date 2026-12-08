@@ -6,6 +6,8 @@ import { HttpStatus } from "../constants/httpStatusCodes.js";
 import { env } from "../config/env.config.js";
 import { istemciIp, istemciTarayici } from "../utils/istemci.utils.js";
 import { kullaniciYetkisi, yetkiGerekli } from "../services/yetki/kullaniciYetkisi.js";
+import { YedekService } from "../services/admin/yedek.service.js";
+import { ApiError } from "../utils/ApiError.js";
 export class AuthController {
     static login = asyncHandler(async (req, res) => {
         const result = await AuthService.login(req.body, { ip: istemciIp(req), tarayici: istemciTarayici(req) });
@@ -62,10 +64,38 @@ export class AuthController {
     });
     /** Alan değiştirme listesi: yetkisiz kullanıcıya yalnız bulunulan alan (sağ üst rozet ve sekme başlığı için) */
     static alanlar = asyncHandler(async (req, res) => {
-        const yetkili = env.KURULUM_MODU ? false : await kullaniciYetkisi(req).then((y) => y.calismaAlani).catch(() => false);
-        const sonuc = await AuthService.alanlar({ firmaId: req.user?.firmaId, dbName: req.user?.dbName, username: req.user.username }, yetkili);
+        const y = env.KURULUM_MODU ? null : await kullaniciYetkisi(req).catch(() => null);
+        const sonuc = await AuthService.alanlar({ firmaId: req.user?.firmaId, dbName: req.user?.dbName, username: req.user.username }, !!y?.calismaAlani, !!y?.yonetici);
         return ApiResponse.ok(res, "Alanlar listelendi.", sonuc);
     });
+    /** Alan rozeti penceresi (docs/ALAN_YEDEK_INDIRME.md): bulunulan alanın son yedeği; yalnız Sistem Yöneticisi */
+    static alanYedekBilgisi = asyncHandler(async (req, res) => {
+        const oturum = await AuthController.alanYedekOturumu(req);
+        return ApiResponse.ok(res, "Yedek bilgisi.", await YedekService.alanYedekBilgisi(oturum));
+    });
+    /** Alan rozetinden "Yedeği İndir": bulunulan alanın veritabanı o an yedeklenir, 15 dakikalık indirme bağlantısı döner */
+    static alanYedegi = asyncHandler(async (req, res) => {
+        const oturum = await AuthController.alanYedekOturumu(req);
+        const sonuc = await YedekService.alanYedegi(oturum, { kullaniciAdi: req.user.username, ip: istemciIp(req) });
+        return ApiResponse.ok(res, "Yedek hazır; indirme başlıyor.", sonuc);
+    });
+    /** Açık uç: rozetin ürettiği bağlantıyla yedek dosyası (oturum gerekmez; anahtar 15 dk geçerli, yalnız kendi firmasını açar) */
+    static alanYedekIndir = asyncHandler(async (req, res) => {
+        await YedekService.indir(String(req.params.token), res);
+    });
+    /** Alan yedeği: bulut sürümü + Sistem Yöneticisi; firma ve veritabanı yalnız oturum jetonundan (istemci firma seçemez) */
+    static async alanYedekOturumu(req) {
+        if (env.KURULUM_MODU)
+            throw ApiError.notFound("Alan yedeği yalnız bulut sürümünde vardır.");
+        // Önce jetondaki firma: jetonsuz geliştirme kullanıcısında (auth.middleware, NODE_ENV=development) firmaId yoktur, burada durur
+        const firmaId = Number(req.user?.firmaId || 0);
+        const dbName = String(req.user?.dbName || "").trim();
+        if (!req.accessToken || !Number.isInteger(firmaId) || firmaId <= 0 || !dbName) {
+            throw ApiError.badRequest("Oturumunuz yedek almaya uygun değil. Lütfen çıkış yapıp yeniden giriş yapınız.");
+        }
+        await yetkiGerekli(req, (y) => y.yonetici, "Alanın yedeğini yalnız Sistem Yöneticisi indirebilir.");
+        return { firmaId, dbName };
+    }
     /** Alan değiştirme: aynı müşteri noya bağlı başka veritabanına şifresiz geçiş; yanıt ve çerez girişle aynı */
     static alanDegistir = asyncHandler(async (req, res) => {
         await yetkiGerekli(req, (y) => y.calismaAlani, "Alan değiştirmek için kullanıcı kartınızda 'Çalışma alanı işlemleri yetkisi' olmalıdır.");

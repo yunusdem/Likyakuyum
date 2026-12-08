@@ -8,12 +8,18 @@ import { AdisyonSqlRepository as A } from "../models/adisyonSql.repository.js";
 import { AdisyonMutfakSqlRepository as MF } from "../models/adisyonMutfakSql.repository.js";
 import { AdisyonIslemSqlRepository as IS } from "../models/adisyonIslemSql.repository.js";
 import { AdisyonHesapSqlRepository as HS } from "../models/adisyonHesapSql.repository.js";
-import { olaylaraAbone } from "../services/adisyon/adisyonOlay.service.js";
+import { AdisyonPaketSqlRepository as PS } from "../models/adisyonPaketSql.repository.js";
+import { olaylaraAbone, saglikSatiri } from "../services/adisyon/adisyonOlay.service.js";
 import { ApiError } from "../utils/ApiError.js";
 import { MisafirService } from "../services/adisyon/misafir.service.js";
+import { manifestMusteriNo, uygulamaManifesti } from "../services/adisyon/uygulamaManifest.js";
+import { QrMenuService } from "../services/adisyon/qrMenu.service.js";
+import { gorselIstegi } from "../services/adisyon/urunGorseli.js";
+import { resimGonder } from "../controllers/qrMenu.controller.js";
 /**
  * Garson adresi uçları (docs/TICARI_ADISYON_YOL_HARITASI.md, TA23, D4; §11 G1–G4): kendi kimlik doğrulaması (garson jetonu; giriş
- * garson kartına bağlı kullanıcının adı + şifresiyle). Personel oturumu (normal giriş) istemez. Garson yalnız masaları ve sipariş ekranını kullanır; yetkiler sunucuda denetlenir.
+ * garson kartına bağlı kullanıcının adı + şifresiyle). Personel oturumu (normal giriş) istemez. Garson yalnız masaları, paket / gel-al
+ * siparişlerini (§16) ve sipariş ekranını kullanır; yetkiler sunucuda denetlenir.
  */
 const router = Router();
 const istemci = (req) => ({ ip: String(req.ip || "").slice(0, 64), tarayici: String(req.headers["user-agent"] || "").slice(0, 400) });
@@ -25,6 +31,12 @@ const gb = (req) => req.garson;
 const kimlik = (req) => { const b = gb(req); return { garsonId: b.garson.garsonId, kullaniciId: null, ad: b.garson.ad, yetkiler: b.garson.yetkiler }; };
 const id = (req) => { const n = Number(req.params.id); if (!Number.isInteger(n) || n <= 0)
     throw ApiError.badRequest("Geçersiz kayıt numarası."); return n; };
+// Uygulama manifesti (§17 İ5 S9-c): açılış adresinde müşteri no (iPhone simgesi müşteri noyu yeniden sormasın). Jetonsuz, veritabanına gitmez.
+router.get("/manifest", (req, res) => {
+    res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache");
+    res.send(JSON.stringify(uygulamaManifesti("garson", manifestMusteriNo(req.query.m))));
+});
 // Giriş (jetonsuz)
 router.get("/bilgi", adisyonGirisSiniri, sar(async (req) => GarsonAuthService.bilgi(String(req.query.musteriNo || ""))));
 router.post("/giris", adisyonGirisSiniri, sar(async (req) => GarsonAuthService.giris(req.body || {}, istemci(req))));
@@ -37,21 +49,36 @@ router.use((req, _res, next) => {
 });
 /**
  * Garson yalnız açık masa adisyonlarını görür ve işler (TA23; 26.11.2026 denetimi): kimlik deneyerek kapanmış / iptal adisyonlar
- * ve paket müşterilerinin adı, telefonu, adresi okunamaz. Az önce kapanan adisyon (10 dk) okunur: tahsilat sonrası ekran yenilemesi.
+ * okunamaz. Az önce kapanan adisyon (10 dk) okunur: tahsilat sonrası ekran yenilemesi.
+ * Paket / gel-al (§16 PK1–PK9) masa gibi açıkken her uca açıktır (masa uçları hariç); ödenmiş ama teslim edilmemiş paket — kasadaki
+ * süren paket listesiyle aynı 24 saat — okunur, durumu değişir, kurye fişi basılır. Tezgah adisyonu garsona kapalı kalır.
  */
+const MASA_UCLARI = new Set(["/misafir-pin", "/kisi", "/masa-kapat", "/masa-tasi", "/birlestir", "/hesap-iste"]);
+const TESLIM_BEKLEYEN_UCLARI = new Set(["/paket-durum", "/kurye-fisi"]);
 router.use("/kayit/:id", (req, _res, next) => {
     const n = Number(req.params.id);
     if (!Number.isInteger(n) || n <= 0)
         return next(ApiError.badRequest("Geçersiz kayıt numarası."));
     AdisyonTanimSqlRepository.havuz(gb(req).ctx)
-        .then((pool) => pool.request().input("A", sql.Int, n).query(`SELECT TUR, DURUM, CASE WHEN KAPANIS_ZAMANI > DATEADD(minute, -10, GETDATE()) THEN 1 ELSE 0 END AS YENI FROM dbo.TODVZ_ADISYON WHERE ADISYON_ID = @A`))
+        .then((pool) => pool.request().input("A", sql.Int, n).query(`SELECT TUR, DURUM, ISNULL(PAKET_DURUM, 1) AS PD,
+        CASE WHEN KAPANIS_ZAMANI > DATEADD(minute, -10, GETDATE()) THEN 1 ELSE 0 END AS YENI,
+        CASE WHEN KAPANIS_ZAMANI >= DATEADD(hour, -24, GETDATE()) THEN 1 ELSE 0 END AS GUN
+      FROM dbo.TODVZ_ADISYON WHERE ADISYON_ID = @A`))
         .then((r) => {
         const a = r.recordset[0];
-        if (!a || Number(a.TUR) !== 1)
+        const tur = a ? Number(a.TUR) : 0;
+        if (!a || ![1, 2, 3].includes(tur))
             return next(ApiError.notFound("Adisyon bulunamadı."));
+        const yol = req.path.replace(/\/+$/, "") || "/";
+        if (tur !== 1) {
+            if (MASA_UCLARI.has(yol))
+                return next(ApiError.badRequest("Paket / gel-al siparişinde bu işlem yok."));
+            if (Number(a.DURUM) === 2 && Number(a.PD) !== 3 && a.GUN && (req.method === "GET" || (req.method === "POST" && TESLIM_BEKLEYEN_UCLARI.has(yol))))
+                return next();
+        }
         const acik = Number(a.DURUM) === 0 || Number(a.DURUM) === 1;
         if (!acik && !(req.method === "GET" && a.YENI))
-            return next(ApiError.conflict("Adisyon kapanmış."));
+            return next(ApiError.conflict(tur === 1 ? "Adisyon kapanmış." : "Sipariş kapanmış."));
         next();
     }).catch(next);
 });
@@ -59,6 +86,14 @@ router.get("/ben", sar(async (req) => ({ garson: gb(req).garson })));
 router.post("/cikis", sar(async (req) => GarsonAuthService.cikis(gb(req))));
 router.get("/masalar", sar(async (req) => A.masalar(gb(req).ctx)));
 router.get("/menu", sar(async (req) => A.menu(gb(req).ctx, req.query.bolgeId ? Number(req.query.bolgeId) || null : null)));
+// Ürün görseli (§17 İ1): menüdeki `resim` sürümüyle ?v=; yanıt görselin kendisi (JSON değil)
+router.get("/urun/:id/resim", (req, res, next) => {
+    const g = gorselIstegi(req.params.id, req.query.v);
+    if (!g)
+        return next(ApiError.notFound("Görsel yok."));
+    QrMenuService.urunGorseli(gb(req).ctx, g.id, g.surum).then((r) => resimGonder(req, res, r, g.surum ? "ozel" : "personel"))
+        .catch((e) => adisyonHatasi(e, next, `${req.method} ${req.originalUrl.split("?")[0]}`));
+});
 router.get("/kayit/:id", sar(async (req) => A.getir(gb(req).ctx, id(req))));
 router.post("/siparis", sar(async (req) => A.siparis(gb(req).ctx, req.body || {}, kimlik(req))));
 router.post("/kalem/servis", sar(async (req) => {
@@ -106,6 +141,17 @@ router.put("/kayit/:id/kisi", sar(async (req) => {
         throw ApiError.forbidden("Sipariş yetkiniz yok.");
     return A.kisiGuncelle(gb(req).ctx, id(req), req.body?.kisi);
 }));
+// Paket / gel-al (§16 PK1–PK9): süren siparişler (garsonda "biten" listesi yok), telefonla önceki müşteri, durum, müşteri düzeltme,
+// kurye fişi (kasadaki adisyon fişi yazıcısı). Yeni paket açılışı POST /siparis gövdesinde "paket" ile ("paket" yetkisi, PK4–PK5).
+router.get("/paketler", sar(async (req) => ({ aktif: (await PS.liste(gb(req).ctx)).aktif, biten: [] })));
+router.post("/paket-musteri", sar(async (req) => {
+    if (!gb(req).garson.yetkiler.includes("siparis"))
+        throw ApiError.forbidden("Sipariş yetkiniz yok.");
+    return PS.musteriBul(gb(req).ctx, req.body?.tel);
+}));
+router.post("/kayit/:id/paket-durum", sar(async (req) => PS.durum(gb(req).ctx, id(req), req.body?.durum, kimlik(req))));
+router.put("/kayit/:id/paket", sar(async (req) => PS.musteriGuncelle(gb(req).ctx, id(req), req.body || {}, kimlik(req))));
+router.post("/kayit/:id/kurye-fisi", sar(async (req) => HS.kuryeFisi(gb(req).ctx, id(req), kimlik(req))));
 router.get("/olaylar", async (req, res) => {
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -121,7 +167,7 @@ router.get("/olaylar", async (req, res) => {
         catch { /* kapandı */ }
     } };
     let birak = null;
-    const ping = setInterval(() => yaz(": ping\n\n"), 15000);
+    const ping = setInterval(() => yaz(`: ping\n\n${saglikSatiri(gb(req).ctx)}`), 15000);
     // Y10: akış uzun açık kalır; oturum 15 sn'de bir yeniden denetlenir (çıkış / şifre değişikliği / garson pasif / başka cihazdan
     // giriş — tek oturum TO1 → akış kapanır)
     const jeton = String(req.headers.authorization || "").slice(7);

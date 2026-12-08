@@ -2,6 +2,7 @@ import { env } from "../config/env.config.js";
 import { HttpStatus } from "../constants/httpStatusCodes.js";
 import { IzlemeSqlRepository } from "../models/admin/izlemeSql.repository.js";
 import { ApiError } from "../utils/ApiError.js";
+import { sifreDegisimiZorunlu } from "../utils/sifreZorunlulugu.js";
 /**
  * Kullanıcı oturumlarının merkezde izlenmesi (docs/ADMIN_PANEL_YOL_HARITASI.md, Faz 5). Token 30 gün geçerli olduğu
  * için dondurma / pasife alma / oturum kapatma ancak her istekte oturumun (token'daki sid) merkezden doğrulanmasıyla
@@ -81,7 +82,7 @@ export class OturumService {
         // Neden kodu yanıtta (errors.kod): ön yüz kapanma penceresinde doğru metni gösterir
         if (!durum.gecerli)
             throw new ApiError(HttpStatus.UNAUTHORIZED, NEDEN_MESAJI[durum.neden], { kod: durum.neden });
-        if (durum.sifreDegismeli && !istekYolu.startsWith(`${env.API_PREFIX}/auth/`)) {
+        if (sifreDegisimiZorunlu(durum.sifreDegismeli) && !istekYolu.startsWith(`${env.API_PREFIX}/auth/`)) {
             throw new ApiError(HttpStatus.FORBIDDEN, "Devam etmeden önce şifrenizi belirlemelisiniz.", { kod: "SIFRE_DEGISMELI" });
         }
     }

@@ -12,6 +12,7 @@ import { logger } from "../../utils/logger.js";
 import { firmaDbContextHazirla, firmaDbIleCalistir } from "./firmaBaglanti.service.js";
 import { IzlemeSqlRepository } from "../../models/admin/izlemeSql.repository.js";
 import { OturumService } from "../oturum.service.js";
+import { SifreKasasiService } from "./sifreKasasi.service.js";
 const dto = (k) => {
     const { sifreHash, ...gerisi } = k;
     return { ...gerisi, sifreTasindi: sifreHash !== ESKI_SIFRE_ISARETI };
@@ -96,6 +97,7 @@ export class KullaniciService {
                 throw ApiError.conflict("Bu firmada aynı kullanıcı adıyla bir hesap zaten var.");
             throw err;
         }
+        await SifreKasasiService.yakala("FIRMA", kullaniciId, geciciSifre, "OLUSTURMA");
         await AdminLogSqlRepository.islemLogu({
             adminId: yapan.adminId,
             islem: "KULLANICI_ACILDI",
@@ -149,6 +151,7 @@ export class KullaniciService {
             throw ApiError.notFound("Kullanıcı bulunamadı.");
         const geciciSifre = geciciSifreUret();
         await KullaniciSqlRepository.sifreGuncelle(kullaniciId, await sifreHashle(geciciSifre), true);
+        await SifreKasasiService.yakala("FIRMA", kullaniciId, geciciSifre, "SIFIRLAMA");
         await IzlemeSqlRepository.oturumlariIptalEt({ kullaniciId }, yapan.adminId);
         OturumService.onbellegiTemizle();
         let firmaDbEsitlendi = false;

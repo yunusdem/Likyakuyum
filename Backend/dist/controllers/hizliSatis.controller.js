@@ -5,6 +5,7 @@ import { noTemizle, noTuru } from "../utils/vknKontrol.js";
 import { modulAcikMi, modulKapaliHatasi } from "../middlewares/modul.middleware.js";
 import { kullaniciYetkisi } from "../services/yetki/kullaniciYetkisi.js";
 import { HIZLI_SATIS_MODUL_KODU, MODUL_ADI, modulGecerliMi } from "../services/hizliSatis/hizliSatisKural.js";
+import { HizliCariService } from "../services/hizliCari/hizliCari.service.js";
 /** Hızlı Satış uçları (docs/HIZLI_SATIS_YOL_HARITASI.md). Düzen ve ayarları yalnız sistem yöneticisi değiştirir (H6). */
 const baglam = (req) => ({ dbServer: req.user?.dbServer, dbName: req.user?.dbName });
 const kullanici = (req) => {
@@ -80,6 +81,18 @@ export const HizliSatisController = {
     ayarKaydet: sar(async (req) => {
         await hizliSatisLisansta(req);
         return H.ayarKaydet(req.body || {}, kullanici(req), baglam(req));
+    }),
+    /**
+     * Ödemede kısa yoldan cari (docs/TICARI_ADISYON_YOL_HARITASI.md §17 İ2, S14): Ticari hızlı satışında Cari ödeme.
+     * Telefonla bul / ad + telefonla aç; aynı telefonla ikinci cari açılmaz. Telefon gövdede (adreste değil).
+     */
+    cariTelefonla: sar(async (req) => {
+        await modulLisansta(req, "ticari");
+        return HizliCariService.telefonla(req, req.body?.telefon);
+    }),
+    cariHizliAc: sar(async (req) => {
+        await modulLisansta(req, "ticari");
+        return HizliCariService.ac(req, req.body || {});
     }),
     /**
      * TCKN/VKN ile alıcı (H13): önce firmanın kendi kayıtları, bulunamazsa GİB sorgusu (merkezi/firma GİB hesabı).

@@ -12,6 +12,7 @@ import { acikcaAcikMi } from "../admin/modulAgaci.js";
 import { gorunumYoneticisiMi } from "../gorunum/kullaniciGorunum.service.js";
 import { firmaEngeli } from "../merkezGiris.service.js";
 import { MOBIL_MODUL, ayarDuzenle, cariAyarDuzenle, epostaGecerliMi, girisBaglantisi, kisaAdUret, kullaniciAdiHatasi, kullaniciAdiOner, kullaniciAdiTemizle, limitHatasi, paylasimMetni, } from "./mobilKural.js";
+import { SifreKasasiService } from "../admin/sifreKasasi.service.js";
 const VARSAYILAN_YETKI = { fiyat: true, bakiye: true, dokum: true, alis: false, satis: false };
 const yetkiOku = (g, taban = VARSAYILAN_YETKI) => ({
     fiyat: g?.fiyat === undefined ? taban.fiyat : !!g.fiyat,
@@ -158,6 +159,7 @@ export class MobilYonetimService {
             throw limitApiHatasi(sonuc.limit, sonuc.kullanilan);
         if (sonuc.sonuc !== "TAMAM")
             throw ApiError.badRequest("Kullanıcı eklenemedi.");
+        await SifreKasasiService.yakala("MOBIL", sonuc.id, geciciSifre, "OLUSTURMA");
         const a = await MobilSqlRepository.firmaAyari(b.firma.firmaId);
         const baglanti = girisBaglantisi(env.MOBIL_ADRES, b.musteriNo, kullaniciAdi);
         return {
@@ -256,6 +258,7 @@ export class MobilYonetimService {
         const k = await this.kullaniciDenetle(b, mobilKullaniciId);
         const geciciSifre = geciciSifreUret(10);
         await MobilKullaniciSqlRepository.sifreSifirla(mobilKullaniciId, await sifreHashle(geciciSifre));
+        await SifreKasasiService.yakala("MOBIL", mobilKullaniciId, geciciSifre, "SIFIRLAMA");
         const a = await MobilSqlRepository.firmaAyari(b.firma.firmaId);
         const baglanti = girisBaglantisi(env.MOBIL_ADRES, b.musteriNo, k.kullaniciAdi);
         return { geciciSifre, girisAdresi: baglanti, paylasim: paylasimMetni({ kisaAd: kisaAdUret(b.firma.unvan, a.kisaAd), baglanti, kullaniciAdi: k.kullaniciAdi, geciciSifre }) };

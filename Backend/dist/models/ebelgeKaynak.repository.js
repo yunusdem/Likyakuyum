@@ -88,6 +88,20 @@ export function kaynakSecim(k) {
         engel = 'Belge daha önce işleme alınmış. Gönderim sonucu doğrulanmalıdır.';
     return { secilebilir: !engel, engel };
 }
+export function kaynakGorunenDurum(k) {
+    const d = String(k.durum || '');
+    if (d === ESKI_DONEM)
+        return 'ESKI_DONEM';
+    if (d.startsWith('IPTAL') || Number(k.fisIptal) === 1)
+        return 'IPTAL';
+    if (d === 'GONDERILDI')
+        return 'GONDERILDI';
+    return k.secilebilir && !String(k.hata || '').trim() ? 'HAZIR' : 'GONDERILMEDI';
+}
+/** Kaynak listesinde dönen en çok satır (K2): fazlası için tarih aralığı daraltılır */
+export const KAYNAK_LISTE_SINIRI = 2000;
+/** Gönderilmeden (hazırlıkta) duran fişin kaynak kaydına yazılan hatanın öneki; hazırlık geçince bu kayıt silinir */
+export const ON_KONTROL_ONEKI = 'Ön kontrol: ';
 export class EbelgeKaynakRepository {
     static async pool(ctx) {
         const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
@@ -119,13 +133,17 @@ export class EbelgeKaynakRepository {
         const pool = await this.pool(ctx);
         // "Tümü"de yalnız firmanın lisansındaki fiş grupları (gruplar verilmezse hepsi)
         const grup = (g) => !f.gruplar || f.gruplar.includes(g);
+        // Durum süzgeci (K1): Hazır ve Gönderilmedi SQL'de birlikte "bekleyen" sınıfıyla gelir, ayrımı kaynakSecim'den sonra yapılır.
+        // Eski "HATA" (Gönderilemedi) değeri Gönderilmedi sayılır.
+        const istenen = f.durum === 'HATA' ? 'GONDERILMEDI' : f.durum || null;
+        const sinif = istenen === 'HAZIR' || istenen === 'GONDERILMEDI' ? 'BEKLEYEN' : istenen;
         // Kendi kayıtları yetkisi: üç kaynakta da ekleyen ya da kart veznesi (ortak alan denetimi 19.11.2026)
         const r = pool.request().input("kkKullanici", sql.Int, f.kendi?.kullaniciId ?? null).input("kkVezne", sql.Int, f.kendi?.vezneId ?? 0).input("arama", sql.NVarChar(200), `%${f.arama || ""}%`)
-            .input("durum", sql.VarChar(30), f.durum || null).input("tur", sql.Int, f.belgeTuru ?? null)
+            .input("sinif", sql.VarChar(30), sinif).input("tur", sql.Int, f.belgeTuru ?? null)
             .input("kaynak", sql.VarChar(20), f.kaynak || null)
             .input("gD", sql.Bit, grup("doviz")).input("gS", sql.Bit, grup("sarraf")).input("gP", sql.Bit, grup("perakende")).input("gT", sql.Bit, grup("ticari"))
             .input("ilk", sql.Date, f.baslangicTarihi || null).input("son", sql.Date, f.bitisTarihi || null)
-            .input("atla", sql.Int, (f.sayfa - 1) * 50);
+            .input("sinir", sql.Int, KAYNAK_LISTE_SINIRI);
         // e-Döviz fişleri görünümden gelir (EVRAK_TURU yoktur; DOVIZ_EVRAK_TURU sabitiyle temsil edilir).
         // İptal edilmiş döviz fişleri de listelenir (docs/EBELGE_IPTAL_YOL_HARITASI.md K2, Y2): gönderilmemiş / iptali
         // gitmemiş belge "İptal — gönderilecek" (IPTAL_GONDERILECEK), sonra İptal ediliyor / İptal edildi. Eski programın
@@ -240,16 +258,57 @@ export class EbelgeKaynakRepository {
         AND (@tur IS NULL OR F.FATURA_TIPI=@tur)
         AND (@ilk IS NULL OR F.TARIH>=@ilk) AND (@son IS NULL OR F.TARIH<DATEADD(day,1,@son))
         AND (F.FATURA_NO LIKE @arama OR F.ALICI_UNVAN LIKE @arama);
-      -- Ekranda tek 'Hatalı' filtresi vardır: gönderilmiş ve gönderilmemiş dışındaki her durum
-      -- (KONTROL_GEREKLI, BELIRSIZ, GONDERILIYOR…) onun altında listelenir. Bkz. docs/ebelge-revizyon.md K6
-      -- 'İptal' süzgeci (docs/EBELGE_IPTAL_YOL_HARITASI.md Faz 2): iptal durumlarının hepsi (gönderilecek, ediliyor, edildi, belirsiz)
-      SELECT COUNT(*) toplam FROM #Kaynak WHERE (@durum IS NULL OR durum=@durum OR (@durum='HATA' AND durum NOT IN('GONDERILDI','GONDERILMEDI','${ESKI_DONEM}') AND durum NOT LIKE 'IPTAL%')
-        OR (@durum='IPTAL' AND durum LIKE 'IPTAL%'));
-      SELECT * FROM #Kaynak WHERE (@durum IS NULL OR durum=@durum OR (@durum='HATA' AND durum NOT IN('GONDERILDI','GONDERILMEDI','${ESKI_DONEM}') AND durum NOT LIKE 'IPTAL%')
-        OR (@durum='IPTAL' AND durum LIKE 'IPTAL%'))
-        ORDER BY tarih DESC,evrakTuru,belgeId DESC,belgeTuru,belgeNo OFFSET @atla ROWS FETCH NEXT 50 ROWS ONLY;
+      -- Durum sınıfları (docs/KAYNAK_ALTIN_SIFRELER_YOL_HARITASI.md K1; kaynakGorunenDurum ile aynı): ESKI_DONEM; IPTAL = iptal
+      -- durumları ya da iptal edilmiş fiş; GONDERILDI; BEKLEYEN = gönderilmemiş öteki her şey (Hazır + Gönderilmedi; ayrımı uygulamada).
+      -- Sayfalama yok: süzgece uyan satırların en çok @sinir kadarı döner (K2), toplam her zaman tam sayıdır.
+      SELECT * INTO #Secilen FROM #Kaynak WHERE @sinif IS NULL
+        OR (@sinif='${ESKI_DONEM}' AND durum='${ESKI_DONEM}')
+        OR (@sinif='IPTAL' AND durum<>'${ESKI_DONEM}' AND (durum LIKE 'IPTAL%' OR fisIptal=1))
+        OR (@sinif='GONDERILDI' AND durum='GONDERILDI' AND fisIptal=0)
+        OR (@sinif='BEKLEYEN' AND durum NOT IN ('GONDERILDI','${ESKI_DONEM}') AND durum NOT LIKE 'IPTAL%' AND fisIptal=0);
+      SELECT COUNT(*) toplam FROM #Secilen;
+      SELECT TOP (@sinir) * FROM #Secilen ORDER BY tarih DESC,evrakTuru,belgeId DESC,belgeTuru,belgeNo;
     `);
-        return { toplam: result.recordsets[0][0].toplam, kayitlar: result.recordsets[1].map((k) => ({ ...k, ...kaynakSecim(k) })) };
+        const sets = result.recordsets;
+        const ham = sets[0][0].toplam;
+        let kayitlar = sets[1].map((k) => { const s = { ...k, ...kaynakSecim(k) }; return { ...s, gorunenDurum: kaynakGorunenDurum(s) }; });
+        if (istenen === 'HAZIR' || istenen === 'GONDERILMEDI')
+            kayitlar = kayitlar.filter((k) => k.gorunenDurum === istenen);
+        const kesildi = ham > KAYNAK_LISTE_SINIRI;
+        // Hazır / Gönderilmedi ayrımı uygulamada yapıldığı için sınır aşılınca kesin sayı bilinmez: ham (bekleyen) sayı döner
+        return { toplam: kesildi ? ham : kayitlar.length, kayitlar, sinir: KAYNAK_LISTE_SINIRI, kesildi };
+    }
+    /**
+     * Hazırlıkta (gönderilmeden, ön kontrolde) duran fişin nedeni kaynak kaydına yazılır: listede "Gönderilmedi" ve nedeniyle görünür (K1).
+     * DURUM 'HATA' olduğu için fiş yine seçilir, gönderilir (reserve HATA'yı devralır) ve silinebilir. Gönderilmiş / işlemdeki kayda dokunmaz.
+     * Asıl işlemi bozmaz: yazılamazsa yalnız günlüğe düşer.
+     */
+    static async hazirlikHatasi(k, mesaj, ctx) {
+        try {
+            const pool = await this.pool(ctx);
+            await pool.request().input("key", sql.VarChar(80), kaynakAnahtar(k)).input("no", sql.VarChar(40), dovizMi(k) ? String(k.belgeNo || '').trim() : '')
+                .input("mesaj", sql.NVarChar(2000), (ON_KONTROL_ONEKI + mesaj).slice(0, 2000)).query(`
+        SET XACT_ABORT ON;
+        BEGIN TRANSACTION;
+        IF EXISTS(SELECT 1 FROM dbo.TODVZ_EBELGE_KAYNAK WITH(UPDLOCK,HOLDLOCK) WHERE ANAHTAR=@key)
+          UPDATE dbo.TODVZ_EBELGE_KAYNAK SET HATA=@mesaj,TARIH=SYSDATETIME() WHERE ANAHTAR=@key AND DURUM IN ('HATA','GONDERILMEDI');
+        ELSE INSERT dbo.TODVZ_EBELGE_KAYNAK(ANAHTAR,BELGE_NO,DURUM,HATA) VALUES(@key,@no,'HATA',@mesaj);
+        COMMIT;`);
+        }
+        catch (e) {
+            logger.warn(`[e-Belge] Kaynak hazırlık hatası yazılamadı (${kaynakAnahtar(k)}): ${e?.message}`);
+        }
+    }
+    /** Hazırlık geçince önceki ön kontrol hatası kaldırılır (fiş yeniden "Hazır" görünür); ICE'nin verdiği hatalara dokunulmaz */
+    static async hazirlikHatasiTemizle(k, ctx) {
+        try {
+            const pool = await this.pool(ctx);
+            await pool.request().input("key", sql.VarChar(80), kaynakAnahtar(k)).input("onek", sql.NVarChar(40), ON_KONTROL_ONEKI + '%')
+                .query(`DELETE FROM dbo.TODVZ_EBELGE_KAYNAK WHERE ANAHTAR=@key AND DURUM='HATA' AND HATA LIKE @onek`);
+        }
+        catch (e) {
+            logger.warn(`[e-Belge] Kaynak hazırlık hatası temizlenemedi (${kaynakAnahtar(k)}): ${e?.message}`);
+        }
     }
     /**
      * e-Döviz detayı: başlık `VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI`'nden, belge içeriği

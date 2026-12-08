@@ -111,8 +111,19 @@ export class AuthService {
      * Alan değiştirme (sol menünün üstü): oturumdaki kullanıcının alanları. gecebilir: kartında "Çalışma alanı işlemleri
      * yetkisi" var ya da yönetici; yoksa yalnız bulunulan alan döner (öteki alanın varlığı gösterilmez). Kurulumda tek alan.
      */
-    static async alanlar(oturum, yetkili) {
+    static async alanlar(oturum, yetkili, yonetici = false) {
         const firmaId = Number(oturum.firmaId || 0);
+        const liste = await this.alanListesi(oturum, firmaId, yetkili);
+        // Alan rozetinden yedek indirme (docs/ALAN_YEDEK_INDIRME.md AY2): yalnız Sistem Yöneticisi, bulut firma, yedekleme açık
+        // (klon hesabı tanımlı; admin/klon.service klonYapilandirildiMi ile aynı koşul — o modülün geniş bağımlılığı buraya çekilmesin)
+        let yedekIndirebilir = false;
+        if (yonetici && firmaId && !env.KURULUM_MODU && !!env.KLON_DB_USER && !!env.KLON_DB_PASSWORD) {
+            const f = await FirmaSqlRepository.idIleBul(firmaId).catch(() => null);
+            yedekIndirebilir = !!f && f.baglantiModu === "cloud";
+        }
+        return { ...liste, yedekIndirebilir };
+    }
+    static async alanListesi(oturum, firmaId, yetkili) {
         const yaz = (x) => ({
             firmaId: x.firmaId,
             unvan: String(x.unvan || "").trim(),

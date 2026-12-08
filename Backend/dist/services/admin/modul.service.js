@@ -18,7 +18,7 @@ export const API_MODULLERI = {
     "/vezne-izleme": ["vezne", "ust:vezne-izleme", "yonetici"],
     "/perakende": ["perakende", "vezne", "ust:perakende"],
     // Ticari İşlemler (docs/TICARI_ISLEMLER_YOL_HARITASI.md, T2): stok kartı, giriş, ticari satış fişi
-    "/ticari": ["ticari", "ust:ticari", "adisyon", "ust:adisyon"],
+    "/ticari": ["ticari", "ust:ticari", "adisyon", "ust:adisyon", "ust:stok-karti", "ust:stok-giris", "ust:gun-sonu"],
     // Adisyon (docs/TICARI_ADISYON_YOL_HARITASI.md, D1): masa / garson / mutfak; ürünler Ticari kartları (/ticari tanım uçları açık)
     "/adisyon": ["adisyon", "ust:adisyon"],
     "/kasa": ["kasa", "raporlar", "yonetici"],

@@ -12,11 +12,12 @@ import { PanoApiAdminController } from "../controllers/admin/panoApiAdmin.contro
 import { MobilAdminController } from "../controllers/admin/mobilAdmin.controller.js";
 import { DestekAdminController } from "../controllers/admin/destekAdmin.controller.js";
 import { DagitimController } from "../controllers/admin/dagitim.controller.js";
+import { SifreController } from "../controllers/admin/sifre.controller.js";
 import { adminKonuListeSchema, adminMesajSchema, adminKonuGuncelleSchema, bildirimOlusturSchema, bildirimGuncelleSchema, destekIdSchema, } from "../schemas/destek.schema.js";
 import { validate } from "../middlewares/validate.middleware.js";
 import { adminKapisi, adminAuthenticate, adminGirisSiniri, sifreBelirlenmisOlmali, adminHataIsleyici, epostaOnaySiniri, } from "../middlewares/adminAuth.middleware.js";
 import { ApiError } from "../utils/ApiError.js";
-import { adminGirisSchema, adminSifreDegistirSchema, adminEkleSchema, adminGuncelleSchema, adminIdSchema, firmaEkleSchema, bulutFirmaSchema, firmaSilSchema, indirSchema, lisansKodSchema, lisansIptalSchema, ayarKaydetSchema, surumGuncelleSchema, dagitimBaslatSchema, dagitimIdSchema, hedefSurumSchema, firmaGuncelleSchema, firmaDurumSchema, firmaDogrulamaSchema, lisansEkleSchema, restoranAdiSchema, kullaniciEkleSchema, kullaniciGuncelleSchema, modulKatalogSchema, firmaModulSchema, girisLogSchema, islemLogSchema, oturumKapatSchema, epostaDogrulamaElleSchema, epostaOnaySchema, adminFirmaPanoSchema, adminMobilSchema, paketIlkIcerikSchema, paketYazSchema, paketOnizlemeSchema, } from "../schemas/admin.schema.js";
+import { adminGirisSchema, adminSifreDegistirSchema, adminEkleSchema, adminGuncelleSchema, adminIdSchema, firmaEkleSchema, bulutFirmaSchema, firmaSilSchema, indirSchema, lisansKodSchema, lisansIptalSchema, ayarKaydetSchema, surumGuncelleSchema, dagitimBaslatSchema, dagitimIdSchema, hedefSurumSchema, firmaGuncelleSchema, firmaDurumSchema, firmaDogrulamaSchema, lisansEkleSchema, restoranAdiSchema, kullaniciEkleSchema, kullaniciGuncelleSchema, modulKatalogSchema, firmaModulSchema, girisLogSchema, islemLogSchema, oturumKapatSchema, epostaDogrulamaElleSchema, epostaOnaySchema, adminFirmaPanoSchema, adminMobilSchema, paketIlkIcerikSchema, paketYazSchema, paketOnizlemeSchema, sifreListeSchema, sifreGosterSchema, } from "../schemas/admin.schema.js";
 // Ana admin paneli API'si (docs/ADMIN_PANEL_YOL_HARITASI.md). Kullanıcı tarafının authenticate'i burada kullanılmaz.
 const router = Router();
 router.use(adminKapisi);
@@ -77,6 +78,9 @@ router.get("/dagitim/:id/log", validate(dagitimIdSchema), DagitimController.log)
 router.put("/surumler/:surum", validate(surumGuncelleSchema), FirmaController.surumGuncelle);
 router.put("/ayarlar", validate(ayarKaydetSchema), FirmaController.ayarKaydet);
 router.get("/kullanicilar", KullaniciController.tumu);
+// Şifreler: liste şifresiz gelir; her gösterim işlem kaydına yazılır (K9)
+router.get("/sifreler", validate(sifreListeSchema), SifreController.liste);
+router.post("/sifreler/goster", validate(sifreGosterSchema), SifreController.goster);
 router.put("/kullanicilar/:id", validate(kullaniciGuncelleSchema), KullaniciController.guncelle);
 router.post("/kullanicilar/:id/sifre-sifirla", validate(adminIdSchema), KullaniciController.sifreSifirla);
 router.get("/firmalar/:id/kullanicilar", validate(adminIdSchema), KullaniciController.firmaKullanicilari);

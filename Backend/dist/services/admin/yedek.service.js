@@ -50,9 +50,26 @@ const yedekHataMetni = (err) => {
     }
     return msg.slice(0, 300);
 };
+/** İşlem kaydında kullanıcı uygulamasından gelen isteğin sahibi */
+const kullaniciKaydi = (k) => (k ? { kaynak: "KULLANICI_UYGULAMASI", kullanici: k.kullaniciAdi, ip: k.ip } : {});
+/** Kısa ömürlü indirme anahtarı üretir ve özetini saklar; bağlantı yalnız verilen firmanın yedek dosyasını açar */
+const indirmeAnahtariAc = async (firmaId, adminId) => {
+    const token = crypto.randomBytes(32).toString("base64url");
+    const sonGecerlilik = await BulutSqlRepository.baglantiEkle({
+        tokenHash: tokenOzeti(token),
+        firmaId,
+        tur: "YEDEK",
+        dakika: YEDEK_INDIRME_DAKIKA,
+        adminId,
+    });
+    return { token, sonGecerlilik };
+};
 export class YedekService {
-    /** Firmayı şimdi yedekler (panelden "Şimdi yedekle" veya haftalık zamanlayıcı; zamanlayıcıda yapan null). */
-    static async yedekle(yapan, firmaId) {
+    /**
+     * Firmayı şimdi yedekler (panelden "Şimdi yedekle", haftalık zamanlayıcı ya da kullanıcı uygulamasındaki alan rozeti;
+     * zamanlayıcıda ve rozette yapan null, rozette kullanici dolu).
+     */
+    static async yedekle(yapan, firmaId, kullanici) {
         if (!klonYapilandirildiMi())
             throw ApiError.badRequest("Bu sunucuda yedekleme kapalı (klonlama hesabı tanımlı değil).");
         const firma = await FirmaService.getir(firmaId);
@@ -74,7 +91,7 @@ export class YedekService {
                 islem: "YEDEK_ALINDI",
                 hedefTur: "FIRMA",
                 hedefId: firmaId,
-                yeni: { dosya, boyut, sureMs: Date.now() - baslangic, zamanlayici: !yapan },
+                yeni: { dosya, boyut, sureMs: Date.now() - baslangic, zamanlayici: !yapan && !kullanici, ...kullaniciKaydi(kullanici) },
             });
         }
         catch (err) {
@@ -85,7 +102,7 @@ export class YedekService {
                 islem: "YEDEK_ALINAMADI",
                 hedefTur: "FIRMA",
                 hedefId: firmaId,
-                yeni: { dosya, hata: metin, zamanlayici: !yapan },
+                yeni: { dosya, hata: metin, zamanlayici: !yapan && !kullanici, ...kullaniciKaydi(kullanici) },
             });
             throw ApiError.badRequest(`Yedek alınamadı: ${metin}`);
         }
@@ -102,14 +119,7 @@ export class YedekService {
             throw ApiError.notFound("Bu firmanın alınmış bir yedeği yok.");
         if (dosyaBoyutu(dosya) === null)
             throw ApiError.notFound("Yedek dosyası sunucuda bulunamadı veya okunamıyor.");
-        const token = crypto.randomBytes(32).toString("base64url");
-        const sonGecerlilik = await BulutSqlRepository.baglantiEkle({
-            tokenHash: tokenOzeti(token),
-            firmaId,
-            tur: "YEDEK",
-            dakika: YEDEK_INDIRME_DAKIKA,
-            adminId: yapan.adminId,
-        });
+        const { token, sonGecerlilik } = await indirmeAnahtariAc(firmaId, yapan.adminId);
         await AdminLogSqlRepository.islemLogu({
             adminId: yapan.adminId,
             islem: "YEDEK_INDIRME_BAGLANTISI",
@@ -118,6 +128,56 @@ export class YedekService {
             yeni: { firmaKodu: firma.firmaKodu, dosya: path.win32.basename(dosya), dakika: YEDEK_INDIRME_DAKIKA },
         });
         return { yol: `/indir/${token}`, sonGecerlilik };
+    }
+    /**
+     * Kullanıcı uygulamasında alan rozetinin firması (docs/ALAN_YEDEK_INDIRME.md AY4): firma YALNIZ oturum jetonundan gelir
+     * (istemci firma seçemez) ve merkezdeki veritabanı adı jetondakiyle aynı olmalıdır; böylece yalnız bulunulan alanın
+     * veritabanı yedeklenir / iner, aynı müşterinin öteki alanları ve başka firmalar asla.
+     */
+    static async oturumFirmasi(oturum) {
+        const firma = await FirmaService.getir(oturum.firmaId);
+        const ayni = String(firma.dbName || "").trim().toLowerCase() === String(oturum.dbName || "").trim().toLowerCase();
+        if (!ayni)
+            throw ApiError.forbidden("Oturumunuzun veritabanı bu alanla eşleşmiyor. Lütfen çıkış yapıp yeniden giriş yapınız.");
+        if (firma.baglantiModu !== "cloud")
+            throw ApiError.badRequest("Bu alanın veritabanı sunucumuzda değil; yedeği buradan alınamaz.");
+        return firma;
+    }
+    /** Alan rozeti penceresi: bulunulan alanın son yedeğinin tarihi ve boyutu */
+    static async alanYedekBilgisi(oturum) {
+        const firma = await this.oturumFirmasi(oturum);
+        return { yedekTarihi: firma.yedekTarihi, yedekBoyut: firma.yedekBoyut };
+    }
+    /**
+     * Alan rozetinden "Yedeği İndir" (AY1–AY4): bulunulan alanın veritabanı O AN yedeklenir (firmanın tek yedek dosyasının
+     * yerine geçer, admin panelinde de son yedek olur) ve 15 dakikalık indirme bağlantısı döner.
+     */
+    static async alanYedegi(oturum, kullanici) {
+        if (!klonYapilandirildiMi())
+            throw ApiError.badRequest("Bu sunucuda yedekleme kapalı.");
+        const firma = await this.oturumFirmasi(oturum);
+        let guncel;
+        try {
+            guncel = await this.yedekle(null, firma.firmaId, kullanici);
+        }
+        catch (err) {
+            // "Şu anda alınıyor" kullanıcıya anlamlı; öteki hatalar (klasör / klon hesabı yetkisi) yönetici içindir, işlem kaydına yazıldı
+            if (err instanceof ApiError && err.statusCode === 409)
+                throw err;
+            throw ApiError.badRequest("Yedek şu anda alınamadı. Lütfen biraz sonra yeniden deneyiniz; sorun sürerse destek ile görüşünüz.");
+        }
+        const dosya = await BulutSqlRepository.yedekDosyasi(firma.firmaId);
+        if (!dosya || dosyaBoyutu(dosya) === null)
+            throw ApiError.notFound("Yedek alındı ama dosya okunamıyor. Lütfen destek ile görüşünüz.");
+        const { token, sonGecerlilik } = await indirmeAnahtariAc(firma.firmaId, null);
+        await AdminLogSqlRepository.islemLogu({
+            adminId: null,
+            islem: "YEDEK_INDIRME_BAGLANTISI",
+            hedefTur: "FIRMA",
+            hedefId: firma.firmaId,
+            yeni: { firmaKodu: firma.firmaKodu, dosya: path.win32.basename(dosya), dakika: YEDEK_INDIRME_DAKIKA, ...kullaniciKaydi(kullanici) },
+        });
+        return { yol: `/auth/alan/yedek/indir/${token}`, sonGecerlilik, yedekTarihi: guncel.yedekTarihi, yedekBoyut: guncel.yedekBoyut };
     }
     /** Açık uç: bağlantıdaki anahtar geçerliyse yedek dosyasını akış olarak gönderir. */
     static async indir(token, res) {

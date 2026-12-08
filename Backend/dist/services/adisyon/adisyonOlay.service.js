@@ -164,6 +164,15 @@ export function olayTetikle(ctx) {
         setImmediate(() => { void oku(o).finally(() => planla(o)); });
     }
 }
+/**
+ * Akış sağlığı (§17 İ7 M6): okuyucu olay tablosunu okuyamıyorsa (veritabanı hatası) bağlı ekranlar "Canlı" yazıp olay alamıyordu.
+ * Akış uçları her nabızda bunu yollar; ekran ok:false görünce kendisi yoklamaya geçer, düzelince yeniden "Canlı".
+ */
+export function okuyucuHatali(ctx) {
+    const o = okuyucular.get(anahtar(ctx));
+    return !!o && o.hata > 0;
+}
+export const saglikSatiri = (ctx) => `event: saglik\ndata: ${JSON.stringify({ ok: !okuyucuHatali(ctx) })}\n\n`;
 /** Test / izleme: etkin okuyucu ve abone sayısı */
 export const olayDurumu = () => [...okuyucular.values()].map((o) => ({ db: anahtar(o.ctx), abone: o.aboneler.size, sonId: o.sonId }));
 /** İşlem içinde olay satırı (yazan her işlem kendi işleminde ekler; işlem geri alınırsa olay da gider) */

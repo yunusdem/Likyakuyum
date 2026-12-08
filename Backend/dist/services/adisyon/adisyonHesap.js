@@ -6,12 +6,15 @@ export const ADISYON_DURUM = { ACIK: 0, HESAP_ISTENDI: 1, KAPANDI: 2, IPTAL: 9 }
 export const KALEM_DURUM = { GONDERILMEDI: 0, HAZIRLANIYOR: 1, HAZIR: 2, SERVIS: 3 };
 export const PAKET_DURUM = { HAZIRLANIYOR: 1, YOLDA: 2, TESLIM: 3 };
 export const PAKET_DURUM_ADI = { 1: "Hazırlanıyor", 2: "Yolda", 3: "Teslim edildi" };
-/** Yetki seviyeleri (TA25) ve seviyelerin hakları; garsona tek tek ek yetki verilebilir */
+/**
+ * Yetki seviyeleri (TA25) ve seviyelerin hakları; garsona tek tek ek yetki verilebilir. "paket" (§16 PK4–PK5): yeni paket / gel-al
+ * açma — Garson ve Kasiyer seviyesinde yok (ek yetkiyle), Yetkili bütün yetkileri kapsadığı için kendiliğinden var.
+ */
 export const SEVIYE = { GARSON: 1, KASIYER: 2, YETKILI: 3 };
 export const SEVIYE_ADI = { 1: "Garson", 2: "Kasiyer", 3: "Yetkili" };
-export const YETKILER = ["masa-ac", "siparis", "hesap-iste", "tahsilat", "bolme", "masa-tasi", "birlestir", "ikram", "iptal", "indirim", "fiyat", "duzelt"];
+export const YETKILER = ["masa-ac", "paket", "siparis", "hesap-iste", "tahsilat", "bolme", "masa-tasi", "birlestir", "ikram", "iptal", "indirim", "fiyat", "duzelt"];
 export const YETKI_ADI = {
-    "masa-ac": "Masa açma", siparis: "Sipariş girme", "hesap-iste": "Hesap isteme", tahsilat: "Tahsilat", bolme: "Hesap bölme", "masa-tasi": "Masa / ürün taşıma",
+    "masa-ac": "Masa açma", paket: "Paket / gel-al açma", siparis: "Sipariş girme", "hesap-iste": "Hesap isteme", tahsilat: "Tahsilat", bolme: "Hesap bölme", "masa-tasi": "Masa / ürün taşıma",
     birlestir: "Masa birleştirme / ayırma", ikram: "İkram", iptal: "İptal", indirim: "İndirim", fiyat: "Fiyat değiştirme", duzelt: "Kapanmış adisyonu düzeltme",
 };
 const SEVIYE_YETKI = {

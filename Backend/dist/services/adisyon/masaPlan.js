@@ -112,6 +112,65 @@ export function planBoyutu(yerler, ek = 0) {
     }
     return { gen: Math.min(MASA_PLAN.enBuyuk, gen + ek), yuk: Math.min(MASA_PLAN.enBuyuk, yuk + ek) };
 }
+/**
+ * Düz kipte plan ölçeği (§17 İ8): plan bulunduğu kutuya (genişlik + yükseklik) sığacak kadar küçültülür, büyütülmez. Önceden yerler
+ * sabit pikseldi; geniş ekranda dizilen plan tablette / dar pencerede açılınca sağdaki ve alttaki masalar kaydırma alanında kalıyor,
+ * dokunmatikte kaydırma çubuğu görünmediği için "kayboldu" sanılıyordu. Masa kutusu okunur kalsın diye en çok enAz'a kadar küçülür;
+ * daha büyük planda kaydırma kalır (ekranda "kaydırın" uyarısı).
+ */
+export const PLAN_EN_AZ_OLCEK = 0.5;
+export function planOlcegi(icerik, alan, enAz = PLAN_EN_AZ_OLCEK) {
+    if (!(icerik.gen > 0) || !(icerik.yuk > 0))
+        return 1;
+    const sg = alan.gen > 0 ? alan.gen / icerik.gen : 1;
+    const sy = alan.yuk > 0 ? alan.yuk / icerik.yuk : 1;
+    const o = Math.min(1, sg, sy);
+    if (!Number.isFinite(o))
+        return 1;
+    return Math.max(enAz, Math.floor(o * 1000) / 1000);
+}
+/**
+ * Düzenle açıldığında ekranda görülen yerler (§17 İ8, iki cihazda aynı anda düzenleme): istemci Kaydet'te gönderir; verilmezse (eski
+ * istemci) denetim yapılmaz. Bozuk girdi de denetimsiz sayılır (yalnız yönetici kaydeder; bozuk girdi kimseye zarar vermez).
+ */
+export function planOncekiOku(v) {
+    if (!Array.isArray(v) || v.length > 500)
+        return null;
+    const m = new Map();
+    for (const o of v) {
+        const id = Number(o?.masaId);
+        if (!Number.isInteger(id) || id <= 0 || m.has(id))
+            return null;
+        const bos = o?.x === null || o?.x === undefined || o?.y === null || o?.y === undefined;
+        if (bos) {
+            m.set(id, null);
+            continue;
+        }
+        const x = Number(o.x), y = Number(o.y);
+        if (!yerGecerli(x, y))
+            return null;
+        m.set(id, { x, y });
+    }
+    return m;
+}
+/**
+ * Sunucudaki güncel yerler Düzenle açıldığındakinden farklı mı: ekranda yeri olan bir masanın yeri değişmiş ya da ekranda yeri olmayan
+ * (ya da hiç görünmeyen) bir masaya bu arada yer kaydedilmiş. Bu arada eklenmiş, yeri olmayan masa değişiklik sayılmaz (ilk boş yere konur).
+ */
+export function planDegistiMi(guncel, onceki) {
+    for (const g of guncel) {
+        const o = onceki.get(g.masaId);
+        const gYer = g.x !== null && g.y !== null;
+        if (o === undefined || o === null) {
+            if (gYer)
+                return true;
+            continue;
+        }
+        if (!gYer || g.x !== o.x || g.y !== o.y)
+            return true;
+    }
+    return false;
+}
 /** Sunucu denetimi: kaydedilecek yerler (alanın son hâli) geçerli mi; değilse kullanıcıya gösterilecek hata */
 export function planDenetle(masalar) {
     for (const m of masalar)

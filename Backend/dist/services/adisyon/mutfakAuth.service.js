@@ -6,6 +6,7 @@ import { ApiError } from "../../utils/ApiError.js";
 import { AdisyonMutfakSqlRepository } from "../../models/adisyonMutfakSql.repository.js";
 import { GarsonAuthService } from "./garsonAuth.service.js";
 import { cihazOzeti } from "./adisyonPin.js";
+import { ekranKoduGecerli } from "./mutfakYonlendirme.js";
 /**
  * Mutfak ekranı (KDS) girişi (docs/TICARI_ADISYON_YOL_HARITASI.md, TA30, D5): yöneticinin hazırlık yeri için ürettiği bağlantı
  * (müşteri no + anahtar). Lisans kullanıcısı ve garson hakkı harcamaz. Jeton yalnız o yerin kalemlerini görür / değiştirir;
@@ -13,14 +14,26 @@ import { cihazOzeti } from "./adisyonPin.js";
  */
 const gizi = () => crypto.createHmac("sha256", env.ADMIN_JWT_SECRET || env.JWT_ACCESS_SECRET).update("likya-adisyon-mutfak").digest("hex");
 const parmak = (ozet) => crypto.createHash("sha256").update(ozet).digest("hex").slice(0, 16);
+const jetonUret = (firmaId, yerId, kv) => jwt.sign({ tur: "MUTFAK", fid: firmaId, yer: yerId, kv }, gizi(), { expiresIn: "30d" });
 export const MutfakAuthService = {
     async giris(g) {
+        // Kodla bağlama (§17 İ7): iPhone / iPad simgesi bağlantının anahtarını göremez; müşteri no + yöneticinin verdiği 8 haneli kod
+        if (g.kod !== undefined && g.kod !== null && String(g.kod).trim() !== "") {
+            if (ekranKoduGecerli(g.kod)) {
+                for (const f of await GarsonAuthService.firmalar(g.musteriNo)) {
+                    const yer = await AdisyonMutfakSqlRepository.kodYeri(f.ctx, String(g.kod));
+                    if (yer)
+                        return { token: jetonUret(f.firmaId, yer.yerId, parmak(yer.ozet)), yer: yer.ad, yerId: yer.yerId, kisaAd: f.kisaAd };
+                }
+            }
+            throw new ApiError(HttpStatus.UNAUTHORIZED, "Kod geçersiz ya da süresi dolmuş (kod 15 dakika geçerli). Müşteri numarasını ve kodu denetleyin ya da yöneticiden yeni kod isteyin.", { kod: "KOD_GECERSIZ" });
+        }
         const ozet = cihazOzeti(String(g.anahtar || "").trim());
         for (const f of await GarsonAuthService.firmalar(g.musteriNo)) {
             const yer = await AdisyonMutfakSqlRepository.anahtarYeri(f.ctx, ozet);
             if (!yer)
                 continue;
-            const token = jwt.sign({ tur: "MUTFAK", fid: f.firmaId, yer: yer.yerId, kv: parmak(ozet) }, gizi(), { expiresIn: "30d" });
+            const token = jetonUret(f.firmaId, yer.yerId, parmak(ozet));
             return { token, yer: yer.ad, yerId: yer.yerId, kisaAd: f.kisaAd };
         }
         throw new ApiError(HttpStatus.UNAUTHORIZED, "Mutfak ekranı bağlantısı geçersiz (yenilenmiş ya da silinmiş olabilir). Yöneticiden yeni bağlantı isteyin.", { kod: "BAGLANTI_GECERSIZ" });
@@ -43,6 +56,13 @@ export const MutfakAuthService = {
         const y = r.recordset[0];
         if (!y || !y.AKTIF || !y.EKRAN || !y.EKRAN_ANAHTAR_OZET || parmak(String(y.EKRAN_ANAHTAR_OZET)) !== p.kv)
             throw ApiError.unauthorized("Bu mutfak ekranı bağlantısı yenilenmiş ya da kapatılmış.");
-        return { firmaId: f.firmaId, ctx: f.ctx, yerId: p.yer, yer: String(y.AD), kisaAd: f.kisaAd };
+        return { firmaId: f.firmaId, ctx: f.ctx, yerId: p.yer, yer: String(y.AD), kisaAd: f.kisaAd, kv: p.kv };
+    },
+    /**
+     * Jeton yenileme (§17 İ7 M4): jeton 30 gün geçerli; açık duran tablet her açılışta ve 12 saatte bir yeniler — kurulumdan 30 gün sonra
+     * ekran kendiliğinden düşmez. Bağlantı yenilenmiş / kapatılmışsa baglam zaten 401 verir.
+     */
+    yenile(b) {
+        return { token: jetonUret(b.firmaId, b.yerId, b.kv), yer: b.yer, yerId: b.yerId, kisaAd: b.kisaAd };
     },
 };

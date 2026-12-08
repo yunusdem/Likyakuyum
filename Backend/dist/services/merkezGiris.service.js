@@ -14,6 +14,8 @@ import { comparePassword, hashPassword } from "../utils/password.utils.js";
 import { autoCloseKapat, baglantiDene, baglantiHatasi, baglantiSina, firmaDbAnahtari, girisReddiMi, yedegeGecilirMi, } from "./admin/firmaBaglanti.service.js";
 import { sifreCoz } from "../utils/kripto.utils.js";
 import { ModulSqlRepository } from "../models/admin/modulSql.repository.js";
+import { SifreKasasiService } from "./admin/sifreKasasi.service.js";
+import { sifreDegisimiZorunlu } from "../utils/sifreZorunlulugu.js";
 import { AyarSqlRepository } from "../models/admin/ayarSql.repository.js";
 const RED_MESAJI = {
     FIRMA_KAYITSIZ: "Bu veritabanı sistemde kayıtlı bir firmaya ait değil. Lütfen hizmet sağlayıcınızla iletişime geçiniz.",
@@ -356,6 +358,7 @@ export class MerkezGirisService {
                 kullanici = await KullaniciSqlRepository.adIleBul(firma.firmaId, kullaniciAdi);
                 if (kullanici) {
                     await KullaniciSqlRepository.girisSonucuYaz(kullanici.kullaniciId, true);
+                    SifreKasasiService.arkada("FIRMA", kullanici.kullaniciId, sifre, "GIRIS");
                     await AdminLogSqlRepository.girisLogu({
                         tur: "KULLANICI",
                         firmaId: firma.firmaId,
@@ -392,6 +395,8 @@ export class MerkezGirisService {
             await KullaniciSqlRepository.sifreGuncelle(kullanici.kullaniciId, await sifreHashle(sifre), false);
         }
         await KullaniciSqlRepository.girisSonucuYaz(kullanici.kullaniciId, true);
+        // Admin "Şifreler" bölümü için (K10): doğrulanmış şifre kasaya, beklemeden
+        SifreKasasiService.arkada("FIRMA", kullanici.kullaniciId, sifre, "GIRIS");
         await AdminLogSqlRepository.girisLogu({
             tur: "KULLANICI",
             firmaId: firma.firmaId,
@@ -407,7 +412,8 @@ export class MerkezGirisService {
             firmaKodu: b.firma.firmaKodu,
             firmaUnvan: b.firma.unvan,
             firmaYoneticisi: b.kullanici.firmaYoneticisi,
-            sifreDegismeli: b.kullanici.sifreDegismeli,
+            // Test ortamında geçici şifre zorunluluğu yok (K7); ön yüz yalnız bu alana bakar
+            sifreDegismeli: sifreDegisimiZorunlu(b.kullanici.sifreDegismeli),
             lisansBitis: b.firma.aktifLisans?.bitis ?? null,
             lisansKalanGun: b.firma.lisansKalanGun,
             kullaniciLimiti: b.firma.aktifLisans?.kullaniciLimiti ?? null,
@@ -473,6 +479,8 @@ export class MerkezGirisService {
      */
     static async sifreYaz(kullaniciId, yeniSifre, sifreDegismeli) {
         await KullaniciSqlRepository.sifreGuncelle(kullaniciId, await sifreHashle(yeniSifre), sifreDegismeli);
+        // Geçici şifre (sıfırlama) ya da kişinin kendi yeni şifresi admin "Şifreler" kasasına; hata asıl işlemi bozmaz
+        await SifreKasasiService.yakala("FIRMA", kullaniciId, yeniSifre, sifreDegismeli ? "SIFIRLAMA" : "DEGISTIRME");
         return hashPassword(yeniSifre);
     }
 }
