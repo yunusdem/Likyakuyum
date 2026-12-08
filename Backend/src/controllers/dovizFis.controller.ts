@@ -114,7 +114,7 @@ export class DovizFisController {
 
   /**
    * DELETE /api/v1/doviz-fis/:id
-   * Döviz fişleri silinmez, iptal edilir.
+   * Fiş dizayn tipi 1 olan fişleri kalıcı olarak siler (iptal olanlar dahil), diğerlerini iptal eder.
    */
   public static deleteFis = asyncHandler(async (req: Request, res: Response) => {
     const dbContext = DovizFisController.getDbContext(req);
@@ -123,8 +123,8 @@ export class DovizFisController {
     const kullaniciId = u?.userId || u?.id || 1;
     await kayitErisimi(req, "doviz", id, { isDelete: true });
     await DovizFisService.deleteFis(id, dbContext, kullaniciId);
-    notifyVezneBakiyeDegisti({ type: "doviz_iptal", id });
-    return ApiResponse.ok(res, "Döviz fişi başarıyla iptal edildi.", { fisId: id, iptal: true });
+    notifyVezneBakiyeDegisti({ type: "doviz_sil", id });
+    return ApiResponse.ok(res, "Döviz fişi başarıyla silindi.", { fisId: id, deleted: true });
   });
 
   /**

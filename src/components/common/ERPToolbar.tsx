@@ -60,6 +60,10 @@ export interface ERPToolbarProps {
   hideDelete?: boolean;
   deleteTitle?: string;
   deleteIcon?: React.ReactNode;
+  onCancel?: () => void;
+  cancelTitle?: string;
+  cancelIcon?: React.ReactNode;
+  onF2?: () => void;
   hideNavigation?: boolean;
   hidePrint?: boolean;
   hideBottomBar?: boolean;
@@ -217,6 +221,10 @@ export const ERPToolbar: React.FC<ERPToolbarProps> = ({
   hideDelete,
   deleteTitle,
   deleteIcon,
+  onCancel,
+  cancelTitle,
+  cancelIcon,
+  onF2,
   hideNavigation,
   hidePrint,
   hideBottomBar = false,
@@ -331,7 +339,10 @@ export const ERPToolbar: React.FC<ERPToolbarProps> = ({
           onSave();
         }
       } else if (e.key === "F2") {
-        if (shouldShowDelete && onDelete) {
+        if (onF2) {
+          e.preventDefault();
+          onF2();
+        } else if (shouldShowDelete && onDelete) {
           e.preventDefault();
           onDelete();
         }
@@ -377,7 +388,7 @@ export const ERPToolbar: React.FC<ERPToolbarProps> = ({
 
     window.addEventListener("keydown", handleKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", handleKeyDown, { capture: true });
-  }, [onSave, onDelete, onSearch, onNew, onClear, onRefresh, onPrint, onDirectPrint, onSaveAndPrint, hidePrint, disabled, disableShortcuts, shouldShowSearch, shouldShowDelete, shouldShowNew, shouldShowSave]);
+  }, [onSave, onDelete, onF2, onSearch, onNew, onClear, onRefresh, onPrint, onDirectPrint, onSaveAndPrint, hidePrint, disabled, disableShortcuts, shouldShowSearch, shouldShowDelete, shouldShowNew, shouldShowSave]);
 
   const defaultHandler = (actionName: string) => {
     if (actionName === "Yeni Kayıt") {
@@ -500,6 +511,20 @@ export const ERPToolbar: React.FC<ERPToolbarProps> = ({
                 <line x1="14" y1="10" x2="14" y2="17" stroke="#dc2626" strokeWidth="1.5" strokeLinecap="round" />
               </svg>
             )}
+          </button>
+        )}
+
+        {/* 3b. Opsiyonel İptal Et butonu - Sil ikonunun hemen sağında */}
+        {onCancel && !hideDelete && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={onCancel}
+            className="erp-tb-btn"
+            title={cancelTitle || "İptal Et"}
+            aria-label={cancelTitle || "İptal Et"}
+          >
+            {cancelIcon}
           </button>
         )}
 

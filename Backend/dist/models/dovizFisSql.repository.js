@@ -3867,7 +3867,52 @@ export class DovizFisSqlRepository {
      * Döviz fişleri silinmez, iptal edilir.
      */
     static async deleteFis(id, dbContext, kullaniciId = 1) {
-        await DovizFisSqlRepository.iptalEt(id, dbContext, kullaniciId);
+        const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+        const metaRes = await pool.request()
+            .input("FIS_ID", sql.Int, id)
+            .query(`
+        SELECT TOP 1
+          F.FIS_ID,
+          ISNULL(F.IPTAL, 0) AS IPTAL,
+          ISNULL(IST.FIS_DIZAYN_TIPI, 0) AS FIS_DIZAYN_TIPI
+        FROM [dbo].[TODVZ_FIS] F
+        LEFT JOIN [dbo].[TODVZ_ISTATISTIK] IST ON IST.ISTATISTIK_ID = F.ISTATISTIK_ID
+        WHERE F.FIS_ID = @FIS_ID
+      `);
+        const row = metaRes.recordset?.[0];
+        if (!row) {
+            throw ApiError.notFound("Silinecek döviz fişi bulunamadı.");
+        }
+        const dizaynTipi = Number(row.FIS_DIZAYN_TIPI ?? 0);
+        const isAlreadyIptal = Boolean(row.IPTAL);
+        // Sadece fiş dizayn tipi 1 (Gayri Resmi) olan fişler kalıcı silinebilir; diğerleri iptal edilir
+        if (dizaynTipi !== 1) {
+            await DovizFisSqlRepository.iptalEt(id, dbContext, kullaniciId);
+            return true;
+        }
+        // Henüz iptal edilmediyse önce vezne bakiyesini geri almak için iptalEt çalıştır; zaten iptalse bakiyeyi ikinci kez düşme
+        if (!isAlreadyIptal) {
+            await DovizFisSqlRepository.iptalEt(id, dbContext, kullaniciId);
+        }
+        await pool.request()
+            .input("DEL_FIS_ID", sql.Int, id)
+            .query(`
+        BEGIN TRANSACTION;
+        BEGIN TRY
+          IF OBJECT_ID('dbo.TODVZ_FIS_ARBITRAJ', 'U') IS NOT NULL
+            DELETE FROM [dbo].[TODVZ_FIS_ARBITRAJ] WHERE FIS_ID = @DEL_FIS_ID;
+          IF OBJECT_ID('dbo.TODVZ_FIS_MUSTERI_RESIM', 'U') IS NOT NULL
+            DELETE FROM [dbo].[TODVZ_FIS_MUSTERI_RESIM] WHERE FIS_ID = @DEL_FIS_ID;
+          IF OBJECT_ID('dbo.TODVZ_FIS_SATIRI', 'U') IS NOT NULL
+            DELETE FROM [dbo].[TODVZ_FIS_SATIRI] WHERE FIS_ID = @DEL_FIS_ID;
+          DELETE FROM [dbo].[TODVZ_FIS] WHERE FIS_ID = @DEL_FIS_ID;
+          COMMIT TRANSACTION;
+        END TRY
+        BEGIN CATCH
+          IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
+          THROW;
+        END CATCH;
+      `);
         return true;
     }
     /**

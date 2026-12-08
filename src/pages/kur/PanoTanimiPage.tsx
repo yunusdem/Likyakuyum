@@ -1431,12 +1431,12 @@ export const PanoTanimiPage: React.FC = () => {
             <span>Pano Tasarım Şablonu (Tema) Seçimi</span>
           </Modal.Title>
         </Modal.Header>
-        <Modal.Body className="p-3">
+        <Modal.Body className="p-3" style={{ maxHeight: "72vh", overflowY: "auto" }}>
           <p className="small text-muted mb-3">
             Canlı döviz panosu (TV / vitrin ekranı) için kullanmak istediğiniz görsel tasarım şablonunu seçiniz:
           </p>
           <div className="d-flex flex-column gap-2.5">
-            {PANO_TEMPLATES.map((tmpl) => {
+            {PANO_TEMPLATES.filter((t) => t.category !== "classic-led").map((tmpl) => {
               const isSelected = selectedThemeId === tmpl.id;
               const isCurrentlyActive = activeTheme.id === tmpl.id;
               return (
@@ -1465,7 +1465,7 @@ export const PanoTanimiPage: React.FC = () => {
                         ))}
                       </div>
                       <div>
-                        <div className="d-flex align-items-center gap-2">
+                        <div className="d-flex align-items-center gap-2 flex-wrap">
                           <span className="fw-bold text-dark">{tmpl.name}</span>
                           {tmpl.isDefault && (
                             <Badge bg="secondary-subtle" text="secondary" className="border">
@@ -1486,7 +1486,7 @@ export const PanoTanimiPage: React.FC = () => {
                         </div>
                       </div>
                     </div>
-                    <div>
+                    <div className="ms-2 flex-shrink-0">
                       <Button
                         variant={isSelected ? "primary" : "outline-primary"}
                         size="sm"
@@ -1504,6 +1504,88 @@ export const PanoTanimiPage: React.FC = () => {
                 </Card>
               );
             })}
+          </div>
+
+          {/* En Altta Yeni Alan: Eski Tip Klasik LED Tabelalar */}
+          <div className="mt-4 pt-3 border-top">
+            <div className="d-flex align-items-center justify-content-between mb-2">
+              <div className="d-flex align-items-center gap-2">
+                <span className="fw-bold text-dark small text-uppercase" style={{ letterSpacing: "0.04em" }}>
+                  Eski Tip Klasik LED Tabelalar
+                </span>
+                <Badge bg="dark" className="font-monospace" style={{ fontSize: "10px" }}>
+                  LED / 7-Segment
+                </Badge>
+              </div>
+              <span className="text-muted" style={{ fontSize: "11px" }}>
+                Klasik döviz bürosu ve sarrafiye LED tabela görünümleri
+              </span>
+            </div>
+            <div className="d-flex flex-column gap-2.5">
+              {PANO_TEMPLATES.filter((t) => t.category === "classic-led").map((tmpl) => {
+                const isSelected = selectedThemeId === tmpl.id;
+                const isCurrentlyActive = activeTheme.id === tmpl.id;
+                return (
+                  <Card
+                    key={tmpl.id}
+                    className={`border shadow-xs hover-border-primary cursor-pointer p-3 transition-all ${
+                      isSelected ? "border-primary bg-primary-subtle" : "bg-light"
+                    }`}
+                    style={{ borderWidth: isSelected ? "2px" : "1px", cursor: "pointer" }}
+                    onClick={() => {
+                      setSelectedThemeId(tmpl.id);
+                    }}
+                    onDoubleClick={() => {
+                      handleSelectTheme(tmpl);
+                      setShowHtmlModal(false);
+                    }}
+                  >
+                    <div className="d-flex align-items-center justify-content-between">
+                      <div className="d-flex align-items-center gap-2.5">
+                        <div
+                          className="d-flex rounded overflow-hidden shadow-xs flex-shrink-0"
+                          style={{ width: "36px", height: "24px", border: "1px solid rgba(0,0,0,0.35)" }}
+                        >
+                          {tmpl.previewColors.map((c, i) => (
+                            <span key={i} style={{ width: "25%", height: "100%", backgroundColor: c }} />
+                          ))}
+                        </div>
+                        <div>
+                          <div className="d-flex align-items-center gap-2 flex-wrap">
+                            <span className="fw-bold text-dark">{tmpl.name}</span>
+                            {isCurrentlyActive && (
+                              <Badge bg="success-subtle" text="success" className="border border-success-subtle">
+                                Mevcut Tema
+                              </Badge>
+                            )}
+                            <Badge bg={tmpl.badgeBg} text={tmpl.badgeBg === "light" || tmpl.badgeBg === "warning" ? "dark" : "white"}>
+                              {tmpl.tag}
+                            </Badge>
+                          </div>
+                          <div className="text-muted small mt-1" style={{ fontSize: "11.5px" }}>
+                            {tmpl.description}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="ms-2 flex-shrink-0">
+                        <Button
+                          variant={isSelected ? "primary" : "outline-primary"}
+                          size="sm"
+                          className="px-3 py-1 fw-semibold small"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectTheme(tmpl);
+                            setShowHtmlModal(false);
+                          }}
+                        >
+                          {isSelected ? "Seç (Uygula)" : "Seç"}
+                        </Button>
+                      </div>
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
           </div>
         </Modal.Body>
         <Modal.Footer className="bg-light py-2 d-flex justify-content-between align-items-center">
