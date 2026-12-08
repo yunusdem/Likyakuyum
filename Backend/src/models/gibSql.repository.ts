@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { decryptSecret, encryptSecret } from "../utils/crypto.utils.js";
@@ -43,7 +44,7 @@ const coz = (saklanan: string | null | undefined): string => {
 };
 
 export class GibSqlRepository {
-  private static hazir = new Set<string>();
+  private static hazir = hazirlikKumesi();
 
   private static async havuz(ctx: DbContext): Promise<sql.ConnectionPool> {
     const pool = await getDbPool(ctx.dbServer, ctx.dbName);

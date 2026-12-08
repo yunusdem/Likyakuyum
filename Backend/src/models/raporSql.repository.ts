@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { logger } from "../utils/logger.js";
@@ -58,7 +59,7 @@ export interface RaporArama { aramaId: number; raporKod: string; ozet: string; p
 const ARAMA_UST_SINIR = 10;
 
 export class RaporSqlRepository {
-  private static hazirlanan = new Set<string>();
+  private static hazirlanan = hazirlikKumesi();
 
   static async pool(ctx?: DbContext): Promise<sql.ConnectionPool> {
     const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);

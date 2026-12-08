@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { logger } from "../utils/logger.js";
@@ -48,7 +49,7 @@ const satirdan = (r: any): KuyrukKaydi => {
 };
 
 export class EbelgeKuyrukRepository {
-  private static hazirAnahtarlar = new Set<string>();
+  private static hazirAnahtarlar = hazirlikKumesi();
 
   private static async tabloKur(pool: sql.ConnectionPool): Promise<void> {
     const cfg = (pool as any).config || {};

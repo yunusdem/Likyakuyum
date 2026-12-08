@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 
@@ -57,7 +58,7 @@ export interface CreateIslemOnayInput {
   payloadJson: string;
 }
 
-const ensuredDbs = new Set<string>();
+const ensuredDbs = hazirlikKumesi();
 
 function mapRow(r: any): IslemOnayModel {
   let ozet: IslemOnayOzet = {};

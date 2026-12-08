@@ -5,6 +5,7 @@ import { EpostaDogrulamaService } from "../../services/admin/epostaDogrulama.ser
 import { KlonService } from "../../services/admin/klon.service.js";
 import { YedekService } from "../../services/admin/yedek.service.js";
 import { SilmeService } from "../../services/admin/silme.service.js";
+import { SifirlamaService } from "../../services/admin/sifirlama.service.js";
 import { LisansKodService } from "../../services/admin/lisansKod.service.js";
 import { AyarService } from "../../services/admin/ayar.service.js";
 import { MerkezKurulumService } from "../../services/admin/merkezKurulum.service.js";
@@ -64,6 +65,16 @@ export class FirmaController {
 
   public static silmeyiGeriAl = asyncHandler(async (req: Request, res: Response) => {
     return ApiResponse.ok(res, "Silme geri alındı.", await SilmeService.geriAl(req.admin!, id(req)));
+  });
+
+  /** "Şimdi Kalıcı Sil" onay penceresi: kalacak / silinecek kullanıcılar, gönderilmiş e-belge, mobil erişim */
+  public static sifirlamaBilgisi = asyncHandler(async (req: Request, res: Response) => {
+    return ApiResponse.ok(res, "Sıfırlama bilgisi getirildi.", await SifirlamaService.bilgi(id(req)));
+  });
+
+  /** "Şimdi Kalıcı Sil": firmanın verileri hemen silinir, yalnız yöneticiler kalır (docs/FIRMA_SIFIRLAMA_YOL_HARITASI.md) */
+  public static sifirla = asyncHandler(async (req: Request, res: Response) => {
+    return ApiResponse.ok(res, "Firmanın verileri silindi.", await SifirlamaService.sifirla(req.admin!, id(req), req.body.onay));
   });
 
   public static lisansKodu = asyncHandler(async (req: Request, res: Response) => {

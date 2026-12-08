@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { DbContext } from "./ebelgeSql.repository.js";
@@ -123,7 +124,7 @@ const TOHUM: Record<EbelgeKodTuru, Tohum[]> = {
 /** Adı resmi listeyle çelişen eski sistem kayıtları: her açılışta (bir kez) TOHUM'daki adla düzeltilir. */
 const DUZELTME: [EbelgeKodTuru, string][] = [["ISTISNA", "229"], ["ISTISNA", "230"], ["ISTISNA", "231"]];
 
-const hazirlanan = new Set<string>();
+const hazirlanan = hazirlikKumesi();
 
 export class EbelgeKodRepository {
   private static async pool(ctx?: DbContext) {
