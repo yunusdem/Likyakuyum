@@ -759,8 +759,11 @@ export const DovizFisiSatirGridPage: React.FC = () => {
             const kurNum = parseKur(r.kur);
             const isPZ = isDovizOrZiynetItem(r.paraKodu, r.paraAdi, r.urunTipi);
             if (tNum > 0 && kurNum > 0) {
-              const calcQty = tNum / kurNum;
-              const formattedQty = formatMiktar(Number(calcQty.toFixed(dovizKurusSayisi)));
+              const minQty = dovizKurusSayisi > 0 ? Number((1 / Math.pow(10, dovizKurusSayisi)).toFixed(dovizKurusSayisi)) : 1;
+              const rawQty = tNum / kurNum;
+              const roundedQty = Number(Math.min(rawQty, 999_999_999).toFixed(dovizKurusSayisi));
+              const safeQty = roundedQty < minQty ? minQty : roundedQty;
+              const formattedQty = formatMiktar(safeQty);
               if (isPZ && userDovizZiynetGirisSekli === 0) {
                 next.adet = formattedQty;
               } else {

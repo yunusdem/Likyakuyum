@@ -60,7 +60,7 @@ import { adYazilabilir, gibAdi, uzakSorguYapilir } from "./musteriGibAd";
 import { GibFisDugmesi } from "../../components/common/GibSorguButonu";
 import { extractPlainTextFromFis, fisiYazdir } from "../../utils/belgeSablon/yazdir";
 import { checkAndAutoUpdatePrinterAgent } from "../../services/silentPrintService";
-import { onlyDecimal, onlyDigits, blockNonNumericKeys, formatMiktar, parseDecimal, formatTutar, formatTutarInput } from "../../utils/numericInput";
+import { onlyDecimal, onlyDigits, blockNonNumericKeys, formatMiktar, parseDecimal, formatTutar, formatTutarInput, hesaplaKurTutardan } from "../../utils/numericInput";
 import { ebelgeService } from "../../services/ebelgeService";
 import { triggerAdjacentBinoculars } from "../../utils/shortcutUtils";
 import { FastLookupCache } from "../../services/fastLookupCache";
@@ -471,7 +471,8 @@ const recomputeOdemeRow = (r: OdemeRow, defaultHasKuru: number = 0, changedField
     if (changedField === "tutar") {
       const tutarNum = parseDecimal(r.tutar);
       if (tutarNum > 0 && base > 0 && !isKurFixed) {
-        kurVal = parseFloat((tutarNum / base).toFixed(4));
+        const { kur: nextKur } = hesaplaKurTutardan(tutarNum, base, 4);
+        kurVal = nextKur;
         tutar = r.tutar;
       } else if (tutarNum === 0 || r.tutar === "") {
         tutar = "";
@@ -516,7 +517,8 @@ const recomputeOdemeRow = (r: OdemeRow, defaultHasKuru: number = 0, changedField
   if (changedField === "tutar") {
     const tutarNum = parseDecimal(r.tutar);
     if (tutarNum > 0 && odemeMult > 0 && !isKurFixed) {
-      kurOut = parseFloat((tutarNum / odemeMult).toFixed(4));
+      const { kur: nextKur } = hesaplaKurTutardan(tutarNum, odemeMult, 4);
+      kurOut = nextKur;
       tutar = r.tutar;
     } else if (tutarNum === 0 || r.tutar === "") {
       tutar = "";
@@ -652,7 +654,8 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
     if (changedField === "tutar") {
       const tutarNum = parseDecimal(r.tutar);
       if (tutarNum > 0 && base > 0) {
-        kur = parseFloat((tutarNum / base).toFixed(4));
+        const { kur: nextKur } = hesaplaKurTutardan(tutarNum, base, 4);
+        kur = nextKur;
         tutar = r.tutar;
       } else if (tutarNum === 0 || r.tutar === "") {
         kur = "";
@@ -909,7 +912,8 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
       const netTl = tutarNum > iscTopVal ? parseFloat((tutarNum - iscTopVal).toFixed(2)) : tutarNum;
       tlTutar = netTl;
       if (calcMultiplier > 0) {
-        kur = parseFloat((netTl / calcMultiplier).toFixed(4));
+        const { kur: nextKur } = hesaplaKurTutardan(netTl, calcMultiplier, 4);
+        kur = nextKur;
       }
       tutar = r.tutar;
     } else if (tutarNum === 0 || r.tutar === "") {

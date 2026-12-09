@@ -90,7 +90,7 @@ import { getUrunTipiInfo } from "./SarrafFisiPage";
 import { triggerSilentPrint, checkAndAutoUpdatePrinterAgent } from "../../services/silentPrintService";
 import { dovizFisHtml, dovizFisleriHtml, incrementDocNo } from "../../utils/belgeSablon/fisCikti";
 import { extractPlainTextFromFis, fisiYazdir } from "../../utils/belgeSablon/yazdir";
-import { onlyDecimal, blockNonNumericKeys, parseDecimal, parseKur, formatMiktar, formatTutar, formatTutarInput } from "../../utils/numericInput";
+import { onlyDecimal, blockNonNumericKeys, parseDecimal, parseKur, formatMiktar, formatTutar, formatTutarInput, hesaplaKurTutardan, findFormattedCursorPos } from "../../utils/numericInput";
 import { useEBankaFisKesimi } from "../ebanka/useEBankaFisKesimi";
 import { ebelgeService } from "../../services/ebelgeService";
 import { gibService } from "../../services/gibService";
@@ -2788,7 +2788,8 @@ export const DovizFisiPage: React.FC = () => {
   const handleLineFieldChange = (
     id: string,
     field: keyof GridLineItem,
-    value: string
+    value: string,
+    snapTutarOnCommit = false
   ) => {
     if (isLocked) return;
     if (field === "bmv" || field === "bmvOrani" || field === "kmv" || field === "kmvOrani") return;
@@ -2801,6 +2802,25 @@ export const DovizFisiPage: React.FC = () => {
       field === "tutar"
     ) {
       value = onlyDecimal(value);
+    }
+
+    let roundingNotice: string | null = null;
+    if (field === "tutar" && snapTutarOnCommit) {
+      const targetRow = lines.find((r) => r.id === id);
+      if (targetRow) {
+        const tutarNumCheck = parseDecimal(value);
+        const mValCheck = parseMiktar(targetRow.miktar) > 0 ? parseMiktar(targetRow.miktar) : parseMiktar(targetRow.adet);
+        if (tutarNumCheck > 0 && mValCheck > 0) {
+          const { kur: checkedKur, clamped } = hesaplaKurTutardan(tutarNumCheck, mValCheck, kurKurusSayisi);
+          if (clamped === "min") {
+            const snappedStr = formatTutar(parseFloat((mValCheck * checkedKur).toFixed(tlKurusSayisi)), tlKurusSayisi);
+            roundingNotice = `Girilen tutar çok küçük olduğu için hesaplanabilecek en düşük kura (${checkedKur.toFixed(kurKurusSayisi)}) ve tutara (${snappedStr}) yuvarlama yapıldı.`;
+          } else if (clamped === "max") {
+            const snappedStr = formatTutar(parseFloat((mValCheck * checkedKur).toFixed(tlKurusSayisi)), tlKurusSayisi);
+            roundingNotice = `Girilen tutar çok büyük olduğu için hesaplanabilecek en yüksek kura (${checkedKur.toFixed(kurKurusSayisi)}) ve tutara (${snappedStr}) yuvarlama yapıldı.`;
+          }
+        }
+      }
     }
 
     setLines((prev) =>
@@ -2856,25 +2876,29 @@ export const DovizFisiPage: React.FC = () => {
         if (field === "tutar") {
           const tutarNum = parseDecimal(value);
           const mVal = parseMiktar(updated.miktar) > 0 ? parseMiktar(updated.miktar) : parseMiktar(updated.adet);
+          const effectiveMiktarStr = parseMiktar(updated.miktar) > 0 ? updated.miktar : updated.adet;
+          let snappedTutarStr = value;
           if (tutarNum > 0 && mVal > 0) {
-            const newRate = parseFloat((tutarNum / mVal).toFixed(kurKurusSayisi));
-            if (newRate > 0) {
-              updated.kur = newRate.toFixed(kurKurusSayisi);
+            const { kur: newRate, clamped } = hesaplaKurTutardan(tutarNum, mVal, kurKurusSayisi);
+            updated.kur = newRate.toFixed(kurKurusSayisi);
+            if (snapTutarOnCommit && clamped !== null) {
+              const snappedNum = parseFloat((mVal * newRate).toFixed(tlKurusSayisi));
+              snappedTutarStr = formatTutar(snappedNum, tlKurusSayisi);
             }
           } else if (tutarNum === 0 || value === "") {
             updated.kur = "";
           }
-          updated.tutar = value;
+          updated.tutar = snappedTutarStr;
 
           const calculated = calculateRowValues({
-            miktar: updated.miktar,
+            miktar: effectiveMiktarStr,
             kur: updated.kur,
             paraKodu: updated.paraKodu,
             kmvOrani: updated.kmvOrani,
             bmvOrani: updated.bmvOrani,
             komisyonOrani: updated.komisyonOrani,
           });
-          updated.tutar = value;
+          updated.tutar = snappedTutarStr;
           updated.bmv = calculated.bmv;
           updated.kmv = calculated.kmv;
           updated.kmvOrani = calculated.kmvOrani;
@@ -2921,6 +2945,9 @@ export const DovizFisiPage: React.FC = () => {
         return updated;
       })
     );
+    if (roundingNotice) {
+      setNotification({ type: "info", message: roundingNotice });
+    }
   };
 
   const applyStatisticToLines = useCallback((stat: StatisticItem | IstatistikSecimItem | null, currentTip: number = tip) => {
@@ -4520,7 +4547,7 @@ export const DovizFisiPage: React.FC = () => {
           if (val !== "") {
             const num = parseDecimal(val);
             if (!isNaN(num) && num > 0) {
-              handleLineFieldChange(row.id, "tutar", formatTutar(num, tlKurusSayisi));
+              handleLineFieldChange(row.id, "tutar", formatTutar(num, tlKurusSayisi), true);
             }
           }
         }
@@ -4648,7 +4675,7 @@ export const DovizFisiPage: React.FC = () => {
           if (val !== "") {
             const num = parseDecimal(val);
             if (!isNaN(num) && num > 0) {
-              handleLineFieldChange(row.id, "tutar", formatTutar(num, tlKurusSayisi));
+              handleLineFieldChange(row.id, "tutar", formatTutar(num, tlKurusSayisi), true);
             }
           }
         }
@@ -9280,18 +9307,25 @@ export const DovizFisiPage: React.FC = () => {
                             onChange={(e) => {
                               if (kurAcik) {
                                 const input = e.target;
+                                const selStart = input.selectionStart ?? input.value.length;
                                 let rawVal = input.value;
+                                let rawBeforeCursor = rawVal.slice(0, selStart);
                                 if (rawVal.length > 1 && rawVal.startsWith("0") && !rawVal.startsWith("0,") && !rawVal.startsWith("0.")) {
-                                  rawVal = rawVal.replace(/^0+/, "") || "0";
+                                  const stripped = rawVal.replace(/^0+/, "") || "0";
+                                  const removedCount = rawVal.length - stripped.length;
+                                  rawVal = stripped;
+                                  rawBeforeCursor = rawVal.slice(0, Math.max(0, selStart - removedCount));
                                 }
-                                const isAtEnd = (input.selectionStart ?? rawVal.length) >= rawVal.length - 1;
+                                // Kullanıcı sonda nokta yazdıysa ondalık virgül olarak imleç hesabına dahil et
+                                const normalizedBefore = rawVal.endsWith(".") && selStart === rawVal.length
+                                  ? rawBeforeCursor.slice(0, -1) + ","
+                                  : rawBeforeCursor;
                                 const formatted = formatTutarInput(rawVal);
+                                const nextCursor = findFormattedCursorPos(normalizedBefore, formatted);
                                 handleLineFieldChange(row.id, "tutar", formatted);
-                                if (isAtEnd) {
-                                  requestAnimationFrame(() => {
-                                    input.setSelectionRange(formatted.length, formatted.length);
-                                  });
-                                }
+                                requestAnimationFrame(() => {
+                                  input.setSelectionRange(nextCursor, nextCursor);
+                                });
                               }
                             }}
                             onBlur={(e) => {
@@ -9300,11 +9334,44 @@ export const DovizFisiPage: React.FC = () => {
                               if (val !== "") {
                                 const num = parseDecimal(val);
                                 if (!isNaN(num) && num > 0) {
-                                  handleLineFieldChange(row.id, "tutar", formatTutar(num, tlKurusSayisi));
+                                  handleLineFieldChange(row.id, "tutar", formatTutar(num, tlKurusSayisi), true);
                                 }
                               }
                             }}
-                            onKeyDown={(e) => handleCellKeyDown(e, idx, "tutar")}
+                            onKeyDown={(e) => {
+                              if (kurAcik && (e.key === "Backspace" || e.key === "Delete")) {
+                                const input = e.currentTarget;
+                                const start = input.selectionStart;
+                                const end = input.selectionEnd;
+                                const val = input.value;
+                                if (start !== null && end !== null && start === end) {
+                                  if (e.key === "Backspace" && start > 0 && val[start - 1] === ".") {
+                                    // Binlik noktanın hemen sağında Backspace: noktadan önceki rakamı sil
+                                    e.preventDefault();
+                                    const delPos = start - 2;
+                                    if (delPos >= 0) {
+                                      const nextRaw = val.slice(0, delPos) + val.slice(start);
+                                      const formatted = formatTutarInput(nextRaw);
+                                      const nextCursor = findFormattedCursorPos(val.slice(0, delPos), formatted);
+                                      handleLineFieldChange(row.id, "tutar", formatted);
+                                      requestAnimationFrame(() => input.setSelectionRange(nextCursor, nextCursor));
+                                    }
+                                    return;
+                                  }
+                                  if (e.key === "Delete" && start < val.length && val[start] === ".") {
+                                    // Binlik noktanın hemen solunda Delete: noktadan sonraki rakamı sil
+                                    e.preventDefault();
+                                    const nextRaw = val.slice(0, start) + val.slice(start + 2);
+                                    const formatted = formatTutarInput(nextRaw);
+                                    const nextCursor = findFormattedCursorPos(val.slice(0, start), formatted);
+                                    handleLineFieldChange(row.id, "tutar", formatted);
+                                    requestAnimationFrame(() => input.setSelectionRange(nextCursor, nextCursor));
+                                    return;
+                                  }
+                                }
+                              }
+                              handleCellKeyDown(e, idx, "tutar");
+                            }}
                             title={!kurAcik ? "Kur değiştirme yetkiniz yok" : undefined}
                           />
                         </td>

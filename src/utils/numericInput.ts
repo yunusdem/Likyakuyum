@@ -528,3 +528,52 @@ export function initGlobalNumericInputInterceptor() {
     true
   );
 }
+
+export const MAX_HESAP_KURU = 999_999_999;
+
+/**
+ * Tutar / Miktar bölümünden Kur hesaplar.
+ * - Tutar pozitif fakat kur basamağında 0'a yuvarlanacak kadar küçükse (ör. 1 / 100.000 = 0.00001 -> 4 basamakta 0)
+ *   hesaplanabilecek en küçük pozitif kura (10^-kurBasamak, ör. 0.0001) yuvarlar (clamped: "min").
+ * - Tutar aşırı büyükse MAX_HESAP_KURU'ya yuvarlar (clamped: "max").
+ * - Normal aralıkta en yakın kurBasamak ondalığa yuvarlar (clamped: null).
+ */
+export function hesaplaKurTutardan(
+  tutarNum: number,
+  divisor: number,
+  kurBasamak: number = 4
+): { kur: number; clamped: "min" | "max" | null } {
+  const decimals = Math.max(0, Math.min(8, Math.floor(kurBasamak)));
+  const minRate = decimals > 0 ? Number((1 / Math.pow(10, decimals)).toFixed(decimals)) : 1;
+  if (!Number.isFinite(tutarNum) || tutarNum <= 0 || !Number.isFinite(divisor) || divisor <= 0) {
+    return { kur: 0, clamped: null };
+  }
+  const raw = tutarNum / divisor;
+  if (!Number.isFinite(raw) || raw > MAX_HESAP_KURU) {
+    return { kur: MAX_HESAP_KURU, clamped: "max" };
+  }
+  const rounded = parseFloat(raw.toFixed(decimals));
+  if (rounded < minRate) {
+    return { kur: minRate, clamped: "min" };
+  }
+  return { kur: rounded, clamped: null };
+}
+
+/**
+ * Binlik nokta (.) eklenip çıkarıldığında imlecin (caret) kullanıcının tıklayıp düzenlediği yerde kalmasını sağlar.
+ * rawBeforeCursor içindeki anlamlı karakter sayısını (rakamlar + ondalık virgül) sayar ve formatted içinde aynı noktayı döner.
+ */
+export function findFormattedCursorPos(rawBeforeCursor: string, formatted: string): number {
+  const sigBefore = rawBeforeCursor.replace(/[^0-9,]/g, "").length;
+  if (sigBefore === 0) return 0;
+  let seen = 0;
+  for (let i = 0; i < formatted.length; i++) {
+    if (/[0-9,]/.test(formatted[i])) {
+      seen++;
+      if (seen === sigBefore) {
+        return i + 1;
+      }
+    }
+  }
+  return formatted.length;
+}
