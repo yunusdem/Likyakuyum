@@ -5,6 +5,7 @@ import { connectDatabase } from "./config/database.config.js";
 import { logger } from "./utils/logger.js";
 import { BulutZamanlayici } from "./services/admin/bulutZamanlayici.js";
 import { DestekZamanlayici } from "./services/destek/destekZamanlayici.js";
+import { PiyasaDenetimZamanlayici } from "./services/piyasaDenetim.service.js";
 import { DagitimService } from "./services/admin/dagitim.service.js";
 import { calisanCommit } from "./utils/surum.js";
 
@@ -42,6 +43,8 @@ const startServer = async () => {
       logger.info(`📡 API Endpointleri: http://localhost:${env.PORT}${env.API_PREFIX}`);
       logger.info(`🩺 Sağlık Kontrolü (Health): http://localhost:${env.PORT}${env.API_PREFIX}/health`);
       logger.info(`🌍 Ortam: ${env.NODE_ENV.toUpperCase()}`);
+      // Piyasa sitelerinin günlük denetimi, 09:00 (docs/PIYASA_YOL_HARITASI.md "Kaynak denetimi"); kurulum modunda çalışmaz
+      PiyasaDenetimZamanlayici.baslat();
       BulutZamanlayici.baslat();
       DestekZamanlayici.baslat();
       // Yeniden başlatma sırasında yarım kalan dağıtım izlemesi sürsün (docs/CANLI_TEST_AYRIMI_YOL_HARITASI.md)

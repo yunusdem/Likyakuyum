@@ -19,9 +19,11 @@ import {
   IconPackages,
   IconRocket,
   IconLockPassword,
+  IconChartCandle,
 } from "@tabler/icons-react";
 import { useAdminAuth } from "../context/AdminAuthContext";
 import { adminApi, DagitimOzet, DestekOzet } from "../services/adminApi";
+import { denetimSayaci, piyasaDenetimApi, PIYASA_DENETIM_DEGISTI } from "../services/piyasaDenetimApi";
 import LogoutConfirmModal from "../../components/common/LogoutConfirmModal";
 
 const MENU = [
@@ -39,6 +41,7 @@ const MENU = [
   { yol: "/adminler", baslik: "Adminler", ikon: <IconShieldLock size={18} />, tam: false },
   { yol: "/surumler", baslik: "Sürümler", ikon: <IconPackage size={18} />, tam: false },
   { yol: "/dagitim", baslik: "Dağıtım", ikon: <IconRocket size={18} />, tam: false },
+  { yol: "/piyasa-kaynaklari", baslik: "Piyasa Kaynakları", ikon: <IconChartCandle size={18} />, tam: false },
   { yol: "/ayarlar", baslik: "Ayarlar", ikon: <IconSettings size={18} />, tam: false },
   { yol: "/sifre-degistir", baslik: "Şifre Değiştir", ikon: <IconKey size={18} />, tam: false },
 ];
@@ -49,6 +52,7 @@ const AdminLayout: React.FC = () => {
   const kilitli = !!admin?.sifreDegismeli;
   const [destek, setDestek] = useState<DestekOzet | null>(null);
   const [dagitim, setDagitim] = useState<DagitimOzet | null>(null);
+  const [piyasa, setPiyasa] = useState<{ sayi: number; hataVar: boolean } | null>(null);
   const [showConfirm, setShowConfirm] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
@@ -60,17 +64,21 @@ const AdminLayout: React.FC = () => {
       adminApi.destekOzet().then((o) => aktif && setDestek(o)).catch(() => undefined);
       // Dağıtım: çalışan iş ya da görülmemiş hata (docs/CANLI_TEST_AYRIMI_YOL_HARITASI.md)
       adminApi.dagitimOzet().then((o) => aktif && setDagitim(o)).catch(() => undefined);
+      // Piyasa kaynak denetimi: hata + uyarı (docs/PIYASA_YOL_HARITASI.md "Kaynak denetimi")
+      piyasaDenetimApi.durum().then((d) => aktif && setPiyasa(denetimSayaci(d))).catch(() => undefined);
     };
     yukle();
     const z = setInterval(() => document.visibilityState === "visible" && yukle(), 30_000);
     const dinle = () => yukle();
     window.addEventListener("likya-admin-destek-degisti", dinle);
     window.addEventListener("likya-admin-dagitim-degisti", dinle);
+    window.addEventListener(PIYASA_DENETIM_DEGISTI, dinle);
     return () => {
       aktif = false;
       clearInterval(z);
       window.removeEventListener("likya-admin-destek-degisti", dinle);
       window.removeEventListener("likya-admin-dagitim-degisti", dinle);
+      window.removeEventListener(PIYASA_DENETIM_DEGISTI, dinle);
     };
   }, [kilitli]);
 
@@ -114,6 +122,11 @@ const AdminLayout: React.FC = () => {
               {m.yol === "/dagitim" && !dagitim?.gorulmemisHata && !!dagitim?.calisan && (
                 <Badge bg="warning" text="dark" pill className="ms-auto" title="Dağıtım çalışıyor">
                   …
+                </Badge>
+              )}
+              {m.yol === "/piyasa-kaynaklari" && !!piyasa?.sayi && (
+                <Badge bg={piyasa.hataVar ? "danger" : "warning"} text={piyasa.hataVar ? undefined : "dark"} pill className="ms-auto" title="Piyasa sitelerinde hata/uyarı">
+                  {piyasa.sayi}
                 </Badge>
               )}
               {m.yol === "/bildirimler" && !!destek?.taslakBildirim && (

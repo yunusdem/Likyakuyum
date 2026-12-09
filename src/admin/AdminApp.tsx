@@ -22,6 +22,7 @@ import SurumlerPage from "./pages/SurumlerPage";
 import DagitimPage from "./pages/DagitimPage";
 import DestekPage from "./pages/DestekPage";
 import BildirimlerPage from "./pages/BildirimlerPage";
+import PiyasaKaynaklariPage from "./pages/PiyasaKaynaklariPage";
 
 /** Oturum yoksa girişe; geçici şifreyle girildiyse şifre belirleme ekranına kilitler. */
 const Korumali: React.FC<{ children: React.ReactElement }> = ({ children }) => {
@@ -70,6 +71,7 @@ const AdminApp: React.FC = () => (
       <Route path="/ayarlar" element={<AyarlarPage />} />
       <Route path="/surumler" element={<SurumlerPage />} />
       <Route path="/dagitim" element={<DagitimPage />} />
+      <Route path="/piyasa-kaynaklari" element={<PiyasaKaynaklariPage />} />
       <Route path="/sifre-degistir" element={<SifreDegistirPage />} />
     </Route>
     <Route path="*" element={<Navigate to="/" replace />} />
