@@ -1,5 +1,6 @@
 import { KAYNAKLAR, PANO_KAYNAKLARI, panodaMi } from "../piyasa/kaynaklar/index.js";
 import type { KaynakAnlik, Yon } from "../piyasa/tipler.js";
+import { PiyasaDenetim, type DenetimDurumu } from "../piyasa/denetim.js";
 import { logger } from "../utils/logger.js";
 
 /**
@@ -10,15 +11,24 @@ import { logger } from "../utils/logger.js";
  */
 const BOSTA_KAPAT_MS = 90_000;
 const ILK_BEKLEME_MS = 3_000;
+/** Pano açıkken kaynak denetimi (piyasa/denetim.ts) bu aralıkla; açılıştan sonra da bu kadar beklenir (kaynaklar dolsun) */
+const EKRAN_DENETIM_MS = 60_000;
+/** Tam denetimde (günlük / panelden elle) sitelerin ilk verisi için en çok bekleme ve sonrasında dolma payı */
+const TAM_DENETIM_BEKLEME_MS = 25_000;
+const TAM_DENETIM_DOLMA_MS = 8_000;
 
 let calisiyor = false;
 let sonIstek = 0;
+let baslamaAni = 0;
+let sonEkranDenetimi = 0;
+let tamDenetimSozu: Promise<DenetimDurumu> | null = null;
 let denetim: NodeJS.Timeout | null = null;
 const onceki = new Map<string, { deger: number; yon: Yon }>();
 
 const baslat = (): void => {
   if (calisiyor) return;
   calisiyor = true;
+  baslamaAni = Date.now();
   logger.info("[piyasa] Kaynaklar başlatılıyor");
   for (const k of PANO_KAYNAKLARI) k.baslat();
   denetim = setInterval(() => {
@@ -55,6 +65,18 @@ const yonEkle = (anlik: KaynakAnlik): KaynakAnlik => ({
 
 const bekle = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Pano açıkken dakikada bir panodaki sitelerin denetimi; açılışın ilk dakikası atlanır (bağlantılar kuruluyor) */
+const ekranDenetimi = (): void => {
+  const simdi = Date.now();
+  if (!calisiyor || simdi - baslamaAni < EKRAN_DENETIM_MS || simdi - sonEkranDenetimi < EKRAN_DENETIM_MS) return;
+  sonEkranDenetimi = simdi;
+  try {
+    PiyasaDenetim.degerlendir(PANO_KAYNAKLARI, "ekran");
+  } catch (e: any) {
+    logger.warn(`[piyasa-denetim] ekran denetimi yapılamadı: ${e?.message ?? e}`);
+  }
+};
+
 /** Anlık Fiyat Listesi'nin tek tek açtığı kaynaklar: kod → son istek */
 const tekilIstek = new Map<string, number>();
 let tekilDenetim: NodeJS.Timeout | null = null;
@@ -86,10 +108,30 @@ export const PiyasaService = {
       const bitis = Date.now() + ILK_BEKLEME_MS;
       while (Date.now() < bitis && PANO_KAYNAKLARI.some((k) => k.anlik().durum === "bekliyor")) await bekle(150);
     }
+    ekranDenetimi();
     return {
       sunucuSaati: new Date().toISOString(),
       kaynaklar: PANO_KAYNAKLARI.map((k) => yonEkle(k.anlik())),
     };
+  },
+
+  /**
+   * Tüm sitelerin kaynak denetimi (günlük zamanlayıcı ve panelden "Şimdi denetle"). Pano kapalıysa açılır, panoda olmayan
+   * siteler (doviz.com) tek tek açılır; kimse bakmazsa her ikisi de her zamanki gibi 90 sn sonra kendiliğinden kapanır.
+   * Aynı anda ikinci çağrı ilkinin sonucunu bekler.
+   */
+  tamDenetim(neden: "gunluk" | "elle"): Promise<DenetimDurumu> {
+    tamDenetimSozu ??= (async () => {
+      await PiyasaService.anlik();
+      for (const k of KAYNAKLAR) if (!panodaMi(k.kod)) await PiyasaService.tekKaynak(k.kod);
+      const bitis = Date.now() + TAM_DENETIM_BEKLEME_MS;
+      while (Date.now() < bitis && KAYNAKLAR.some((k) => k.anlik().durum === "bekliyor")) await bekle(500);
+      await bekle(TAM_DENETIM_DOLMA_MS);
+      return PiyasaDenetim.degerlendir(KAYNAKLAR, neden);
+    })().finally(() => {
+      tamDenetimSozu = null;
+    });
+    return tamDenetimSozu;
   },
 
   /**

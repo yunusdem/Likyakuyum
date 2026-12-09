@@ -49,10 +49,22 @@ export interface KaynakAnlik {
   gruplar: FiyatGrubu[];
 }
 
+/** Kaynak denetiminin bir site için beklediği görünüm (denetimTaban.ts, piyasa-taban-uret ile üretilir) */
+export interface KaynakTabani {
+  /** Her örnekte gelen ortak kodlar — biri kaybolursa "beklenen kalem yok" */
+  ortak: string[];
+  /** Görülmüş tüm satır kodları — dışında bir satır gelirse "yeni kalem" */
+  satir: string[];
+  /** Sitenin bildirdiği yenileme aralığı (sn), varsa */
+  aralikSn?: number;
+}
+
 export interface PiyasaKaynagi {
   readonly kod: string;
   readonly ad: string;
   readonly site: string;
+  /** Sitenin kendi bildirdiği yenileme aralığı (sn) — yalnız bunu veren kaynaklarda (Didim `poll`); kaynak denetimi izler */
+  readonly bildirilenAralikSn?: number | null;
   baslat(): void;
   durdur(): void;
   anlik(): KaynakAnlik;

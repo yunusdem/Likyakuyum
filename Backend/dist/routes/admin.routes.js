@@ -13,6 +13,7 @@ import { MobilAdminController } from "../controllers/admin/mobilAdmin.controller
 import { DestekAdminController } from "../controllers/admin/destekAdmin.controller.js";
 import { DagitimController } from "../controllers/admin/dagitim.controller.js";
 import { SifreController } from "../controllers/admin/sifre.controller.js";
+import { piyasaDenetimRotalariniEkle } from "./piyasaDenetim.routes.js";
 import { adminKonuListeSchema, adminMesajSchema, adminKonuGuncelleSchema, bildirimOlusturSchema, bildirimGuncelleSchema, destekIdSchema, } from "../schemas/destek.schema.js";
 import { validate } from "../middlewares/validate.middleware.js";
 import { adminKapisi, adminAuthenticate, adminGirisSiniri, sifreBelirlenmisOlmali, adminHataIsleyici, epostaOnaySiniri, } from "../middlewares/adminAuth.middleware.js";
@@ -105,6 +106,8 @@ router.get("/izleme/giris-log", validate(girisLogSchema), IzlemeController.giris
 router.get("/izleme/islem-log", validate(islemLogSchema), IzlemeController.islemLoglari);
 router.post("/izleme/oturumlar/:sid/kapat", validate(oturumKapatSchema), IzlemeController.oturumuKapat);
 router.post("/firmalar/:id/oturumlari-kapat", validate(adminIdSchema), IzlemeController.firmaOturumlariniKapat);
+// Piyasa kaynak denetimi (docs/PIYASA_YOL_HARITASI.md "Kaynak denetimi")
+piyasaDenetimRotalariniEkle(router);
 // Destek: talepler + sistem kayıtları + bildirimler (docs/DESTEK_VE_BILDIRIM_YOL_HARITASI.md, 4)
 router.get("/destek/ozet", DestekAdminController.ozet);
 router.get("/destek/konular", validate(adminKonuListeSchema), DestekAdminController.konular);
