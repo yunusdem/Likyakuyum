@@ -31,6 +31,10 @@ export interface PanoModel {
   kurAlaniGenisligi: number;
   /** true (varsayılan) = panoya efektif alış/satış, false = döviz alış/satış */
   efektifKur?: boolean;
+  /** Eski tip RS-232 seri port LED pano ayarları */
+  seriPortAktif?: boolean;
+  seriPortSablon?: string;
+  seriPortYolu?: "webserial" | "ajan";
   satirlar: PanoSatiriModel[];
 }
 
@@ -52,6 +56,9 @@ export interface SavePanoPayload {
   kodAlaniGenisligi?: number;
   kurAlaniGenisligi?: number;
   efektifKur?: boolean;
+  seriPortAktif?: boolean;
+  seriPortSablon?: string;
+  seriPortYolu?: "webserial" | "ajan";
   satirlar?: {
     paraId: number;
     gorunecekAd?: string;

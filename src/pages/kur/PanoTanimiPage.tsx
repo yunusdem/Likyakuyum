@@ -30,6 +30,11 @@ import {
   IconGripVertical,
   IconBinoculars,
   IconAlertTriangle,
+  IconPlugConnected,
+  IconSend,
+  IconPlayerPlay,
+  IconPlayerStop,
+  IconTerminal2,
 } from "@tabler/icons-react";
 import { useNavigate } from "react-router-dom";
 import ERPToolbar from "../../components/common/ERPToolbar";
@@ -45,6 +50,22 @@ import {
   DEFAULT_PANO_TEMPLATE_ID,
   PanoTheme,
 } from "../../utils/panoThemes";
+import {
+  HAZIR_SERI_PORT_SABLONLARI,
+  HazirSeriPortSablonu,
+  SeriPortAyar,
+  SeriAutoDurum,
+  panoSeriProtokolDerle,
+  panoSeriSablonOlustur,
+  panoSeriPortSec,
+  panoSeriPortaGonder,
+  panoSeriTestNumarasiGonder,
+  panoSeriAutoBaslat,
+  panoSeriAutoDurdur,
+  panoSeriAutoDurumOku,
+  panoSeriAutoAboneOl,
+  webSerialDestekliMi,
+} from "../../services/panoSeriPortService";
 
 interface StyleProperties {
   fontFamily: string;
@@ -128,8 +149,22 @@ export const PanoTanimiPage: React.FC = () => {
     kodAlaniGenisligi: 60,
     kurAlaniGenisligi: 40,
     efektifKur: true,
+    seriPortAktif: false,
+    seriPortSablon: HAZIR_SERI_PORT_SABLONLARI[0].sablon,
+    seriPortYolu: "webserial",
     satirlar: [],
   });
+
+  // Seri Port LED Pano (RS-232 / COM) çalışma durumu (global arka plan servisine bağlı)
+  const [seriSending, setSeriSending] = useState<boolean>(false);
+  const [seriAutoDurum, setSeriAutoDurum] = useState<SeriAutoDurum>(() => panoSeriAutoDurumOku());
+  const [seriStatus, setSeriStatus] = useState<{ type: "success" | "danger" | "info"; text: string } | null>(null);
+  const [showSeriPreview, setShowSeriPreview] = useState<boolean>(false);
+  const [showRawSeriCode, setShowRawSeriCode] = useState<boolean>(false);
+  const [seriLiveRows, setSeriLiveRows] = useState<PanoSatiriModel[]>([]);
+  // Otomatik Tanı / Test Sihirbazı (null = kapalı, 0..N = denenen şablon indeksi)
+  const [autoDetectIdx, setAutoDetectIdx] = useState<number | null>(null);
+  const [autoDetectBusy, setAutoDetectBusy] = useState<boolean>(false);
 
   const [useHtmlFile, setUseHtmlFile] = useState<boolean>(true);
 
@@ -306,6 +341,9 @@ export const PanoTanimiPage: React.FC = () => {
               kodAlaniGenisligi: Number(merged.kodAlaniGenisligi) || 60,
               kurAlaniGenisligi: Number(merged.kurAlaniGenisligi) || 40,
               efektifKur: merged.efektifKur !== false,
+              seriPortAktif: Boolean(merged.seriPortAktif),
+              seriPortSablon: merged.seriPortSablon || "",
+              seriPortYolu: merged.seriPortYolu === "ajan" ? "ajan" : "webserial",
               satirlar: (merged.satirlar || []).map((s, idx) => ({
                 paraId: s.paraId,
                 gorunecekAd: s.gorunecekAd,
@@ -369,6 +407,9 @@ export const PanoTanimiPage: React.FC = () => {
       kodAlaniGenisligi: 60,
       kurAlaniGenisligi: 40,
       efektifKur: true,
+      seriPortAktif: false,
+      seriPortSablon: HAZIR_SERI_PORT_SABLONLARI[0].sablon,
+      seriPortYolu: "webserial",
       satirlar: [],
     });
   };
@@ -412,6 +453,9 @@ export const PanoTanimiPage: React.FC = () => {
         kodAlaniGenisligi: Number(form.kodAlaniGenisligi) || 60,
         kurAlaniGenisligi: Number(form.kurAlaniGenisligi) || 40,
         efektifKur: form.efektifKur !== false,
+        seriPortAktif: Boolean(form.seriPortAktif),
+        seriPortSablon: form.seriPortSablon || "",
+        seriPortYolu: form.seriPortYolu === "ajan" ? "ajan" : "webserial",
         satirlar: sanitizedRows,
       };
 
@@ -575,6 +619,243 @@ export const PanoTanimiPage: React.FC = () => {
       autoSaveAppearance({ [activeStyleKey]: serialized });
     }
     setShowStyleModal(false);
+  };
+
+  // Seri Port LED Pano: canlı kur verisini çekip derlenen paketi önizleme / gönderme
+  const fetchLiveRowsForSeri = useCallback(async (): Promise<PanoSatiriModel[]> => {
+    if (form.panoId && form.panoId > 0) {
+      try {
+        const live = await PanoService.getLiveBoardData(form.panoId);
+        if (live?.satirlar?.length) {
+          setSeriLiveRows(live.satirlar);
+          return live.satirlar;
+        }
+      } catch {
+        // fallback to form.satirlar
+      }
+    }
+    return form.satirlar || [];
+  }, [form.panoId, form.satirlar]);
+
+  const compiledSeriPaket = useMemo(() => {
+    const sourceRows = seriLiveRows.length > 0 ? seriLiveRows : form.satirlar || [];
+    return panoSeriProtokolDerle(form.seriPortSablon || "", sourceRows);
+  }, [form.seriPortSablon, form.satirlar, seriLiveRows]);
+
+  const handleSeriPortSec = async () => {
+    try {
+      const info = await panoSeriPortSec();
+      setSeriStatus({
+        type: "success",
+        text: `Seri port seçildi${info.usbVendorId ? ` (VID: ${info.usbVendorId}, PID: ${info.usbProductId ?? "-"})` : ""}. Artık 'Canlı Kurları Gönder' ile panoya veri gönderebilirsiniz.`,
+      });
+    } catch (err: any) {
+      setSeriStatus({ type: "danger", text: err?.message || "Seri port seçilemedi." });
+    }
+  };
+
+  const handleSeriSendOnce = useCallback(async () => {
+    const sablon = (form.seriPortSablon || "").trim();
+    if (!sablon) {
+      setSeriStatus({ type: "danger", text: "Seri port protokol şablonu boş." });
+      return;
+    }
+    setSeriSending(true);
+    try {
+      const rows = await fetchLiveRowsForSeri();
+      const paket = await panoSeriPortaGonder(
+        sablon,
+        rows,
+        form.seriPortYolu === "ajan" ? "ajan" : "webserial"
+      );
+      setSeriStatus({
+        type: "success",
+        text: `${paket.ayar.port} (${paket.ayar.baudRate} baud) portuna ${paket.toplamBayt} bayt (${paket.satirlar.length} satır) gönderildi • ${new Date().toLocaleTimeString("tr-TR")}`,
+      });
+    } catch (err: any) {
+      setSeriStatus({ type: "danger", text: err?.message || "Seri porta gönderim başarısız." });
+    } finally {
+      setSeriSending(false);
+    }
+  }, [form.seriPortSablon, form.seriPortYolu, fetchLiveRowsForSeri]);
+
+  // Arka plan otomatik seri port servisine abone ol (sayfa değişse bile durum korunur)
+  useEffect(() => {
+    return panoSeriAutoAboneOl((durum) => setSeriAutoDurum(durum));
+  }, []);
+
+  // Görsel ayar değiştiğinde ham protokol şablonunu otomatik güncelle
+  const updateSeriVisualConfig = useCallback(
+    (patch: Partial<SeriPortAyar>) => {
+      const cur = compiledSeriPaket.ayar;
+      const merged: SeriPortAyar = {
+        ...cur,
+        ...patch,
+      };
+      const yeniSablon = panoSeriSablonOlustur(merged);
+      setForm((prev) => ({
+        ...prev,
+        seriPortAktif: true,
+        seriPortSablon: yeniSablon,
+      }));
+    },
+    [compiledSeriPaket.ayar]
+  );
+
+  // Aktif satır sayısı kadar görsel döviz sırası listesi oluştur
+  const activeSeriSlots = useMemo(() => {
+    const count = Math.max(1, compiledSeriPaket.ayar.satirSayisi || 8);
+    const existing = compiledSeriPaket.ayar.dovizSirasi;
+    const fallbackCodes = (form.satirlar || [])
+      .filter((s) => s.gorunur !== false)
+      .map((s) => (s.kod || "").trim().toUpperCase())
+      .filter(Boolean);
+    const list: string[] = [];
+    for (let i = 0; i < count; i++) {
+      list.push(existing[i] ?? fallbackCodes[i] ?? "");
+    }
+    return list;
+  }, [compiledSeriPaket.ayar.satirSayisi, compiledSeriPaket.ayar.dovizSirasi, form.satirlar]);
+
+  const handleUpdateSeriSlot = (slotIdx: number, newCode: string) => {
+    const next = [...activeSeriSlots];
+    next[slotIdx] = newCode.trim().toUpperCase();
+    updateSeriVisualConfig({ dovizSirasi: next, satirSayisi: next.length });
+  };
+
+  const handleMoveSeriSlot = (slotIdx: number, dir: -1 | 1) => {
+    const target = slotIdx + dir;
+    if (target < 0 || target >= activeSeriSlots.length) return;
+    const next = [...activeSeriSlots];
+    [next[slotIdx], next[target]] = [next[target], next[slotIdx]];
+    updateSeriVisualConfig({ dovizSirasi: next, satirSayisi: next.length });
+  };
+
+  const handleFillSeriSlotsFromPano = () => {
+    const codes = (form.satirlar || [])
+      .filter((s) => s.gorunur !== false)
+      .map((s) => (s.kod || "").trim().toUpperCase())
+      .filter(Boolean);
+    if (codes.length === 0) return;
+    updateSeriVisualConfig({ dovizSirasi: codes, satirSayisi: codes.length });
+    setSeriStatus({
+      type: "info",
+      text: `Pano listesindeki ${codes.length} para birimi sırayla 01..${String(codes.length).padStart(2, "0")} satırlarına aktarıldı.`,
+    });
+  };
+
+  const handleApplySeriPreset = (tpl: HazirSeriPortSablonu) => {
+    // Kullanıcının mevcut COM port / baud ayarını koruyarak şablonu uygula
+    const curPort = compiledSeriPaket.ayar.port || "COM1";
+    const curBaud = compiledSeriPaket.ayar.baudRate || 9600;
+    const sablonWithPort = tpl.sablon.replace(
+      /:m#[^#]+#/i,
+      `:m#${curPort.toLowerCase()},${curBaud},8,none,0,none#`
+    );
+    setForm((prev) => ({
+      ...prev,
+      seriPortAktif: true,
+      seriPortSablon: sablonWithPort,
+    }));
+    setSeriStatus({
+      type: "info",
+      text: `'${tpl.ad}' seçildi (${tpl.satirSayisi} satır, ${tpl.ondalik} ondalık). Aşağıdan satır sırasını düzenleyip Kaydet (F1) ile saklayabilirsiniz.`,
+    });
+  };
+
+  // Otomatik Bağlan & Panoyu Tanı Sihirbazı
+  const runAutoDetectStep = async (idx: number) => {
+    const tpl = HAZIR_SERI_PORT_SABLONLARI[idx];
+    if (!tpl) return;
+    setAutoDetectIdx(idx);
+    setAutoDetectBusy(true);
+    try {
+      const curPort = compiledSeriPaket.ayar.port || "COM1";
+      const curBaud = compiledSeriPaket.ayar.baudRate || 9600;
+      const testSablon = tpl.sablon.replace(
+        /:m#[^#]+#/i,
+        `:m#${curPort.toLowerCase()},${curBaud},8,none,0,none#`
+      );
+      await panoSeriTestNumarasiGonder(
+        testSablon,
+        form.seriPortYolu === "ajan" ? "ajan" : "webserial"
+      );
+      setSeriStatus({
+        type: "info",
+        text: `Test (${idx + 1}/${HAZIR_SERI_PORT_SABLONLARI.length}): '${tpl.ad}' için 1.111, 2.222, 3.333... test rakamları panoya gönderildi.`,
+      });
+    } catch (err: any) {
+      setSeriStatus({
+        type: "danger",
+        text: err?.message || "Test paketi gönderilemedi. Port bağlantısını kontrol edin.",
+      });
+    } finally {
+      setAutoDetectBusy(false);
+    }
+  };
+
+  const handleStartAutoDetect = async () => {
+    try {
+      if ((form.seriPortYolu || "webserial") === "webserial") {
+        // Önce kullanıcıdan bağlı COM/USB portunu seçtir
+        await panoSeriPortSec();
+      }
+      await runAutoDetectStep(0);
+    } catch (err: any) {
+      setSeriStatus({ type: "danger", text: err?.message || "Port bağlantısı kurulamadı." });
+    }
+  };
+
+  const handleConfirmAutoDetect = async () => {
+    if (autoDetectIdx === null) return;
+    const tpl = HAZIR_SERI_PORT_SABLONLARI[autoDetectIdx];
+    if (tpl) {
+      handleApplySeriPreset(tpl);
+      setAutoDetectIdx(null);
+      // Hemen gerçek canlı kurları da gönder
+      const curPort = compiledSeriPaket.ayar.port || "COM1";
+      const curBaud = compiledSeriPaket.ayar.baudRate || 9600;
+      const finalSablon = tpl.sablon.replace(
+        /:m#[^#]+#/i,
+        `:m#${curPort.toLowerCase()},${curBaud},8,none,0,none#`
+      );
+      try {
+        const rows = await fetchLiveRowsForSeri();
+        const paket = await panoSeriPortaGonder(
+          finalSablon,
+          rows,
+          form.seriPortYolu === "ajan" ? "ajan" : "webserial"
+        );
+        setSeriStatus({
+          type: "success",
+          text: `'${tpl.ad}' onaylandı ve canlı kurlar (${paket.satirlar.length} satır) panoya gönderildi! Kaydet (F1) ile kalıcı hale getirebilirsiniz.`,
+        });
+      } catch (err: any) {
+        setSeriStatus({ type: "danger", text: err?.message || "Canlı kur gönderimi başarısız." });
+      }
+    }
+  };
+
+  const handleToggleSeriAuto = async () => {
+    if (seriAutoDurum.aktif) {
+      panoSeriAutoDurdur();
+      setSeriStatus({ type: "info", text: "Arka plan otomatik seri port gönderimi durduruldu." });
+      return;
+    }
+    const sablon = (form.seriPortSablon || "").trim();
+    if (!sablon) {
+      setSeriStatus({ type: "danger", text: "Önce bir seri port pano şablonu seçin." });
+      return;
+    }
+    const rows = await fetchLiveRowsForSeri();
+    panoSeriAutoBaslat({
+      panoId: form.panoId || 0,
+      panoNo: form.panoNo || "PANO",
+      sablon,
+      yol: form.seriPortYolu === "ajan" ? "ajan" : "webserial",
+      fallbackSatirlar: rows,
+      aralikSn: Math.max(2, Number(form.yenilemeAraligi) || 5),
+    });
   };
 
   // Search filtered panos
@@ -1242,6 +1523,583 @@ export const PanoTanimiPage: React.FC = () => {
               </div>
             </Col>
           </Row>
+
+          {/* Eski Tip RS-232 Seri Port LED Pano Protokol Ayarları */}
+          <div className="mt-4 pt-3 border-top">
+            <div className="p-3 bg-light rounded-3 border">
+              <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                <div className="d-flex align-items-center gap-2 flex-wrap">
+                  <IconTerminal2 size={18} className="text-danger" />
+                  <span className="fw-bold text-dark">
+                    Eski Tip Seri Port LED Pano (RS-232 / COM) Kurulumu
+                  </span>
+                  <Badge bg={form.seriPortAktif ? "success" : "secondary"} className="small">
+                    {form.seriPortAktif ? "Aktif" : "Pasif"}
+                  </Badge>
+                  {seriAutoDurum.aktif && (
+                    <Badge bg="danger" className="small">
+                      Arka Planda Otomatik Gönderiyor ({seriAutoDurum.aralikSn} sn) • #{seriAutoDurum.gonderimSayisi}
+                    </Badge>
+                  )}
+                </div>
+                <FormCheck
+                  type="switch"
+                  id="seri-port-aktif-switch"
+                  label="Bu pano seri porttan (COM) veri alır"
+                  className="fw-semibold small"
+                  checked={Boolean(form.seriPortAktif)}
+                  onChange={(e) => setForm({ ...form, seriPortAktif: e.target.checked })}
+                />
+              </div>
+
+              {/* 1. ADIM: GÖRSEL LED PANO ŞABLON SEÇİMİ + OTOMATİK TANI */}
+              <div className="mb-3">
+                <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                  <span className="small fw-bold text-secondary">
+                    1. Pano Tipinizi Görselden Seçin (veya bilmiyorsanız "Otomatik Bağlan & Panoyu Tanı" ile deneyin)
+                  </span>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={autoDetectBusy}
+                    onClick={handleStartAutoDetect}
+                    className="d-flex align-items-center gap-1.5 fw-semibold"
+                  >
+                    <IconPlugConnected size={15} />
+                    <span>{autoDetectBusy ? "Panoya Test Gönderiliyor..." : "Otomatik Bağlan & Panoyu Tanı"}</span>
+                  </Button>
+                </div>
+
+                {/* Otomatik Tanı / Test Sihirbazı Kutusu */}
+                {autoDetectIdx !== null && HAZIR_SERI_PORT_SABLONLARI[autoDetectIdx] && (
+                  <div className="p-2.5 mb-3 rounded-2 border border-primary bg-primary-subtle">
+                    <div className="d-flex align-items-center justify-content-between flex-wrap gap-2">
+                      <div>
+                        <div className="fw-bold text-primary small">
+                          Otomatik Pano Tanıma ({autoDetectIdx + 1} / {HAZIR_SERI_PORT_SABLONLARI.length}):{" "}
+                          {HAZIR_SERI_PORT_SABLONLARI[autoDetectIdx].ad}
+                        </div>
+                        <div className="small text-dark">
+                          Fiziksel LED panonuza <strong>1.111, 2.222, 3.333...</strong> test rakamları gönderildi.
+                          Panoda rakamlar düzgün göründü mü?
+                        </div>
+                      </div>
+                      <div className="d-flex align-items-center gap-2 flex-wrap">
+                        <Button
+                          variant="success"
+                          size="sm"
+                          disabled={autoDetectBusy}
+                          onClick={handleConfirmAutoDetect}
+                          className="fw-semibold"
+                        >
+                          <IconCheck size={14} className="me-1" />
+                          Evet, Bu Benim Panom!
+                        </Button>
+                        <Button
+                          variant="outline-primary"
+                          size="sm"
+                          disabled={autoDetectBusy}
+                          onClick={() =>
+                            void runAutoDetectStep((autoDetectIdx + 1) % HAZIR_SERI_PORT_SABLONLARI.length)
+                          }
+                        >
+                          Hayır, Sonraki Şablonu Dene
+                        </Button>
+                        <Button
+                          variant="outline-secondary"
+                          size="sm"
+                          onClick={() => setAutoDetectIdx(null)}
+                        >
+                          Kapat
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Görsel LED Pano Şablon Kartları */}
+                <Row className="g-2">
+                  {HAZIR_SERI_PORT_SABLONLARI.map((tpl) => {
+                    const isSelected =
+                      compiledSeriPaket.ayar.satirSayisi === tpl.satirSayisi &&
+                      compiledSeriPaket.ayar.kurusHane === tpl.ondalik &&
+                      compiledSeriPaket.ayar.ciftPaket === tpl.ciftPaket;
+                    const isYatay = tpl.gorselTip === "yatay-12";
+                    return (
+                      <Col key={tpl.id} xs={12} sm={6} lg={4} xl={true}>
+                        <div
+                          onClick={() => handleApplySeriPreset(tpl)}
+                          role="button"
+                          className={`h-100 rounded-2 p-2 border transition-all d-flex flex-column ${
+                            isSelected
+                              ? "border-danger border-2 bg-white shadow-sm"
+                              : "border-secondary-subtle bg-white"
+                          }`}
+                          style={{ cursor: "pointer" }}
+                        >
+                          {/* Mini Fiziksel LED Pano Önizlemesi */}
+                          <div
+                            className="rounded-1 p-1.5 mb-2 font-monospace"
+                            style={{
+                              backgroundColor: "#0a0a0c",
+                              border: "1.5px solid #2a2a30",
+                              minHeight: "82px",
+                              fontSize: "9.5px",
+                              lineHeight: 1.25,
+                            }}
+                          >
+                            <div
+                              className="text-center fw-bold mb-1"
+                              style={{
+                                color: "#ff2a2a",
+                                letterSpacing: "2px",
+                                borderBottom: "1px solid #2b1010",
+                                paddingBottom: "2px",
+                                textShadow: "0 0 6px rgba(255,42,42,0.8)",
+                              }}
+                            >
+                              {isYatay ? "EXCHANGE" : "CHANGE"}
+                            </div>
+                            {isYatay ? (
+                              <>
+                                <div className="d-flex justify-content-between px-1 mb-1">
+                                  <span className="text-white fw-bold">$USD</span>
+                                  <span style={{ color: "#ff2e2e" }}>35.1250</span>
+                                  <span className="text-white fw-bold">€EUR</span>
+                                  <span style={{ color: "#ff2e2e" }}>38.4500</span>
+                                </div>
+                                <div className="d-flex justify-content-between px-1" style={{ fontSize: "8.5px" }}>
+                                  <span className="text-light">GBP <span style={{ color: "#ff2e2e" }}>44.10</span></span>
+                                  <span className="text-light">CAD <span style={{ color: "#ff2e2e" }}>25.30</span></span>
+                                  <span className="text-light">SAR <span style={{ color: "#ff2e2e" }}>9.35</span></span>
+                                </div>
+                                <div className="d-flex justify-content-between px-1" style={{ fontSize: "8.5px" }}>
+                                  <span className="text-light">CHF <span style={{ color: "#ff2e2e" }}>39.20</span></span>
+                                  <span className="text-light">AUD <span style={{ color: "#ff2e2e" }}>22.80</span></span>
+                                  <span className="text-light">RUB <span style={{ color: "#ff2e2e" }}>0.38</span></span>
+                                </div>
+                              </>
+                            ) : (
+                              tpl.ornekKodlar.slice(0, 4).map((kod, i) => (
+                                <div key={kod + i} className="d-flex justify-content-between px-1">
+                                  <span className="text-white fw-bold" style={{ width: "30px" }}>
+                                    {kod}
+                                  </span>
+                                  <span style={{ color: "#ff2e2e", textShadow: "0 0 4px rgba(255,30,30,0.7)" }}>
+                                    {tpl.ondalik === 3 ? "35.125" : "35.1250"}
+                                  </span>
+                                  <span style={{ color: "#ff2e2e", textShadow: "0 0 4px rgba(255,30,30,0.7)" }}>
+                                    {tpl.ondalik === 3 ? "35.250" : "35.2500"}
+                                  </span>
+                                </div>
+                              ))
+                            )}
+                          </div>
+
+                          <div className="d-flex align-items-center justify-content-between gap-1 mb-0.5">
+                            <span className="fw-bold text-dark" style={{ fontSize: "12px" }}>
+                              {tpl.kisaAd}
+                            </span>
+                            {isSelected && (
+                              <Badge bg="danger" style={{ fontSize: "10px" }}>
+                                Seçili
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="text-muted" style={{ fontSize: "11px", lineHeight: 1.3 }}>
+                            {tpl.aciklama}
+                          </div>
+                        </div>
+                      </Col>
+                    );
+                  })}
+                </Row>
+              </div>
+
+              {/* 2. ADIM: GÖRSEL BAĞLANTI + SATIR EŞLEŞTİRME */}
+              <Row className="g-3">
+                {/* Sol: Bağlantı Yolu, Port Ayarları ve Gönderim Butonları */}
+                <Col lg={5}>
+                  <div className="d-flex flex-column gap-2.5 p-2.5 bg-white rounded border h-100">
+                    <div className="fw-bold small text-dark border-bottom pb-1">
+                      2. Bağlantı ve Port Ayarları
+                    </div>
+
+                    <div>
+                      <Form.Label className="small fw-semibold text-secondary mb-1">
+                        Bağlantı Yolu
+                      </Form.Label>
+                      <div className="d-flex flex-column gap-1">
+                        <FormCheck
+                          type="radio"
+                          id="seri-yol-webserial"
+                          name="seriPortYolu"
+                          className="small"
+                          label={
+                            <>
+                              Tarayıcı (Web Serial — Chrome/Edge){" "}
+                              <Badge bg={webSerialDestekliMi() ? "success" : "secondary"} className="ms-1">
+                                {webSerialDestekliMi() ? "destekleniyor" : "yok"}
+                              </Badge>
+                            </>
+                          }
+                          checked={(form.seriPortYolu || "webserial") === "webserial"}
+                          onChange={() => setForm({ ...form, seriPortYolu: "webserial" })}
+                        />
+                        <FormCheck
+                          type="radio"
+                          id="seri-yol-ajan"
+                          name="seriPortYolu"
+                          className="small"
+                          label="Yerel Yazdırma Ajanı (COM Port • 127.0.0.1:9100)"
+                          checked={form.seriPortYolu === "ajan"}
+                          onChange={() => setForm({ ...form, seriPortYolu: "ajan" })}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Görsel Port / Format Kutuları (Kod yazmadan ayar) */}
+                    <Row className="g-2">
+                      <Col xs={6}>
+                        <Form.Label className="small text-secondary mb-0.5">COM Port</Form.Label>
+                        <Form.Select
+                          size="sm"
+                          value={compiledSeriPaket.ayar.port}
+                          onChange={(e) => updateSeriVisualConfig({ port: e.target.value })}
+                        >
+                          {Array.from({ length: 16 }, (_, i) => `COM${i + 1}`).map((p) => (
+                            <option key={p} value={p}>
+                              {p}
+                            </option>
+                          ))}
+                        </Form.Select>
+                      </Col>
+                      <Col xs={6}>
+                        <Form.Label className="small text-secondary mb-0.5">Baud Hızı</Form.Label>
+                        <Form.Select
+                          size="sm"
+                          value={compiledSeriPaket.ayar.baudRate}
+                          onChange={(e) => updateSeriVisualConfig({ baudRate: Number(e.target.value) })}
+                        >
+                          {[1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200].map((b) => (
+                            <option key={b} value={b}>
+                              {b}
+                            </option>
+                          ))}
+                        </Form.Select>
+                      </Col>
+                      <Col xs={4}>
+                        <Form.Label className="small text-secondary mb-0.5">Satır Sayısı</Form.Label>
+                        <Form.Control
+                          type="number"
+                          size="sm"
+                          min={1}
+                          max={24}
+                          value={compiledSeriPaket.ayar.satirSayisi}
+                          onChange={(e) => {
+                            const n = Math.max(1, Math.min(24, Number(e.target.value) || 1));
+                            const nextSlots = [...activeSeriSlots];
+                            while (nextSlots.length < n) nextSlots.push("");
+                            updateSeriVisualConfig({
+                              satirSayisi: n,
+                              dovizSirasi: nextSlots.slice(0, n),
+                            });
+                          }}
+                        />
+                      </Col>
+                      <Col xs={4}>
+                        <Form.Label className="small text-secondary mb-0.5">Ondalık</Form.Label>
+                        <Form.Select
+                          size="sm"
+                          value={compiledSeriPaket.ayar.kurusHane}
+                          onChange={(e) => updateSeriVisualConfig({ kurusHane: Number(e.target.value) })}
+                        >
+                          <option value={2}>2 (35.12)</option>
+                          <option value={3}>3 (35.125)</option>
+                          <option value={4}>4 (35.1250)</option>
+                        </Form.Select>
+                      </Col>
+                      <Col xs={4}>
+                        <Form.Label className="small text-secondary mb-0.5">Gönderim</Form.Label>
+                        <Form.Select
+                          size="sm"
+                          value={compiledSeriPaket.ayar.ciftPaket ? "2" : "1"}
+                          onChange={(e) => updateSeriVisualConfig({ ciftPaket: e.target.value === "2" })}
+                        >
+                          <option value="1">1x Tek</option>
+                          <option value="2">2x Çift</option>
+                        </Form.Select>
+                      </Col>
+                    </Row>
+
+                    <div className="d-flex align-items-center gap-3">
+                      <FormCheck
+                        type="checkbox"
+                        id="seri-nokta-var"
+                        className="small"
+                        label="Nokta Gönder (:nv)"
+                        checked={compiledSeriPaket.ayar.noktaVar}
+                        onChange={(e) => updateSeriVisualConfig({ noktaVar: e.target.checked })}
+                      />
+                      <span className="small text-muted font-monospace ms-auto">
+                        {compiledSeriPaket.toplamBayt} bayt / paket
+                      </span>
+                    </div>
+
+                    {/* Aksiyon Butonları */}
+                    <div className="d-flex flex-wrap gap-2 pt-1">
+                      {(form.seriPortYolu || "webserial") === "webserial" && (
+                        <Button
+                          variant="outline-primary"
+                          size="sm"
+                          disabled={!webSerialDestekliMi()}
+                          onClick={handleSeriPortSec}
+                          className="d-flex align-items-center gap-1"
+                        >
+                          <IconPlugConnected size={15} />
+                          <span>Port Seç</span>
+                        </Button>
+                      )}
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        disabled={seriSending}
+                        onClick={handleSeriSendOnce}
+                        className="d-flex align-items-center gap-1"
+                      >
+                        <IconSend size={15} />
+                        <span>{seriSending ? "Gönderiliyor..." : "Canlı Kurları Gönder"}</span>
+                      </Button>
+                      <Button
+                        variant={seriAutoDurum.aktif ? "outline-danger" : "success"}
+                        size="sm"
+                        onClick={handleToggleSeriAuto}
+                        className="d-flex align-items-center gap-1"
+                      >
+                        {seriAutoDurum.aktif ? <IconPlayerStop size={15} /> : <IconPlayerPlay size={15} />}
+                        <span>
+                          {seriAutoDurum.aktif
+                            ? `Durdur (${seriAutoDurum.aralikSn} sn)`
+                            : `Sürekli Otomatik Gönder (${form.yenilemeAraligi || 5} sn)`}
+                        </span>
+                      </Button>
+                    </div>
+
+                    <div className="small text-muted" style={{ fontSize: "11px" }}>
+                      <strong>Sürekli Otomatik Gönder</strong> açıkken başka sayfalara (Döviz Fişi, Kur Güncelleme vb.)
+                      geçseniz bile kurlar arka planda LED panoya otomatik gönderilmeye devam eder.
+                    </div>
+
+                    {seriAutoDurum.aktif && (
+                      <Alert variant={seriAutoDurum.hata ? "danger" : "success"} className="py-1.5 px-2.5 mb-0 small">
+                        {seriAutoDurum.hata
+                          ? `Arka Plan Hatası: ${seriAutoDurum.hata}`
+                          : `Canlı (${seriAutoDurum.sonGonderimZamani || "başlıyor"}): ${seriAutoDurum.sonMesaj}`}
+                      </Alert>
+                    )}
+
+                    {seriStatus && (
+                      <Alert
+                        variant={seriStatus.type}
+                        className="py-1.5 px-2.5 mb-0 small"
+                        dismissible
+                        onClose={() => setSeriStatus(null)}
+                      >
+                        {seriStatus.text}
+                      </Alert>
+                    )}
+                  </div>
+                </Col>
+
+                {/* Sağ: Görsel Pano Satır Sırası Eşleştirme (01..N hangi birim?) */}
+                <Col lg={7}>
+                  <div className="p-2.5 bg-white rounded border h-100 d-flex flex-column">
+                    <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 border-bottom pb-1.5 mb-2">
+                      <span className="fw-bold small text-dark">
+                        3. Pano Satır Sırası (Hangi LED Satırında Hangi Birim Görünecek?)
+                      </span>
+                      <Button
+                        variant="outline-secondary"
+                        size="sm"
+                        className="py-0 px-2"
+                        style={{ fontSize: "11.5px" }}
+                        onClick={handleFillSeriSlotsFromPano}
+                      >
+                        Yukarıdaki Pano Listesinden Doldur
+                      </Button>
+                    </div>
+
+                    <div className="overflow-y-auto flex-grow-1" style={{ maxHeight: "265px" }}>
+                      <Table size="sm" hover className="mb-0 align-middle">
+                        <thead className="table-light sticky-top" style={{ fontSize: "11.5px" }}>
+                          <tr>
+                            <th style={{ width: "68px" }} className="text-center">LED Sıra</th>
+                            <th>Para Birimi / Ürün</th>
+                            <th style={{ width: "85px" }} className="text-center">Özel Kod</th>
+                            <th style={{ width: "70px" }} className="text-center">Sırala</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {activeSeriSlots.map((slotCode, idx) => {
+                            const hasProduct = availableProducts.some(
+                              (p) => (p.kod || "").trim().toUpperCase() === slotCode
+                            );
+                            return (
+                              <tr key={idx}>
+                                <td className="text-center font-monospace fw-bold text-danger small">
+                                  #{String(idx + 1).padStart(2, "0")}
+                                </td>
+                                <td>
+                                  <Form.Select
+                                    size="sm"
+                                    value={hasProduct ? slotCode : ""}
+                                    onChange={(e) => {
+                                      if (e.target.value) handleUpdateSeriSlot(idx, e.target.value);
+                                    }}
+                                    className="py-0.5 small"
+                                  >
+                                    <option value="">
+                                      {slotCode ? `Özel Kod: ${slotCode}` : "— Birim seçin —"}
+                                    </option>
+                                    {availableProducts
+                                      .filter((p) => !["TL", "TRY"].includes((p.kod || "").trim().toUpperCase()))
+                                      .map((p) => (
+                                        <option key={p.id} value={(p.kod || "").trim().toUpperCase()}>
+                                          {p.kod} — {p.ad}
+                                        </option>
+                                      ))}
+                                  </Form.Select>
+                                </td>
+                                <td>
+                                  <Form.Control
+                                    type="text"
+                                    size="sm"
+                                    value={slotCode}
+                                    onChange={(e) => handleUpdateSeriSlot(idx, e.target.value)}
+                                    placeholder="USD"
+                                    className="py-0.5 px-1.5 small font-monospace text-uppercase text-center"
+                                  />
+                                </td>
+                                <td className="text-center">
+                                  <div className="btn-group btn-group-sm">
+                                    <Button
+                                      variant="outline-secondary"
+                                      size="sm"
+                                      className="py-0 px-1"
+                                      disabled={idx === 0}
+                                      onClick={() => handleMoveSeriSlot(idx, -1)}
+                                      title="Yukarı taşı"
+                                    >
+                                      <IconArrowUp size={12} />
+                                    </Button>
+                                    <Button
+                                      variant="outline-secondary"
+                                      size="sm"
+                                      className="py-0 px-1"
+                                      disabled={idx === activeSeriSlots.length - 1}
+                                      onClick={() => handleMoveSeriSlot(idx, 1)}
+                                      title="Aşağı taşı"
+                                    >
+                                      <IconArrowDown size={12} />
+                                    </Button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </Table>
+                    </div>
+
+                    {/* Alt Gelişmiş Araçlar */}
+                    <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 pt-2 mt-2 border-top">
+                      <Button
+                        variant="link"
+                        size="sm"
+                        className="p-0 small text-decoration-none text-secondary"
+                        onClick={() => setShowRawSeriCode((v) => !v)}
+                      >
+                        {showRawSeriCode ? "▾ Ham Protokol Kodunu Gizle" : "▸ Gelişmiş: Ham Protokol Kodunu Düzenle"}
+                      </Button>
+                      <Button
+                        variant="outline-secondary"
+                        size="sm"
+                        className="py-0.5 px-2 small"
+                        onClick={async () => {
+                          if (!showSeriPreview) await fetchLiveRowsForSeri();
+                          setShowSeriPreview((v) => !v);
+                        }}
+                      >
+                        {showSeriPreview ? "Önizlemeyi Gizle" : "Paket Önizleme (ASCII / HEX)"}
+                      </Button>
+                    </div>
+                  </div>
+                </Col>
+              </Row>
+
+              {/* Gelişmiş: Ham Protokol Kodu Editörü */}
+              {showRawSeriCode && (
+                <div className="mt-3 p-2.5 bg-white rounded border">
+                  <Form.Label className="small fw-semibold text-secondary mb-1">
+                    Ham Protokol Şablon Kodu (İleri Düzey / Özel Pano Komutları)
+                  </Form.Label>
+                  <Form.Control
+                    as="textarea"
+                    rows={6}
+                    value={form.seriPortSablon || ""}
+                    onChange={(e) => setForm({ ...form, seriPortSablon: e.target.value })}
+                    placeholder={`:lz<15>:kv:nv:kr<4>\n:m#com1,9600,8,none,0,none#\n:tk<12>\n  :p#13#:p#11#:sn<2>:KA<7>:KS<7>:p#10#\n:ts\n:bs`}
+                    className="font-monospace small bg-dark text-success border-secondary"
+                    style={{ lineHeight: 1.45, fontSize: "12.5px" }}
+                  />
+                </div>
+              )}
+
+              {showSeriPreview && (
+                <div className="mt-3 p-2.5 bg-white rounded border">
+                  <div className="d-flex align-items-center justify-content-between mb-2">
+                    <span className="small fw-bold text-dark">
+                      Derlenen RS-232 Paket Önizlemesi ({compiledSeriPaket.toplamBayt} bayt)
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="link"
+                      className="p-0 small text-decoration-none"
+                      onClick={() => void fetchLiveRowsForSeri()}
+                    >
+                      Canlı Kurları Yenile
+                    </Button>
+                  </div>
+                  <div className="table-responsive" style={{ maxHeight: "220px" }}>
+                    <Table size="sm" bordered hover className="mb-0 font-monospace" style={{ fontSize: "11.5px" }}>
+                      <thead className="table-light sticky-top">
+                        <tr>
+                          <th style={{ width: "45px" }}>Sıra</th>
+                          <th style={{ width: "65px" }}>Kod</th>
+                          <th style={{ width: "85px" }}>Alış</th>
+                          <th style={{ width: "85px" }}>Satış</th>
+                          <th>ASCII Akışı</th>
+                          <th>HEX Baytları</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {compiledSeriPaket.satirlar.map((r) => (
+                          <tr key={r.siraNo}>
+                            <td className="text-center">{String(r.siraNo).padStart(2, "0")}</td>
+                            <td className="fw-bold text-primary">{r.kod}</td>
+                            <td className="text-end">{r.alis}</td>
+                            <td className="text-end">{r.satis}</td>
+                            <td className="text-success text-nowrap">{r.ascii}</td>
+                            <td className="text-muted text-nowrap">{r.hex}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </Table>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
         </Card.Body>
 
         {/* Footer Status Bar (Top buttons are used for all actions) */}

@@ -95,7 +95,10 @@ export class PanoSqlRepository {
           [HTML_DOSYA_ADI] VARCHAR(250) NULL DEFAULT 'Pano_Dikey.html',
           [KOD_ALANI_GENISLIGI] INT NULL DEFAULT 60,
           [KUR_ALANI_GENISLIGI] INT NULL DEFAULT 40,
-          [EFEKTIF_KUR] BIT NOT NULL CONSTRAINT [DF_TODVZ_PANO_EFEKTIF_KUR] DEFAULT 1
+          [EFEKTIF_KUR] BIT NOT NULL CONSTRAINT [DF_TODVZ_PANO_EFEKTIF_KUR] DEFAULT 1,
+          [SERI_PORT_AKTIF] BIT NOT NULL CONSTRAINT [DF_TODVZ_PANO_SERI_PORT_AKTIF] DEFAULT 0,
+          [SERI_PORT_SABLON] NVARCHAR(MAX) NULL,
+          [SERI_PORT_YOLU] VARCHAR(20) NULL DEFAULT 'webserial'
         );
       END
       ELSE
@@ -133,6 +136,12 @@ export class PanoSqlRepository {
         -- Panoya efektif mi döviz mi verilecek; mevcut panolar efektif (1) ile dolar (eski program panoda efektif gösterirdi)
         IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID(N'[dbo].[TODVZ_PANO]') AND name = 'EFEKTIF_KUR')
           ALTER TABLE [dbo].[TODVZ_PANO] ADD [EFEKTIF_KUR] BIT NOT NULL CONSTRAINT [DF_TODVZ_PANO_EFEKTIF_KUR] DEFAULT 1;
+        IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID(N'[dbo].[TODVZ_PANO]') AND name = 'SERI_PORT_AKTIF')
+          ALTER TABLE [dbo].[TODVZ_PANO] ADD [SERI_PORT_AKTIF] BIT NOT NULL CONSTRAINT [DF_TODVZ_PANO_SERI_PORT_AKTIF] DEFAULT 0;
+        IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID(N'[dbo].[TODVZ_PANO]') AND name = 'SERI_PORT_SABLON')
+          ALTER TABLE [dbo].[TODVZ_PANO] ADD [SERI_PORT_SABLON] NVARCHAR(MAX) NULL;
+        IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID(N'[dbo].[TODVZ_PANO]') AND name = 'SERI_PORT_YOLU')
+          ALTER TABLE [dbo].[TODVZ_PANO] ADD [SERI_PORT_YOLU] VARCHAR(20) NULL DEFAULT 'webserial';
       END
 
       -- 2. Ensure TODVZ_PANO_SATIRI table and columns exist
@@ -382,6 +391,9 @@ export class PanoSqlRepository {
             kodAlaniGenisligi: r.KOD_ALANI_GENISLIGI ?? 60,
             kurAlaniGenisligi: r.KUR_ALANI_GENISLIGI ?? 40,
             efektifKur: r.EFEKTIF_KUR === undefined || r.EFEKTIF_KUR === null ? true : Boolean(r.EFEKTIF_KUR),
+            seriPortAktif: Boolean(r.SERI_PORT_AKTIF),
+            seriPortSablon: r.SERI_PORT_SABLON || "",
+            seriPortYolu: r.SERI_PORT_YOLU === "ajan" ? "ajan" : "webserial",
             satirlar,
         };
     }
@@ -467,6 +479,22 @@ export class PanoSqlRepository {
           IF COL_LENGTH('dbo.TODVZ_PANO', 'EFEKTIF_KUR') IS NOT NULL
             EXEC sp_executesql N'UPDATE [dbo].[TODVZ_PANO] SET [EFEKTIF_KUR] = @e WHERE [PANO_ID] = @p',
               N'@e BIT, @p INT', @e = @efektif, @p = @panoId;
+        `);
+        }
+        if (dto.seriPortAktif !== undefined || dto.seriPortSablon !== undefined || dto.seriPortYolu !== undefined) {
+            await pool
+                .request()
+                .input("panoId", sql.Int, savedPanoId)
+                .input("aktif", sql.Bit, dto.seriPortAktif ? 1 : 0)
+                .input("sablon", sql.NVarChar(sql.MAX), dto.seriPortSablon ?? "")
+                .input("yolu", sql.VarChar(20), dto.seriPortYolu === "ajan" ? "ajan" : "webserial")
+                .query(`
+          IF COL_LENGTH('dbo.TODVZ_PANO', 'SERI_PORT_AKTIF') IS NOT NULL
+             AND COL_LENGTH('dbo.TODVZ_PANO', 'SERI_PORT_SABLON') IS NOT NULL
+             AND COL_LENGTH('dbo.TODVZ_PANO', 'SERI_PORT_YOLU') IS NOT NULL
+            EXEC sp_executesql N'UPDATE [dbo].[TODVZ_PANO] SET [SERI_PORT_AKTIF] = @a, [SERI_PORT_SABLON] = @s, [SERI_PORT_YOLU] = @y WHERE [PANO_ID] = @p',
+              N'@a BIT, @s NVARCHAR(MAX), @y VARCHAR(20), @p INT',
+              @a = @aktif, @s = @sablon, @y = @yolu, @p = @panoId;
         `);
         }
         // Process lines in TODVZ_PANO_SATIRI

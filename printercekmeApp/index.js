@@ -1126,6 +1126,12 @@ app.get(["/api/terazi", "/terazi"], async (req, res) => {
   res.status(r.success ? 200 : 400).json(r);
 });
 
+// Eski tip RS-232 seri port LED döviz panosu veri gönderimi (kod panoSeri.js'te)
+app.post(["/api/pano-seri", "/pano-seri"], async (req, res) => {
+  const r = await require("./panoSeri").panoSeriGonder(runPowerShell, req.body);
+  res.status(r.success ? 200 : 400).json(r);
+});
+
 // Güvenli kapatma endpoint'i (Sistem tepsisi çıkış menüsü için)
 app.all(["/api/exit", "/exit"], (_req, res) => {
   res.json({ success: true, message: "Likya ERP Yazıcı Servisi kapatılıyor..." });
