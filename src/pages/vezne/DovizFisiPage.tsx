@@ -430,6 +430,9 @@ export const ebelgeIptalKilidiYazisi = (k: "IPTAL_EDILIYOR" | "IPTAL_BELIRSIZ" |
 export const DovizFisiPage: React.FC = () => {
   const { user } = useAuth();
   const userDovizZiynetGirisSekli = Number(user?.dovizZiynetGirisSekli ?? AuthService.getUser()?.dovizZiynetGirisSekli ?? 0);
+  // Yeni Fiş Açma modu: 0 = Devam Et (kayıttan sonra otomatik yeni fiş), 1 = ESC (kayıttan sonra ekranda kal, ESC / Ctrl+N ile yeni fişe geç)
+  const userYeniFisAcmaModu = Number(user?.yeniFisAcmaModu ?? AuthService.getUser()?.yeniFisAcmaModu ?? 0);
+  const isEscYeniFisModu = userYeniFisAcmaModu === 1;
   // Kullanıcı kartı yetkileri: tarih, seri/belge no, kur, komisyon, banka hesabı, MASAK uyarısı
   // (docs/YETKI_VE_VEZNE_YOL_HARITASI.md §4.2; sunucu da denetler). Geri çağrılarda güncel değer için ref.
   const kYetki = useKullaniciYetkisi();
@@ -5636,15 +5639,19 @@ export const DovizFisiPage: React.FC = () => {
       } else {
         setNotification({
           type: "success",
-          message: isDuzeltmeMode
-            ? `✅ Döviz Fişi (${saved.seriNo || saved.belgeNo || saved.fisId}) Başarıyla Güncellendi.${andDirectPrint ? " Doğrudan yazıcıya iletildi." : ""}`
-            : `✅ Döviz Fişi (${saved.seriNo || saved.belgeNo || saved.fisId}) Başarıyla Kaydedildi.${andDirectPrint ? " Doğrudan yazıcıya iletildi." : ""} Yeni fiş kaydına geçildi.`,
+          message: isEscYeniFisModu
+            ? (isDuzeltmeMode
+                ? `✅ Döviz Fişi (${saved.seriNo || saved.belgeNo || saved.fisId}) Başarıyla Güncellendi.${andDirectPrint ? " Doğrudan yazıcıya iletildi." : ""} Yeni fiş için ESC veya Ctrl+N tuşuna basınız.`
+                : `✅ Döviz Fişi (${saved.seriNo || saved.belgeNo || saved.fisId}) Başarıyla Kaydedildi.${andDirectPrint ? " Doğrudan yazıcıya iletildi." : ""} Yeni fiş için ESC veya Ctrl+N tuşuna basınız.`)
+            : (isDuzeltmeMode
+                ? `✅ Döviz Fişi (${saved.seriNo || saved.belgeNo || saved.fisId}) Başarıyla Güncellendi.${andDirectPrint ? " Doğrudan yazıcıya iletildi." : ""}`
+                : `✅ Döviz Fişi (${saved.seriNo || saved.belgeNo || saved.fisId}) Başarıyla Kaydedildi.${andDirectPrint ? " Doğrudan yazıcıya iletildi." : ""} Yeni fiş kaydına geçildi.`),
         });
       }
       window.scrollTo({ top: 0, behavior: "smooth" });
       if (await ebFis.kaydedildi(saved.fisId)) return;
-      if (isDuzeltmeMode && andDirectPrint) {
-        // Düzeltme sayfasında F10 ile kaydedilip yazdırılınca aynı fişte kalınır, sayfa sıfırlanmaz
+      if (isEscYeniFisModu || (isDuzeltmeMode && andDirectPrint)) {
+        // ESC modunda veya düzeltme sayfasında F10 ile kaydedilip yazdırılınca aynı fişte kalınır, sayfa sıfırlanmaz
         if (saved.fisId) {
           setFisId(saved.fisId);
         }
@@ -5655,7 +5662,7 @@ export const DovizFisiPage: React.FC = () => {
           setSeriNo(saved.seriNo);
         }
       } else {
-        // Kayıt sayfasında veya normal kayıtta sayfa sıfırlansın / temizlensin
+        // Kayıt sayfasında veya normal kayıtta (Devam Et modu) sayfa sıfırlansın / temizlensin
         resetForm();
         setArbitrajActiveInfo(null);
         applyDefaultIstatistik(tip, statisticList, companyDefinitions, user);
@@ -7083,6 +7090,13 @@ export const DovizFisiPage: React.FC = () => {
           setShowSearchModal(false);
           return;
         }
+        // Yeni Fiş Açma = ESC seçiliyse ve ekranda açık modal yoksa ESC ile yeni boş fişe geç
+        if (isEscYeniFisModu && !document.querySelector(".modal.show")) {
+          e.preventDefault();
+          e.stopPropagation();
+          handleToolbarNew();
+          return;
+        }
         return;
       }
 
@@ -7093,7 +7107,7 @@ export const DovizFisiPage: React.FC = () => {
 
       const isCtrlN = isCtrlNEvent(e);
       if (isCtrlN) {
-        if (!isDuzeltmeMode) {
+        if (!isDuzeltmeMode || isEscYeniFisModu) {
           e.preventDefault();
           e.stopPropagation();
           closeAllModals();
@@ -7180,6 +7194,8 @@ export const DovizFisiPage: React.FC = () => {
     return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [
     handleToolbarSave,
+    handleToolbarNew,
+    isEscYeniFisModu,
     handleOpenPrintPreview,
     handleOpenTeklifTaniModal,
     handleTriggerF10,
@@ -7636,8 +7652,8 @@ export const DovizFisiPage: React.FC = () => {
         disableShortcuts={true}
         disabled={isSaving} // kayıt sürerken Kaydet dahil düğmeler pasif (çift kayıt engeli, #35)
         pageTitle={isDuzeltmeMode ? "F- Döviz Fişi Düzeltme" : "E- Döviz Fişi Kayıt"}
-        onNew={isDuzeltmeMode ? undefined : handleToolbarNew}
-        hideNew={isDuzeltmeMode}
+        onNew={!isDuzeltmeMode || isEscYeniFisModu ? handleToolbarNew : undefined}
+        hideNew={isDuzeltmeMode && !isEscYeniFisModu}
         onSave={isRecordLockedByUser ? undefined : () => handleToolbarSave()} // tıklama olayı forceMasakApprove sayılıp MASAK onayı ve kur denetimi atlanıyordu (ortak alan denetimi 19.11.2026)
         hideSave={isRecordLockedByUser}
         onSaveAndPrint={isRecordLockedByUser ? undefined : handleTriggerF10}

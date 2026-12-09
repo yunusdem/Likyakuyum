@@ -1,6 +1,7 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
-const ensuredDbs = new Set();
+const ensuredDbs = hazirlikKumesi();
 function mapRow(r) {
     let ozet = {};
     try {

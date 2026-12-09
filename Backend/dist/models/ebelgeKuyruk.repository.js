@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { logger } from "../utils/logger.js";
@@ -26,7 +27,7 @@ const satirdan = (r) => {
     };
 };
 export class EbelgeKuyrukRepository {
-    static hazirAnahtarlar = new Set();
+    static hazirAnahtarlar = hazirlikKumesi();
     static async tabloKur(pool) {
         const cfg = pool.config || {};
         const anahtar = `${cfg.server ?? ""}:${cfg.database ?? ""}`.toLowerCase();

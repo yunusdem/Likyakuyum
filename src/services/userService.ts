@@ -74,6 +74,8 @@ export interface UserProfileDto {
   iscilikGirisSekli?: number;
   dovizZiynetGirisSekli?: number;
   altinHesaplamaSekli?: number;
+  /** Döviz fişi kayıttan sonra yeni fiş açma: 0 = Devam Et (otomatik yeni fiş), 1 = ESC (ESC / Ctrl+N ile yeni fiş) */
+  yeniFisAcmaModu?: number;
   paraUstuVar?: boolean;
   dovizFisiSatirModu?: boolean;
   /** Fiş dizaynı (FD3, FD6): null istatistiğe göre, 0–3 sabit, 9 yazdırırken son seçilen */

@@ -49,6 +49,8 @@ export const geciciDbAdi = (yuklemeId) => `LKY_AKTARIM_${yuklemeId}`;
 const isler = new Map();
 const calisanFirmalar = new Set();
 const AKTARIM_ZAMAN_ASIMI_MS = 4 * 60 * 60 * 1000;
+/** Firmada (ya da eşi olarak) şu an çalışan bir aktarım işi var mı; firma sıfırlama bunu bekler (docs/FIRMA_SIFIRLAMA_YOL_HARITASI.md). */
+export const aktarimCalisiyorMu = (firmaId) => calisanFirmalar.has(firmaId);
 /**
  * ekKilit: çift aktarımında eş firma. Aktarım eşin veritabanına da yazar (yetki, fiş eşlemesi, tetikler); iki taraf aynı anda
  * çalışırsa kilitlenip biri geri alınırdı. Eş de iş bitene kadar meşgul sayılır.
@@ -170,11 +172,16 @@ const basariliRaporuSakla = (y, yuklemeId) => {
 };
 /** Firmaya yapılmış son başarılı aktarımın izleri (K24): yükleme raporları, yoksa merkez işlem kaydı. */
 const aktarimGecmisi = async (y, firmaId) => {
+    // Firma panelden sıfırlandıysa ("Şimdi Kalıcı Sil", docs/FIRMA_SIFIRLAMA_YOL_HARITASI.md) ondan önceki aktarımlar sayılmaz: veritabanı
+    // yeni açılmış gibidir, eski aktarımın izi de onunla gitti. Sıfırlama kaydı okunamazsa kesim yapılmaz (kilit korunur).
+    // Rapor zamanı gerçek UTC, merkez işlem kaydı sunucunun yerel saati: her biri sıfırlamanın kendi saatindeki zamanıyla kıyaslanır.
+    const sifirlama = await AktarimService.sifirlamaKaydi(firmaId).catch(() => null);
+    const sonraMi = (z, sinir) => !sinir || (!!z && new Date(z).getTime() > new Date(sinir).getTime());
     let son = null;
     for (const b of y.listele(firmaId)) {
         for (const ad of [BASARILI_RAPOR, "rapor.json"]) {
             const r = jsonOku(y, b.yuklemeId, ad);
-            if (r?.basarili && r.aktarim && (!son || String(r.aktarim.bitis) > String(son.aktarim.bitis)))
+            if (r?.basarili && r.aktarim && sonraMi(r.aktarim.bitis, sifirlama?.utc) && (!son || String(r.aktarim.bitis) > String(son.aktarim.bitis)))
                 son = r;
         }
     }
@@ -188,10 +195,11 @@ const aktarimGecmisi = async (y, firmaId) => {
         };
     }
     // Yükleme silinmiş / 7 günlük saklama dolmuş: merkez kaydı okunamazsa kilit iz ve e-belge denetimiyle sürer
-    const zaman = await AktarimService.aktarimKaydi(firmaId).catch((err) => {
+    const kayit = await AktarimService.aktarimKaydi(firmaId).catch((err) => {
         logger.warn(`[AKTARIM] firma ${firmaId}: merkez işlem kaydı okunamadı: ${err?.message}`);
         return null;
     });
+    const zaman = kayit && sonraMi(kayit, sifirlama?.yerel) ? kayit : null;
     return { ...BOS_GECMIS, zaman, kayitVar: !!zaman };
 };
 /**
@@ -317,6 +325,8 @@ export class AktarimService {
     static firmaIleOku = firmaDbIleCalistir;
     /** Merkez işlem kaydındaki son başarılı aktarımın zamanı (canlı firma kilidi, rapor dosyası kalmamışsa). */
     static aktarimKaydi = (firmaId) => AdminLogSqlRepository.sonIslemZamani("VERI_AKTARILDI", "FIRMA", firmaId);
+    /** Firmanın son panel sıfırlaması ("Şimdi Kalıcı Sil"); ondan önceki aktarımlar canlı firma kilidinde (K24) sayılmaz. */
+    static sifirlamaKaydi = (firmaId) => AdminLogSqlRepository.sonIslemZamanlari("FIRMA_SIFIRLANDI", "FIRMA", firmaId);
     /** Kilit açık aktarımda firmanın döndürüleceği şablon veritabanı (yeni firmalar bundan açılır; klon.service LIKYA_SABLON) */
     static sablonDb = "LIKYA_SABLON";
     // ---------------------------------------------------------------- aktarım kilidi (§13, K25–K28)

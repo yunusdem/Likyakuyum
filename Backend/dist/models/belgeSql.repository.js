@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { logger } from "../utils/logger.js";
@@ -12,7 +13,7 @@ const FATURA_TUR_ADI = { 0: "Fatura", 1: "Fatura", 2: "e-İrsaliye", 3: "e-Gider
  *   (e-Döviz gönderiminin okuduğu görünümlerle aynı; ICE'ye gidenle aynı veri).
  */
 export class BelgeSqlRepository {
-    static hazirlanan = new Set();
+    static hazirlanan = hazirlikKumesi();
     static async pool(ctx) {
         const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
         const anahtar = `${ctx?.dbServer || ""}|${ctx?.dbName || ""}`;

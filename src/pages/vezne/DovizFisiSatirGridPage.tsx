@@ -289,6 +289,10 @@ export const DovizFisiSatirGridPage: React.FC = () => {
       loadedFis?.ebelgeIptalKilidi !== "IPTAL_EDILIYOR"
   );
 
+  // Yeni Fiş Açma modu: 0 = Devam Et (otomatik yeni fiş), 1 = ESC (kayıttan sonra ekranda kal, ESC / Ctrl+N ile yeni fişe geç)
+  const isEscYeniFisModu =
+    Number(user?.yeniFisAcmaModu ?? AuthService.getUser()?.yeniFisAcmaModu ?? 0) === 1;
+
   // Grid state (ilk açılışta hemen 1 satır hazır olsun ki Alış/Satış'a anında odaklansın)
   const [rows, setRows] = useState<SatirGridRow[]>(() => [
     buildEmptyRow(0, 0, [], user?.buyStatCode, user?.sellStatCode),
@@ -1470,8 +1474,13 @@ export const DovizFisiSatirGridPage: React.FC = () => {
           if (savedList[0]?.fisId) {
             await loadFisById(savedList[0].fisId);
           }
-        } else {
+        } else if (!isEscYeniFisModu) {
           handleNew();
+        } else {
+          showNotif(
+            "success",
+            `${savedList.length} adet döviz fişi kaydedildi. Yeni fişe geçmek için ESC veya Ctrl+N tuşuna basınız.`
+          );
         }
       } catch (err: any) {
         showNotif("danger", err?.message || "Kayıt sırasında hata oluştu.");
@@ -1489,6 +1498,7 @@ export const DovizFisiSatirGridPage: React.FC = () => {
       user?.id,
       user?.printerId,
       isDuzeltmeMode,
+      isEscYeniFisModu,
       loadedFis,
       userDovizZiynetGirisSekli,
       kmvTahsil,
@@ -1717,7 +1727,13 @@ export const DovizFisiSatirGridPage: React.FC = () => {
       ) {
         return;
       }
-      if (!isDuzeltmeMode && isCtrlNEvent(e)) {
+      if (e.key === "Escape" && isEscYeniFisModu && !document.querySelector(".modal.show")) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleNew();
+        return;
+      }
+      if ((!isDuzeltmeMode || isEscYeniFisModu) && isCtrlNEvent(e)) {
         e.preventDefault();
         e.stopPropagation();
         requestNew();
@@ -1767,9 +1783,11 @@ export const DovizFisiSatirGridPage: React.FC = () => {
     showPrintModal,
     paraUstuPrompt,
     isDuzeltmeMode,
+    isEscYeniFisModu,
     isRecordLockedByUser,
     requestIptal,
     handleSave,
+    handleNew,
     handleOpenPrintPreviewF9,
     requestNew,
     handlePrev,

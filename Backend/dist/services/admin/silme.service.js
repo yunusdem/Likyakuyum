@@ -92,6 +92,40 @@ export function silinenKlasorleriTemizle(belgeKok = env.BELGE_KOK, simdi = new D
     }
     return silinenler;
 }
+/**
+ * "Şimdi Kalıcı Sil" (sıfırlama) öncesi yedeğin adı: {KOD}_{yyyymmdd}_{ssddss}_sifirlama.bak (Silinen klasöründe, 90 gün).
+ * docs/FIRMA_SIFIRLAMA_YOL_HARITASI.md. Saat de yazılır: aynı gün iki sıfırlama birbirinin yedeğini ezmesin.
+ */
+export const sifirlamaYedekAdi = (firmaKodu, an = new Date()) => {
+    const z = trZaman(an);
+    const iki = (x) => String(x).padStart(2, "0");
+    return `${firmaKodu}_${z.gun.replace(/-/g, "")}_${iki(z.saat)}${iki(z.dakika)}${iki(an.getSeconds())}_sifirlama.bak`;
+};
+const SIFIRLAMA_YEDEGI = /_(\d{4})(\d{2})(\d{2})_\d{6}_sifirlama\.bak$/i;
+/** Silinen klasöründe saklama süresi dolan sıfırlama yedeklerini siler (ad içindeki tarihe göre); silinen dosya adlarını döner. */
+export function sifirlamaYedekleriniTemizle(klasor, simdi = new Date(), gun = SILINEN_YEDEK_SAKLAMA_GUN) {
+    // Yedek klasörü ayarı boşsa yol göreli kalır ("Silinen"); çalışma klasöründe dosya aranmasın
+    if (!klasor || !path.isAbsolute(klasor) || !fs.existsSync(klasor))
+        return [];
+    const sinir = simdi.getTime() - gun * 86_400_000;
+    const silinenler = [];
+    for (const ad of fs.readdirSync(klasor)) {
+        const m = SIFIRLAMA_YEDEGI.exec(ad);
+        if (!m)
+            continue;
+        const tarih = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
+        if (tarih > sinir)
+            continue;
+        try {
+            fs.unlinkSync(path.join(klasor, ad));
+            silinenler.push(ad);
+        }
+        catch (err) {
+            logger.error(`[SILME] Sıfırlama yedeği silinemedi (${ad}): ${err?.message}`);
+        }
+    }
+    return silinenler;
+}
 export class SilmeService {
     /** Panelden silinemiyorsa nedeni; silinebiliyorsa null. */
     static async silinemezNedeni(firma) {
@@ -251,6 +285,12 @@ export class SilmeService {
         }
         for (const ad of silinenKlasorleriTemizle()) {
             await AdminLogSqlRepository.islemLogu({ adminId: null, islem: "SILINEN_KLASOR_TEMIZLENDI", hedefTur: "KLASOR", hedefId: ad, yeni: { klasor: ad } });
+            adet++;
+        }
+        // Şimdi Kalıcı Sil (sıfırlama) yedekleri: firma silinmediği için kaydı merkezde tutulmaz; dosya adındaki tarihe göre
+        const { silinen } = await yedekKlasorleri();
+        for (const ad of sifirlamaYedekleriniTemizle(silinen)) {
+            await AdminLogSqlRepository.islemLogu({ adminId: null, islem: "SIFIRLAMA_YEDEGI_TEMIZLENDI", hedefTur: "DOSYA", hedefId: ad, yeni: { dosya: ad } });
             adet++;
         }
         return adet;

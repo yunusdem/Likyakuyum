@@ -92,6 +92,7 @@ export class UserService {
             iscilikGirisSekli: input.iscilikGirisSekli ?? 0,
             dovizZiynetGirisSekli: input.dovizZiynetGirisSekli ?? 0,
             altinHesaplamaSekli: input.altinHesaplamaSekli ?? 0,
+            yeniFisAcmaModu: input.yeniFisAcmaModu ?? 0,
             paraUstuVar: input.paraUstuVar ?? true,
             dovizFisiSatirModu: input.dovizFisiSatirModu ?? false,
             sadeceDovizFisiGorebilir: input.sadeceDovizFisiGorebilir ?? false,

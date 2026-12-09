@@ -88,6 +88,7 @@ export interface UserModel {
   iscilikGirisSekli?: number;
   dovizZiynetGirisSekli?: number;
   altinHesaplamaSekli?: number;
+  yeniFisAcmaModu?: number;
   paraUstuVar?: boolean;
   dovizFisiSatirModu?: boolean;
   /** Fiş dizaynı (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md FD3, FD6): null istatistiğe göre, 0–3 sabit, 9 son seçilen */
@@ -203,6 +204,7 @@ export interface TodvzKullaniciEntity {
   ISCILIK_GIRIS_SEKLI?: number | null;
   DOVIZ_ZIYNET_GIRIS_SEKLI?: number | null;
   ALTIN_HESAPLAMA_SEKLI?: number | null;
+  YENI_FIS_ACMA_MODU?: number | null;
   PARA_USTU_VAR?: number | boolean | null;
   DOVIZ_FISI_SATIR_MODU?: number | boolean | null;
   DOVIZ_FIS_DIZAYN?: number | null;

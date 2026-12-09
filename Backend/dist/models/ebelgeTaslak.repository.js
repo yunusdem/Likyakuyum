@@ -1,7 +1,8 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { ApiError } from "../utils/ApiError.js";
-const hazirlanan = new Set();
+const hazirlanan = hazirlikKumesi();
 const OZET = `ID id, RTRIM(BELGE_TURU) belgeTuru, BELGE_NO belgeNo, ALICI_VKN aliciVkn, ALICI_UNVAN aliciUnvan,
   TUTAR tutar, PARA_BIRIMI paraBirimi, OLUSTURAN olusturan, OLUSTURMA_TARIHI olusturmaTarihi, GUNCELLEME_TARIHI guncellemeTarihi`;
 export class EbelgeTaslakRepository {

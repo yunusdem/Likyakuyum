@@ -91,6 +91,14 @@ export function bolumlereAyir(tanim, satirlar) {
 }
 /** Veri satırları: alt başlık (`_stil: "baslik"`) satırları hariç — toplam ve kayıt sayıları bunlarla hesaplanır */
 export const veriSatirlari = (satirlar) => (satirlar.some(s => s._stil === "baslik") ? satirlar.filter(s => s._stil !== "baslik") : satirlar);
+/**
+ * Satırın toplam satırlarına giren değeri: kolon `toplamIsareti` taşıyorsa ve satırın o alanı eksiyse değer eksi girer (Vezne Hareket (Altın)
+ * alış − satış, Vezne Hareket (Has) giriş − çıkış neti); satırda görünen değer değişmez. PDF, Excel ve ekran (src/services/raporService.ts) aynı kural. Saf fonksiyon.
+ */
+export const toplamDegeri = (r, k) => {
+    const v = Number(r[k.anahtar]) || 0;
+    return k.toplamIsareti && Number(r[k.toplamIsareti]) < 0 ? -v : v;
+};
 /** Alt başlık satırının metni: `_baslik` ya da kolonlardaki ilk dolu değer */
 export const baslikMetni = (s, kolonlar) => String(s._baslik ?? kolonlar.map(k => s[k.anahtar]).find(v => v !== null && v !== undefined && v !== "") ?? "");
 /** Geçerli gruplar (dıştan içe): sorgunun seçtiği (`sonuc.gruplar`) → tanımdaki `gruplar` → tek `grup` */
@@ -226,7 +234,7 @@ export async function raporPdfUret(g) {
             const t = {};
             for (const k of kolonlar)
                 if (k.toplam)
-                    t[k.anahtar] = satirlar.reduce((s, r) => s + (Number(r[k.anahtar]) || 0), 0);
+                    t[k.anahtar] = satirlar.reduce((s, r) => s + toplamDegeri(r, k), 0);
             return t;
         };
         const yeniSayfaGerekliyse = (ihtiyac = satirH) => {
@@ -314,7 +322,7 @@ export async function raporPdfUret(g) {
                 let etiketYeri = ks.findIndex(k => !k.toplam && !sayisal(k.bicim));
                 if (etiketYeri < 0)
                     etiketYeri = 0;
-                ciz((k, i) => (k.toplam ? bicimle(altVeri.reduce((s, r) => s + (Number(r[k.anahtar]) || 0), 0), k.bicim) : i === etiketYeri ? (alt.toplamEtiketi || "Toplam") : ""), true, "#f6f7f9");
+                ciz((k, i) => (k.toplam ? bicimle(altVeri.reduce((s, r) => s + toplamDegeri(r, k), 0), k.bicim) : i === etiketYeri ? (alt.toplamEtiketi || "Toplam") : ""), true, "#f6f7f9");
             }
             y += 4;
             zebra = 0;
@@ -329,7 +337,7 @@ export async function raporPdfUret(g) {
             if (g.tanim.sayfaToplami)
                 for (const k of kolonlar)
                     if (k.toplam) {
-                        const v = Number(s[k.anahtar]) || 0;
+                        const v = toplamDegeri(s, k);
                         sayfaTop[k.anahtar] = (sayfaTop[k.anahtar] || 0) + v;
                         yekun[k.anahtar] = (yekun[k.anahtar] || 0) + v;
                     }

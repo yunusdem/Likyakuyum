@@ -53,6 +53,46 @@ export class BulutSqlRepository {
       WHERE FIRMA_ID = @id AND DURUM = 'SILINECEK'`);
         return (res.rowsAffected[0] ?? 0) > 0;
     }
+    /**
+     * "Şimdi Kalıcı Sil" (sıfırlama) bitti: silinecek firma aktif olur (silme planı iptal), haftalık yedek kaydı boşalır (o dosya eski veriyi
+     * içerirdi; gece işi yeni firmanın yedeğini alır). Dondurulmuş / pasif firmanın durumu korunur. Silinmiş firmada hiçbir şey yapmaz.
+     * docs/FIRMA_SIFIRLAMA_YOL_HARITASI.md K2.
+     */
+    static async sifirlandiIsaretle(firmaId) {
+        const pool = await getAdminPool();
+        const res = await pool.request().input("id", sql.Int, firmaId).query(`
+      DECLARE @eski VARCHAR(20) = (SELECT DURUM FROM dbo.ADM_FIRMA WHERE FIRMA_ID = @id);
+      UPDATE dbo.ADM_FIRMA SET
+             DURUM = CASE WHEN DURUM = 'SILINECEK' THEN 'AKTIF' ELSE DURUM END,
+             DURUM_TARIHI = CASE WHEN DURUM = 'SILINECEK' THEN GETDATE() ELSE DURUM_TARIHI END,
+             DURUM_NOTU = CASE WHEN DURUM = 'SILINECEK'
+                               THEN N'Veriler sıfırlandı (' + CONVERT(nvarchar(10), GETDATE(), 104) + N'); silme planı iptal edildi.'
+                               ELSE DURUM_NOTU END,
+             SILINME_PLANI = NULL, SILINME_ISTEYEN_ADMIN_ID = NULL,
+             YEDEK_DOSYA = NULL, YEDEK_TARIHI = NULL, YEDEK_BOYUT = NULL, YEDEK_SILINME_PLANI = NULL
+      WHERE FIRMA_ID = @id AND DURUM <> 'SILINDI';
+      SELECT CASE WHEN @eski = 'SILINECEK' AND @@ROWCOUNT > 0 THEN 1 ELSE 0 END AS AKTIF;`);
+        return { aktifeDondu: Number(res.recordset[0]?.AKTIF) === 1 };
+    }
+    /** Firmanın mobil cari erişimleri (firma veritabanındaki cari kart numaralarına bağlı). Tablo kurulu değilse 0. */
+    static async mobilErisimSayisi(firmaId) {
+        const pool = await getAdminPool();
+        const res = await pool.request().input("id", sql.Int, firmaId).query(`
+      IF OBJECT_ID('dbo.ADM_MOBIL_ERISIM') IS NULL SELECT 0 AS N
+      ELSE EXEC sp_executesql N'SELECT COUNT(*) AS N FROM dbo.ADM_MOBIL_ERISIM WHERE FIRMA_ID = @id', N'@id INT', @id = @id;`);
+        return Number(res.recordset[0]?.N) || 0;
+    }
+    /**
+     * Sıfırlamada firmanın mobil cari erişimleri silinir: eski cari kart numaralarına bağlıdır, yeni açılan bir cari aynı numarayı alınca
+     * başka kişinin bakiyesi görünürdü. Mobil kullanıcının kendisi (başka firmalara erişimi olabilir) silinmez.
+     */
+    static async mobilErisimleriSil(firmaId) {
+        const pool = await getAdminPool();
+        const res = await pool.request().input("id", sql.Int, firmaId).query(`
+      IF OBJECT_ID('dbo.ADM_MOBIL_ERISIM') IS NULL SELECT 0 AS N
+      ELSE EXEC sp_executesql N'DELETE FROM dbo.ADM_MOBIL_ERISIM WHERE FIRMA_ID = @id; SELECT @@ROWCOUNT AS N', N'@id INT', @id = @id;`);
+        return Number(res.recordset[0]?.N) || 0;
+    }
     /** Bekleme süresi dolmuş silme istekleri. */
     static async suresiDolanSilmeler() {
         const pool = await getAdminPool();

@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { logger } from "../utils/logger.js";
@@ -53,7 +54,7 @@ export const RAPOR_SEED = [
 ];
 const ARAMA_UST_SINIR = 10;
 export class RaporSqlRepository {
-    static hazirlanan = new Set();
+    static hazirlanan = hazirlikKumesi();
     static async pool(ctx) {
         const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
         const anahtar = `${ctx?.dbServer || ""}|${ctx?.dbName || ""}`;

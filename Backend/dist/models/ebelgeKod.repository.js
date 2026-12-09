@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { ApiError } from "../utils/ApiError.js";
@@ -110,7 +111,7 @@ const TOHUM = {
 };
 /** Adı resmi listeyle çelişen eski sistem kayıtları: her açılışta (bir kez) TOHUM'daki adla düzeltilir. */
 const DUZELTME = [["ISTISNA", "229"], ["ISTISNA", "230"], ["ISTISNA", "231"]];
-const hazirlanan = new Set();
+const hazirlanan = hazirlikKumesi();
 export class EbelgeKodRepository {
     static async pool(ctx) {
         const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);

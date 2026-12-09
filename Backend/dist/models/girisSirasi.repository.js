@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool, getPoolKey } from "../config/mssql.config.js";
 const TABLO_SQL = `
@@ -13,7 +14,7 @@ BEGIN
     CONSTRAINT PK_TODVZ_GIRIS_SIRASI PRIMARY KEY CLUSTERED (KULLANICI_ID, EKRAN, ALAN)
   );
 END;`;
-const hazirHavuzlar = new Set();
+const hazirHavuzlar = hazirlikKumesi();
 export class GirisSirasiRepository {
     static async pool(ctx) {
         const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);

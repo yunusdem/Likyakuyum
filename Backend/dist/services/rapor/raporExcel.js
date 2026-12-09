@@ -1,5 +1,5 @@
 import ExcelJS from "exceljs";
-import { bicimle, bolumlereAyir, baslikMetni, etkinGruplar, genelToplamVar, netMetni, veriSatirlari } from "./raporMotor.js";
+import { bicimle, bolumlereAyir, baslikMetni, etkinGruplar, genelToplamVar, netMetni, toplamDegeri, veriSatirlari } from "./raporMotor.js";
 import { raporIsiCalistir } from "./raporIsHavuzu.js";
 /** Excel'i ayrı iş parçacığında üretir (büyük raporda ana süreci bekletmesin). */
 export async function raporExcel(p) {
@@ -63,7 +63,7 @@ export async function raporExcelUret(p) {
         let etiketli = false;
         for (const k of kolonlar) {
             if (k.toplam)
-                t[k.anahtar] = satirlar.reduce((s, x) => s + (Number(x[k.anahtar]) || 0), 0);
+                t[k.anahtar] = satirlar.reduce((s, x) => s + toplamDegeri(x, k), 0);
             else if (!etiketli && ![...SAYISAL, "tarih", "tarihSaat", "saat"].includes(k.bicim || "")) {
                 t[k.anahtar] = etiket;
                 etiketli = true;
@@ -141,7 +141,7 @@ export async function raporExcelUret(p) {
             ks.forEach((k, i) => {
                 const c = row.getCell(i + 2);
                 if (k.toplam)
-                    hucreYaz(c, altSatirlar.reduce((t, s) => t + (Number(s[k.anahtar]) || 0), 0), k, true);
+                    hucreYaz(c, altSatirlar.reduce((t, s) => t + toplamDegeri(s, k), 0), k, true);
                 else if (!etiketli && !SAYISAL.includes(k.bicim || "")) {
                     c.value = alt.toplamEtiketi || "Toplam";
                     c.numFmt = "@";
@@ -258,7 +258,7 @@ export async function raporExcelUret(p) {
             const t = { [oz.kolonlar[0].anahtar]: "TOPLAM" };
             for (const k of oz.kolonlar)
                 if (k.toplam)
-                    t[k.anahtar] = p.ozetSatirlar.reduce((a, x) => a + (Number(x[k.anahtar]) || 0), 0);
+                    t[k.anahtar] = p.ozetSatirlar.reduce((a, x) => a + toplamDegeri(x, k), 0);
             yaz2(t, true);
         }
     }
@@ -342,7 +342,7 @@ function ekTabloSayfasi(wb, adlar, raporAdi, et) {
         const etiketYeri = ks.find(k => !k.toplam && !say(k.bicim) && !["tarih", "tarihSaat", "saat"].includes(k.bicim || "")) || ks[0];
         for (const k of ks)
             if (k.toplam)
-                t[k.anahtar] = veri.reduce((a, x) => a + (Number(x[k.anahtar]) || 0), 0);
+                t[k.anahtar] = veri.reduce((a, x) => a + toplamDegeri(x, k), 0);
         t[etiketYeri.anahtar] = `${et.toplamEtiketi || "Toplam"} (${veri.length} satır)`;
         yaz(t, true);
     }

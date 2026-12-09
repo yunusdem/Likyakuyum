@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import fs from "fs";
 import path from "path";
@@ -9,7 +10,7 @@ const gocBatchleri = () => {
     const burasi = path.dirname(fileURLToPath(import.meta.url));
     return GOCLER.flatMap((ad) => batchlereBol(fs.readFileSync(path.resolve(burasi, "../../migrations", ad), "utf8")));
 };
-const hazirHavuzlar = new Set();
+const hazirHavuzlar = hazirlikKumesi();
 /** TL dışındaki para birimleri — kurSql.repository'deki listeyle aynı süzgeç */
 const PARA_SUZGECI = `
   UPPER(LTRIM(RTRIM(ISNULL(P.[KOD], '')))) NOT IN ('TL', 'TRY', 'YTL', 'TRL')

@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { logger } from "../utils/logger.js";
@@ -15,7 +16,7 @@ const GIDEN_DURUM_GRUPLARI = {
  * (bkz. banknotSql.repository.ts / kurSql.repository.ts).
  */
 export class EbelgeSqlRepository {
-    static ensuredKeys = new Set();
+    static ensuredKeys = hazirlikKumesi();
     static async ensureTablesExist(pool) {
         const cfg = pool.config || {};
         const key = `${cfg.server ?? ""}:${cfg.database ?? ""}`.toLowerCase();

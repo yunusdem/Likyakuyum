@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 /**
@@ -7,7 +8,7 @@ import { getDbPool } from "../config/mssql.config.js";
  * Onay 1 yıl geçerlidir: SON_ONAY_TARIHI + 1 yıl dolmadan UYARI_GUN gün önce e-Belge ana sayfasında ve fatura formunda uyarılır.
  */
 export const KNSK_UYARI_GUN = 30;
-const hazirlanan = new Set();
+const hazirlanan = hazirlikKumesi();
 const ALANLAR = `RTRIM(VKN_TCKN) vknTckn, AD ad, ACIKLAMA aciklama, KAYIT_TARIHI kayitTarihi, SON_ONAY_TARIHI sonOnayTarihi,
   DATEADD(year, 1, SON_ONAY_TARIHI) bitisTarihi,
   DATEDIFF(day, CAST(GETDATE() AS date), DATEADD(year, 1, SON_ONAY_TARIHI)) kalanGun, ONAYLAYAN onaylayan`;

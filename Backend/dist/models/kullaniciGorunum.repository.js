@@ -1,3 +1,4 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool, getPoolKey } from "../config/mssql.config.js";
 export const MODUL_KODU_SINIRI = 160;
@@ -11,7 +12,7 @@ BEGIN
     CONSTRAINT PK_TODVZ_KULLANICI_GORUNUM PRIMARY KEY CLUSTERED (KULLANICI_ID, MODUL_KODU)
   );
 END;`;
-const hazirHavuzlar = new Set();
+const hazirHavuzlar = hazirlikKumesi();
 export class KullaniciGorunumRepository {
     static async pool(ctx) {
         const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);

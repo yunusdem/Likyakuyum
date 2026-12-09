@@ -1,6 +1,7 @@
+import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
-const hazirlanan = new Set();
+const hazirlanan = hazirlikKumesi();
 export class EbelgeNaceRepository {
     static async pool(ctx) {
         const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);

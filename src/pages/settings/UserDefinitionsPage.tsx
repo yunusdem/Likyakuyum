@@ -51,6 +51,7 @@ import {
   IconLayoutNavbar,
   IconTools,
   IconCoins,
+  IconReceipt,
   IconUserCheck,
 } from "@tabler/icons-react";
 
@@ -333,6 +334,7 @@ const defaultNewUserTemplate: UserProfile = {
   iscilikGirisSekli: 0,
   dovizZiynetGirisSekli: 0,
   altinHesaplamaSekli: 0,
+  yeniFisAcmaModu: 0,
   paraUstuVar: true,
   dovizFisiSatirModu: false,
   dovizFisDizayn: null,
@@ -423,6 +425,7 @@ const ensureUserSidebarStyle = (u: any): UserProfile => {
     milyemPermValue: normalizedMilyemValue,
     dovizZiynetGirisSekli: u.dovizZiynetGirisSekli !== undefined ? Number(u.dovizZiynetGirisSekli) : 0,
     altinHesaplamaSekli: u.altinHesaplamaSekli !== undefined ? Number(u.altinHesaplamaSekli) : 0,
+    yeniFisAcmaModu: u.yeniFisAcmaModu !== undefined ? Number(u.yeniFisAcmaModu) : 0,
     paraUstuVar: u.paraUstuVar !== undefined ? Boolean(u.paraUstuVar) : true,
     dovizFisiSatirModu: Boolean(u.dovizFisiSatirModu),
     dovizFisDizayn: u.dovizFisDizayn ?? null,
@@ -1145,6 +1148,7 @@ const UserDefinitionsPage: React.FC = () => {
           cariSinirlamaTipi: currentUser.cariSinirlamaTipi !== undefined ? Number(currentUser.cariSinirlamaTipi) : 0,
           atananCariIdler: currentUser.atananCariIdler || [],
           altinHesaplamaSekli: currentUser.altinHesaplamaSekli !== undefined ? Number(currentUser.altinHesaplamaSekli) : 0,
+          yeniFisAcmaModu: currentUser.yeniFisAcmaModu !== undefined ? Number(currentUser.yeniFisAcmaModu) : 0,
           paraUstuVar: currentUser.paraUstuVar !== undefined ? Boolean(currentUser.paraUstuVar) : true,
           dovizFisiSatirModu: Boolean(currentUser.dovizFisiSatirModu),
           dovizFisDizayn: currentUser.dovizFisDizayn ?? null,
@@ -1243,6 +1247,7 @@ const UserDefinitionsPage: React.FC = () => {
           cariSinirlamaTipi: currentUser.cariSinirlamaTipi !== undefined ? Number(currentUser.cariSinirlamaTipi) : 0,
           atananCariIdler: currentUser.atananCariIdler || [],
           altinHesaplamaSekli: currentUser.altinHesaplamaSekli !== undefined ? Number(currentUser.altinHesaplamaSekli) : 0,
+          yeniFisAcmaModu: currentUser.yeniFisAcmaModu !== undefined ? Number(currentUser.yeniFisAcmaModu) : 0,
           paraUstuVar: currentUser.paraUstuVar !== undefined ? Boolean(currentUser.paraUstuVar) : true,
           dovizFisiSatirModu: Boolean(currentUser.dovizFisiSatirModu),
           dovizFisDizayn: currentUser.dovizFisDizayn ?? null,
@@ -2133,6 +2138,53 @@ const UserDefinitionsPage: React.FC = () => {
                                 onClick={() => updateField("altinHesaplamaSekli", 1)}
                               >
                                 Ürün kuru
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Yeni Fiş Açma (0: Devam Et, 1: ESC) */}
+                        <div className="py-1 px-2 bg-white rounded border">
+                          <div className="d-flex align-items-center justify-content-between gap-2">
+                            <span
+                              className="small text-secondary fw-semibold d-flex align-items-center gap-1 flex-shrink-0"
+                              title="Devam Et: Kayıt sonrası otomatik yeni boş fiş açılır. ESC: Kayıt sonrası fiş ekranda kalır, ESC veya Ctrl+N ile yeni fişe geçilir."
+                            >
+                              <IconReceipt size={16} /> Yeni Fiş Açma:
+                            </span>
+                            <div
+                              className="btn-group p-0.5 bg-light rounded border flex-shrink-0"
+                              role="group"
+                              aria-label="Yeni Fiş Açma"
+                              style={{ padding: "2px" }}
+                            >
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={!kartYoneticisi}
+                                variant={Number(currentUser.yeniFisAcmaModu || 0) === 0 ? "primary" : "light"}
+                                className={`py-0 px-3 fw-medium border-0 transition-all text-nowrap ${Number(currentUser.yeniFisAcmaModu || 0) === 0
+                                  ? "shadow-sm text-white"
+                                  : "text-secondary bg-transparent hover-bg-white"
+                                  }`}
+                                style={{ fontSize: "12px", height: "26px", lineHeight: "26px", whiteSpace: "nowrap" }}
+                                onClick={() => updateField("yeniFisAcmaModu", 0)}
+                              >
+                                Devam Et
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={!kartYoneticisi}
+                                variant={Number(currentUser.yeniFisAcmaModu || 0) === 1 ? "primary" : "light"}
+                                className={`py-0 px-3 fw-medium border-0 transition-all text-nowrap ${Number(currentUser.yeniFisAcmaModu || 0) === 1
+                                  ? "shadow-sm text-white"
+                                  : "text-secondary bg-transparent hover-bg-white"
+                                  }`}
+                                style={{ fontSize: "12px", height: "26px", lineHeight: "26px", whiteSpace: "nowrap" }}
+                                onClick={() => updateField("yeniFisAcmaModu", 1)}
+                              >
+                                ESC
                               </Button>
                             </div>
                           </div>
