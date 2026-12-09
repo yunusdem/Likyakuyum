@@ -5993,6 +5993,7 @@ export const DovizFisiPage: React.FC = () => {
 
         return {
           satirNo: idx + 1,
+          islemYonu: l.islemYonu || result.islemYonu || (isAlis ? "alis" : "satis"),
           paraId: pId,
           paraKodu: l.kod,
           paraAdi: l.ad || l.kod,

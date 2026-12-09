@@ -46,17 +46,27 @@ export const TlHesabiModal: React.FC<TlHesabiModalProps> = ({
   const [paraSearchTerm, setParaSearchTerm] = useState<string>("");
   const hasEditedParaRef = useRef<boolean>(false);
 
-  // Sürüklenebilir konum (ilk açılışta sağ üstte, içerideki tablo görünür)
-  const MODAL_WIDTH = 320;
-  const getInitialTopRightPos = useCallback(() => {
+  // Sürüklenebilir konum (ilk açılışta sayfa ortasında, tablonun altında açılır)
+  const MODAL_WIDTH = 332;
+  const getInitialPos = useCallback(() => {
     const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
-    return {
-      x: Math.max(12, vw - MODAL_WIDTH - 20),
-      y: 64,
-    };
+    const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+    const centeredX = Math.max(12, Math.round((vw - MODAL_WIDTH) / 2));
+    const estHeight = 275;
+    let targetY = Math.max(120, Math.min(vh - estHeight - 16, Math.round(vh * 0.54)));
+    if (typeof document !== "undefined") {
+      const tableEl = document.querySelector(".table-responsive") || document.querySelector("table");
+      if (tableEl) {
+        const rect = tableEl.getBoundingClientRect();
+        if (rect.bottom > 120) {
+          targetY = Math.min(Math.max(120, Math.round(rect.bottom + 12)), Math.max(12, vh - estHeight - 16));
+        }
+      }
+    }
+    return { x: centeredX, y: targetY };
   }, []);
 
-  const [pos, setPos] = useState<{ x: number; y: number }>(() => getInitialTopRightPos());
+  const [pos, setPos] = useState<{ x: number; y: number }>(() => getInitialPos());
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const dragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -102,10 +112,10 @@ export const TlHesabiModal: React.FC<TlHesabiModalProps> = ({
   const kurInputRef = useRef<HTMLInputElement | null>(null);
   const tamamBtnRef = useRef<HTMLButtonElement | null>(null);
 
-  // Modal açıldığında varsayılan para ve kur hazırla, sağ üst konuma al, TL miktarı inputuna odaklan
+  // Modal açıldığında varsayılan para ve kur hazırla, sayfa ortası / tablo altına al, TL miktarı inputuna odaklan
   useEffect(() => {
     if (show) {
-      setPos(getInitialTopRightPos());
+      setPos(getInitialPos());
       setTlMiktariStr("0");
       setParaSearchTerm("");
       hasEditedParaRef.current = false;
@@ -235,20 +245,28 @@ export const TlHesabiModal: React.FC<TlHesabiModalProps> = ({
           width: `${MODAL_WIDTH}px`,
           maxWidth: "calc(100vw - 16px)",
           zIndex: 1055,
-          border: "1.5px solid #475569",
-          borderRadius: "6px",
-          backgroundColor: "#f8fafc",
-          boxShadow: "0 14px 36px -6px rgba(15, 23, 42, 0.38)",
-          overflow: "hidden",
+          padding: "6px",
+          border: "1px solid rgba(15, 23, 42, 0.14)",
+          borderRadius: "10px",
+          backgroundColor: "#ffffff",
+          boxShadow: "0 16px 38px -8px rgba(15, 23, 42, 0.28), 0 4px 12px -2px rgba(15, 23, 42, 0.1)",
         }}
       >
+        <div
+          style={{
+            border: "1px solid #e2e8f0",
+            borderRadius: "7px",
+            overflow: "hidden",
+            backgroundColor: "#f8fafc",
+          }}
+        >
         {/* Sürüklenebilir Başlık Çubuğu */}
         <div
           onPointerDown={handleHeaderPointerDown}
           className="d-flex align-items-center justify-content-between px-2.5 py-1.5"
           style={{
-            backgroundColor: "#e2e8f0",
-            borderBottom: "1px solid #94a3b8",
+            backgroundColor: "#f1f5f9",
+            borderBottom: "1px solid #e2e8f0",
             cursor: isDragging ? "grabbing" : "grab",
             userSelect: "none",
             touchAction: "none",
@@ -487,6 +505,7 @@ export const TlHesabiModal: React.FC<TlHesabiModalProps> = ({
               <span>Tamam (F1)</span>
             </Button>
           </div>
+        </div>
         </div>
       </div>
 

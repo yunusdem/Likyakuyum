@@ -31,6 +31,8 @@ export interface BelgeTablolari {
   satirSeri: boolean;
   /** TODVZ_SARRAF_FISI.IPTAL / TODVZ_FATURA.IPTAL var (göç 056; docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K22): iptal edilen kuyum fişi raporlara girmez */
   sarrafIptal: boolean; faturaIptal: boolean;
+  /** TODVZ_FIS_ARBITRAJ tablosu var (arbitraj karşı bacakları vezne hareketlerine girer) */
+  arbitraj: boolean;
 }
 
 /**
@@ -72,13 +74,14 @@ export async function belgeTablolari(pool: sql.ConnectionPool): Promise<BelgeTab
     CASE WHEN COL_LENGTH('dbo.TODVZ_CARI_DEKONT','ONCEKI_ID') IS NULL THEN 0 ELSE 1 END dekontOnceki,
     CASE WHEN COL_LENGTH('dbo.TODVZ_FIS_SATIRI','SERI_NO') IS NULL THEN 0 ELSE 1 END satirSeri,
     CASE WHEN COL_LENGTH('dbo.TODVZ_SARRAF_FISI','IPTAL') IS NULL THEN 0 ELSE 1 END sarrafIptal,
-    CASE WHEN COL_LENGTH('dbo.TODVZ_FATURA','IPTAL') IS NULL THEN 0 ELSE 1 END faturaIptal`)).recordset[0] || {};
+    CASE WHEN COL_LENGTH('dbo.TODVZ_FATURA','IPTAL') IS NULL THEN 0 ELSE 1 END faturaIptal,
+    CASE WHEN OBJECT_ID('dbo.TODVZ_FIS_ARBITRAJ','U') IS NULL THEN 0 ELSE 1 END arbitraj`)).recordset[0] || {};
   return { kasa: !!r.kasa, transfer: !!r.transfer, dekont: !!r.dekont, sarraf: !!r.sarraf, odemeCari: !!r.sarraf && !!r.odemeCari, pos: !!r.pos,
     perakende: !!r.perakende, perakendeStok: !!r.perakende && !!r.perakendeStok, ticariSatir: !!r.perakende && !!r.ticariSatir, altinUrun: !!r.altinUrun, altinStok: !!r.altinUrun && !!r.altinStok,
     ozelUrun: !!r.ozelUrun, ozelStok: !!r.ozelUrun && !!r.ozelStok, ayar: !!r.ayar, duzeltme: !!r.duzeltme, fisKaynagi: !!r.perakende && !!r.fisKaynagi,
     fisBankaAciklama: !!r.fisBankaAciklama, sarrafBankaAciklama: !!r.sarrafBankaAciklama, odemeAciklama: !!r.odemeAciklama,
     faturaBankaAciklama: !!r.faturaBankaAciklama, faturaAciklama: !!r.faturaAciklama, dekontOnceki: !!r.dekont && !!r.dekontOnceki, satirSeri: !!r.satirSeri,
-    sarrafIptal: !!r.sarraf && !!r.sarrafIptal, faturaIptal: !!r.perakende && !!r.faturaIptal };
+    sarrafIptal: !!r.sarraf && !!r.sarrafIptal, faturaIptal: !!r.perakende && !!r.faturaIptal, arbitraj: !!r.arbitraj };
 }
 
 /**
@@ -203,6 +206,26 @@ export function vezneHareketleriSql(d: BelgeTablolari, tipFiltresi = false): str
        1, ${seri}, NULL, CAST(F.TIP AS int), RTRIM(ISNULL(F.BELGE_NO,'')), RTRIM(ISNULL(F.UNVAN,'')), 0, 0, 0
      FROM dbo.TODVZ_FIS F WHERE ISNULL(F.IPTAL,0)=0 AND F.BANKA_HESABI_ID IS NULL AND ISNULL(F.ODEME_TUTARI,0)<>0${tip("F.TIP")}`,
   ];
+  if (d.arbitraj) {
+    const arbTipExpr = `CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(A.ISLEM_YONU,''))))='satis' OR (LOWER(LTRIM(RTRIM(ISNULL(A.ISLEM_YONU,''))))<>'alis' AND F.TIP=0) THEN 1 ELSE 0 END`;
+    const arbNetTlExpr = `CASE WHEN (${arbTipExpr})=0 THEN (ISNULL(A.TUTAR,0)-ISNULL(A.KOMISYON,0)-ISNULL(A.BMV,0)-ISNULL(A.KMV,0)) ELSE (ISNULL(A.TUTAR,0)+ISNULL(A.KOMISYON,0)+ISNULL(A.BMV,0)+ISNULL(A.KMV,0)) END`;
+    parcalar.push(
+      `SELECT 0, F.FIS_ID, A.SATIR_NO, 2, F.VEZNE_ID, F.TARIH, F.ZAMAN, A.PARA_ID,
+         CASE WHEN (${arbTipExpr})=0 THEN ISNULL(A.MIKTAR,0) ELSE 0 END,
+         CASE WHEN (${arbTipExpr})=0 THEN 0 ELSE ISNULL(A.MIKTAR,0) END,
+         ISNULL(A.KUR,0), COALESCE(NULLIF(RTRIM(A.SERI_NO),''), ${seri}), F.BANKA_HESABI_ID, CAST(${arbTipExpr} AS int),
+         COALESCE(NULLIF(RTRIM(A.BELGE_NO),''), RTRIM(ISNULL(F.BELGE_NO,''))), RTRIM(ISNULL(F.UNVAN,'')), ISNULL(A.TUTAR,0), ISNULL(A.KOMISYON,0), ISNULL(A.BMV,0)
+       FROM dbo.TODVZ_FIS F JOIN dbo.TODVZ_FIS_ARBITRAJ A ON A.FIS_ID=F.FIS_ID
+       WHERE ISNULL(F.IPTAL,0)=0 AND F.BANKA_HESABI_ID IS NULL AND ISNULL(A.PARA_ID,0)>0${tip(`(${arbTipExpr})`)}`,
+      `SELECT 0, F.FIS_ID, A.SATIR_NO, 3, F.VEZNE_ID, F.TARIH, F.ZAMAN, ${TL_PARA_SQL},
+         CASE WHEN (${arbTipExpr})=1 THEN (${arbNetTlExpr}) ELSE 0 END,
+         CASE WHEN (${arbTipExpr})=1 THEN 0 ELSE (${arbNetTlExpr}) END,
+         1, COALESCE(NULLIF(RTRIM(A.SERI_NO),''), ${seri}), NULL, CAST(${arbTipExpr} AS int),
+         COALESCE(NULLIF(RTRIM(A.BELGE_NO),''), RTRIM(ISNULL(F.BELGE_NO,''))), RTRIM(ISNULL(F.UNVAN,'')), 0, 0, 0
+       FROM dbo.TODVZ_FIS F JOIN dbo.TODVZ_FIS_ARBITRAJ A ON A.FIS_ID=F.FIS_ID
+       WHERE ISNULL(F.IPTAL,0)=0 AND F.BANKA_HESABI_ID IS NULL AND (${arbNetTlExpr})<>0${tip(`(${arbTipExpr})`)}`
+    );
+  }
   if (d.sarraf) parcalar.push(
     (() => {
       const mikExpr = `CASE 
