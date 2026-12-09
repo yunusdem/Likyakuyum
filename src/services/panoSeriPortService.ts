@@ -192,7 +192,7 @@ export function panoSeriSablonOlustur(ayar: Partial<SeriPortAyar>): string {
   const ciftPaket = Boolean(ayar.ciftPaket);
   const dovizSirasi = (ayar.dovizSirasi || []).map((c) => c.trim().toUpperCase()).filter(Boolean);
 
-  const headerLine = `:lz<${delayMs}>${kurusVar ? ":kv" : ":ky"}${noktaVar ? ":nv" : ":ny"}:kr<${kurusHane}>`;
+  const headerLine = `:lz<${delayMs}>${kurusVar ? ":kv" : ":ky"}${noktaVar ? ":nv" : ""}:kr<${kurusHane}>`;
   const portLine = `:m#${port},${baudRate},${dataBits},${parity},${stopBitCode},${flowControl}#`;
   const currencyLine = dovizSirasi.length > 0 ? `:d#${dovizSirasi.join(",")}#:bs` : "";
   const rowPacket = "  :p#13#:p#11#:sn<2>:KA<7>:KS<7>:p#10#";
@@ -285,8 +285,12 @@ export function panoSeriProtokolDerle(
   if (/:ky\b/i.test(src)) ayar.kurusVar = false;
   if (/:kv\b/i.test(src)) ayar.kurusVar = true;
 
-  if (/:ny\b/i.test(src)) ayar.noktaVar = false;
-  if (/:nv\b/i.test(src)) ayar.noktaVar = true;
+  // Klasik pano protokolünde :nv (Nokta Var) açıkça yazılır; yazılmamışsa (ör. :lz<15>:kv:kr<3>) nokta gönderilmez
+  if (/:nv\b/i.test(src)) {
+    ayar.noktaVar = true;
+  } else if (/:ny\b/i.test(src) || /:kv\b/i.test(src)) {
+    ayar.noktaVar = false;
+  }
 
   const krMatch = src.match(/:kr<(\d+)>/i);
   if (krMatch) ayar.kurusHane = Math.max(0, Math.min(6, Number(krMatch[1]) || 0));
@@ -432,6 +436,9 @@ export function panoSeriProtokolDerle(
   };
 }
 
+let selectedWebSerialPort: any = null;
+let webSerialBusy = false;
+
 /** Web Serial ile kullanıcıya COM / USB-Serial port seçtirir ve kimliğini tarayıcıda saklar */
 export async function panoSeriPortSec(): Promise<{ usbVendorId?: number; usbProductId?: number }> {
   if (!webSerialDestekliMi()) {
@@ -439,7 +446,16 @@ export async function panoSeriPortSec(): Promise<{ usbVendorId?: number; usbProd
       'Bu tarayıcıda Web Serial desteklenmiyor. Chrome / Edge kullanın veya bağlantı yolunu "Yazdırma Ajanı (COM Port)" seçin.'
     );
   }
-  const port = await (navigator as any).serial.requestPort();
+  let port: any;
+  try {
+    port = await (navigator as any).serial.requestPort();
+  } catch (e: any) {
+    if (e?.name === "NotFoundError") {
+      throw new Error("Seri port seçimi iptal edildi.");
+    }
+    throw e;
+  }
+  selectedWebSerialPort = port;
   const info = port.getInfo?.() || {};
   try {
     localStorage.setItem(
@@ -456,6 +472,9 @@ async function izinliPortBul(): Promise<any> {
   if (!webSerialDestekliMi()) {
     throw new Error("Bu tarayıcıda Web Serial yok.");
   }
+  if (selectedWebSerialPort) {
+    return selectedWebSerialPort;
+  }
   const portlar: any[] = await (navigator as any).serial.getPorts();
   let saved: { usbVendorId?: number | null; usbProductId?: number | null } | null = null;
   try {
@@ -471,45 +490,59 @@ async function izinliPortBul(): Promise<any> {
         (saved!.usbProductId == null || b.usbProductId === saved!.usbProductId)
       );
     });
-    if (matched) return matched;
+    if (matched) {
+      selectedWebSerialPort = matched;
+      return matched;
+    }
   }
-  if (portlar.length > 0) return portlar[0];
+  if (portlar.length > 0) {
+    selectedWebSerialPort = portlar[0];
+    return portlar[0];
+  }
   throw new Error('Seri port seçilmemiş. Önce "Port Seç" butonundan LED panonun bağlı olduğu COM portu seçin.');
 }
 
 async function webSerialGonder(paket: DerlenmisPanoPaketi): Promise<void> {
-  const port = await izinliPortBul();
-  const { baudRate, dataBits, parity, stopBits, flowControl, delayMs } = paket.ayar;
-
-  try {
-    await port.open({ baudRate, dataBits, parity, stopBits, flowControl });
-  } catch (e: any) {
-    if (!/already open|InvalidState/i.test(String(e?.message || e?.name))) {
-      throw new Error(`Seri port açılamadı (${paket.ayar.port}): ${e?.message || e}`);
-    }
+  if (webSerialBusy) {
+    throw new Error("Seri porta önceki gönderim henüz sürüyor, lütfen 1 saniye bekleyin.");
   }
-
-  const writer = port.writable.getWriter();
+  webSerialBusy = true;
   try {
-    if (delayMs > 0 && paket.satirlar.length > 0) {
-      let chunk: number[] = [];
-      for (let i = 0; i < paket.bytes.length; i++) {
-        const b = paket.bytes[i];
-        chunk.push(b);
-        if (b === 10 || i === paket.bytes.length - 1) {
-          await writer.write(new Uint8Array(chunk));
-          chunk = [];
-          if (i < paket.bytes.length - 1) {
-            await new Promise((r) => setTimeout(r, delayMs));
+    const port = await izinliPortBul();
+    const { baudRate, dataBits, parity, stopBits, flowControl, delayMs } = paket.ayar;
+
+    try {
+      await port.open({ baudRate, dataBits, parity, stopBits, flowControl });
+    } catch (e: any) {
+      if (!/already open|InvalidState/i.test(String(e?.message || e?.name))) {
+        throw new Error(`Seri port açılamadı (${paket.ayar.port}): ${e?.message || e}`);
+      }
+    }
+
+    const writer = port.writable.getWriter();
+    try {
+      if (delayMs > 0 && paket.satirlar.length > 0) {
+        let chunk: number[] = [];
+        for (let i = 0; i < paket.bytes.length; i++) {
+          const b = paket.bytes[i];
+          chunk.push(b);
+          if (b === 10 || i === paket.bytes.length - 1) {
+            await writer.write(new Uint8Array(chunk));
+            chunk = [];
+            if (i < paket.bytes.length - 1) {
+              await new Promise((r) => setTimeout(r, delayMs));
+            }
           }
         }
+      } else {
+        await writer.write(paket.bytes);
       }
-    } else {
-      await writer.write(paket.bytes);
+    } finally {
+      writer.releaseLock();
+      await port.close().catch(() => undefined);
     }
   } finally {
-    writer.releaseLock();
-    await port.close().catch(() => undefined);
+    webSerialBusy = false;
   }
 }
 
