@@ -15,6 +15,7 @@ import { musteriNoTemizle } from "../merkezGiris.service.js";
 import { PIN_IP_KILIT_MS, pinKilidi } from "./girisSiniri.js";
 import { GarsonAuthService, GarsonFirma } from "./garsonAuth.service.js";
 import { olayYaz } from "./adisyonOlay.service.js";
+import { yeniYilaGectiyse } from "../devir/aktifYil.js";
 
 /**
  * Masadaki misafir (docs/TICARI_ADISYON_YOL_HARITASI.md §11, M1–M8): restorana gelen müşteri kendi masasına QR kodu ve / veya
@@ -195,6 +196,8 @@ export const MisafirService = {
     if (p?.tur !== "MISAFIR" || !Number.isInteger(p.aid)) throw ApiError.unauthorized("Geçersiz oturum.");
     const f = await GarsonAuthService.firma(Number(p.fid));
     if (!f) throw ApiError.unauthorized("Restoran şu an hizmet vermiyor.");
+    // Yıl sonu devri (K23): geçişten sonra eski yılın masa oturumu kapanır (mutfak yeni yılı gösterir); QR yeniden okutulunca yeni yıl
+    if (await yeniYilaGectiyse(f.firmaId)) throw ApiError.unauthorized("Yeni yıla geçildi. Masadaki QR kodu yeniden okutun ya da garsonunuzdan yeni PIN isteyin.");
     if (!(await acikMi(f.ctx))) throw new ApiError(HttpStatus.UNAUTHORIZED, KAPALI, { kod: "KAPALI" });
     const a = (await (await havuz(f.ctx)).request().input("A", sql.Int, p.aid).query(`SELECT A.MISAFIR_PIN, A.TUR, A.DURUM, A.MASA_ID, RTRIM(M.AD) AS MASA, RTRIM(B.AD) AS BOLGE, M.BOLGE_ID
       FROM dbo.TODVZ_ADISYON A LEFT JOIN dbo.TODVZ_ADISYON_MASA M ON M.MASA_ID = A.MASA_ID LEFT JOIN dbo.TODVZ_ADISYON_BOLGE B ON B.BOLGE_ID = M.BOLGE_ID WHERE A.ADISYON_ID = @A`)).recordset[0];

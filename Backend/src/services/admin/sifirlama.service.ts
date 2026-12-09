@@ -14,6 +14,7 @@ import { ApiError } from "../../utils/ApiError.js";
 import { logger } from "../../utils/logger.js";
 import { trZaman } from "../../utils/zaman.utils.js";
 import { aktarimCalisiyorMu } from "../aktarim/aktarim.service.js";
+import { devirSuruyorMu } from "../devir/devirKilidi.js";
 import { gonderilenEBelgeSayisi } from "../aktarim/aktarimIzi.js";
 import { ESKI_ARSIV } from "../belge/belgeArsiv.js";
 import { dbKlasorAdi, firmaKlasoruOnbellekTemizle } from "../firmaKlasoru.js";
@@ -228,6 +229,7 @@ export class SifirlamaService {
     if (!firma.dbUser || KORUNAN_GIRISLER.includes(firma.dbUser.toLowerCase())) return "Firmanın kendi SQL girişi yok; panelden sıfırlanamaz.";
     if (suruyor.has(firma.firmaId)) return "Bu firma şu anda sıfırlanıyor; lütfen bekleyin.";
     if (aktarimCalisiyorMu(firma.firmaId)) return "Firmada çalışan bir veri aktarımı var; bitmesini bekleyin.";
+    if (devirSuruyorMu(firma.firmaId)) return "Firmada yıl sonu devri işi çalışıyor; bitmesini bekleyin.";
     if (!(await sablonYolu().catch(() => ""))) return "Şablon yedeği tanımlı değil (SABLON_YEDEK_DOSYASI ayarı).";
     const { silinen } = await yedekKlasorleri().catch(() => ({ silinen: "" }));
     if (!path.win32.isAbsolute(silinen)) return "Yedek klasörü tanımlı değil (YEDEK_KLASORU ayarı); sıfırlamadan önce yedek alınamaz.";

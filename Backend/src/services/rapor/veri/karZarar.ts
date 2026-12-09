@@ -2,7 +2,7 @@ import sql from "mssql";
 import { ApiError } from "../../../utils/ApiError.js";
 import type { RaporSonucVeri, RaporTanim } from "../raporTanim.js";
 import { type RaporParametreler, TL_PARA_SQL, aralikOzeti, filtreler, gunOnce, kurTarihlerde, kurTarihte, ozetEk, paraKumesi, sinirla, vezneBakiyeleri } from "../raporOrtak.js";
-import { CARI_HAREKET_KOLONLARI, PERAKENDE_SATIR_PARASI, YEREL_GUN, belgeTablolari, cariHareketleriSql, faturaIptalsiz, sarrafAdetliKurSql, sarrafIptalsiz } from "../kaynak.js";
+import { CARI_HAREKET_KOLONLARI, PERAKENDE_SATIR_PARASI, YEREL_GUN, belgeTablolari, cariDevirAcilisi, cariHareketleriSql, faturaIptalsiz, sarrafAdetliKurSql, sarrafIptalsiz } from "../kaynak.js";
 import { BOLUM_ADI, acikBolumler } from "../fisKaynak.js";
 import { kuyumParasiMi } from "../paraGrup.js";
 
@@ -353,7 +353,9 @@ export const KARZAR_SORGULARI: Record<string, Sorgu> = {
     if (d.ticariSatir && kolon.stok && kolon.fisKaynagi && !paraSuzgeci && bolumler.has(4)) {
       const r = await pool.request().input("bas", sql.Date, p.baslangic).input("bit", sql.Date, p.bitis).query(`
         SELECT K.STOK_KART_ID id, COALESCE(NULLIF(K.SON_ALIS_FIYATI,0), K.ALIS_FIYATI, 0) birimMaliyet, RTRIM(ISNULL(KP.KOD,'TL')) kartPara,
-          SUM(CASE WHEN ${YEREL_GUN("H.TARIH")}<@bas THEN ISNULL(H.GIRIS,0)-ISNULL(H.CIKIS,0) ELSE 0 END) devir,
+          -- Yıl sonu devrinin 01.01 tarihli açılışı dönem 01.01'de başlasa da devirdir (docs/DEVIR_YOL_HARITASI.md S29)
+          SUM(CASE WHEN ${YEREL_GUN("H.TARIH")}<@bas OR (${d.devirAcilis ? "DA.KAYIT_ID IS NOT NULL" : "1=0"} AND ${YEREL_GUN("H.TARIH")}<=@bas)
+                   THEN ISNULL(H.GIRIS,0)-ISNULL(H.CIKIS,0) ELSE 0 END) devir,
           -- Alış yalnız Stok Giriş Fişi (BELGE_TURU 1): satış iadesi / sayım fazlası girişi alış değildir (docs/TICARI_ADISYON_YOL_HARITASI.md U22)
           -- Tedarikçiye iade (BELGE_TURU 5, ÇIKIŞ) alıştan düşer (TA13)
           SUM(CASE WHEN ${YEREL_GUN("H.TARIH")} BETWEEN @bas AND @bit AND H.BELGE_TURU=1 AND ISNULL(H.GIRIS,0)>0 THEN H.GIRIS
@@ -362,6 +364,7 @@ export const KARZAR_SORGULARI: Record<string, Sorgu> = {
                    WHEN ${YEREL_GUN("H.TARIH")} BETWEEN @bas AND @bit AND H.BELGE_TURU=5 THEN -ISNULL(H.CIKIS,0)*ISNULL(H.BIRIM_FIYAT,0) ELSE 0 END) alisTutar,
           SUM(CASE WHEN ${YEREL_GUN("H.TARIH")}<=@bit THEN ISNULL(H.GIRIS,0)-ISNULL(H.CIKIS,0) ELSE 0 END) mevcut
         FROM dbo.TODVZ_STOK_HAREKET H JOIN dbo.TODVZ_STOK_KART K ON K.STOK_KART_ID=H.STOK_KART_ID LEFT JOIN dbo.TODVZ_PARA KP ON KP.PARA_ID=K.PARA_ID
+        ${d.devirAcilis ? "LEFT JOIN dbo.LKY_DEVIR_ACILIS DA ON DA.TABLO='TODVZ_STOK_HAREKET' AND DA.KAYIT_ID=H.STOK_HAREKET_ID" : ""}
         GROUP BY K.STOK_KART_ID, K.SON_ALIS_FIYATI, K.ALIS_FIYATI, KP.KOD`);
       const kurBit = await kurTarihte(pool, p.bitis, { sonraki: true }), kurBas = await kurTarihte(pool, gunOnce(p.baslangic));
       const paraIdleri = new Map<string, number>();
@@ -395,11 +398,13 @@ export const KARZAR_SORGULARI: Record<string, Sorgu> = {
       if (!paraUygun(id)) return;
       const o = devirMiktarlari.get(id) || { paraKod: String(kod || "").trim(), siraNo, miktar: 0 }; o.miktar += miktar; devirMiktarlari.set(id, o);
     };
-    for (const v of await vezneBakiyeleri(pool, devirGunu, p)) pozisyonEkle(Number(v.paraId), v.paraKod, Number(v.siraNo ?? 99), Number(v.miktar) || 0);
+    // Yıl sonu devriyle açılan yılda açılışlar 01.01 tarihlidir: dönem 01.01'de başlasa da devre girer (docs/DEVIR_YOL_HARITASI.md S29)
+    for (const v of await vezneBakiyeleri(pool, devirGunu, p, p.baslangic)) pozisyonEkle(Number(v.paraId), v.paraKod, Number(v.siraNo ?? 99), Number(v.miktar) || 0);
     if (!vezneSuzgeci) {
-      const c = await pool.request().input("t", sql.Date, devirGunu).query(`;WITH CH (${CARI_HAREKET_KOLONLARI}) AS (${cariHareketleriSql(d)})
+      const c = await pool.request().input("t", sql.Date, devirGunu).input("bas", sql.Date, p.baslangic).query(`;WITH CH (${CARI_HAREKET_KOLONLARI}) AS (${cariHareketleriSql(d)})
         SELECT CH.paraId, RTRIM(P.KOD) paraKod, ISNULL(P.SIRA_NO,99) siraNo, SUM(CASE WHEN CH.tip=0 THEN CH.meblag ELSE -CH.meblag END) net
-        FROM CH JOIN dbo.TODVZ_PARA P ON P.PARA_ID=CH.paraId WHERE CAST(CH.tarih AS date)<=@t GROUP BY CH.paraId, P.KOD, P.SIRA_NO`);
+        FROM CH JOIN dbo.TODVZ_PARA P ON P.PARA_ID=CH.paraId
+        WHERE CAST(CH.tarih AS date)<=@t OR (${cariDevirAcilisi(d)} AND CAST(CH.tarih AS date)<=@bas) GROUP BY CH.paraId, P.KOD, P.SIRA_NO`);
       for (const x of c.recordset) pozisyonEkle(Number(x.paraId), x.paraKod, Number(x.siraNo ?? 99), Number(x.net) || 0);
     }
 

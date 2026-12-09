@@ -3,6 +3,7 @@ import { env } from "../../config/env.config.js";
 import { BulutSqlRepository } from "../../models/admin/bulutSql.repository.js";
 import { logger } from "../../utils/logger.js";
 import { TrZaman, trZaman } from "../../utils/zaman.utils.js";
+import { devirZamanlayicisiniBaslat } from "../devir/devir.service.js";
 import { klonYapilandirildiMi } from "./klon.service.js";
 import { SilmeService } from "./silme.service.js";
 import { YedekService } from "./yedek.service.js";
@@ -60,6 +61,9 @@ export class BulutZamanlayici {
   }
 
   public static baslat(): void {
+    // Yıl sonu devri: dakikada bir geçiş anı (01.01 00:00), yarım kalan devir temizliği (docs/DEVIR_YOL_HARITASI.md K23).
+    // Test ortamında da çalışır: test kendi merkez veritabanını (LIKYA_ADMIN_TEST) kullanır, kendi devirlerini geçirir.
+    devirZamanlayicisiniBaslat();
     if (zamanlayici) return;
     // Test ortamı gece yedek/silme yapmaz: aynı SQL sunucusunda canlının yedek dosyalarını ezmesin, veritabanı silmesin
     // (docs/CANLI_TEST_AYRIMI_YOL_HARITASI.md)

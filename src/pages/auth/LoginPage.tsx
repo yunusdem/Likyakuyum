@@ -161,7 +161,9 @@ export const LoginPage: React.FC = () => {
         secilen = liste[0].firmaId;
       } else {
         const son = Number(localStorage.getItem(FIRMA_ID_KEY) || 0);
-        if (liste.some((v) => v.firmaId === son)) secilen = son;
+        // Yıl sonu devri (K6): son kullanılan yıl devredildiyse yeni yıl seçili gelir; eski yıl listede kalır
+        const hedef = liste.find((v) => v.firmaId === son)?.yeniYilFirmaId ?? son;
+        if (liste.some((v) => v.firmaId === hedef)) secilen = hedef;
       }
       setFirmaId(secilen);
       if (odaklan && secilen) setTimeout(() => kullaniciAdiRef.current?.focus(), 0);

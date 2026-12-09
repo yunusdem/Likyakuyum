@@ -23,6 +23,7 @@ import { firmaDbIleCalistir } from "../admin/firmaBaglanti.service.js";
 import { ciftSecenekleri, standartEkAdimlar } from "./aktarimCli.js";
 import { AktarimGecmisi, BOS_GECMIS, canliFirmaEngelleri, eBelgeGonderimi, gonderilenEBelgeSayisi, izYenile, sonradanKullanim } from "./aktarimIzi.js";
 import { KilitBilgisi, kilitKaldir, kilitOku, kilitYaz, sifirlanmazMi } from "./aktarimKilit.js";
+import { devirSuruyorMu } from "../devir/devirKilidi.js";
 
 /**
  * Admin paneli: firmanın içinden eski programın yedeğini yükleyip aktarma (docs/VERITABANI_TASIMA_YOL_HARITASI.md, K6).
@@ -83,6 +84,7 @@ export const aktarimCalisiyorMu = (firmaId: number): boolean => calisanFirmalar.
 const isBaslat = (firmaId: number, yuklemeId: string, tur: IsTuru, calis: (is: AktarimIsi) => Promise<void>, ekKilit: number[] = []): AktarimIsi => {
   if (calisanFirmalar.has(firmaId)) throw ApiError.conflict("Bu firmada şu anda bir aktarım işi çalışıyor; bitmesini bekleyin.");
   if (ekKilit.some((f) => calisanFirmalar.has(f))) throw ApiError.conflict("Eş firmada şu anda bir aktarım işi çalışıyor; bitmesini bekleyin.");
+  if ([firmaId, ...ekKilit].some((f) => devirSuruyorMu(f))) throw ApiError.conflict("Firmada yıl sonu devri işi çalışıyor; bitmesini bekleyin.");
   for (const f of [firmaId, ...ekKilit]) calisanFirmalar.add(f);
   const is: AktarimIsi = {
     isId: crypto.randomBytes(8).toString("hex"),

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { AdminAuthController } from "../controllers/admin/adminAuth.controller.js";
 import { aktarimRotalariniEkle } from "./aktarim.routes.js";
+import { devirRotalariniEkle } from "./devir.routes.js";
 import { AdminYonetimController } from "../controllers/admin/adminYonetim.controller.js";
 import { FirmaController } from "../controllers/admin/firma.controller.js";
 import { KullaniciController } from "../controllers/admin/kullanici.controller.js";
@@ -157,6 +158,8 @@ router.post("/firmalar/:id/kullanicilar/ice-aktar", validate(adminIdSchema), Kul
 
 // Eski programdan veri aktarımı (docs/VERITABANI_TASIMA_YOL_HARITASI.md)
 aktarimRotalariniEkle(router);
+// Yıl sonu devri (docs/DEVIR_YOL_HARITASI.md)
+devirRotalariniEkle(router);
 
 router.get("/moduller", ModulController.katalog);
 router.put("/moduller/katalog", validate(modulKatalogSchema), ModulController.katalogEsitle);

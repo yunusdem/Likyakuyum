@@ -33,7 +33,26 @@ export interface BelgeTablolari {
   sarrafIptal: boolean; faturaIptal: boolean;
   /** TODVZ_FIS_ARBITRAJ tablosu var (arbitraj karşı bacakları vezne hareketlerine girer) */
   arbitraj: boolean;
+  /** LKY_DEVIR_ACILIS var: yıl sonu devriyle açılmış yıl; açılış kayıtları 01.01 tarihlidir ve kimliğiyle tutulur (docs/DEVIR_YOL_HARITASI.md S29) */
+  devirAcilis?: boolean;
 }
+
+/**
+ * Yıl sonu devrinin açılış kaydı mı (docs/DEVIR_YOL_HARITASI.md S29): devirle açılan yılın açılışları (cari, emanet, kasa hesabı, ticari stok, vezne
+ * farkı) yeni yılın 01.01'i tarihli yazılır, LKY_DEVIR_ACILIS'te kimliğiyle tutulur. Dönem başı pozisyonu (Kâr / Zarar devri) başlangıç günüyle aynı
+ * tarihli açılışı devir sayar; devir motoru açılışı tarihten bağımsız okur. Tablo yoksa koşul hep yanlış (1=0). Saf fonksiyonlar.
+ */
+export const devirAcilisKaydi = (d: Pick<BelgeTablolari, "devirAcilis">, tablo: string, kimlik: string): string =>
+  d.devirAcilis ? `EXISTS (SELECT 1 FROM dbo.LKY_DEVIR_ACILIS DA WHERE DA.TABLO='${tablo}' AND DA.KAYIT_ID=${kimlik})` : "1=0";
+/** vezneHareketleriSql satırı (takma ad `h`) açılış kaydı mı: belge tipi 2 cari hareket, 3 kasa hesap hareketi, 4 emanet dekontu, 8 vezne düzeltmesi */
+export const vezneDevirAcilisi = (d: Pick<BelgeTablolari, "devirAcilis">, h = "H"): string =>
+  d.devirAcilis
+    ? `((${h}.belgeTipi=2 AND ${devirAcilisKaydi(d, "TODVZ_CARI_HAREKET", `${h}.belgeId`)}) OR (${h}.belgeTipi=3 AND ${devirAcilisKaydi(d, "TODVZ_HESAP_HAREKETI", `${h}.belgeId`)})` +
+      ` OR (${h}.belgeTipi=4 AND ${devirAcilisKaydi(d, "TODVZ_CARI_DEKONT", `${h}.belgeId`)}) OR (${h}.belgeTipi=8 AND ${devirAcilisKaydi(d, "TODVZ_VEZNE_BAKIYE_DUZELTME", `${h}.belgeId`)}))`
+    : "1=0";
+/** cariHareketleriSql satırı (takma ad `h`) açılış kaydı mı: evrak tipi 0 cari hareket */
+export const cariDevirAcilisi = (d: Pick<BelgeTablolari, "devirAcilis">, h = "CH"): string =>
+  d.devirAcilis ? `(${h}.evrakTipi=0 AND ${devirAcilisKaydi(d, "TODVZ_CARI_HAREKET", `${h}.hareketId`)})` : "1=0";
 
 /**
  * İptal edilen sarraf / perakende fişi (göç 056) fiş ve hareket kaynaklarından düşer — silinmiş gibi (iptal ≡ silme, K8); iptaller IPTFIS1 ve raporların
@@ -75,13 +94,15 @@ export async function belgeTablolari(pool: sql.ConnectionPool): Promise<BelgeTab
     CASE WHEN COL_LENGTH('dbo.TODVZ_FIS_SATIRI','SERI_NO') IS NULL THEN 0 ELSE 1 END satirSeri,
     CASE WHEN COL_LENGTH('dbo.TODVZ_SARRAF_FISI','IPTAL') IS NULL THEN 0 ELSE 1 END sarrafIptal,
     CASE WHEN COL_LENGTH('dbo.TODVZ_FATURA','IPTAL') IS NULL THEN 0 ELSE 1 END faturaIptal,
-    CASE WHEN OBJECT_ID('dbo.TODVZ_FIS_ARBITRAJ','U') IS NULL THEN 0 ELSE 1 END arbitraj`)).recordset[0] || {};
+    CASE WHEN OBJECT_ID('dbo.TODVZ_FIS_ARBITRAJ','U') IS NULL THEN 0 ELSE 1 END arbitraj,
+    CASE WHEN OBJECT_ID('dbo.LKY_DEVIR_ACILIS','U') IS NULL THEN 0 ELSE 1 END devirAcilis`)).recordset[0] || {};
   return { kasa: !!r.kasa, transfer: !!r.transfer, dekont: !!r.dekont, sarraf: !!r.sarraf, odemeCari: !!r.sarraf && !!r.odemeCari, pos: !!r.pos,
     perakende: !!r.perakende, perakendeStok: !!r.perakende && !!r.perakendeStok, ticariSatir: !!r.perakende && !!r.ticariSatir, altinUrun: !!r.altinUrun, altinStok: !!r.altinUrun && !!r.altinStok,
     ozelUrun: !!r.ozelUrun, ozelStok: !!r.ozelUrun && !!r.ozelStok, ayar: !!r.ayar, duzeltme: !!r.duzeltme, fisKaynagi: !!r.perakende && !!r.fisKaynagi,
     fisBankaAciklama: !!r.fisBankaAciklama, sarrafBankaAciklama: !!r.sarrafBankaAciklama, odemeAciklama: !!r.odemeAciklama,
     faturaBankaAciklama: !!r.faturaBankaAciklama, faturaAciklama: !!r.faturaAciklama, dekontOnceki: !!r.dekont && !!r.dekontOnceki, satirSeri: !!r.satirSeri,
-    sarrafIptal: !!r.sarraf && !!r.sarrafIptal, faturaIptal: !!r.perakende && !!r.faturaIptal, arbitraj: !!r.arbitraj };
+    sarrafIptal: !!r.sarraf && !!r.sarrafIptal, faturaIptal: !!r.perakende && !!r.faturaIptal, arbitraj: !!r.arbitraj,
+    devirAcilis: !!r.devirAcilis };
 }
 
 /**

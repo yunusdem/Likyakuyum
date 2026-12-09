@@ -14,6 +14,8 @@ import FirmaYedekSilme from "../components/FirmaYedekSilme";
 import LisansKoduIslemleri from "../components/LisansKoduIslemleri";
 import FirmaKurulum from "../components/FirmaKurulum";
 import FirmaVeriAktar from "../components/FirmaVeriAktar";
+import DevirPaneli from "../../components/devir/DevirPaneli";
+import { adminDevirApi } from "../services/devirApi";
 import UrunSecici, { UrunRozetleri } from "../components/UrunSecici";
 import { paketleriHazirla, secilebilirUrunler } from "../components/paketOrtak";
 import { DogrulamaRozeti, DURUM_ETIKETI, DurumRozeti, EpostaRozeti, KullaniciSayisi, LisansRozeti } from "../components/FirmaRozetleri";
@@ -34,6 +36,12 @@ const birYilSonra = () => {
   const d = new Date();
   d.setFullYear(d.getFullYear() + 1);
   return d.toISOString().slice(0, 10);
+};
+
+/** Devir sekmesi: API istemcisi firma değişmedikçe aynı kalır (panel her çizimde yeniden yüklemesin) */
+const FirmaDevir: React.FC<{ firmaId: number }> = ({ firmaId }) => {
+  const api = React.useMemo(() => adminDevirApi(firmaId), [firmaId]);
+  return <DevirPaneli api={api} admin />;
 };
 
 const FirmaDetayPage: React.FC = () => {
@@ -425,6 +433,13 @@ const FirmaDetayPage: React.FC = () => {
             {firma.baglantiModu === "cloud" && firma.durum !== "SILINECEK" && firma.durum !== "SILINDI" && (
               <Tab eventKey="veriAktar" title="Veri Aktar" mountOnEnter>
                 <FirmaVeriAktar firma={firma} />
+              </Tab>
+            )}
+
+            {/* Yıl sonu devri (docs/DEVIR_YOL_HARITASI.md): yalnız bulut */}
+            {firma.baglantiModu === "cloud" && firma.durum !== "SILINDI" && (
+              <Tab eventKey="devir" title="Devir" mountOnEnter>
+                <FirmaDevir firmaId={firma.firmaId} />
               </Tab>
             )}
 

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Alert, Button, Modal } from "react-bootstrap";
 import { IconAlertTriangle } from "@tabler/icons-react";
 import { useAuth } from "../../context/AuthContext";
+import DevirUyariBandi from "../devir/DevirUyariBandi";
 
 /** Uyarı eşikleri (K8): 30 gün kala bant, son 7 gün günde bir kez pencere. */
 export const BANT_GUN = 30;
@@ -13,8 +14,19 @@ export const bugunYerel = (): string => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
+/**
+ * Üst uyarı bantları: yıl sonu devri (docs/DEVIR_YOL_HARITASI.md K2 / K28) ve lisans. Bu bileşen iki yerleşimde de (sade ve tam) sayfanın
+ * üstünde durduğu için devir bandı da buradan çizilir.
+ */
+const LisansUyariBandi: React.FC = () => (
+  <>
+    <DevirUyariBandi />
+    <LisansBandi />
+  </>
+);
+
 /** Lisansın bitmesine az kaldığında üstte sarı bant ve son günlerde pencere (bulut ve kurulum). */
-const LisansUyariBandi: React.FC = () => {
+const LisansBandi: React.FC = () => {
   const { user } = useAuth();
   const kalan = user?.merkez?.lisansKalanGun;
   const iletisim = user?.merkez?.iletisim;

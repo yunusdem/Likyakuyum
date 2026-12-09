@@ -1,11 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Alert, Button, Card, Form, Modal, Spinner, Table } from "react-bootstrap";
+import { Alert, Badge, Button, Card, Form, Modal, Spinner, Table } from "react-bootstrap";
 import { IconPlus } from "@tabler/icons-react";
 import { adminApi, BulutDurum, FirmaDto, FirmaDurum } from "../services/adminApi";
 import FirmaFormu from "../components/FirmaFormu";
 import { DogrulamaRozeti, DurumRozeti, EpostaRozeti, KullaniciSayisi, LisansRozeti } from "../components/FirmaRozetleri";
 import { UrunRozetleri } from "../components/UrunSecici";
+import { devirListeDurumlari } from "../services/devirApi";
+import type { DevirListeDurumu } from "../../components/devir/devirTipleri";
+
+/** Yıl sonu devri işareti (docs/DEVIR_YOL_HARITASI.md K28) */
+const DevirRozeti: React.FC<{ d?: DevirListeDurumu }> = ({ d }) => {
+  if (!d) return null;
+  if (d.durum === "BEKLIYOR") return <Badge bg="warning" text="dark" title={`${d.yeniYil} yılına devir yapılmadı`}>Devir bekliyor</Badge>;
+  if (d.durum === "SURUYOR") return <Badge bg="info">Devir sürüyor</Badge>;
+  return (
+    <Badge bg="secondary" title={d.gecisYapildi ? "Yeni yıla geçildi" : "Geçiş 01.01 00:00'da"}>
+      {d.yeniYil} yılına devredildi{d.hedefFirmaKodu ? ` (${d.hedefFirmaKodu})` : ""}
+    </Badge>
+  );
+};
 
 type DurumFiltresi = "HEPSI" | FirmaDurum;
 
@@ -26,6 +40,7 @@ const FirmalarPage: React.FC = () => {
   const [kopyalandi, setKopyalandi] = useState(false);
   // Lisans ürünleri (docs/LISANS_URUN_PAKETLERI.md): firmaId → ürün kodları; paket tabloları yoksa boş
   const [urunler, setUrunler] = useState<Record<number, string[]>>({});
+  const [devirler, setDevirler] = useState<Record<number, DevirListeDurumu>>({});
 
   const ekleAc = async () => {
     setEkleAcik(true);
@@ -51,6 +66,7 @@ const FirmalarPage: React.FC = () => {
         .firmaUrunleri()
         .then(setUrunler)
         .catch(() => setUrunler({}));
+      devirListeDurumlari().then(setDevirler);
     } catch (err: any) {
       setHata(err?.message || "Firmalar getirilemedi.");
     } finally {
@@ -133,7 +149,7 @@ const FirmalarPage: React.FC = () => {
                     <td>{f.musteriNo || <span className="text-danger small">tanımlı değil</span>}</td>
                     <td>{f.unvan}</td>
                     <td>
-                      <DurumRozeti durum={f.durum} />
+                      <DurumRozeti durum={f.durum} /> <DevirRozeti d={devirler[f.firmaId]} />
                     </td>
                     <td>
                       <LisansRozeti firma={f} />

@@ -20,6 +20,8 @@ export interface MusteriVeritabani {
   firmaId: number;
   unvan: string;
   dbName: string;
+  /** Yıl sonu devri (K6): bu yıl devredildi ve geçiş yapıldı; varsayılan seçim en yeni yıl */
+  yeniYilFirmaId?: number;
 }
 
 /** Alan değiştirme: müşteri noya bağlı veritabanlarından kullanıcının geçebildiği biri (alanKodu: R2026_dvz → R2026) */

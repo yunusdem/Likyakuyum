@@ -28,7 +28,11 @@ import {
   IconDownload,
   IconEdit,
   IconX,
+  IconCalendarEvent,
 } from "@tabler/icons-react";
+import { useAuth } from "../../context/AuthContext";
+import DevirPaneli from "../../components/devir/DevirPaneli";
+import { firmaDevirApi } from "../../services/devirService";
 
 import ERPToolbar from "components/common/ERPToolbar";
 import { printReportTable } from "../../utils/printReport";
@@ -301,7 +305,12 @@ export const CompanyDefinitionsPage: React.FC = () => {
   };
 
   const [formData, setFormData] = useState<TodvzTanimDto>(emptyCompanyData);
-  const [activeTab, setActiveTab] = useState<string>("genel");
+  const { user } = useAuth();
+  // Yıl sonu devri sekmesi yalnız Sistem Yöneticisine (docs/DEVIR_YOL_HARITASI.md K16); ana ekran hatırlatması ?sekme=devir ile açar
+  const devirYetkisi = !!user?.isSysAdmin;
+  const [activeTab, setActiveTab] = useState<string>(() =>
+    devirYetkisi && new URLSearchParams(window.location.search).get("sekme") === "devir" ? "devir" : "genel"
+  );
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [alertSuccess, setAlertSuccess] = useState<string | null>(null);
@@ -1346,6 +1355,7 @@ export const CompanyDefinitionsPage: React.FC = () => {
     { key: "limitler", label: "Limit", icon: <IconScale size={14} className="me-1 flex-shrink-0" />, color: "#0891b2" },
     { key: "ebelge", label: "E-Server", icon: <IconFileCertificate size={14} className="me-1 flex-shrink-0" />, color: "#dc3545" },
     { key: "sistem", label: "Sistem", icon: <IconAdjustments size={14} className="me-1 flex-shrink-0" />, color: "#495057" },
+    ...(devirYetkisi ? [{ key: "devir", label: "Devir", icon: <IconCalendarEvent size={14} className="me-1 flex-shrink-0" />, color: "#6f42c1" }] : []),
   ];
 
   return (
@@ -1499,7 +1509,7 @@ export const CompanyDefinitionsPage: React.FC = () => {
                 <div className="text-muted small mt-2">Firma tanımları SQL sunucusundan yükleniyor...</div>
               </div>
             ) : (
-              <Tab.Content style={{ maxWidth: "760px" }}>
+              <Tab.Content style={{ maxWidth: activeTab === "devir" ? "1100px" : "760px" }}>
                 {/* ─── TAB 1: GENEL & FİRMA BİLGİLERİ ─── */}
                 <Tab.Pane eventKey="genel">
                   <Row className="g-3">
@@ -3225,6 +3235,13 @@ export const CompanyDefinitionsPage: React.FC = () => {
                     </Col>
                   </Row>
                 </Tab.Pane>
+
+                {/* ─── Yıl sonu devri (docs/DEVIR_YOL_HARITASI.md): yalnız Sistem Yöneticisi ─── */}
+                {devirYetkisi && (
+                  <Tab.Pane eventKey="devir" mountOnEnter>
+                    <DevirPaneli api={firmaDevirApi} admin={false} />
+                  </Tab.Pane>
+                )}
               </Tab.Content>
             )}
           </Card.Body>

@@ -8,6 +8,7 @@ import { AdisyonMutfakSqlRepository } from "../../models/adisyonMutfakSql.reposi
 import { GarsonAuthService } from "./garsonAuth.service.js";
 import { cihazOzeti } from "./adisyonPin.js";
 import { ekranKoduGecerli } from "./mutfakYonlendirme.js";
+import { aktifYilFirmasi } from "../devir/aktifYil.js";
 
 /**
  * Mutfak ekranı (KDS) girişi (docs/TICARI_ADISYON_YOL_HARITASI.md, TA30, D5): yöneticinin hazırlık yeri için ürettiği bağlantı
@@ -46,7 +47,9 @@ export const MutfakAuthService = {
     let p: MutfakJwt;
     try { p = jwt.verify(token, gizi()) as MutfakJwt; } catch { throw ApiError.unauthorized("Mutfak ekranı oturumu geçersiz. Bağlantıyı yeniden açın."); }
     if (p?.tur !== "MUTFAK" || !Number.isInteger(p.yer)) throw ApiError.unauthorized("Geçersiz oturum.");
-    const f = await GarsonAuthService.firma(Number(p.fid));
+    // Yıl sonu devri (K23): geçişten sonra ekran kendiliğinden yeni yılı gösterir (hazırlık yeri ve ekran anahtarı yeni yıla aynen geçer;
+    // jeton yenilenince yeni yılın kimliğini taşır)
+    const f = await GarsonAuthService.firma(await aktifYilFirmasi(Number(p.fid)));
     if (!f) throw new ApiError(HttpStatus.FORBIDDEN, "Firma Adisyon'a açık değil.", { kod: "MODUL_KAPALI" });
     const pool = await (await import("../../models/adisyonTanimSql.repository.js")).AdisyonTanimSqlRepository.havuz(f.ctx);
     const r = await pool.request().input("Y", p.yer).query(`SELECT RTRIM(AD) AS AD, EKRAN_ANAHTAR_OZET, AKTIF, EKRAN FROM dbo.TODVZ_ADISYON_HAZIRLIK WHERE YER_ID = @Y`);
