@@ -290,31 +290,44 @@ export const THEME_PRESETS: ThemePreset[] = [
 ];
 
 /**
- * Finds the matching preset ID based on current appearance or saved ID
+ * Finds the matching preset ID for the currently logged-in user.
+ * Priority: user's DB-saved themeId -> color match on user's DB appearance -> user-scoped localStorage cache.
  */
-export function getActivePresetId(appearance?: any): string {
+export function getActivePresetId(appearance?: any, userId?: string | number | null): string {
+  // 1. Öncelik: Kullanıcının veritabanında kayıtlı TEMA_ID değeri
+  const dbThemeId = appearance?.themeId;
+  if (dbThemeId && THEME_PRESETS.some((p) => p.id === dbThemeId)) {
+    return dbThemeId;
+  }
+
+  // 2. Kullanıcının veritabanındaki renklerinden eşleştir
+  if (appearance) {
+    const matched = THEME_PRESETS.find(
+      (p) =>
+        p.appearance.programBgColor?.toLowerCase() === appearance.programBgColor?.toLowerCase() &&
+        p.appearance.menuSelectedBgColor?.toLowerCase() === appearance.menuSelectedBgColor?.toLowerCase()
+    );
+    if (matched) return matched.id;
+  }
+
+  // 3. Yalnızca aynı kullanıcıya ait localStorage önbelleğini kullan (başka kullanıcının teması karışmasın)
   if (typeof window !== "undefined") {
-    const savedId = localStorage.getItem("kuyumcu_active_theme_id");
-    if (savedId && THEME_PRESETS.some((p) => p.id === savedId)) {
-      return savedId;
+    const currentUid = userId != null ? String(userId) : String(AuthService.getUser()?.id || "");
+    const cachedUid = localStorage.getItem("kuyumcu_active_appearance_user_id") || "";
+    if (currentUid && cachedUid === currentUid) {
+      const savedId = localStorage.getItem("kuyumcu_active_theme_id");
+      if (savedId && THEME_PRESETS.some((p) => p.id === savedId)) {
+        return savedId;
+      }
     }
   }
 
-  if (!appearance) return "saas-slate-indigo";
-
-  // Match by colors
-  const matched = THEME_PRESETS.find(
-    (p) =>
-      p.appearance.programBgColor?.toLowerCase() === appearance.programBgColor?.toLowerCase() &&
-      p.appearance.menuSelectedBgColor?.toLowerCase() === appearance.menuSelectedBgColor?.toLowerCase()
-  );
-
-  return matched ? matched.id : "saas-slate-indigo";
+  return "saas-slate-indigo";
 }
 
 /**
- * Applies a theme preset instantly:
- * 1. Writes to localStorage (appearance + active theme id + pano background)
+ * Applies a theme preset instantly for the logged-in user and persists to TODVZ_KULLANICI (TEMA_ID + colors/fonts):
+ * 1. Writes user-scoped cache to localStorage
  * 2. Emits kuyumcu_preview_appearance for instant 0ms DOM update
  * 3. Persists to backend via UserService.updateMyAppearance
  * 4. Refreshes auth profile
@@ -329,16 +342,20 @@ export async function applyThemePreset(
   const newAppearance = {
     ...currentUserAppearance,
     ...preset.appearance,
+    themeId: preset.id,
   };
 
-  // 1. Local Storage immediate save
+  // 1. Local Storage immediate save (kullanıcıya bağlı önbellek)
   try {
+    const storedUser = AuthService.getUser();
     localStorage.setItem("kuyumcu_active_appearance", JSON.stringify(newAppearance));
     localStorage.setItem("kuyumcu_active_theme_id", preset.id);
+    if (storedUser?.id != null) {
+      localStorage.setItem("kuyumcu_active_appearance_user_id", String(storedUser.id));
+    }
     if (newAppearance.programBgColor) {
       localStorage.setItem("pano_active_theme_bg", newAppearance.programBgColor);
     }
-    const storedUser = AuthService.getUser();
     if (storedUser) {
       storedUser.appearance = newAppearance;
       localStorage.setItem("kuyumcu_erp_user", JSON.stringify(storedUser));
@@ -371,11 +388,14 @@ export async function applyCustomAppearance(
   refreshUser?: () => Promise<void>
 ): Promise<void> {
   try {
+    const storedUser = AuthService.getUser();
     localStorage.setItem("kuyumcu_active_appearance", JSON.stringify(newAppearance));
+    if (storedUser?.id != null) {
+      localStorage.setItem("kuyumcu_active_appearance_user_id", String(storedUser.id));
+    }
     if (newAppearance.programBgColor) {
       localStorage.setItem("pano_active_theme_bg", newAppearance.programBgColor);
     }
-    const storedUser = AuthService.getUser();
     if (storedUser) {
       storedUser.appearance = newAppearance;
       localStorage.setItem("kuyumcu_erp_user", JSON.stringify(storedUser));

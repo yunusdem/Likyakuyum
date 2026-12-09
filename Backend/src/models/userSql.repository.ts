@@ -153,6 +153,11 @@ export class UserSqlRepository {
         END;
         UPDATE dbo.TODVZ_KULLANICI SET [SIDEBAR_GORUNUM] = 'classic' WHERE [SIDEBAR_GORUNUM] IS NULL OR LTRIM(RTRIM([SIDEBAR_GORUNUM])) = '';
 
+        IF COL_LENGTH('dbo.TODVZ_KULLANICI', 'TEMA_ID') IS NULL
+        BEGIN
+          ALTER TABLE dbo.TODVZ_KULLANICI ADD [TEMA_ID] VARCHAR(50) NULL;
+        END;
+
         IF COL_LENGTH('dbo.TODVZ_KULLANICI', 'ISCILIK_GIRIS_SEKLI') IS NULL
         BEGIN
           ALTER TABLE dbo.TODVZ_KULLANICI ADD [ISCILIK_GIRIS_SEKLI] TINYINT NOT NULL CONSTRAINT DF_TODVZ_KULLANICI_ISCILIK_GIRIS_SEKLI DEFAULT 0;
@@ -371,6 +376,7 @@ export class UserSqlRepository {
         sellHeaderBgColor: colorFromDb(entity.SATIS_FISI_BASLIK_ZEMIN_RENGI, "#e2e8f0"),
         sellHeaderTextColor: colorFromDb(entity.SATIS_FISI_BASLIK_YAZI_RENGI, "#000000"),
         sidebarStyle: (entity.SIDEBAR_GORUNUM && String(entity.SIDEBAR_GORUNUM).trim()) ? String(entity.SIDEBAR_GORUNUM).trim() : "classic",
+        themeId: (entity.TEMA_ID && String(entity.TEMA_ID).trim()) ? String(entity.TEMA_ID).trim() : null,
       },
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -721,6 +727,7 @@ export class UserSqlRepository {
 
       await UserSqlRepository.ensureSidebarColumn(pool);
       request.input("SIDEBAR_GORUNUM", sql.VarChar(30), (app?.sidebarStyle || "classic").slice(0, 30));
+      request.input("TEMA_ID", sql.VarChar(50), app?.themeId ? String(app.themeId).trim().slice(0, 50) : null);
 
       const insertQuery = `
         INSERT INTO [dbo].[TODVZ_KULLANICI] (
@@ -739,7 +746,7 @@ export class UserSqlRepository {
           [ALIS_ISTATISTIK_ID], [SATIS_ISTATISTIK_ID], [ARBITRAJ_ALIS_ISTATISTIK_ID], [ARBITRAJ_SATIS_ISTATISTIK_ID],
           [ENTEGRATOR_KULLANICI_ADI], [ENTEGRATOR_KULLANICI_SIFRESI], [E_BELGE_KULLANILIYOR],
           [MASAK_KULLANICI_ADI], [MASAK_KULLANICI_SIFRESI], [MASAK_UYARISI_VERSIN], [SUPHELI_ISLEMLER_YETKILISI],
-          [SAPMA_UYARISI_VERILMESIN], [GISE_KURU_DISINDA_OLABILIR], [CAPRAZ_KUR_KONTROLU_YOK], [SIDEBAR_GORUNUM],
+          [SAPMA_UYARISI_VERILMESIN], [GISE_KURU_DISINDA_OLABILIR], [CAPRAZ_KUR_KONTROLU_YOK], [SIDEBAR_GORUNUM], [TEMA_ID],
           [ISCILIK_GIRIS_SEKLI], [MILYEM_YETKISI], [MILYEM_TOLERANS_ORANI], [DOVIZ_ZIYNET_GIRIS_SEKLI], [ALTIN_HESAPLAMA_SEKLI], [YENI_FIS_ACMA_MODU], [PARA_USTU_VAR], [DOVIZ_FISI_SATIR_MODU], [SADECE_DOVIZ_FISI_GOREBILIR], [ONAY_ALINACAK_VEZNE_ID], [ONAY_ALINACAK_ISLEMLER],
           [VEZNE_SON_ISLEMLER_YETKISI], [KENDI_KAYITLARI_YETKISI], [CARI_SINIRLAMA_TIPI]
         )
@@ -759,7 +766,7 @@ export class UserSqlRepository {
           @ALIS_ISTATISTIK_ID, @SATIS_ISTATISTIK_ID, @ARBITRAJ_ALIS_ISTATISTIK_ID, @ARBITRAJ_SATIS_ISTATISTIK_ID,
           @ENTEGRATOR_KULLANICI_ADI, @ENTEGRATOR_KULLANICI_SIFRESI, @E_BELGE_KULLANILIYOR,
           @MASAK_KULLANICI_ADI, @MASAK_KULLANICI_SIFRESI, @MASAK_UYARISI_VERSIN, @SUPHELI_ISLEMLER_YETKILISI,
-          @SAPMA_UYARISI_VERILMESIN, @GISE_KURU_DISINDA_OLABILIR, @CAPRAZ_KUR_KONTROLU_YOK, @SIDEBAR_GORUNUM,
+          @SAPMA_UYARISI_VERILMESIN, @GISE_KURU_DISINDA_OLABILIR, @CAPRAZ_KUR_KONTROLU_YOK, @SIDEBAR_GORUNUM, @TEMA_ID,
           @ISCILIK_GIRIS_SEKLI, @MILYEM_YETKISI, @MILYEM_TOLERANS_ORANI, @DOVIZ_ZIYNET_GIRIS_SEKLI, @ALTIN_HESAPLAMA_SEKLI, @YENI_FIS_ACMA_MODU, @PARA_USTU_VAR, @DOVIZ_FISI_SATIR_MODU, @SADECE_DOVIZ_FISI_GOREBILIR, @ONAY_ALINACAK_VEZNE_ID, @ONAY_ALINACAK_ISLEMLER,
           @VEZNE_SON_ISLEMLER_YETKISI, @KENDI_KAYITLARI_YETKISI, @CARI_SINIRLAMA_TIPI
         );
@@ -888,6 +895,7 @@ export class UserSqlRepository {
 
       await UserSqlRepository.ensureSidebarColumn(pool);
       request.input("SIDEBAR_GORUNUM", sql.VarChar(30), (app?.sidebarStyle || "classic").slice(0, 30));
+      request.input("TEMA_ID", sql.VarChar(50), app?.themeId ? String(app.themeId).trim().slice(0, 50) : null);
 
       const updateQuery = `
         UPDATE [dbo].[TODVZ_KULLANICI]
@@ -955,6 +963,7 @@ export class UserSqlRepository {
           [GISE_KURU_DISINDA_OLABILIR] = @GISE_KURU_DISINDA_OLABILIR,
           [CAPRAZ_KUR_KONTROLU_YOK] = @CAPRAZ_KUR_KONTROLU_YOK,
           [SIDEBAR_GORUNUM] = @SIDEBAR_GORUNUM,
+          [TEMA_ID] = COALESCE(@TEMA_ID, [TEMA_ID]),
           [ISCILIK_GIRIS_SEKLI] = @ISCILIK_GIRIS_SEKLI,
           [MILYEM_YETKISI] = @MILYEM_YETKISI,
           [MILYEM_TOLERANS_ORANI] = @MILYEM_TOLERANS_ORANI,
@@ -1024,6 +1033,9 @@ export class UserSqlRepository {
       request.input("SATIS_FISI_BASLIK_ZEMIN_RENGI", sql.Int, colorToDb(appearance?.sellHeaderBgColor, 14803424));
       request.input("SATIS_FISI_BASLIK_YAZI_RENGI", sql.Int, colorToDb(appearance?.sellHeaderTextColor, 0));
       request.input("SIDEBAR_GORUNUM", sql.VarChar(30), (appearance?.sidebarStyle || "classic").slice(0, 30));
+      const hasThemeId = appearance && Object.prototype.hasOwnProperty.call(appearance, "themeId");
+      request.input("HAS_TEMA_ID", sql.Bit, hasThemeId ? 1 : 0);
+      request.input("TEMA_ID", sql.VarChar(50), appearance?.themeId ? String(appearance.themeId).trim().slice(0, 50) : null);
 
       const query = `
         UPDATE [dbo].[TODVZ_KULLANICI]
@@ -1044,7 +1056,8 @@ export class UserSqlRepository {
           [ALIS_FISI_BASLIK_YAZI_RENGI] = @ALIS_FISI_BASLIK_YAZI_RENGI,
           [SATIS_FISI_BASLIK_ZEMIN_RENGI] = @SATIS_FISI_BASLIK_ZEMIN_RENGI,
           [SATIS_FISI_BASLIK_YAZI_RENGI] = @SATIS_FISI_BASLIK_YAZI_RENGI,
-          [SIDEBAR_GORUNUM] = @SIDEBAR_GORUNUM
+          [SIDEBAR_GORUNUM] = @SIDEBAR_GORUNUM,
+          [TEMA_ID] = CASE WHEN @HAS_TEMA_ID = 1 THEN @TEMA_ID ELSE [TEMA_ID] END
         WHERE [KULLANICI_ID] = @userId;
 
         ${UserSqlRepository.BASE_SELECT}

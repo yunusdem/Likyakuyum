@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Modal, Form, Button, InputGroup } from "react-bootstrap";
-import { IconCalculator, IconX, IconCheck, IconBinoculars } from "@tabler/icons-react";
+import { Form, Button, InputGroup } from "react-bootstrap";
+import { IconCalculator, IconX, IconCheck, IconBinoculars, IconGripHorizontal } from "@tabler/icons-react";
 import { ParaItem } from "./DovizFisiPage";
 import LookupModal, { LookupColumn } from "../../components/common/LookupModal";
 import { parseDecimal, formatMiktar, parseKur } from "../../utils/numericInput";
@@ -46,6 +46,52 @@ export const TlHesabiModal: React.FC<TlHesabiModalProps> = ({
   const [paraSearchTerm, setParaSearchTerm] = useState<string>("");
   const hasEditedParaRef = useRef<boolean>(false);
 
+  // Sürüklenebilir konum (ilk açılışta sağ üstte, içerideki tablo görünür)
+  const MODAL_WIDTH = 320;
+  const getInitialTopRightPos = useCallback(() => {
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+    return {
+      x: Math.max(12, vw - MODAL_WIDTH - 20),
+      y: 64,
+    };
+  }, []);
+
+  const [pos, setPos] = useState<{ x: number; y: number }>(() => getInitialTopRightPos());
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+  const dragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Kapatma butonuna tıklandıysa sürükleme başlatma
+    if ((e.target as HTMLElement)?.closest("button")) return;
+    e.preventDefault();
+    dragOffsetRef.current = {
+      dx: e.clientX - pos.x,
+      dy: e.clientY - pos.y,
+    };
+    setIsDragging(true);
+  };
+
+  useEffect(() => {
+    if (!isDragging) return;
+    const handlePointerMove = (e: PointerEvent) => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const panelW = panelRef.current?.offsetWidth || MODAL_WIDTH;
+      const panelH = panelRef.current?.offsetHeight || 260;
+      const nextX = Math.min(Math.max(8, e.clientX - dragOffsetRef.current.dx), Math.max(8, vw - panelW - 8));
+      const nextY = Math.min(Math.max(8, e.clientY - dragOffsetRef.current.dy), Math.max(8, vh - Math.min(panelH, 60) - 8));
+      setPos({ x: nextX, y: nextY });
+    };
+    const handlePointerUp = () => setIsDragging(false);
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+    };
+  }, [isDragging]);
+
   const selectableParalar = paralar.filter((p) => {
     const k = (p.kod || "").toUpperCase().trim();
     return k !== "TL" && k !== "TRY" && k !== "TRL";
@@ -56,9 +102,10 @@ export const TlHesabiModal: React.FC<TlHesabiModalProps> = ({
   const kurInputRef = useRef<HTMLInputElement | null>(null);
   const tamamBtnRef = useRef<HTMLButtonElement | null>(null);
 
-  // Modal açıldığında varsayılan para ve kur hazırla, TL miktarı inputuna odaklan
+  // Modal açıldığında varsayılan para ve kur hazırla, sağ üst konuma al, TL miktarı inputuna odaklan
   useEffect(() => {
     if (show) {
+      setPos(getInitialTopRightPos());
       setTlMiktariStr("0");
       setParaSearchTerm("");
       hasEditedParaRef.current = false;
@@ -173,271 +220,275 @@ export const TlHesabiModal: React.FC<TlHesabiModalProps> = ({
     },
   ];
 
+  if (!show) return null;
+
   return (
     <>
-      <Modal
-        show={show}
-        onHide={onClose}
-        centered
-        backdrop="static"
-        dialogClassName="modal-tl-hesabi-dialog"
-        contentClassName="p-0 border-0 shadow-2xl rounded-2 overflow-hidden"
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-label="TL Hesabı"
+        style={{
+          position: "fixed",
+          left: `${pos.x}px`,
+          top: `${pos.y}px`,
+          width: `${MODAL_WIDTH}px`,
+          maxWidth: "calc(100vw - 16px)",
+          zIndex: 1055,
+          border: "1.5px solid #475569",
+          borderRadius: "6px",
+          backgroundColor: "#f8fafc",
+          boxShadow: "0 14px 36px -6px rgba(15, 23, 42, 0.38)",
+          overflow: "hidden",
+        }}
       >
+        {/* Sürüklenebilir Başlık Çubuğu */}
         <div
-          className="d-flex flex-column"
+          onPointerDown={handleHeaderPointerDown}
+          className="d-flex align-items-center justify-content-between px-2.5 py-1.5"
           style={{
-            border: "1px solid #475569",
-            borderRadius: "4px",
-            backgroundColor: "#f8fafc",
-            boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.45)",
-            width: "100%",
-            maxWidth: "480px",
-            margin: "0 auto",
+            backgroundColor: "#e2e8f0",
+            borderBottom: "1px solid #94a3b8",
+            cursor: isDragging ? "grabbing" : "grab",
+            userSelect: "none",
+            touchAction: "none",
           }}
+          title="Sürükleyerek sağa sola taşıyabilirsiniz"
         >
-          {/* Başlık Çubuğu */}
-          <div
-            className="d-flex align-items-center justify-content-between px-3 py-2"
-            style={{
-              backgroundColor: "#e2e8f0",
-              borderBottom: "1px solid #94a3b8",
-              cursor: "default",
-              userSelect: "none",
-            }}
-          >
-            <div className="d-flex align-items-center gap-2">
-              <div
-                className="d-flex align-items-center justify-content-center rounded-circle"
-                style={{ width: "22px", height: "22px", backgroundColor: "#10b981", color: "#fff" }}
-              >
-                <IconCalculator size={14} />
-              </div>
-              <span className="fw-bold text-dark" style={{ fontSize: "13.5px" }}>
-                TL Hesabı
-              </span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-sm p-0 d-flex align-items-center justify-content-center border"
-              style={{
-                width: "24px",
-                height: "22px",
-                backgroundColor: "#f8fafc",
-                borderColor: "#cbd5e1",
-                borderRadius: "3px",
-              }}
-              onClick={onClose}
-              title="Kapat (ESC)"
+          <div className="d-flex align-items-center gap-1.5">
+            <div
+              className="d-flex align-items-center justify-content-center rounded-circle"
+              style={{ width: "20px", height: "20px", backgroundColor: "#10b981", color: "#fff" }}
             >
-              <IconX size={14} className="text-dark" />
-            </button>
+              <IconCalculator size={13} />
+            </div>
+            <span className="fw-bold text-dark" style={{ fontSize: "12.5px" }}>
+              TL Hesabı
+            </span>
+            <IconGripHorizontal size={14} className="text-secondary ms-1 opacity-75" />
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm p-0 d-flex align-items-center justify-content-center border"
+            style={{
+              width: "22px",
+              height: "20px",
+              backgroundColor: "#f8fafc",
+              borderColor: "#cbd5e1",
+              borderRadius: "3px",
+            }}
+            onClick={onClose}
+            title="Kapat (ESC)"
+          >
+            <IconX size={13} className="text-dark" />
+          </button>
+        </div>
+
+        {/* Kompakt Modal Form Gövdesi */}
+        <div className="p-2.5" style={{ backgroundColor: "#f1f5f9" }}>
+          {/* 1. TL Miktarı */}
+          <div className="d-flex align-items-center mb-2">
+            <label
+              className="fw-semibold text-secondary mb-0 flex-shrink-0"
+              style={{ width: "82px", fontSize: "12px" }}
+            >
+              TL miktarı
+            </label>
+            <div className="flex-grow-1">
+              <Form.Control
+                ref={tlInputRef}
+                type="text"
+                size="sm"
+                className="text-end font-monospace fw-bold"
+                style={{
+                  fontSize: "13px",
+                  borderColor: "#3b82f6",
+                  backgroundColor: "#ffffff",
+                  padding: "4px 8px",
+                }}
+                value={tlMiktariStr}
+                onChange={(e) => {
+                  const input = e.target;
+                  let rawVal = input.value;
+                  if (rawVal.length > 1 && rawVal.startsWith("0") && !rawVal.startsWith("0,") && !rawVal.startsWith("0.")) {
+                    rawVal = rawVal.replace(/^0+/, "") || "0";
+                  }
+                  const isAtEnd = (input.selectionStart ?? rawVal.length) >= rawVal.length - 1;
+                  const formatted = formatMiktar(rawVal);
+                  setTlMiktariStr(formatted);
+                  if (isAtEnd) {
+                    requestAnimationFrame(() => {
+                      input.setSelectionRange(formatted.length, formatted.length);
+                    });
+                  }
+                }}
+                onBlur={(e) => {
+                  const val = e.target.value.trim();
+                  if (val !== "") {
+                    setTlMiktariStr(formatMiktar(val));
+                  }
+                }}
+                onFocus={(e) => e.target.select()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    dovizKodInputRef.current?.focus();
+                    dovizKodInputRef.current?.select();
+                  }
+                }}
+              />
+            </div>
           </div>
 
-          {/* Modal Form Gövdesi */}
-          <div className="p-4" style={{ backgroundColor: "#f1f5f9" }}>
-            {/* 1. TL Miktarı */}
-            <div className="d-flex align-items-center mb-3">
-              <label
-                className="fw-semibold text-secondary mb-0"
-                style={{ width: "120px", fontSize: "13px" }}
-              >
-                TL miktarı
-              </label>
-              <div className="flex-grow-1">
+          {/* 2. Döviz Kodu */}
+          <div className="d-flex align-items-center mb-2">
+            <label
+              className="fw-semibold text-secondary mb-0 flex-shrink-0"
+              style={{ width: "82px", fontSize: "12px" }}
+            >
+              Döviz kodu
+            </label>
+            <div className="flex-grow-1">
+              <InputGroup size="sm">
                 <Form.Control
-                  ref={tlInputRef}
+                  ref={dovizKodInputRef}
                   type="text"
-                  size="sm"
-                  className="text-end font-monospace fw-bold"
-                  style={{
-                    fontSize: "14px",
-                    borderColor: "#3b82f6",
-                    backgroundColor: "#ffffff",
-                    padding: "6px 10px",
-                  }}
-                  value={tlMiktariStr}
+                  className="font-monospace fw-bold text-uppercase"
+                  style={{ fontSize: "12.5px", padding: "4px 8px" }}
+                  value={selectedParaKod}
                   onChange={(e) => {
-                    const input = e.target;
-                    let rawVal = input.value;
-                    if (rawVal.length > 1 && rawVal.startsWith("0") && !rawVal.startsWith("0,") && !rawVal.startsWith("0.")) {
-                      rawVal = rawVal.replace(/^0+/, "") || "0";
-                    }
-                    const isAtEnd = (input.selectionStart ?? rawVal.length) >= rawVal.length - 1;
-                    const formatted = formatMiktar(rawVal);
-                    setTlMiktariStr(formatted);
-                    if (isAtEnd) {
-                      requestAnimationFrame(() => {
-                        input.setSelectionRange(formatted.length, formatted.length);
-                      });
-                    }
-                  }}
-                  onBlur={(e) => {
-                    const val = e.target.value.trim();
-                    if (val !== "") {
-                      setTlMiktariStr(formatMiktar(val));
+                    const val = e.target.value.toUpperCase();
+                    hasEditedParaRef.current = true;
+                    setSelectedParaKod(val);
+                    const matched = selectableParalar.find((p) => p.kod.toUpperCase() === val.trim());
+                    if (matched) {
+                      const rate = resolveCurrencyRate(matched, tip, kurTuru);
+                      if (rate > 0) setKurStr(rate.toFixed(kurKurusSayisi));
                     }
                   }}
                   onFocus={(e) => e.target.select()}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      dovizKodInputRef.current?.focus();
-                      dovizKodInputRef.current?.select();
+                      const term = selectedParaKod.trim();
+                      if (!term) {
+                        setParaSearchTerm("");
+                        setShowParaLookup(true);
+                        return;
+                      }
+                      const lowerTerm = term.toLowerCase();
+                      const exactMatch = selectableParalar.find(
+                        (p) => p.kod.toLowerCase().trim() === lowerTerm
+                      );
+                      if (!hasEditedParaRef.current && exactMatch) {
+                        kurInputRef.current?.focus();
+                        kurInputRef.current?.select();
+                        return;
+                      }
+                      const matches = selectableParalar.filter(
+                        (p) =>
+                          p.kod.toLowerCase().includes(lowerTerm) ||
+                          p.ad.toLowerCase().includes(lowerTerm)
+                      );
+                      if (matches.length === 1) {
+                        handleParaSelect(matches[0]);
+                      } else {
+                        setParaSearchTerm(term);
+                        setShowParaLookup(true);
+                      }
                     }
                   }}
                 />
-              </div>
-            </div>
-
-            {/* 2. Döviz Kodu */}
-            <div className="d-flex align-items-center mb-3">
-              <label
-                className="fw-semibold text-secondary mb-0"
-                style={{ width: "120px", fontSize: "13px" }}
-              >
-                Döviz kodu
-              </label>
-              <div className="flex-grow-1">
-                <InputGroup size="sm">
-                  <Form.Control
-                    ref={dovizKodInputRef}
-                    type="text"
-                    className="font-monospace fw-bold text-uppercase"
-                    style={{ fontSize: "13.5px", padding: "6px 10px" }}
-                    value={selectedParaKod}
-                    onChange={(e) => {
-                      const val = e.target.value.toUpperCase();
-                      hasEditedParaRef.current = true;
-                      setSelectedParaKod(val);
-                      const matched = selectableParalar.find((p) => p.kod.toUpperCase() === val.trim());
-                      if (matched) {
-                        const rate = resolveCurrencyRate(matched, tip, kurTuru);
-                        if (rate > 0) setKurStr(rate.toFixed(kurKurusSayisi));
-                      }
-                    }}
-                    onFocus={(e) => e.target.select()}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        const term = selectedParaKod.trim();
-                        if (!term) {
-                          setParaSearchTerm("");
-                          setShowParaLookup(true);
-                          return;
-                        }
-                        const lowerTerm = term.toLowerCase();
-                        const exactMatch = selectableParalar.find(
-                          (p) => p.kod.toLowerCase().trim() === lowerTerm
-                        );
-                        if (!hasEditedParaRef.current && exactMatch) {
-                          kurInputRef.current?.focus();
-                          kurInputRef.current?.select();
-                          return;
-                        }
-                        const matches = selectableParalar.filter(
-                          (p) =>
-                            p.kod.toLowerCase().includes(lowerTerm) ||
-                            p.ad.toLowerCase().includes(lowerTerm)
-                        );
-                        if (matches.length === 1) {
-                          handleParaSelect(matches[0]);
-                        } else {
-                          setParaSearchTerm(term);
-                          setShowParaLookup(true);
-                        }
-                      }
-                    }}
-                  />
-                  <Button
-                    variant="outline-secondary"
-                    className="px-2.5"
-                    onClick={() => {
-                      setParaSearchTerm("");
-                      setShowParaLookup(true);
-                    }}
-                    title="Para Seç (Dürbün)"
-                  >
-                    <IconBinoculars size={14} />
-                  </Button>
-                </InputGroup>
-              </div>
-            </div>
-
-            {/* 3. Kur */}
-            <div className="d-flex align-items-center mb-3">
-              <label
-                className="fw-semibold text-secondary mb-0"
-                style={{ width: "120px", fontSize: "13px" }}
-              >
-                Kur
-              </label>
-              <div className="flex-grow-1">
-                <Form.Control
-                  ref={kurInputRef}
-                  type="text"
-                  size="sm"
-                  className="text-end font-monospace fw-semibold"
-                  style={{ fontSize: "13.5px", padding: "6px 10px" }}
-                  value={kurStr}
-                  onChange={(e) => {
-                    let val = e.target.value.replace(/[^0-9.,]/g, "");
-                    const parts = val.split(/[.,]/);
-                    if (parts.length > 2) val = parts[0] + "." + parts.slice(1).join("");
-                    setKurStr(val);
+                <Button
+                  variant="outline-secondary"
+                  className="px-2"
+                  onClick={() => {
+                    setParaSearchTerm("");
+                    setShowParaLookup(true);
                   }}
-                  onFocus={(e) => e.target.select()}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      tamamBtnRef.current?.focus();
-                    }
-                  }}
-                />
-              </div>
+                  title="Para Seç (Dürbün)"
+                >
+                  <IconBinoculars size={13} />
+                </Button>
+              </InputGroup>
             </div>
+          </div>
 
-            {/* 4. Miktar */}
-            <div className="d-flex align-items-center mb-4">
-              <label
-                className="fw-semibold text-secondary mb-0"
-                style={{ width: "120px", fontSize: "13px" }}
-              >
-                Miktar
-              </label>
-              <div className="flex-grow-1">
-                <Form.Control
-                  type="text"
-                  size="sm"
-                  readOnly
-                  className="text-end font-monospace fw-bold bg-white"
-                  style={{ fontSize: "13.5px", color: "#0f172a", borderColor: "#cbd5e1", padding: "6px 10px" }}
-                  value={miktarStr}
-                />
-              </div>
-            </div>
-
-            {/* Tamam Butonu */}
-            <div className="d-flex justify-content-center pt-3 border-top">
-              <Button
-                ref={tamamBtnRef}
-                variant="light"
-                className="d-flex align-items-center justify-content-center gap-2 px-4 py-2 border shadow-xs fw-semibold"
-                style={{
-                  minWidth: "140px",
-                  borderColor: "#94a3b8",
-                  backgroundColor: "#ffffff",
-                  fontSize: "13px",
+          {/* 3. Kur */}
+          <div className="d-flex align-items-center mb-2">
+            <label
+              className="fw-semibold text-secondary mb-0 flex-shrink-0"
+              style={{ width: "82px", fontSize: "12px" }}
+            >
+              Kur
+            </label>
+            <div className="flex-grow-1">
+              <Form.Control
+                ref={kurInputRef}
+                type="text"
+                size="sm"
+                className="text-end font-monospace fw-semibold"
+                style={{ fontSize: "12.5px", padding: "4px 8px" }}
+                value={kurStr}
+                onChange={(e) => {
+                  let val = e.target.value.replace(/[^0-9.,]/g, "");
+                  const parts = val.split(/[.,]/);
+                  if (parts.length > 2) val = parts[0] + "." + parts.slice(1).join("");
+                  setKurStr(val);
                 }}
-                onClick={handleTamam}
-                disabled={!selectedPara || tlMiktariNum <= 0 || kurNum <= 0}
-              >
-                <IconCheck size={18} className="text-success stroke-2" />
-                <span>Tamam (F1)</span>
-              </Button>
+                onFocus={(e) => e.target.select()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    tamamBtnRef.current?.focus();
+                  }
+                }}
+              />
             </div>
+          </div>
+
+          {/* 4. Miktar */}
+          <div className="d-flex align-items-center mb-2.5">
+            <label
+              className="fw-semibold text-secondary mb-0 flex-shrink-0"
+              style={{ width: "82px", fontSize: "12px" }}
+            >
+              Miktar
+            </label>
+            <div className="flex-grow-1">
+              <Form.Control
+                type="text"
+                size="sm"
+                readOnly
+                className="text-end font-monospace fw-bold bg-white"
+                style={{ fontSize: "12.5px", color: "#0f172a", borderColor: "#cbd5e1", padding: "4px 8px" }}
+                value={miktarStr}
+              />
+            </div>
+          </div>
+
+          {/* Tamam Butonu */}
+          <div className="d-flex justify-content-center pt-2 border-top">
+            <Button
+              ref={tamamBtnRef}
+              variant="light"
+              size="sm"
+              className="d-flex align-items-center justify-content-center gap-1.5 px-3 py-1 border shadow-xs fw-semibold"
+              style={{
+                minWidth: "120px",
+                borderColor: "#94a3b8",
+                backgroundColor: "#ffffff",
+                fontSize: "12px",
+              }}
+              onClick={handleTamam}
+              disabled={!selectedPara || tlMiktariNum <= 0 || kurNum <= 0}
+            >
+              <IconCheck size={15} className="text-success stroke-2" />
+              <span>Tamam (F1)</span>
+            </Button>
           </div>
         </div>
-      </Modal>
+      </div>
 
       {/* Para Seçim Modalı (Dürbün) */}
       <LookupModal<ParaItem>

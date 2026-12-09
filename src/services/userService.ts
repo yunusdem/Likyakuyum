@@ -145,6 +145,7 @@ export interface UserProfileDto {
     sellHeaderBgColor: string;
     sellHeaderTextColor: string;
     sidebarStyle?: string;
+    themeId?: string | null;
   };
 }
 

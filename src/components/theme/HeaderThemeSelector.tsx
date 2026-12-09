@@ -37,7 +37,7 @@ export const HeaderThemeSelector: React.FC = () => {
   const { user, refreshUser } = useAuth();
   const [showModal, setShowModal] = useState<boolean>(false);
 
-  const activePresetId = getActivePresetId(user?.appearance);
+  const activePresetId = getActivePresetId(user?.appearance, user?.id);
   const activePreset = THEME_PRESETS.find((p) => p.id === activePresetId) || THEME_PRESETS[0];
 
   const handleSelect = async (preset: ThemePreset) => {

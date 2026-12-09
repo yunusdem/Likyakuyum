@@ -59,6 +59,7 @@ const appearanceThemeSchema = z.object({
   sellHeaderTextColor: z.string().default("#000000"),
 
   sidebarStyle: z.string().default("classic"),
+  themeId: z.string().nullable().optional(),
 });
 
 export const createUserSchema = z.object({

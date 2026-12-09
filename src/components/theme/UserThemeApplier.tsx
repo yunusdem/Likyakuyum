@@ -151,41 +151,57 @@ export const UserThemeApplier: React.FC = () => {
   const { user } = useAuth();
 
   useEffect(() => {
-    // 1. Initial mount check: apply cached appearance immediately to avoid any color flash on page reload
+    // 1. Initial mount check: yalnız aynı kullanıcının önbelleğini uygula (başka kullanıcının teması karışmasın)
     try {
+      const storedUserRaw = localStorage.getItem("kuyumcu_erp_user");
+      const storedUid = storedUserRaw ? String(JSON.parse(storedUserRaw)?.id || "") : "";
+      const cachedUid = localStorage.getItem("kuyumcu_active_appearance_user_id") || "";
       const cached = localStorage.getItem("kuyumcu_active_appearance");
-      if (cached) {
+      if (cached && storedUid && cachedUid === storedUid) {
         applyAppearanceToDOM(JSON.parse(cached));
         return;
       }
     } catch {}
 
     applyAppearanceToDOM(user?.appearance);
-    if (user?.appearance) {
+    if (user?.appearance && user?.id != null) {
       try {
         localStorage.setItem("kuyumcu_active_appearance", JSON.stringify(user.appearance));
+        localStorage.setItem("kuyumcu_active_appearance_user_id", String(user.id));
+        if (user.appearance.themeId) {
+          localStorage.setItem("kuyumcu_active_theme_id", user.appearance.themeId);
+        } else {
+          localStorage.removeItem("kuyumcu_active_theme_id");
+        }
       } catch {}
     }
   }, []);
 
   useEffect(() => {
-    // 2. When auth user profile loads or updates
-    if (user?.appearance) {
-      const cached = localStorage.getItem("kuyumcu_active_appearance");
-      if (cached) {
-        try {
-          applyAppearanceToDOM(JSON.parse(cached));
-        } catch {
-          applyAppearanceToDOM(user.appearance);
-        }
-      } else {
-        applyAppearanceToDOM(user.appearance);
-        try {
-          localStorage.setItem("kuyumcu_active_appearance", JSON.stringify(user.appearance));
-        } catch {}
-      }
+    // 2. Oturum açan kullanıcı değiştiğinde veya profil güncellendiğinde veritabanındaki kullanıcıya özel temayı uygula
+    if (!user) {
+      try {
+        localStorage.removeItem("kuyumcu_active_appearance");
+        localStorage.removeItem("kuyumcu_active_theme_id");
+        localStorage.removeItem("kuyumcu_active_appearance_user_id");
+      } catch {}
+      applyAppearanceToDOM(undefined);
+      return;
     }
-  }, [user?.appearance]);
+
+    if (user.appearance) {
+      applyAppearanceToDOM(user.appearance);
+      try {
+        localStorage.setItem("kuyumcu_active_appearance", JSON.stringify(user.appearance));
+        localStorage.setItem("kuyumcu_active_appearance_user_id", String(user.id));
+        if (user.appearance.themeId) {
+          localStorage.setItem("kuyumcu_active_theme_id", user.appearance.themeId);
+        } else {
+          localStorage.removeItem("kuyumcu_active_theme_id");
+        }
+      } catch {}
+    }
+  }, [user?.id, user?.appearance]);
 
   useEffect(() => {
     // 3. Global listener for live theme events (direct DOM manipulation, no React state conflict)
@@ -194,6 +210,12 @@ export const UserThemeApplier: React.FC = () => {
         applyAppearanceToDOM(e.detail);
         try {
           localStorage.setItem("kuyumcu_active_appearance", JSON.stringify(e.detail));
+          if (user?.id != null) {
+            localStorage.setItem("kuyumcu_active_appearance_user_id", String(user.id));
+          }
+          if (e.detail.themeId) {
+            localStorage.setItem("kuyumcu_active_theme_id", e.detail.themeId);
+          }
         } catch {}
       }
     };
@@ -201,7 +223,7 @@ export const UserThemeApplier: React.FC = () => {
     return () => {
       window.removeEventListener("kuyumcu_preview_appearance" as any, handlePreview);
     };
-  }, []);
+  }, [user?.id]);
 
   return (
     <style>{`

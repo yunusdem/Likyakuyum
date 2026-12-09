@@ -43,6 +43,7 @@ export interface UserAppearanceTheme {
   sellHeaderTextColor: string;
 
   sidebarStyle?: "hover" | "classic" | "flyout" | "topbar" | "dual" | "drawer" | string;
+  themeId?: string | null;
 }
 
 export interface UserModel {
@@ -201,6 +202,7 @@ export interface TodvzKullaniciEntity {
   GISE_KURU_DISINDA_OLABILIR?: number | boolean | null;
   CAPRAZ_KUR_KONTROLU_YOK?: number | boolean | null;
   SIDEBAR_GORUNUM?: string | null;
+  TEMA_ID?: string | null;
   ISCILIK_GIRIS_SEKLI?: number | null;
   DOVIZ_ZIYNET_GIRIS_SEKLI?: number | null;
   ALTIN_HESAPLAMA_SEKLI?: number | null;
