@@ -533,18 +533,84 @@ export class CariSqlRepository {
       // 5. Meslekler (TODVZ_TABLO_MADDESI TUR = 9)
       const meslekList = items.filter((x: any) => x.tur === 9);
 
-      // 6. Banka Hesapları (TODVZ_CARI_KART'tan 102 veya banka kartları)
+      // 6. Banka Hesapları — Yalnızca I- Banka Hesap Kartları (TODVZ_BANKA) içindeki aktif kayıtlar.
+      //    TODVZ_FIS.BANKA_HESABI_ID FK'si TODVZ_CARI_KART'a bağlı olduğundan her TODVZ_BANKA kaydının
+      //    TODVZ_CARI_KART karşılığı yoksa otomatik oluşturulur ve id = CARI_KART_ID döner.
       let bankaList: any[] = [];
       try {
-        const res = await pool.request().query(`
-          SELECT CARI_KART_ID as id, KOD as kod, AD as ad, AD as unvan,
-                 ISNULL(EPOSTA, '') as eposta,
-                 ISNULL(TELEFON, '') as telefon
-          FROM [dbo].[TODVZ_CARI_KART]
-          WHERE KOD LIKE '102%' OR AD LIKE '%BANK%'
-          ORDER BY KOD ASC
+        const allCariRes = await pool.request().query(`
+          SELECT CARI_KART_ID as id,
+                 LTRIM(RTRIM(ISNULL(KOD, ''))) as kod,
+                 LTRIM(RTRIM(ISNULL(AD, ''))) as ad
+          FROM [dbo].[TODVZ_CARI_KART] WITH (NOLOCK)
         `);
-        bankaList = res.recordset || [];
+        const cariMapByKod = new Map<string, number>();
+        const cariMapByAd = new Map<string, number>();
+        for (const c of allCariRes.recordset || []) {
+          const cid = Number(c.id);
+          if (!cid) continue;
+          if (c.kod) cariMapByKod.set(String(c.kod).toUpperCase(), cid);
+          if (c.ad) cariMapByAd.set(String(c.ad).toUpperCase(), cid);
+        }
+
+        const ensureCariForBank = async (kodRaw: string, adRaw: string): Promise<number | null> => {
+          const bKod = kodRaw.trim();
+          const bAd = adRaw.trim();
+          if (!bKod && !bAd) return null;
+          const byKod = bKod ? cariMapByKod.get(bKod.toUpperCase()) : undefined;
+          if (byKod) return byKod;
+          const byAd = bAd ? cariMapByAd.get(bAd.toUpperCase()) : undefined;
+          if (byAd) return byAd;
+          try {
+            const created = await CariSqlRepository.saveViaProcedure(
+              { kod: bKod || bAd.slice(0, 20), ad: bAd || bKod, kisilikTipi: 1 } as any,
+              null,
+              dbContext
+            );
+            const newId = Number(created?.id || 0);
+            if (newId > 0) {
+              if (bKod) cariMapByKod.set(bKod.toUpperCase(), newId);
+              if (bAd) cariMapByAd.set(bAd.toUpperCase(), newId);
+              return newId;
+            }
+          } catch (syncErr: any) {
+            logger.warn(`[getLookups] TODVZ_BANKA cari senkronizasyon uyarısı (${bKod} - ${bAd}): ${syncErr?.message}`);
+          }
+          return null;
+        };
+
+        const bankaTableRes = await pool.request().query(`
+          IF OBJECT_ID('dbo.TODVZ_BANKA', 'U') IS NOT NULL
+          SELECT
+            b.BANKA_ID AS bankaId,
+            LTRIM(RTRIM(ISNULL(b.HESAP_NO, ''))) AS hesapNo,
+            LTRIM(RTRIM(ISNULL(b.HESAP_ADI, ''))) AS hesapAdi,
+            LTRIM(RTRIM(ISNULL(b.IBAN, ''))) AS iban,
+            LTRIM(RTRIM(ISNULL(b.SUBE_ADI, ''))) AS subeAdi,
+            COALESCE(LTRIM(RTRIM(c.AD)), LTRIM(RTRIM(tm.AD)), '') AS bankaAdi
+          FROM [dbo].[TODVZ_BANKA] b WITH (NOLOCK)
+          LEFT JOIN [dbo].[TODVZ_TABLO_MADDESI] tm WITH (NOLOCK) ON tm.TABLO_MADDESI_ID = b.BANKA_ADI_ID
+          LEFT JOIN [dbo].[TODVZ_CARI_KART] c WITH (NOLOCK) ON c.CARI_KART_ID = b.BANKA_ADI_ID
+          ORDER BY b.HESAP_NO ASC, b.HESAP_ADI ASC
+        `);
+
+        for (const b of bankaTableRes.recordset || []) {
+          const hNo = String(b.hesapNo || "").trim();
+          const hAd = String(b.hesapAdi || "").trim();
+          const cid = await ensureCariForBank(hNo, hAd);
+          if (cid) {
+            bankaList.push({
+              id: cid,
+              kod: hNo,
+              ad: hAd || hNo,
+              unvan: hAd || hNo,
+              iban: b.iban || "",
+              subeAdi: b.subeAdi || "",
+              bankaAdi: b.bankaAdi || "",
+              kaynak: "banka",
+            });
+          }
+        }
       } catch (err: any) {
         logger.warn(`[getLookups] Banka listesi error: ${err.message}`);
       }

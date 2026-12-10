@@ -20,6 +20,8 @@ export interface BankaHesapItem {
   eklemeZamani?: string | null;
   guncelleyenId?: number | null;
   guncellemeZamani?: string | null;
+  /** Kaynak bölümü: banka (I- Banka Hesap Kartları), cari (A- Cari Kart Kayıt), hesap (A- Hesap Kayıt) */
+  kaynak?: "banka" | "cari" | "hesap";
 }
 
 export interface SaveBankaHesapPayload {

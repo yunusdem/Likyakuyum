@@ -646,7 +646,7 @@ export const DovizFisiPage: React.FC = () => {
     vergiDairesiList: { id: number; kod?: string; ad: string }[];
     meslekList: { id: number; kod?: string; ad: string }[];
     hukukiYapiList: { id: number; kod?: string; ad: string }[];
-    bankaList: { id: number; kod?: string; ad: string; iban?: string; hesapNo?: string; bankaAdi?: string; subeAdi?: string; unvan?: string }[];
+    bankaList: { id: number; kod?: string; ad: string; iban?: string; hesapNo?: string; bankaAdi?: string; subeAdi?: string; unvan?: string; kaynak?: "banka" | "cari" | "hesap" }[];
   }>({
     ulkeList: DEFAULT_ULKELER,
     uyrukList: DEFAULT_ULKELER,
@@ -1022,6 +1022,36 @@ export const DovizFisiPage: React.FC = () => {
   const [showVezneBakiyeModal, setShowVezneBakiyeModal] = useState<boolean>(false);
   const [showVezneTransferModal, setShowVezneTransferModal] = useState<boolean>(false);
   const [showBankaTlHesabiModal, setShowBankaTlHesabiModal] = useState<boolean>(false);
+
+  const refreshBankaList = useCallback(async () => {
+    try {
+      const lk = await CariService.getLookups(true);
+      setLookupData((prev) => ({ ...prev, bankaList: lk?.bankaList || [] }));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Shift+F5 (Banka TL Hesabı) açıldığında veya I- Banka Hesap Kartları'nda kayıt eklendiğinde/silindiğinde listeyi anında tazele
+  useEffect(() => {
+    if (!showBankaTlHesabiModal) return;
+    void refreshBankaList();
+  }, [showBankaTlHesabiModal, refreshBankaList]);
+
+  useEffect(() => {
+    const onLocalUpdate = () => void refreshBankaList();
+    const onStorageUpdate = (e: StorageEvent) => {
+      if (e.key === "likya_banka_kartlari_updated") {
+        void refreshBankaList();
+      }
+    };
+    window.addEventListener("likya-banka-kartlari-updated", onLocalUpdate);
+    window.addEventListener("storage", onStorageUpdate);
+    return () => {
+      window.removeEventListener("likya-banka-kartlari-updated", onLocalUpdate);
+      window.removeEventListener("storage", onStorageUpdate);
+    };
+  }, [refreshBankaList]);
   const [bankaAciklama, setBankaAciklama] = useState<string>("");
   const [bankaDagitimSatirlari, setBankaDagitimSatirlari] = useState<Array<{ bankaId: number; bankaAdi: string; tutar: number; aciklama: string }>>([]);
   const [vezneNakitTutari, setVezneNakitTutari] = useState<number | null>(null);
@@ -1456,10 +1486,7 @@ export const DovizFisiPage: React.FC = () => {
         vergiDairesiList: cariLk?.vergiDairesiList || [],
         meslekList: cariLk?.meslekList || [],
         hukukiYapiList: cariLk?.hukukiYapiList && cariLk.hukukiYapiList.length > 0 ? cariLk.hukukiYapiList : DEFAULT_HUKUKI_YAPILAR,
-        bankaList:
-          cariLk?.bankaList && cariLk.bankaList.length > 0
-            ? cariLk.bankaList
-            : DEFAULT_BANKALAR,
+        bankaList: cariLk?.bankaList || [],
       };
 
       if (cariLk) {
@@ -11256,6 +11283,7 @@ export const DovizFisiPage: React.FC = () => {
         // BANKA_HESABI_ID cari karta FK'li: TODVZ_BANKA değil, F8'deki banka cari kartları listelenir (KOD 102… / AD …BANK…);
         // örnek (DEFAULT_BANKALAR) kimlikleri gerçek kart değil, verilmez (ortak alan denetimi 19.11.2026, #14)
         cariBankalar={lookupData.bankaList === DEFAULT_BANKALAR ? [] : lookupData.bankaList}
+        onRefreshCariBankalar={refreshBankaList}
       />
       )}
 

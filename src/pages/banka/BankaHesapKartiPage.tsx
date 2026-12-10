@@ -14,6 +14,7 @@ import ERPToolbar from "../../components/common/ERPToolbar";
 import LookupModal, { LookupColumn } from "../../components/common/LookupModal";
 import { BankaService, BankaHesapItem, SaveBankaHesapPayload, BankaLookups } from "../../services/bankaService";
 import { CariService } from "../../services/cariService";
+import { FastLookupCache } from "../../services/fastLookupCache";
 import useERPAutoFocus from "../../hooks/useERPAutoFocus";
 import { panoyaKopyala } from "../../utils/pano";
 
@@ -202,6 +203,12 @@ export const BankaHesapKartiPage: React.FC<BankaHesapKartiPageProps> = ({
       };
 
       const saved = await BankaService.saveBanka(payload);
+      FastLookupCache.invalidate("cariLookups");
+      FastLookupCache.invalidate("bankalar");
+      try {
+        localStorage.setItem("likya_banka_kartlari_updated", String(Date.now()));
+      } catch {}
+      window.dispatchEvent(new Event("likya-banka-kartlari-updated"));
       showNotif("success", `Banka hesabı ${bankaId ? "güncellendi" : "kaydedildi"}: ${saved.hesapAdi}`);
       setBankaId(saved.bankaId);
       const updatedList = await BankaService.getBankalar();
@@ -220,6 +227,12 @@ export const BankaHesapKartiPage: React.FC<BankaHesapKartiPageProps> = ({
     if (!bankaId) return;
     try {
       await BankaService.deleteBanka(bankaId);
+      FastLookupCache.invalidate("cariLookups");
+      FastLookupCache.invalidate("bankalar");
+      try {
+        localStorage.setItem("likya_banka_kartlari_updated", String(Date.now()));
+      } catch {}
+      window.dispatchEvent(new Event("likya-banka-kartlari-updated"));
       showNotif("success", "Banka hesabı silindi.");
       setShowDeleteConfirm(false);
       handleNew();

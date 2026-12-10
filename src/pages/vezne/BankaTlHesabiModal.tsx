@@ -68,7 +68,8 @@ interface BankaTlHesabiModalProps {
    * kullanır: TODVZ_FIS.BANKA_HESABI_ID TODVZ_CARI_KART'a FK'li, raporlar onu cari sayar (docs/rapor-denetim.md §3); TODVZ_BANKA
    * kimliği yazılınca FK hatası ya da ilgisiz cariye yazım oluyordu (ortak alan denetimi 19.11.2026, #14).
    */
-  cariBankalar?: Array<{ id: number; kod?: string; ad?: string; unvan?: string; iban?: string; bankaAdi?: string; subeAdi?: string }>;
+  cariBankalar?: Array<{ id: number; kod?: string; ad?: string; unvan?: string; iban?: string; bankaAdi?: string; subeAdi?: string; kaynak?: "banka" | "cari" | "hesap" }>;
+  onRefreshCariBankalar?: () => Promise<void> | void;
 }
 
 export const BankaTlHesabiModal: React.FC<BankaTlHesabiModalProps> = ({
@@ -85,6 +86,7 @@ export const BankaTlHesabiModal: React.FC<BankaTlHesabiModalProps> = ({
   currentVezneAd,
   onApply,
   cariBankalar,
+  onRefreshCariBankalar,
 }) => {
   const [bankalar, setBankalar] = useState<BankaHesapItem[]>([]);
   // Cari kipte liste prop'tan gelir; ref ile tutulur ki her çizimde yeni dizi yeniden yükleme döngüsü başlatmasın (#14)
@@ -174,6 +176,7 @@ export const BankaTlHesabiModal: React.FC<BankaTlHesabiModalProps> = ({
           eFaturadaGozuksun: false,
           devir: 0,
           aktif: true,
+          kaynak: c.kaynak || "cari",
         }));
       setBankalar(list);
       return list;
@@ -211,6 +214,22 @@ export const BankaTlHesabiModal: React.FC<BankaTlHesabiModalProps> = ({
         });
     }
   }, [show, fetchBankalar, initialVezneId, currentVezneId]);
+
+  useEffect(() => {
+    if (show && cariBankalar) {
+      fetchBankalar();
+    }
+  }, [show, cariBankalar, fetchBankalar]);
+
+  // Dürbün (Banka Hesabı Seçimi) açıldığında I- Banka Hesap Kartları'ndaki yeni kayıtları anında çek
+  useEffect(() => {
+    if (!showBankaLookup) return;
+    if (cariKip) {
+      void onRefreshCariBankalar?.();
+    } else {
+      void fetchBankalar();
+    }
+  }, [showBankaLookup, cariKip, onRefreshCariBankalar, fetchBankalar]);
 
   // Modal açıldığında SADECE BİR KEZ başlangıç durumunu ayarla (tuşlamada state sıfırlanmasını engeller)
   useEffect(() => {
@@ -1332,14 +1351,14 @@ export const BankaTlHesabiModal: React.FC<BankaTlHesabiModalProps> = ({
         </Modal.Footer>
       </Modal>
 
-      {/* Dürbün Banka Arama Modalı */}
+      {/* Dürbün Banka Arama Modalı — Yalnızca I- Banka Hesap Kartları (TODVZ_BANKA) */}
       <LookupModal<BankaHesapItem>
         show={showBankaLookup}
         onHide={() => {
           setShowBankaLookup(false);
           setLookupTargetRowId(null);
         }}
-        title={cariKip ? "Banka Hesabı Seçimi (banka cari kartları)" : "Banka Hesabı Seçimi (TODVZ_BANKA)"}
+        title="Banka Hesabı Seçimi (I- Banka Hesap Kartları)"
         searchPlaceholder="Banka Adı, Hesap Adı, Hesap No veya IBAN ile arayın..."
         initialSearchTerm={lookupSearchTerm}
         columns={bankaLookupColumns}
