@@ -13,6 +13,7 @@ import { ModulSqlRepository } from "../../models/admin/modulSql.repository.js";
 import { AdminLogSqlRepository } from "../../models/admin/adminLogSql.repository.js";
 import { firmaDbContextHazirla } from "../admin/firmaBaglanti.service.js";
 import { firmaEngeli, musteriNoTemizle } from "../merkezGiris.service.js";
+import { yeniYilaGectiyse } from "../devir/aktifYil.js";
 import { KurulumLisansService } from "../kurulum/kurulumLisans.service.js";
 import { kurulumBaglantisiniKaydet, kurulumDbContext } from "../kurulum/kurulumDb.js";
 import { kisaAdUret } from "../mobil/mobilKural.js";
@@ -67,7 +68,14 @@ export const GarsonAuthService = {
             if (g)
                 sonuc.push(g);
         }
-        return sonuc;
+        // Yıl sonu devri (K23): geçiş anından sonra eski yıl seçilmez — yeni yılı da listedeyse eski yıl çıkar
+        const gecen = new Set();
+        for (const g of sonuc) {
+            const y = await yeniYilaGectiyse(g.firmaId);
+            if (y && sonuc.some((x) => x.firmaId === y))
+                gecen.add(g.firmaId);
+        }
+        return gecen.size ? sonuc.filter((g) => !gecen.has(g.firmaId)) : sonuc;
     },
     /** Kimlikten firma (jeton doğrulaması her istekte; 30 sn önbellek) */
     async firma(firmaId) {
@@ -232,6 +240,9 @@ export const GarsonAuthService = {
         const f = await this.firma(Number(p.fid));
         if (!f)
             throw new ApiError(HttpStatus.FORBIDDEN, "Firma Restorant'a açık değil.", { kod: "MODUL_KAPALI" });
+        // Yıl sonu devri (K23): geçişten sonra eski yılın oturumu kapanır; yeniden girişte yeni yıl seçilir
+        if (await yeniYilaGectiyse(f.firmaId))
+            throw new ApiError(HttpStatus.UNAUTHORIZED, "Yeni yıla geçildi. Devam etmek için yeniden giriş yapın.", { kod: "YIL_DEGISTI" });
         const pool = await AdisyonTanimSqlRepository.havuz(f.ctx);
         const jti = typeof p.jti === "string" ? p.jti.slice(0, 32) : null;
         const r = await pool.request().input("G", sql.Int, p.gid).input("J", sql.VarChar(32), jti).query(`${secim(false, "CASE WHEN @J IS NOT NULL AND EXISTS (SELECT 1 FROM dbo.TODVZ_ADISYON_OTURUM_IPTAL WHERE JTI = @J) THEN 1 ELSE 0 END AS IPTAL, RTRIM(G.OTURUM_JTI) AS OTURUM_JTI, ")} WHERE G.GARSON_ID = @G`);

@@ -16,6 +16,7 @@ import { FirmaService } from "./firma.service.js";
 import { kd, klonIle, klonYapilandirildiMi, nm } from "./klon.service.js";
 import { veritabaniniYedekle, yedekKlasorleri } from "./yedek.service.js";
 import { bulutFirmaYolu, dbKlasorAdi } from "../firmaKlasoru.js";
+import { devirSuruyorMu } from "../devir/devirKilidi.js";
 /**
  * Bulut firma silme (docs/BULUT_VE_EXE_LISANS_YOL_HARITASI.md, K5 ve 6.2):
  * "Sil" → firma SILINECEK olur, girişler kapanır, 30 gün içinde "Geri Al" ile aynen döner.
@@ -199,6 +200,9 @@ export class SilmeService {
         const { silinen, firmalar } = await yedekKlasorleri();
         const sonYedek = path.win32.join(silinen, `${f.firmaKodu}_${tarihEki()}.bak`);
         const adimlar = { dbName: f.dbName };
+        // Devir işi süren firma silinmez (ertesi gece yeniden denenir)
+        if (devirSuruyorMu(f.firmaId))
+            throw new Error("Firmada yıl sonu devri işi çalışıyor; silme ertelendi.");
         try {
             const sahip = await veritabaniSahibi(f.dbName);
             if (sahip && sahip.toLowerCase() !== env.KLON_DB_USER.toLowerCase()) {

@@ -2,6 +2,7 @@ import sql from "mssql";
 import { ApiError } from "../../../utils/ApiError.js";
 import { adetOzeti, aralikOzeti, filtreler, idFiltre, ozetEk, sinirla } from "../raporOrtak.js";
 import { BOLUM_ADI, acikBolumler, fisKaynagi } from "../fisKaynak.js";
+import { SATIR_BELGE_SQL, SATIR_SERI, SATIR_TIP_SQL, belgeTablolari, dovizSatirKaynagi } from "../kaynak.js";
 import { PARA_GRUP_ADI, paraBasliklariEkle, paraGrubunaGoreSirala, paraGrupBilgisi } from "../paraGrup.js";
 /**
  * Ağırlıklı ortalama maliyet yürütücüsü — Kâr/Zarar Faaliyet Analizi (KARZAR1) ile aynı kural (yönetici kararı E6):
@@ -203,12 +204,14 @@ export const ANALIZ_SORGULARI = {
             throw ApiError.badRequest("Tarih aralığı zorunludur.");
         const req = pool.request().input("bit", sql.Date, p.bitis);
         const f = filtreler(req, p, { vezne: "V", para: "S.PARA_ID" });
-        // Maliyet kayıtların başından yürütülür (dönem öncesi alışlar stoku oluşturur); yalnız dönemdeki satışlar listelenir
+        const d = await belgeTablolari(pool);
+        // Maliyet kayıtların başından yürütülür (dönem öncesi alışlar stoku oluşturur); yalnız dönemdeki satışlar listelenir.
+        // Arbitraj karşı bacağı (TODVZ_FIS_ARBITRAJ) kendi yönüyle alış / satıştır: Kâr/Zarar (KARZAR1) ile aynı havuz (dovizSatirKaynagi)
         const res = await req.query(`
-      SELECT F.FIS_ID fisId, F.TARIH zaman, ISNULL(F.ZAMAN,F.TARIH) saatZaman, F.ZAMAN saat, F.TARIH tarih, CONVERT(char(10), CAST(F.TARIH AS date), 23) gun, F.TIP tip, RTRIM(ISNULL(F.SERI_NO,'')) seriNo, RTRIM(ISNULL(F.BELGE_NO,'')) belgeNo, RTRIM(ISNULL(F.UNVAN,'')) unvan,
+      SELECT F.FIS_ID fisId, F.TARIH zaman, ISNULL(F.ZAMAN,F.TARIH) saatZaman, F.ZAMAN saat, F.TARIH tarih, CONVERT(char(10), CAST(F.TARIH AS date), 23) gun, ${SATIR_TIP_SQL} tip, ${SATIR_SERI(d)} seriNo, ${SATIR_BELGE_SQL} belgeNo, RTRIM(ISNULL(F.UNVAN,'')) unvan,
         RTRIM(ISNULL(V.KOD,'')) vezneKod, S.PARA_ID paraId, RTRIM(P.KOD) paraKod, RTRIM(ISNULL(P.AD,'')) paraAd, ISNULL(P.SIRA_NO,99) siraNo,
         ISNULL(S.MIKTAR,0) miktar, ISNULL(S.KUR,0) kur, ISNULL(S.TUTAR,0) tutar, ISNULL(S.KOMISYON,0) komisyon, ISNULL(S.BMV,0)+ISNULL(S.KMV,0)+ISNULL(S.KDV,0) vergiler
-      FROM dbo.TODVZ_FIS F JOIN dbo.TODVZ_FIS_SATIRI S ON S.FIS_ID=F.FIS_ID JOIN dbo.TODVZ_PARA P ON P.PARA_ID=S.PARA_ID LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID
+      FROM dbo.TODVZ_FIS F JOIN ${dovizSatirKaynagi(d)} ON S.FIS_ID=F.FIS_ID JOIN dbo.TODVZ_PARA P ON P.PARA_ID=S.PARA_ID LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID
       WHERE ISNULL(F.IPTAL,0)=0 AND CAST(F.TARIH AS date)<=@bit AND RTRIM(UPPER(P.KOD)) NOT IN ('TL','TRY') ${f}
       ORDER BY ISNULL(P.SIRA_NO,99), P.KOD, F.TARIH, F.FIS_ID, S.SATIR_NO;`);
         const bas = String(p.baslangic).slice(0, 10);
@@ -285,7 +288,8 @@ export const ANALIZ_SORGULARI = {
     /**
      * Personel değerlendirme — fişi kaydeden kullanıcı (F.EKLEYEN_ID) bazında işlem adedi, hacim, komisyon, iptal ve kur sapması.
      * Sektör bölümleri (B22 / K10): birleşik fiş kaynağı (döviz / sarraf / perakende / ticari fiş; lisansta açık olanlar); satır = bölüm × personel.
-     * Komisyon ve kur sapması yalnız döviz fişi satırında vardır (diğer bölümlerde 0) → döviz fişi satır tablosundan okunur (döviz bölümünde FIS_ID kaymasızdır).
+     * Komisyon ve kur sapması yalnız döviz fişi satırında vardır (diğer bölümlerde 0) → birleşik satır kaynağının döviz bölümünden okunur: arbitraj karşı bacağı
+     * (fisKaynak.ts'de ayrı fiş) kendi komisyonuyla gelir; bacakta gişe kuru yoktur (GISE_KURU = KUR → sapma sayılmaz).
      */
     async PERDEG1(pool, p, t) {
         if (!p.baslangic || !p.bitis)
@@ -298,7 +302,7 @@ export const ANALIZ_SORGULARI = {
         ISNULL(F.TOPLAM_TUTAR,0) tutar, CONVERT(char(10), CAST(F.TARIH AS date), 23) gun, ISNULL(X.komisyon,0) komisyon, ISNULL(X.sapmaliSatir,0) sapma
       FROM ${k.F} LEFT JOIN dbo.TODVZ_KULLANICI U ON U.KULLANICI_ID=F.EKLEYEN_ID LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID
         OUTER APPLY (SELECT SUM(S.KOMISYON) komisyon, SUM(CASE WHEN ISNULL(S.GISE_KURU,0)>0 AND ABS(S.KUR-S.GISE_KURU)>0.0000001 THEN 1 ELSE 0 END) sapmaliSatir
-          FROM dbo.TODVZ_FIS_SATIRI S WHERE F.BOLUM=1 AND S.FIS_ID=F.FIS_ID) X
+          FROM ${k.S} WHERE F.BOLUM=1 AND S.BOLUM=1 AND S.FIS_ID=F.FIS_ID) X
       WHERE CAST(F.TARIH AS date) BETWEEN @bas AND @bit ${f}
       ORDER BY F.BOLUM, U.AD, F.EKLEYEN_ID, F.FIS_ID;`);
         // Hareket = farklı fiş (FIS_ID); toplama personelOzetle ile — aynı fiş birden çok kez gelse de bir kez sayılır

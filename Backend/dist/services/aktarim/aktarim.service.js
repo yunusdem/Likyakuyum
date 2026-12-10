@@ -22,6 +22,7 @@ import { firmaDbIleCalistir } from "../admin/firmaBaglanti.service.js";
 import { ciftSecenekleri, standartEkAdimlar } from "./aktarimCli.js";
 import { BOS_GECMIS, canliFirmaEngelleri, eBelgeGonderimi, gonderilenEBelgeSayisi, izYenile, sonradanKullanim } from "./aktarimIzi.js";
 import { kilitKaldir, kilitOku, kilitYaz, sifirlanmazMi } from "./aktarimKilit.js";
+import { devirSuruyorMu } from "../devir/devirKilidi.js";
 /**
  * Admin paneli: firmanın içinden eski programın yedeğini yükleyip aktarma (docs/VERITABANI_TASIMA_YOL_HARITASI.md, K6).
  * Yüklemeler <YEDEK_KLASORU>\Aktarim altında tutulur (SQL Server bu klasörü okuyabilmeli, bölüm 6).
@@ -60,6 +61,8 @@ const isBaslat = (firmaId, yuklemeId, tur, calis, ekKilit = []) => {
         throw ApiError.conflict("Bu firmada şu anda bir aktarım işi çalışıyor; bitmesini bekleyin.");
     if (ekKilit.some((f) => calisanFirmalar.has(f)))
         throw ApiError.conflict("Eş firmada şu anda bir aktarım işi çalışıyor; bitmesini bekleyin.");
+    if ([firmaId, ...ekKilit].some((f) => devirSuruyorMu(f)))
+        throw ApiError.conflict("Firmada yıl sonu devri işi çalışıyor; bitmesini bekleyin.");
     for (const f of [firmaId, ...ekKilit])
         calisanFirmalar.add(f);
     const is = {

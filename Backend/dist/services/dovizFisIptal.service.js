@@ -6,6 +6,7 @@ import { ApiError } from "../utils/ApiError.js";
 import { logger } from "../utils/logger.js";
 import { EbelgeService } from "./ebelge.service.js";
 import { EbelgeKaynakRepository, kaynakAnahtar, kaynakKimlikCoz } from "../models/ebelgeKaynak.repository.js";
+import { arbitrajTablosuVar, dovizBelgeKaynagiSql } from "../models/arbitrajEbelge.js";
 import { ASKIDAKI_DURUMLAR, KUYRUK_ICE } from "./ebelgeKuyruk.service.js";
 import { edovizIptalTarihi } from "./ice/ice.edoviz.js";
 import { notifyVezneBakiyeDegisti } from "./vezneEventService.js";
@@ -94,14 +95,16 @@ export class DovizFisIptalService {
             : `OUTER APPLY (SELECT CAST(NULL AS varchar(60)) UUID, CAST(NULL AS varchar(20)) GONDERIM_DURUMU, CAST(NULL AS nvarchar(1000)) ICE_RESPONSE_MESAJ) G`;
         const kaynak = Number(var_.K)
             ? `OUTER APPLY (SELECT TOP 1 R.ANAHTAR, R.DURUM, R.HATA FROM dbo.TODVZ_EBELGE_KAYNAK R
-           WHERE R.ANAHTAR=CONCAT('99:',D.BELGE_ID,':',D.FIS_TIPI) OR R.ANAHTAR=CONCAT('99:',D.BELGE_ID,':',D.FIS_TIPI,':',RTRIM(D.BELGE_NO))
+           WHERE (D.ARBITRAJ=0 AND R.ANAHTAR=CONCAT('99:',D.BELGE_ID,':',D.FIS_TIPI)) OR R.ANAHTAR=CONCAT('99:',D.BELGE_ID,':',D.FIS_TIPI,':',RTRIM(D.BELGE_NO))
            ORDER BY CASE WHEN R.DURUM='HATA' THEN 1 ELSE 0 END, R.TARIH DESC) R`
             : `OUTER APPLY (SELECT CAST(NULL AS varchar(80)) ANAHTAR, CAST(NULL AS varchar(30)) DURUM, CAST(NULL AS nvarchar(2000)) HATA) R`;
+        // Arbitraj karşı bacağı fişin ek e-Döviz belgesidir (docs/ARBITRAJ_EBELGE_RAPOR.md A8): fiş iptalinde onun da iptali gider
+        const dovizKaynagi = dovizBelgeKaynagiSql(await arbitrajTablosuVar(pool));
         const r = await pool.request().input("id", sql.Int, fisId).query(`
       SELECT RTRIM(D.BELGE_NO) AS BELGE_NO, ISNULL(D.E_BELGE_DURUMU,0) AS ESKI_DURUM,
              G.UUID, G.GONDERIM_DURUMU, G.ICE_RESPONSE_MESAJ, R.DURUM AS KAYNAK_DURUM, R.HATA AS KAYNAK_HATA,
              RTRIM(D.ETTN) AS ETTN, D.FIS_TIPI, D.TARIH, RTRIM(D.UNVAN) AS UNVAN, R.ANAHTAR AS KAYNAK_ANAHTARI
-      FROM dbo.VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI D ${giden} ${kaynak}
+      FROM ${dovizKaynagi} D ${giden} ${kaynak}
       WHERE D.BELGE_ID=@id
       ORDER BY D.BELGE_NO`);
         return (r.recordset || []).map((x) => ({

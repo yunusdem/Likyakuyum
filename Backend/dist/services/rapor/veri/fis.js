@@ -2,7 +2,7 @@ import sql from "mssql";
 import { ApiError } from "../../../utils/ApiError.js";
 import { FIS_USD_KOLON_SQL, adetOzeti, usdKuruCozucu, aralikOzeti, ek, ekOnay, filtreler, idFiltre, ozetEk, sinirla, tarihTr } from "../raporOrtak.js";
 import { fisKaynagi } from "../fisKaynak.js";
-import { SATIR_SERI, kmvKuraDahilSql } from "../kaynak.js";
+import { SATIR_BELGE_SQL, SATIR_ISTATISTIK_SQL, SATIR_SERI, SATIR_TIP_SQL, belgeTablolari, dovizSatirKaynagi, kmvKuraDahilSql } from "../kaynak.js";
 import { paraBasliklariEkle, paraGrupBilgisi } from "../paraGrup.js";
 const tipAdi = (k) => (Number(k) === 1 ? "Satış" : "Alış");
 const tipOzeti = (p) => (p.fisTipi === 0 ? " · Alış" : p.fisTipi === 1 ? " · Satış" : "");
@@ -10,9 +10,9 @@ const tipGirdisi = (req, p) => req.input("tip", sql.Int, p.fisTipi === 0 || p.fi
 /** Fiş satırı birleşimi: F / S birleşik kaynağın türetilmiş tablolarıdır (kolon adları TODVZ_FIS / TODVZ_FIS_SATIRI ile aynı) */
 const satirJoin = (k) => `${k.F} JOIN ${k.S} ON S.FIS_ID=F.FIS_ID JOIN dbo.TODVZ_PARA P ON P.PARA_ID=S.PARA_ID
   LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID LEFT JOIN dbo.TODVZ_ISTATISTIK I ON I.ISTATISTIK_ID=F.ISTATISTIK_ID`;
-/** Döviz fişine özgü raporlar (ISTKMV1) */
-const DOVIZ_SATIR_JOIN = `dbo.TODVZ_FIS F JOIN dbo.TODVZ_FIS_SATIRI S ON S.FIS_ID=F.FIS_ID JOIN dbo.TODVZ_PARA P ON P.PARA_ID=S.PARA_ID
-  LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID LEFT JOIN dbo.TODVZ_ISTATISTIK I ON I.ISTATISTIK_ID=F.ISTATISTIK_ID`;
+/** Döviz fişine özgü raporlar (ISTKMV1): fiş satırları + arbitraj karşı bacakları (bacak kendi yönü / istatistiği / belgesiyle; dovizSatirKaynagi) */
+const dovizSatirJoin = (d) => `dbo.TODVZ_FIS F JOIN ${dovizSatirKaynagi(d)} ON S.FIS_ID=F.FIS_ID JOIN dbo.TODVZ_PARA P ON P.PARA_ID=S.PARA_ID
+  LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID LEFT JOIN dbo.TODVZ_ISTATISTIK I ON I.ISTATISTIK_ID=${SATIR_ISTATISTIK_SQL}`;
 /** Ek parametre değeri: `p.ek` → (yerel deneme betikleri için) parametrenin kendisi */
 const ekD = (p, ad) => ek(p, ad) || String(p[ad] ?? "").trim();
 const ekIsaretli = (p, ad) => ekOnay(p, ad) || (ek(p, ad) === "" && ["1", "true", "evet"].includes(String(p[ad] ?? "").toLowerCase()));
@@ -474,18 +474,18 @@ export const FIS_SORGULARI = {
             throw ApiError.badRequest("Tarih aralığı zorunludur.");
         const siralama = secim(p.siralama, KMV_SIRALAMALARI), isimsizTopla = ekIsaretli(p, "isimsizTopla");
         const req = tipGirdisi(pool.request().input("bas", sql.Date, p.baslangic).input("bit", sql.Date, p.bitis), p);
-        const f = filtreler(req, p, { vezne: "V", para: "S.PARA_ID" }) + idFiltre(req, p.istatistikIdler, "F.ISTATISTIK_ID", "is");
+        const f = filtreler(req, p, { vezne: "V", para: "S.PARA_ID" }) + idFiltre(req, p.istatistikIdler, SATIR_ISTATISTIK_SQL, "is");
         const kuraDahil = await kmvKuraDahilSql(pool);
-        const { ulkeVar, satirSeriVar } = (await pool.request().query(`SELECT CASE WHEN OBJECT_ID('dbo.TODVZ_ULKE','U') IS NULL THEN 0 ELSE 1 END ulkeVar,
-      CASE WHEN COL_LENGTH('dbo.TODVZ_FIS_SATIRI','SERI_NO') IS NULL THEN 0 ELSE 1 END satirSeriVar`)).recordset[0] || {};
+        const d = await belgeTablolari(pool);
+        const { ulkeVar } = (await pool.request().query(`SELECT CASE WHEN OBJECT_ID('dbo.TODVZ_ULKE','U') IS NULL THEN 0 ELSE 1 END ulkeVar`)).recordset[0] || {};
         const res = await req.query(`
-      SELECT F.FIS_ID fisId, F.TARIH zaman, ISNULL(F.ZAMAN,F.TARIH) saatZaman, CAST(F.TARIH AS date) gun, F.TIP tipKod, RTRIM(ISNULL(V.KOD,'')) vezneKod, RTRIM(ISNULL(F.UNVAN,'')) unvan,
+      SELECT F.FIS_ID fisId, F.TARIH zaman, ISNULL(F.ZAMAN,F.TARIH) saatZaman, CAST(F.TARIH AS date) gun, ${SATIR_TIP_SQL} tipKod, RTRIM(ISNULL(V.KOD,'')) vezneKod, RTRIM(ISNULL(F.UNVAN,'')) unvan,
         ${kuraDahil} kmvKuraDahil,
         COALESCE(NULLIF(RTRIM(F.VERGI_KIMLIK_NO),''), NULLIF(RTRIM(F.PASAPORT_NO),''), '') kimlikNo, ${ulkeVar ? "RTRIM(ISNULL(UL.AD,''))" : "''"} ulke,
-        RTRIM(ISNULL(F.BELGE_NO,'')) belgeNo, ${SATIR_SERI({ satirSeri: !!satirSeriVar })} seriNo, RTRIM(P.KOD) paraKod, ISNULL(S.MIKTAR,0) miktar, ISNULL(S.KUR,0) kur,
+        ${SATIR_BELGE_SQL} belgeNo, ${SATIR_SERI(d)} seriNo, RTRIM(P.KOD) paraKod, ISNULL(S.MIKTAR,0) miktar, ISNULL(S.KUR,0) kur,
         ISNULL(S.TUTAR,0) tutar, ISNULL(S.KMV,0) kmv, ISNULL(S.KMV_ORANI,0) kmvOrani, RTRIM(ISNULL(I.KOD,'')) istatistikKod, RTRIM(ISNULL(I.ACIKLAMA,'')) istatistikAd
-      FROM ${DOVIZ_SATIR_JOIN} ${ulkeVar ? "LEFT JOIN dbo.TODVZ_ULKE UL ON UL.ULKE_ID=F.ULKE_ID" : ""}
-      WHERE ISNULL(F.IPTAL,0)=0 AND CAST(F.TARIH AS date) BETWEEN @bas AND @bit AND (@tip IS NULL OR F.TIP=@tip) ${f}
+      FROM ${dovizSatirJoin(d)} ${ulkeVar ? "LEFT JOIN dbo.TODVZ_ULKE UL ON UL.ULKE_ID=F.ULKE_ID" : ""}
+      WHERE ISNULL(F.IPTAL,0)=0 AND CAST(F.TARIH AS date) BETWEEN @bas AND @bit AND (@tip IS NULL OR ${SATIR_TIP_SQL}=@tip) ${f}
       ORDER BY I.KOD, CAST(F.TARIH AS date), ISNULL(F.ZAMAN,F.TARIH), F.BELGE_NO, F.SERI_NO, S.SATIR_NO;`);
         const ham = res.recordset.map((r) => {
             const satirTutari = Number(r.tutar) || 0, kmv = Number(r.kmv) || 0, kuraDahil = Number(r.kmvKuraDahil) === 1;

@@ -2,6 +2,8 @@ import sql from "mssql";
 import { ApiError } from "../../../utils/ApiError.js";
 import { aralikOzeti, ek, ekOnay, filtreler, idFiltre, ozetEk, sinirla } from "../raporOrtak.js";
 import { FIS_ID_KAYMASI, fisKaynagi } from "../fisKaynak.js";
+/** fisKaynak.ts'in arbitraj karşı bacağına verdiği fiş kimliği tabanı (250000000 + TODVZ_FIS_ARBITRAJ.ARBITRAJ_ID) */
+const ARBITRAJ_KIMLIGI = 250000000;
 /**
  * İptal edilen fişler (docs/EBELGE_IPTAL_YOL_HARITASI.md K16–K18, K20, K21) — yalnızca SELECT.
  * İptal edilen fiş raporlarda hiç yapılmamış gibi kendi tarihinden düşer; iptaller ayrıca burada listelenir:
@@ -108,13 +110,22 @@ export async function iptalSatirlari(pool, p, o = {}) {
     CASE WHEN COL_LENGTH('dbo.TODVZ_SARRAF_FISI','IPTAL_EDEN_ID') IS NULL THEN 0 ELSE 1 END sarrafEden,
     CASE WHEN COL_LENGTH('dbo.TODVZ_FATURA','IPTAL_EDEN_ID') IS NULL THEN 0 ELSE 1 END faturaEden,
     CASE WHEN COL_LENGTH('dbo.TODVZ_EBELGE_GIDEN','KAYNAK_FIS_ID') IS NULL THEN 0 ELSE 1 END gidenKaynak,
-    CASE WHEN OBJECT_ID('dbo.VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI','V') IS NULL THEN 0 ELSE 1 END gorunum`)).recordset[0] || {};
+    CASE WHEN OBJECT_ID('dbo.VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI','V') IS NULL THEN 0 ELSE 1 END gorunum,
+    CASE WHEN OBJECT_ID('dbo.TODVZ_FIS_ARBITRAJ','U') IS NULL THEN 0 ELSE 1 END arbitraj`)).recordset[0] || {};
     const tarih = iptalTarihTuru(p) === "fis" ? "F.TARIH" : "ISNULL(F.IPTAL_TARIHI, F.TARIH)";
     const req = pool.request().input("bas", sql.Date, p.baslangic).input("bit", sql.Date, p.bitis)
         .input("tip", sql.Int, p.fisTipi === 0 || p.fisTipi === 1 ? p.fisTipi : null);
     const f = filtreler(req, p, { cari: "C", vezne: "V", para: "S.PARA_ID" })
         + idFiltre(req, p.istatistikIdler, "F.ISTATISTIK_ID", "iis") + idFiltre(req, p.kullaniciIdler, "F.EKLEYEN_ID", "iku");
     const cariSecili = !!(p.cariIdler?.length || p.cariSonId || p.cariKartId);
+    // Arbitraj karşı bacağı ortak fiş kaynağında ayrı kimlikle (ARBITRAJ_KIMLIGI + ARBITRAJ_ID) gelir: fiş no, iptal eden ve Kaynak anahtarı
+    // ana fişindir (bacağın e-Döviz belgesi Kaynak'ta '99:<ana fiş>:<yön>:<belge no>', docs/ARBITRAJ_EBELGE_RAPOR.md A2); satırı ana fişinin altında
+    const arbApply = v.arbitraj && k.bolumler.has(1)
+        ? `OUTER APPLY (SELECT TOP 1 A.FIS_ID FROM dbo.TODVZ_FIS_ARBITRAJ A WHERE F.BOLUM=1 AND F.FIS_ID>${ARBITRAJ_KIMLIGI} AND A.ARBITRAJ_ID=F.FIS_ID-${ARBITRAJ_KIMLIGI}) AB`
+        : "";
+    const anaId = arbApply ? "ISNULL(AB.FIS_ID, F.FIS_ID)" : "F.FIS_ID";
+    // Sıralamada ana satırlar önce, bacak ardından (sabit sayı ORDER BY'da kolon sırası sayılır: arbitraj yoksa terim hiç yazılmaz)
+    const bacakSirasi = arbApply ? "CASE WHEN AB.FIS_ID IS NULL THEN 0 ELSE 1 END, " : "";
     // Döviz fişinde her satır ayrı e-Döviz belgesidir (satırın kendi numarası); öteki fişlerde fişin numarası
     const belgeNo = v.satirBelge ? "CASE WHEN F.BOLUM=1 THEN NULLIF(RTRIM(DS.BELGE_NO),'') END" : "CAST(NULL AS varchar(30))";
     const eski = v.satirBelge && v.satirEski;
@@ -132,7 +143,7 @@ export async function iptalSatirlari(pool, p, o = {}) {
           END) KE`
         : "";
     const res = await req.query(`
-    SELECT F.BOLUM bolum, F.FIS_ID fisId, S.SATIR_NO satirNo, CAST(F.TARIH AS date) fisTarihi, F.TIP tipKod,
+    SELECT F.BOLUM bolum, ${anaId} fisId, S.SATIR_NO satirNo, CAST(F.TARIH AS date) fisTarihi, F.TIP tipKod,
       CONVERT(char(10), F.IPTAL_TARIHI, 23) iptalGun, CONVERT(char(5), F.IPTAL_TARIHI, 108) iptalSaati,
       COALESCE(${belgeNo}, NULLIF(RTRIM(F.BELGE_NO),''), '') belgeNo, RTRIM(ISNULL(F.UNVAN,'')) unvan, RTRIM(ISNULL(C.AD,'')) cariAd,
       RTRIM(ISNULL(V.KOD,'')) vezneKod, RTRIM(P.KOD) paraKod, ISNULL(P.SIRA_NO,99) siraNo,
@@ -143,12 +154,16 @@ export async function iptalSatirlari(pool, p, o = {}) {
       ${eski ? "CASE WHEN F.BOLUM=1 THEN DS.E_BELGE_DURUMU END" : "CAST(NULL AS int)"} eskiDurum,
       ${eski ? "CASE WHEN F.BOLUM=1 THEN DS.E_BELGE_HATA_ACIKLAMASI END" : "CAST(NULL AS nvarchar(10))"} eskiHata,
       ${v.gorunum && v.satirBelge ? `CASE WHEN F.BOLUM<>1 THEN NULL
+        ${arbApply ? `-- Bacak: ana fişi Kaynak'ta (e-Döviz görünümünde) ise bacağın numaralı belgesi de oradadır (arbitrajEbelge.ts dovizBelgeKaynagiSql)
+        WHEN AB.FIS_ID IS NOT NULL THEN CASE WHEN NULLIF(RTRIM(F.BELGE_NO),'') IS NOT NULL AND ISNULL(S.PARA_ID,0)>0 AND ISNULL(S.MIKTAR,0)>0
+          AND EXISTS (SELECT 1 FROM dbo.VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI D WHERE D.BELGE_ID=AB.FIS_ID) THEN 1 ELSE 0 END` : ""}
         -- Kaynak listesi bu görünümden: numarası görünümde olmayan satır (bordro numarası) e-Döviz değildir
         WHEN EXISTS (SELECT 1 FROM dbo.VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI D WHERE D.BELGE_ID=F.FIS_ID AND RTRIM(D.BELGE_NO)=COALESCE(${belgeNo}, NULLIF(RTRIM(F.BELGE_NO),''))) THEN 1 ELSE 0 END`
         : "CAST(NULL AS int)"} kaynakta
     FROM ${k.F} JOIN ${k.S} ON S.FIS_ID=F.FIS_ID JOIN dbo.TODVZ_PARA P ON P.PARA_ID=S.PARA_ID
       LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID
       ${cariSecili ? "JOIN" : "LEFT JOIN"} dbo.TODVZ_CARI_KART C ON C.CARI_KART_ID=F.CARI_KART_ID
+      ${arbApply}
       ${v.satirBelge ? "LEFT JOIN dbo.TODVZ_FIS_SATIRI DS ON F.BOLUM=1 AND DS.FIS_ID=F.FIS_ID AND DS.SATIR_NO=S.SATIR_NO" : ""}
       ${v.giden ? `OUTER APPLY (SELECT TOP 1 G.GONDERIM_DURUMU FROM dbo.TODVZ_EBELGE_GIDEN G
           WHERE (G.BELGE_NO=COALESCE(${belgeNo}, NULLIF(RTRIM(F.BELGE_NO),'')) OR G.UUID=${ettn}${kuyumAnahtar})
@@ -156,14 +171,15 @@ export async function iptalSatirlari(pool, p, o = {}) {
           ORDER BY G.OLUSTURMA_TARIHI DESC) G` : ""}
       ${v.kaynak ? `OUTER APPLY (SELECT TOP 1 R.DURUM FROM dbo.TODVZ_EBELGE_KAYNAK R
           -- Kaynak listesindeki gibi: döviz anahtarı '99:<fiş>:<tip>' ya da '99:<fiş>:<tip>:<belge no>' (99 = DOVIZ_EVRAK_TURU)
-          WHERE F.BOLUM=1 AND R.ANAHTAR LIKE CONCAT('99:', F.FIS_ID, ':%')
-            AND (R.ANAHTAR NOT LIKE CONCAT('99:', F.FIS_ID, ':%:%') OR R.ANAHTAR LIKE CONCAT('99:', F.FIS_ID, ':%:', ${belgeNo}))
+          WHERE F.BOLUM=1 AND R.ANAHTAR LIKE CONCAT('99:', ${anaId}, ':%')
+            AND (R.ANAHTAR NOT LIKE CONCAT('99:', ${anaId}, ':%:%') OR R.ANAHTAR LIKE CONCAT('99:', ${anaId}, ':%:', ${arbApply ? `COALESCE(${belgeNo}, CASE WHEN AB.FIS_ID IS NOT NULL THEN NULLIF(RTRIM(F.BELGE_NO),'') END)` : belgeNo}))
+            ${arbApply ? "AND (AB.FIS_ID IS NULL OR R.ANAHTAR LIKE '99:%:%:%')" : ""}
           ORDER BY CASE WHEN R.DURUM='HATA' THEN 1 ELSE 0 END, R.TARIH DESC) R` : ""}
       ${v.logFis ? `OUTER APPLY (SELECT TOP 1 RTRIM(U.AD) AD FROM dbo.TODVZ_LOG_FIS L LEFT JOIN dbo.TODVZ_KULLANICI U ON U.KULLANICI_ID=L.KULLANICI_ID
-          WHERE F.BOLUM=1 AND L.FIS_ID=F.FIS_ID AND L.ISLEM=3 ORDER BY L.ZAMAN) LE` : ""}
+          WHERE F.BOLUM=1 AND L.FIS_ID=${anaId} AND L.ISLEM=3 ORDER BY L.ZAMAN) LE` : ""}
       ${kuyumEden}
     WHERE ISNULL(F.IPTAL,0)=1 AND CAST(${tarih} AS date) BETWEEN @bas AND @bit AND (@tip IS NULL OR F.TIP=@tip) ${f}
-    ORDER BY CAST(${tarih} AS date), F.FIS_ID, S.SATIR_NO;`);
+    ORDER BY CAST(${tarih} AS date), ${anaId}, ${bacakSirasi}S.SATIR_NO;`);
     const satirlar = res.recordset.map((r) => {
         const bolum = Number(r.bolum);
         return {

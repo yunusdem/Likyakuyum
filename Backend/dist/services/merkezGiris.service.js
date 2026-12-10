@@ -3,6 +3,7 @@ import { PaketSqlRepository } from "../models/admin/paketSql.repository.js";
 import { env } from "../config/env.config.js";
 import { getDbPool } from "../config/mssql.config.js";
 import { FirmaSqlRepository } from "../models/admin/firmaSql.repository.js";
+import { DevirSqlRepository } from "../models/admin/devirSql.repository.js";
 import { KullaniciSqlRepository } from "../models/admin/kullaniciSql.repository.js";
 import { AdminLogSqlRepository } from "../models/admin/adminLogSql.repository.js";
 import { ESKI_SIFRE_ISARETI, } from "../types/admin.types.js";
@@ -91,13 +92,32 @@ export class MerkezGirisService {
         }
         return firma;
     }
-    /** Giriş ekranı: müşteri noya bağlı veritabanları (firma ünvanı + DB adı). */
+    /**
+     * Giriş ekranı: müşteri noya bağlı veritabanları (firma ünvanı + DB adı). Yıl sonu devrinde (docs/DEVIR_YOL_HARITASI.md K6) geçişi
+     * yapılmış eski yıl listede kalır, `yeniYilFirmaId` ile en yeni yılını gösterir: ekran son kullanılan yıl yerine onu seçer.
+     */
     static async musteriVeritabanlari(musteriNo) {
         const no = musteriNoTemizle(musteriNo);
         if (!no)
             return [];
         const liste = await FirmaSqlRepository.musteriNoIleListele(no);
-        return liste.map(({ firmaId, unvan, dbName }) => ({ firmaId, unvan, dbName }));
+        const devirler = await DevirSqlRepository.musteriDevirleri(liste.map((f) => f.firmaId)).catch(() => []);
+        const sonraki = new Map(devirler.filter((d) => d.durum === "TAMAM" && d.gecisYapildi && d.hedefFirmaId).map((d) => [d.kaynakFirmaId, d.hedefFirmaId]));
+        const listede = new Set(liste.map((f) => f.firmaId));
+        const enYeni = (id) => {
+            let x = id;
+            for (let i = 0; i < 20; i++) {
+                const s = sonraki.get(x);
+                if (!s || !listede.has(s))
+                    break;
+                x = s;
+            }
+            return x;
+        };
+        return liste.map(({ firmaId, unvan, dbName }) => {
+            const y = enYeni(firmaId);
+            return y !== firmaId ? { firmaId, unvan, dbName, yeniYilFirmaId: y } : { firmaId, unvan, dbName };
+        });
     }
     /**
      * Müşteri no ile girişin 1. adımı: seçilen firma gerçekten bu müşteri noya ait mi, çalışabilir durumda mı.

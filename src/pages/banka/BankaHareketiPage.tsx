@@ -121,46 +121,40 @@ export const BankaHareketiPage: React.FC = () => {
     setTimeout(() => setNotification(null), 4000);
   };
 
-  const mapBankaKartlari = useCallback((bankalar: BankaHesapItem[]) => {
-    return (bankalar || []).map((b: BankaHesapItem) => ({
-      id: b.bankaId,
-      bankaId: b.bankaId,
-      kod: b.hesapNo,
-      ad: b.hesapAdi,
-      unvan: b.hesapAdi,
-      bankaAdi: b.bankaAdi || b.hesapAdi,
-      iban: b.iban || "",
-      hesapNo: b.hesapNo || "",
-      subeAdi: b.subeAdi || "",
-    }));
-  }, []);
-
-  const refreshOnlyBankaKartlari = useCallback(async () => {
-    try {
-      const bankalar = await BankaService.getBankalar(undefined, true);
-      setBankaList(mapBankaKartlari(bankalar || []));
-      setDurbunBankalar(
-        (bankalar || []).map((b: BankaHesapItem) => ({
-          deger: String(b.bankaId),
-          ad: `${b.hesapNo || ""} - ${b.hesapAdi || b.bankaAdi || ""}`,
-        }))
-      );
-    } catch {
-      // ignore
-    }
-  }, [mapBankaKartlari]);
-
   // ─── Load Initial Lookups & Movements ───────────────────────────────────────
   const loadData = useCallback(async () => {
     try {
-      const [bankalar, hareketler, lookups] = await Promise.all([
-        BankaService.getBankalar(undefined, true).catch(() => []),
+      const [bankalar, hareketler, cariLk, lookups] = await Promise.all([
+        BankaService.getBankalar().catch(() => []),
         BankaService.getHareketler({ fisSatirlari: true }).catch(() => []),
+        CariService.getLookups().catch(() => null),
         BankaService.getLookups().catch(() => null),
       ]);
 
-      // Yalnızca I- Banka Hesap Kartları (TODVZ_BANKA) içindeki kayıtlı banka hesapları gösterilir
-      setBankaList(mapBankaKartlari(bankalar || []));
+      const combinedBankalar: any[] = [];
+      const seen = new Set<string>();
+
+      // 1. TODVZ_BANKA hesap kartları
+      (bankalar || []).forEach((b: BankaHesapItem) => {
+        const key = `b-${b.bankaId}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          combinedBankalar.push({
+            id: b.bankaId,
+            bankaId: b.bankaId,
+            kod: b.hesapNo,
+            ad: b.hesapAdi,
+            unvan: b.hesapAdi,
+            bankaAdi: b.bankaAdi || b.hesapAdi,
+            iban: b.iban || "",
+            hesapNo: b.hesapNo || "",
+            subeAdi: b.subeAdi || "",
+          });
+        }
+      });
+
+      // Yalnızca I- Banka Hesap Kartları (TODVZ_BANKA) içindeki gerçek kayıtlar listelenir
+      setBankaList(combinedBankalar);
       setDurbunBankalar((bankalar || []).map((b: BankaHesapItem) => ({ deger: String(b.bankaId), ad: `${b.hesapNo || ""} - ${b.hesapAdi || b.bankaAdi || ""}` })));
       setDurbunParalar((lookups?.paralar || []).map((p) => ({ deger: String(p.id), ad: `${p.kod} - ${p.ad}` })));
       setHareketList(hareketler || []);
@@ -170,31 +164,11 @@ export const BankaHareketiPage: React.FC = () => {
     } catch (err: any) {
       showNotif("danger", err?.message || "Veriler yüklenirken hata oluştu.");
     }
-  }, [mapBankaKartlari]);
+  }, []);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
-
-  // I- Banka Hesap Kartları'nda kayıt eklendiğinde/silindiğinde veya banka dürbünü açıldığında anında tazele
-  useEffect(() => {
-    if (showBankaLookup) {
-      void refreshOnlyBankaKartlari();
-    }
-  }, [showBankaLookup, refreshOnlyBankaKartlari]);
-
-  useEffect(() => {
-    const onLocal = () => void refreshOnlyBankaKartlari();
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === "likya_banka_kartlari_updated") void refreshOnlyBankaKartlari();
-    };
-    window.addEventListener("likya-banka-kartlari-updated", onLocal);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      window.removeEventListener("likya-banka-kartlari-updated", onLocal);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, [refreshOnlyBankaKartlari]);
 
   // ─── Query ID ile açılma ───────────────────────────────────────────────────
   useEffect(() => {

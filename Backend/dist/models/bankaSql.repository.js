@@ -989,21 +989,7 @@ export class BankaSqlRepository {
             logger.warn(`[BankaSqlRepository.getLookups] CARI_KART banka sorgusu: ${err.message}`);
             bankaAdlari = [];
         }
-        // Yedek / Varsayılan Standart Bankalar (DovizFisiPage eşleniği)
-        if (bankaAdlari.length === 0) {
-            bankaAdlari = [
-                { id: 102001, kod: "102.01.001", ad: "Garanti BBVA - Ticari TL Hesabı", unvan: "Garanti BBVA - Ticari TL Hesabı", bankaAdi: "Garanti BBVA", iban: "TR33 0006 2000 0001 2345 6789 01", hesapNo: "6200000-1" },
-                { id: 102002, kod: "102.01.002", ad: "Akbank - Ana Şube Cari Hesap", unvan: "Akbank - Ana Şube Cari Hesap", bankaAdi: "Akbank", iban: "TR45 0004 6000 0002 3456 7890 12", hesapNo: "4600000-2" },
-                { id: 102003, kod: "102.01.003", ad: "İş Bankası - Kapalıçarşı Ticari TL", unvan: "İş Bankası - Kapalıçarşı Ticari TL", bankaAdi: "İş Bankası", iban: "TR64 0006 4000 0003 4567 8901 23", hesapNo: "6400000-3" },
-                { id: 102004, kod: "102.01.004", ad: "Yapı Kredi - Döviz & Altın Operasyon", unvan: "Yapı Kredi - Döviz & Altın Operasyon", bankaAdi: "Yapı Kredi", iban: "TR92 0006 7000 0004 5678 9012 34", hesapNo: "6700000-4" },
-                { id: 102005, kod: "102.01.005", ad: "Ziraat Bankası - Kurumsal Vadesiz", unvan: "Ziraat Bankası - Kurumsal Vadesiz", bankaAdi: "Ziraat Bankası", iban: "TR10 0001 0000 0005 6789 0123 45", hesapNo: "1000000-5" },
-                { id: 102006, kod: "102.01.006", ad: "VakıfBank - Merkez Şube Hesabı", unvan: "VakıfBank - Merkez Şube Hesabı", bankaAdi: "VakıfBank", iban: "TR15 0001 5000 0006 7890 1234 56", hesapNo: "1500000-6" },
-                { id: 102007, kod: "102.01.007", ad: "QNB Finansbank - Kurumsal Cari", unvan: "QNB Finansbank - Kurumsal Cari", bankaAdi: "QNB Finansbank", iban: "TR88 0011 1000 0007 8901 2345 67", hesapNo: "1110000-7" },
-                { id: 102008, kod: "102.01.008", ad: "Halkbank - Ticari Cari Hesap", unvan: "Halkbank - Ticari Cari Hesap", bankaAdi: "Halkbank", iban: "TR20 0001 2000 0008 9012 3456 78", hesapNo: "1200000-8" },
-                { id: 102009, kod: "102.01.009", ad: "DenizBank - Merkez Şube", unvan: "DenizBank - Merkez Şube", bankaAdi: "DenizBank", iban: "TR55 0013 4000 0009 0123 4567 89", hesapNo: "1340000-9" },
-                { id: 102010, kod: "102.01.010", ad: "Kuveyt Türk - Katılım Hesabı", unvan: "Kuveyt Türk - Katılım Hesabı", bankaAdi: "Kuveyt Türk", iban: "TR30 0020 5000 0010 1234 5678 90", hesapNo: "2050000-10" },
-            ];
-        }
+        // Yalnızca veritabanındaki gerçek kayıtlar döner (sabit örnek bankalar eklenmez)
         // 2. Paralar (TODVZ_PARA)
         let paralar = [];
         try {

@@ -1,7 +1,7 @@
 import sql from "mssql";
 import { ApiError } from "../../../utils/ApiError.js";
 import { TL_PARA_SQL, adetOzeti, aralikOzeti, ek, ekOnay, filtreler, idFiltre, kurCoz, ozetEk, sinirla, tarihTr } from "../raporOrtak.js";
-import { FIS_KAYDI, VEZNE_HAREKET_KOLONLARI, belgeTablolari, kmvKuraDahilSql, vezneHareketleriSql } from "../kaynak.js";
+import { ARBITRAJ_SERI_SQL, ARBITRAJ_TIP_SQL, FIS_KAYDI, VEZNE_HAREKET_KOLONLARI, belgeTablolari, kmvKuraDahilSql, vezneHareketleriSql } from "../kaynak.js";
 import { paraBasliklariEkle, paraGrubunaGoreSirala, paraGrupBilgisi } from "../paraGrup.js";
 /** Kasadan geçen nakit satırları: meblağ kendi parasında; KDV > 0 ise ayrı TL satırı (eski VODVZR_KASA_HAREKET_LISTESI gibi, TL hareketinde de ayrı). Saf fonksiyon. */
 export function kasaNakitSatirlari(h, tl) {
@@ -198,7 +198,8 @@ export const KASA_SORGULARI = {
     /**
      * Kasa defteri — eski "KASA DEFTERİ" (SODVZCR_KASA_DEFTERI) kapsamı: para bazında devir + gün gün döviz fişleri (fiş tipine göre toplu, "Seri : ilk - son"),
      * fişlerin komisyon / BSMV / KMV'si (TL, ayrı satır, giriş), nakit cari hareketler ve kasa hesap hareketleri (KDV ayrı TL satırı); yürüyen bakiye.
-     * TL'de fişler satır tutarıyla yazılır (eski yordam gibi); bankadan ödenen fişin TL'si ve bankaya giden satırın dövizi kasaya girmez.
+     * TL'de fişler satır tutarıyla yazılır (eski yordam gibi); bankadan ödenen fişin TL'si ve bankaya giden satırın dövizi kasaya girmez. Döviz fişinin arbitraj
+     * bacakları kendi yönleriyle (alış / satış) aynı satırlara girer.
      * Sarraf fişi, perakende fişi ve ürün tanımı (eski raporda yoktu; kullanıcı kararı 01.10.2026) kendi ibareleriyle ("Sarraf fişi", "Perakende fişi", "Ürün tanımı")
      * gün ve fiş tipine göre toplu girer: ürün satırları ve vezneden yapılan ödemeler kendi paralarında (vezne hareketiyle aynı kural). Fişlerin işçilik ve havale / hesap
      * ödemesi kayıtları nakit olmadığından (FIS_KAYDI) girmez. Vezne transferleri firma içi
@@ -226,22 +227,38 @@ export const KASA_SORGULARI = {
             // 2) Döviz fişleri: dövizde fiş tipine göre miktar; TL'de satış / alış tutarı + komisyon, BSMV, KMV (gün × fiş tipi toplu).
             // KMV kura dahil fişte (kmvKuraDahilSql: KMV_UYGULAMA_SEKLI = 1, eski şemada KMV_KURA_DAHIL = 1) satır tutarı KMV'yi zaten içerir → ayrı K.M.V. satırına yalnız kurdan hariç KMV girer
             // (denetim 24.11.2026: DEMİRTAŞ'ta tüm fişler kura dahil, eski SODVZCR_KASA_DEFTERI'nde KMV satırı yok; TL kapanış KMV kadar fazlaydı).
+            // Arbitraj bacakları (TODVZ_FIS_ARBITRAJ) kendi yönleriyle aynı "Fişler" satırlarına girer: vezne bakiyesi bacağı böyle işler (kaynak.ts ARBITRAJ_TIP_SQL,
+            // yusuf c0cae4428); yoksa kasa defterinin kapanışı vezneden bacak kadar sapar. Bacağın KMV'si her zaman ayrı (arbitraj penceresi kura dahilde KMV yazmaz).
             {
                 const req = istek();
                 const f = filtreler(req, p, { vezne: "V" });
                 const kuraDahil = await kmvKuraDahilSql(pool);
+                const arbitraj = (await belgeTablolari(pool)).arbitraj;
+                const onceki = `CASE WHEN CAST(F.TARIH AS date)<@bas THEN 1 ELSE 0 END`;
+                const arbKaynak = `FROM dbo.TODVZ_FIS F JOIN dbo.TODVZ_FIS_ARBITRAJ A ON A.FIS_ID=F.FIS_ID LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID
+              WHERE ISNULL(F.IPTAL,0)=0 AND F.BANKA_HESABI_ID IS NULL AND CAST(F.TARIH AS date)<=@bit ${f}`;
                 const res = await req.query(`
-          SELECT CAST(F.TARIH AS date) gun, F.TIP tip, S.PARA_ID paraId, RTRIM(P.KOD) paraKod, ISNULL(P.SIRA_NO,99) siraNo, SUM(S.MIKTAR) miktar,
-            MIN(RTRIM(ISNULL(F.SERI_NO,''))) ilkSeri, MAX(RTRIM(ISNULL(F.SERI_NO,''))) sonSeri, CASE WHEN CAST(F.TARIH AS date)<@bas THEN 1 ELSE 0 END onceki
-          FROM dbo.TODVZ_FIS F JOIN dbo.TODVZ_FIS_SATIRI S ON S.FIS_ID=F.FIS_ID JOIN dbo.TODVZ_PARA P ON P.PARA_ID=S.PARA_ID LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID
-          WHERE ISNULL(F.IPTAL,0)=0 AND S.BANKA_HESABI_ID IS NULL AND CAST(F.TARIH AS date)<=@bit ${f}
-          GROUP BY CAST(F.TARIH AS date), F.TIP, S.PARA_ID, P.KOD, P.SIRA_NO;
-          SELECT CAST(F.TARIH AS date) gun, F.TIP tip, SUM(S.TUTAR) tutar, SUM(S.KOMISYON) komisyon, SUM(S.BMV) bmv,
-            SUM(CASE WHEN ${kuraDahil}=1 THEN 0 ELSE S.KMV END) kmv,
-            MIN(RTRIM(ISNULL(F.SERI_NO,''))) ilkSeri, MAX(RTRIM(ISNULL(F.SERI_NO,''))) sonSeri, CASE WHEN CAST(F.TARIH AS date)<@bas THEN 1 ELSE 0 END onceki
-          FROM dbo.TODVZ_FIS F JOIN dbo.TODVZ_FIS_SATIRI S ON S.FIS_ID=F.FIS_ID LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID
-          WHERE ISNULL(F.IPTAL,0)=0 AND F.BANKA_HESABI_ID IS NULL AND CAST(F.TARIH AS date)<=@bit ${f}
-          GROUP BY CAST(F.TARIH AS date), F.TIP;`);
+          SELECT X.gun, X.tip, X.paraId, RTRIM(P.KOD) paraKod, ISNULL(P.SIRA_NO,99) siraNo, SUM(X.miktar) miktar, MIN(X.seri) ilkSeri, MAX(X.seri) sonSeri, X.onceki
+          FROM (
+            SELECT CAST(F.TARIH AS date) gun, CAST(F.TIP AS int) tip, S.PARA_ID paraId, S.MIKTAR miktar, RTRIM(ISNULL(F.SERI_NO,'')) seri, ${onceki} onceki
+            FROM dbo.TODVZ_FIS F JOIN dbo.TODVZ_FIS_SATIRI S ON S.FIS_ID=F.FIS_ID LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID
+            WHERE ISNULL(F.IPTAL,0)=0 AND S.BANKA_HESABI_ID IS NULL AND CAST(F.TARIH AS date)<=@bit ${f}
+            ${arbitraj ? `UNION ALL
+            SELECT CAST(F.TARIH AS date), ${ARBITRAJ_TIP_SQL()}, A.PARA_ID, A.MIKTAR, ${ARBITRAJ_SERI_SQL()}, ${onceki}
+            ${arbKaynak} AND ISNULL(A.PARA_ID,0)>0` : ""}
+          ) X JOIN dbo.TODVZ_PARA P ON P.PARA_ID=X.paraId
+          GROUP BY X.gun, X.tip, X.paraId, P.KOD, P.SIRA_NO, X.onceki;
+          SELECT X.gun, X.tip, SUM(X.tutar) tutar, SUM(X.komisyon) komisyon, SUM(X.bmv) bmv, SUM(X.kmv) kmv, MIN(X.seri) ilkSeri, MAX(X.seri) sonSeri, X.onceki
+          FROM (
+            SELECT CAST(F.TARIH AS date) gun, CAST(F.TIP AS int) tip, S.TUTAR tutar, S.KOMISYON komisyon, S.BMV bmv, CASE WHEN ${kuraDahil}=1 THEN 0 ELSE S.KMV END kmv,
+              RTRIM(ISNULL(F.SERI_NO,'')) seri, ${onceki} onceki
+            FROM dbo.TODVZ_FIS F JOIN dbo.TODVZ_FIS_SATIRI S ON S.FIS_ID=F.FIS_ID LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID
+            WHERE ISNULL(F.IPTAL,0)=0 AND F.BANKA_HESABI_ID IS NULL AND CAST(F.TARIH AS date)<=@bit ${f}
+            ${arbitraj ? `UNION ALL
+            SELECT CAST(F.TARIH AS date), ${ARBITRAJ_TIP_SQL()}, A.TUTAR, A.KOMISYON, A.BMV, A.KMV, ${ARBITRAJ_SERI_SQL()}, ${onceki}
+            ${arbKaynak}` : ""}
+          ) X
+          GROUP BY X.gun, X.tip, X.onceki;`);
                 const [doviz, tlFis] = res.recordsets;
                 const seri = (r) => `Seri : ${r.ilkSeri} - ${r.sonSeri}`;
                 for (const r of doviz) {

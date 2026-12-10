@@ -1,5 +1,18 @@
 import { TL_PARA_SQL } from "./raporOrtak.js";
 /**
+ * Yıl sonu devrinin açılış kaydı mı (docs/DEVIR_YOL_HARITASI.md S29): devirle açılan yılın açılışları (cari, emanet, kasa hesabı, ticari stok, vezne
+ * farkı) yeni yılın 01.01'i tarihli yazılır, LKY_DEVIR_ACILIS'te kimliğiyle tutulur. Dönem başı pozisyonu (Kâr / Zarar devri) başlangıç günüyle aynı
+ * tarihli açılışı devir sayar; devir motoru açılışı tarihten bağımsız okur. Tablo yoksa koşul hep yanlış (1=0). Saf fonksiyonlar.
+ */
+export const devirAcilisKaydi = (d, tablo, kimlik) => d.devirAcilis ? `EXISTS (SELECT 1 FROM dbo.LKY_DEVIR_ACILIS DA WHERE DA.TABLO='${tablo}' AND DA.KAYIT_ID=${kimlik})` : "1=0";
+/** vezneHareketleriSql satırı (takma ad `h`) açılış kaydı mı: belge tipi 2 cari hareket, 3 kasa hesap hareketi, 4 emanet dekontu, 8 vezne düzeltmesi */
+export const vezneDevirAcilisi = (d, h = "H") => d.devirAcilis
+    ? `((${h}.belgeTipi=2 AND ${devirAcilisKaydi(d, "TODVZ_CARI_HAREKET", `${h}.belgeId`)}) OR (${h}.belgeTipi=3 AND ${devirAcilisKaydi(d, "TODVZ_HESAP_HAREKETI", `${h}.belgeId`)})` +
+        ` OR (${h}.belgeTipi=4 AND ${devirAcilisKaydi(d, "TODVZ_CARI_DEKONT", `${h}.belgeId`)}) OR (${h}.belgeTipi=8 AND ${devirAcilisKaydi(d, "TODVZ_VEZNE_BAKIYE_DUZELTME", `${h}.belgeId`)}))`
+    : "1=0";
+/** cariHareketleriSql satırı (takma ad `h`) açılış kaydı mı: evrak tipi 0 cari hareket */
+export const cariDevirAcilisi = (d, h = "CH") => d.devirAcilis ? `(${h}.evrakTipi=0 AND ${devirAcilisKaydi(d, "TODVZ_CARI_HAREKET", `${h}.hareketId`)})` : "1=0";
+/**
  * İptal edilen sarraf / perakende fişi (göç 056) fiş ve hareket kaynaklarından düşer — silinmiş gibi (iptal ≡ silme, K8); iptaller IPTFIS1 ve raporların
  * "İptal edilen fişler" bölümünde. Kolon yoksa koşul boş. `a` = fiş tablosunun takma adı. Saf fonksiyonlar.
  */
@@ -37,13 +50,15 @@ export async function belgeTablolari(pool) {
     CASE WHEN COL_LENGTH('dbo.TODVZ_FIS_SATIRI','SERI_NO') IS NULL THEN 0 ELSE 1 END satirSeri,
     CASE WHEN COL_LENGTH('dbo.TODVZ_SARRAF_FISI','IPTAL') IS NULL THEN 0 ELSE 1 END sarrafIptal,
     CASE WHEN COL_LENGTH('dbo.TODVZ_FATURA','IPTAL') IS NULL THEN 0 ELSE 1 END faturaIptal,
-    CASE WHEN OBJECT_ID('dbo.TODVZ_FIS_ARBITRAJ','U') IS NULL THEN 0 ELSE 1 END arbitraj`)).recordset[0] || {};
+    CASE WHEN OBJECT_ID('dbo.TODVZ_FIS_ARBITRAJ','U') IS NULL THEN 0 ELSE 1 END arbitraj,
+    CASE WHEN OBJECT_ID('dbo.LKY_DEVIR_ACILIS','U') IS NULL THEN 0 ELSE 1 END devirAcilis`)).recordset[0] || {};
     return { kasa: !!r.kasa, transfer: !!r.transfer, dekont: !!r.dekont, sarraf: !!r.sarraf, odemeCari: !!r.sarraf && !!r.odemeCari, pos: !!r.pos,
         perakende: !!r.perakende, perakendeStok: !!r.perakende && !!r.perakendeStok, ticariSatir: !!r.perakende && !!r.ticariSatir, altinUrun: !!r.altinUrun, altinStok: !!r.altinUrun && !!r.altinStok,
         ozelUrun: !!r.ozelUrun, ozelStok: !!r.ozelUrun && !!r.ozelStok, ayar: !!r.ayar, duzeltme: !!r.duzeltme, fisKaynagi: !!r.perakende && !!r.fisKaynagi,
         fisBankaAciklama: !!r.fisBankaAciklama, sarrafBankaAciklama: !!r.sarrafBankaAciklama, odemeAciklama: !!r.odemeAciklama,
         faturaBankaAciklama: !!r.faturaBankaAciklama, faturaAciklama: !!r.faturaAciklama, dekontOnceki: !!r.dekont && !!r.dekontOnceki, satirSeri: !!r.satirSeri,
-        sarrafIptal: !!r.sarraf && !!r.sarrafIptal, faturaIptal: !!r.perakende && !!r.faturaIptal, arbitraj: !!r.arbitraj };
+        sarrafIptal: !!r.sarraf && !!r.sarrafIptal, faturaIptal: !!r.perakende && !!r.faturaIptal, arbitraj: !!r.arbitraj,
+        devirAcilis: !!r.devirAcilis };
 }
 /**
  * Döviz / sarraf / perakende fişinin işçiliği için uygulamanın işçilik hesabına doğrudan yazdığı kasa hareketi (ör. "Sarraf Fişi İşçilik - Fiş No: …").
@@ -116,7 +131,8 @@ const URUN_AYAR_PARASI = (u, ayarTablosu) => {
 const URUN_PARASI = `COALESCE(U1.PARA_ID, U2.PARA_ID, U3.PARA_ID, U4.PARA_ID, U5.PARA_ID)`;
 /**
  * Vezne hareketleri: her satır bir vezne × para hareketi (giriş / çıkış miktarı). Kolonlar:
- * belgeTipi, belgeId, satirNo, ayak (0 normal, 1 fişin TL ödeme ayağı, 2 KDV), vezneId, tarih (iş günü), zaman (saatin okunacağı an; yoksa NULL),
+ * belgeTipi, belgeId, satirNo, ayak (0 normal, 1 fişin TL ödeme ayağı, 2 KDV — döviz fişinde arbitraj bacağının dövizi, 3 arbitraj bacağının TL'si; bkz. odemeAyagiMi),
+ * vezneId, tarih (iş günü), zaman (saatin okunacağı an; yoksa NULL),
  * paraId, giris, cikis, kur, aciklama, bankaHesabiId, fisTip (0 alış / 1 satış; fiş ve sarraf), belgeNo, unvan, tutar, komisyon, bmv.
  * Kurallar (eski görünümle ve uygulamanın vezne bakiyesi güncellemesiyle aynı):
  *  - Döviz fişi: iptal edilmemiş; satırda banka hesabı varsa satır vezneye girmez; başlıkta banka hesabı varsa TL ödeme ayağı vezneye girmez.
@@ -142,6 +158,42 @@ const URUN_PARASI = `COALESCE(U1.PARA_ID, U2.PARA_ID, U3.PARA_ID, U4.PARA_ID, U5
  * Tür boşsa dokunulmaz; öteki satırda `kur` ifadesi olduğu gibi döner. (Yusuf commit denetimi 23.11.2026)
  */
 export const sarrafAdetliKurSql = (kur, adet, tutar, urunTipi) => `CASE WHEN ${urunTipi} IN (0,3) AND ISNULL(${adet},0)>0 AND ABS(ISNULL(${kur},0)*${adet}-ISNULL(${tutar},0))>1 THEN ISNULL(${tutar},0)/${adet} ELSE ${kur} END`;
+/**
+ * Döviz fişinin arbitraj karşı bacağı (TODVZ_FIS_ARBITRAJ, takma ad `a`; fiş `f`) — vezne bakiyesine işleyen kayıt kuralıyla aynı (yusuf c0cae4428,
+ * dovizFisSql.repository.ts): yön ISLEM_YONU'ndan ('alis' 0 / 'satis' 1; boşsa ana fişin tersi). Alış bacağı vezneye döviz girer, TL (tutar − komisyon −
+ * BSMV − KMV) çıkar; satış bacağı döviz çıkar, TL (tutar + komisyon + BSMV + KMV) girer. Bacak ana fişin banka hesabı yoksa vezneyi etkiler. Saf fonksiyonlar.
+ */
+export const ARBITRAJ_TIP_SQL = (a = "A", f = "F") => `CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(${a}.ISLEM_YONU,''))))='satis' OR (LOWER(LTRIM(RTRIM(ISNULL(${a}.ISLEM_YONU,''))))<>'alis' AND ${f}.TIP=0) THEN 1 ELSE 0 END`;
+export const ARBITRAJ_NET_TL_SQL = (a = "A", f = "F") => `CASE WHEN (${ARBITRAJ_TIP_SQL(a, f)})=0 THEN (ISNULL(${a}.TUTAR,0)-ISNULL(${a}.KOMISYON,0)-ISNULL(${a}.BMV,0)-ISNULL(${a}.KMV,0)) ELSE (ISNULL(${a}.TUTAR,0)+ISNULL(${a}.KOMISYON,0)+ISNULL(${a}.BMV,0)+ISNULL(${a}.KMV,0)) END`;
+/** Arbitraj bacağının seri numarası: bacağın kendi serisi, yoksa ana fişin (seri, yoksa belge no) */
+export const ARBITRAJ_SERI_SQL = (a = "A", f = "F") => `COALESCE(NULLIF(RTRIM(${a}.SERI_NO),''), NULLIF(RTRIM(${f}.SERI_NO),''), RTRIM(ISNULL(${f}.BELGE_NO,'')))`;
+/**
+ * Vezne hareketinin "ödeme ayağı" mı: fişin mal satırlarının TL / ödeme karşılığı — döviz fişinin TL ödemesi (ayak 1), arbitraj bacağının TL'si (belge 0,
+ * ayak 3), sarraf / perakende / ticari fişin vezneden ödemesi (ayak 1). Raporlarda miktar ve "seçilen kurla TL" kolonlarına yazılmaz (yoksa aynı fiş iki kez toplanır).
+ */
+export const odemeAyagiMi = (belgeTipi, ayak) => ayak === 1 || (belgeTipi === 0 && ayak === 3);
+/**
+ * Döviz fişi satırları + arbitraj karşı bacakları tek türetilmiş tablo (takma ad `S`; kolon adları TODVZ_FIS_SATIRI ile aynı). Bacak ana fişin süzgecinden
+ * (dıştaki `F`: iptal, tarih, vezne) geçer, ama kendi yönü, belgesi ve istatistiğiyle sayılır: dışta tip `SATIR_TIP_SQL`, istatistik `SATIR_ISTATISTIK_SQL`,
+ * belge no `SATIR_BELGE_SQL`, seri `SATIR_SERI` okunur. Bacağın satır no'su 1000 + bacak sırası (fişin satırlarından sonra gelir); bacakta gişe kuru (NULL),
+ * işçilik ve KDV (0) yoktur. Bacağın istatistiği ISTATISTIK_KODU'ndan (Fiş Listeleme ile aynı kural, fisKaynak.ts); boşsa ana fişinki.
+ */
+export const dovizSatirKaynagi = (d) => `(SELECT S0.FIS_ID, S0.SATIR_NO, S0.PARA_ID, S0.MIKTAR, S0.KUR, S0.GISE_KURU, S0.TUTAR,
+    S0.KOMISYON_ORANI, S0.KOMISYON, S0.BMV_ORANI, S0.BMV, S0.KMV_ORANI, S0.KMV, S0.KDV, S0.ISCILIK, ${d.satirSeri ? "CAST(S0.SERI_NO AS varchar(50))" : "CAST(NULL AS varchar(50))"} SERI_NO,
+    CAST(NULL AS int) ARB_TIP, CAST(NULL AS int) ARB_ISTATISTIK_ID, CAST(NULL AS varchar(50)) ARB_BELGE_NO
+  FROM dbo.TODVZ_FIS_SATIRI S0${d.arbitraj ? `
+  UNION ALL
+  SELECT A.FIS_ID, 1000+ISNULL(A.SATIR_NO,1), A.PARA_ID, ISNULL(A.MIKTAR,0), ISNULL(A.KUR,0), NULL, ISNULL(A.TUTAR,0),
+    ISNULL(A.KOMISYON_ORANI,0), ISNULL(A.KOMISYON,0), ISNULL(A.BMV_ORANI,0), ISNULL(A.BMV,0), ISNULL(A.KMV_ORANI,0), ISNULL(A.KMV,0), 0, 0, CAST(NULLIF(RTRIM(A.SERI_NO),'') AS varchar(50)),
+    ${ARBITRAJ_TIP_SQL("A", "F0")}, (SELECT TOP 1 IST.ISTATISTIK_ID FROM dbo.TODVZ_ISTATISTIK IST WHERE NULLIF(LTRIM(RTRIM(A.ISTATISTIK_KODU)),'') IS NOT NULL
+      AND LTRIM(RTRIM(IST.KOD))=LTRIM(RTRIM(A.ISTATISTIK_KODU)) ORDER BY IST.ISTATISTIK_ID), CAST(NULLIF(RTRIM(A.BELGE_NO),'') AS varchar(50))
+  FROM dbo.TODVZ_FIS_ARBITRAJ A JOIN dbo.TODVZ_FIS F0 ON F0.FIS_ID=A.FIS_ID WHERE ISNULL(A.PARA_ID,0)>0` : ""}) S`;
+/** `dovizSatirKaynagi` satırının yönü (0 alış / 1 satış): fiş satırında fişin tipi, bacakta bacağın yönü */
+export const SATIR_TIP_SQL = "ISNULL(S.ARB_TIP, F.TIP)";
+/** `dovizSatirKaynagi` satırının istatistiği: bacakta bacağın kodu (yoksa ana fişinki) */
+export const SATIR_ISTATISTIK_SQL = "COALESCE(S.ARB_ISTATISTIK_ID, F.ISTATISTIK_ID)";
+/** `dovizSatirKaynagi` satırının belge no'su: bacakta bacağın e-Döviz belge no'su (yoksa ana fişinki) */
+export const SATIR_BELGE_SQL = "COALESCE(S.ARB_BELGE_NO, RTRIM(ISNULL(F.BELGE_NO,'')))";
 export function vezneHareketleriSql(d, tipFiltresi = false) {
     const tip = (kolon) => (tipFiltresi ? ` AND (@tip IS NULL OR ${kolon}=@tip)` : "");
     const bos = `CAST(NULL AS int), '', '', 0, 0, 0`; // fisTip, belgeNo, unvan, tutar, komisyon, bmv
@@ -155,8 +207,8 @@ export function vezneHareketleriSql(d, tipFiltresi = false) {
      FROM dbo.TODVZ_FIS F WHERE ISNULL(F.IPTAL,0)=0 AND F.BANKA_HESABI_ID IS NULL AND ISNULL(F.ODEME_TUTARI,0)<>0${tip("F.TIP")}`,
     ];
     if (d.arbitraj) {
-        const arbTipExpr = `CASE WHEN LOWER(LTRIM(RTRIM(ISNULL(A.ISLEM_YONU,''))))='satis' OR (LOWER(LTRIM(RTRIM(ISNULL(A.ISLEM_YONU,''))))<>'alis' AND F.TIP=0) THEN 1 ELSE 0 END`;
-        const arbNetTlExpr = `CASE WHEN (${arbTipExpr})=0 THEN (ISNULL(A.TUTAR,0)-ISNULL(A.KOMISYON,0)-ISNULL(A.BMV,0)-ISNULL(A.KMV,0)) ELSE (ISNULL(A.TUTAR,0)+ISNULL(A.KOMISYON,0)+ISNULL(A.BMV,0)+ISNULL(A.KMV,0)) END`;
+        const arbTipExpr = ARBITRAJ_TIP_SQL();
+        const arbNetTlExpr = ARBITRAJ_NET_TL_SQL();
         parcalar.push(`SELECT 0, F.FIS_ID, A.SATIR_NO, 2, F.VEZNE_ID, F.TARIH, F.ZAMAN, A.PARA_ID,
          CASE WHEN (${arbTipExpr})=0 THEN ISNULL(A.MIKTAR,0) ELSE 0 END,
          CASE WHEN (${arbTipExpr})=0 THEN 0 ELSE ISNULL(A.MIKTAR,0) END,

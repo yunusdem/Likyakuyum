@@ -1,6 +1,6 @@
 import sql from "mssql";
 import { RAPOR_UST_SINIR } from "./raporTanim.js";
-import { VEZNE_HAREKET_KOLONLARI, belgeTablolari, vezneHareketleriSql } from "./kaynak.js";
+import { VEZNE_HAREKET_KOLONLARI, belgeTablolari, vezneDevirAcilisi, vezneHareketleriSql } from "./kaynak.js";
 /** Ek parametre değeri (metin; yoksa "") */
 export const ek = (p, ad) => String(p.ek?.[ad] ?? "").trim();
 /** Ek onay kutusu işaretli mi ("1" / "true" / "evet") */
@@ -295,10 +295,13 @@ export const ozetEk = (p) => [
 /**
  * Vezne bakiyeleri (tarih dahil) — Vezne Hareket Listesi ile aynı kaynak (`kaynak.ts` vezneHareketleriSql): döviz fişi, sarraf fişi, vezne transferi,
  * nakit cari hareket, kasa hesap hareketi (+ KDV), emanet dekontu. Eski SODVZCR_VEZNE_BAKIYE_TARIH_BAZLI ile aynı kapsam (bkz. docs/rapor-denetim.md).
+ * `acilisSonu` verilirse yıl sonu devrinin bu güne kadar (dahil) tarihli açılış kayıtları da sayılır: dönem başı pozisyonu (Kâr / Zarar devri) 01.01
+ * tarihli açılışı, dönem 01.01'de başlasa da devir sayar (docs/DEVIR_YOL_HARITASI.md S29).
  */
-export async function vezneBakiyeleri(pool, tarih, p) {
+export async function vezneBakiyeleri(pool, tarih, p, acilisSonu) {
     const d = await belgeTablolari(pool);
     const req = pool.request().input("t", sql.Date, tarih);
+    const acilis = acilisSonu && d.devirAcilis ? (req.input("as", sql.Date, acilisSonu), ` OR (${vezneDevirAcilisi(d)} AND CAST(H.tarih AS date)<=@as)`) : "";
     const f = p ? filtreler(req, p, { vezne: "V" }) : "";
     const res = await req.query(`
     ;WITH H (${VEZNE_HAREKET_KOLONLARI}) AS (
@@ -307,7 +310,7 @@ export async function vezneBakiyeleri(pool, tarih, p) {
     SELECT H.vezneId, RTRIM(ISNULL(V.KOD,'')) vezneKod, RTRIM(ISNULL(V.AD,'')) vezneAd, H.paraId,
       RTRIM(ISNULL(P.KOD,'')) paraKod, RTRIM(ISNULL(P.AD,'')) paraAd, ISNULL(P.SIRA_NO,99) siraNo, SUM(ISNULL(H.giris,0)-ISNULL(H.cikis,0)) miktar
     FROM H LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=H.vezneId LEFT JOIN dbo.TODVZ_PARA P ON P.PARA_ID=H.paraId
-    WHERE CAST(H.tarih AS date)<=@t ${f}
+    WHERE (CAST(H.tarih AS date)<=@t${acilis}) ${f}
     GROUP BY H.vezneId, V.KOD, V.AD, H.paraId, P.KOD, P.AD, P.SIRA_NO
     ORDER BY V.KOD, ISNULL(P.SIRA_NO,99), P.KOD;`);
     return res.recordset;
