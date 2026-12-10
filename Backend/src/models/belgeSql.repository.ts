@@ -3,6 +3,7 @@ import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { logger } from "../utils/logger.js";
 import { ApiError } from "../utils/ApiError.js";
+import { arbitrajDovizDetay, arbitrajTablosuVar, dovizBelgeKaynagiSql } from "./arbitrajEbelge.js";
 
 export type DbContext = { dbServer?: string; dbName?: string };
 
@@ -151,6 +152,11 @@ export class BelgeSqlRepository {
       WHERE (@id IS NULL OR D.BELGE_ID=@id) AND (@no IS NULL OR RTRIM(D.BELGE_NO)=@no) AND (@ettn IS NULL OR RTRIM(D.ETTN)=@ettn);
     `);
     const basliklar = res.recordset;
+    // Arbitraj karşı bacağı görünümde yoktur: belge ana fişin görünüm satırı şablon alınarak kurulur (docs/ARBITRAJ_EBELGE_RAPOR.md A3, A8)
+    if (basliklar.length === 0 && p.belgeNo?.trim()) {
+      const bacak = await arbitrajDovizDetay(pool, { belgeId: p.fisId || null, belgeNo: p.belgeNo });
+      if (bacak && (!p.ettn?.trim() || String(bacak.ETTN || "").trim().toLowerCase() === p.ettn.trim().toLowerCase())) return bacak;
+    }
     if (basliklar.length === 0) throw ApiError.notFound(`Döviz fişi bulunamadı (${p.belgeNo || "fiş " + p.fisId}).`);
     if (basliklar.length > 1) throw ApiError.conflict("Birden fazla fiş eşleşti; belge numarasıyla arayın.");
     const baslik = basliklar[0];
@@ -177,18 +183,20 @@ export class BelgeSqlRepository {
     const nesneler = await pool.request().query(`
       SELECT OBJECT_ID('dbo.VODVZ_GONDERIME_HAZIR_E_BELGE','V') belgeGorunumu, OBJECT_ID('dbo.TODVZ_EBELGE_KAYNAK','U') kaynakTablosu, OBJECT_ID('dbo.TODVZ_EBELGE_GIDEN','U') gidenTablosu`);
     const n = nesneler.recordset[0] || {};
+    // Arbitraj karşı bacağı fişin ek e-Döviz belgesidir (docs/ARBITRAJ_EBELGE_RAPOR.md A8); tutarı bacağın TL'si
+    const dovizKaynagi = dovizBelgeKaynagiSql(await arbitrajTablosuVar(pool));
     const faturaVar = !!n.belgeGorunumu, kaynakVar = !!n.kaynakTablosu, gidenVar = !!n.gidenTablosu;
     const durumFiltre = f.durum && (BELGE_DURUMLARI as readonly string[]).includes(f.durum) ? f.durum : null;
 
     const faturaSql = faturaVar ? `
         UNION ALL
         SELECT 0, V.BELGE_ID, V.BELGE_TURU, 'FATURA', RTRIM(V.BELGE_NO), V.TARIH, RTRIM(V.UNVAN),
-          NULL, RTRIM(V.PARA_KODU), V.MIKTAR, '', RTRIM(ISNULL(V.ETTN,'')), 0, V.E_BELGE_DURUMU, V.E_BELGE_HATA_ACIKLAMASI
+          NULL, RTRIM(V.PARA_KODU), V.MIKTAR, '', RTRIM(ISNULL(V.ETTN,'')), 0, V.E_BELGE_DURUMU, V.E_BELGE_HATA_ACIKLAMASI, 0
         FROM dbo.VODVZ_GONDERIME_HAZIR_E_BELGE V
         WHERE V.EVRAK_TURU=0 AND V.BELGE_TURU IN (0,1,2,3)` : "";
     const kaynakApply = kaynakVar ? `
       OUTER APPLY (SELECT TOP 1 R.DURUM, R.HATA FROM dbo.TODVZ_EBELGE_KAYNAK R
-        WHERE R.ANAHTAR=CONCAT(K.evrakTuru,':',K.belgeId,':',K.belgeTuru)
+        WHERE (K.arbitraj=0 AND R.ANAHTAR=CONCAT(K.evrakTuru,':',K.belgeId,':',K.belgeTuru))
           OR (K.kaynak='DOVIZ' AND R.ANAHTAR=CONCAT(K.evrakTuru,':',K.belgeId,':',K.belgeTuru,':',K.belgeNo))
         ORDER BY CASE WHEN R.DURUM='HATA' THEN 1 ELSE 0 END, R.TARIH DESC) R` : `
       CROSS APPLY (SELECT CAST(NULL AS varchar(30)) DURUM, CAST(NULL AS nvarchar(2000)) HATA) R`;
@@ -208,9 +216,9 @@ export class BelgeSqlRepository {
         -- Görünümde yalnızca BELGE_ID, FIS_TIPI, BELGE_NO, TARIH, UNVAN, MIKTAR, PARA_KODU, ETTN, IPTAL, E_BELGE_DURUMU
         -- kolonları garanti (ebelgeKaynak listesiyle aynı). Tutar ve vezne TODVZ_FIS / TODVZ_VEZNE'den okunur.
         SELECT ${DOVIZ_EVRAK_TURU} evrakTuru, D.BELGE_ID belgeId, D.FIS_TIPI belgeTuru, 'DOVIZ' kaynak, RTRIM(D.BELGE_NO) belgeNo, D.TARIH tarih, RTRIM(D.UNVAN) unvan,
-          D.MIKTAR miktar, RTRIM(D.PARA_KODU) paraKodu, ISNULL(F.ODEME_TUTARI, F.TOPLAM_TUTAR) tutar, RTRIM(ISNULL(V.KOD,'')) vezne,
-          RTRIM(ISNULL(D.ETTN,'')) ettn, ISNULL(D.IPTAL,0) iptal, D.E_BELGE_DURUMU eskiDurum, D.E_BELGE_HATA_ACIKLAMASI eskiHata
-        FROM dbo.VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI D
+          D.MIKTAR miktar, RTRIM(D.PARA_KODU) paraKodu, CASE WHEN D.ARBITRAJ=1 THEN D.ARB_TL ELSE ISNULL(F.ODEME_TUTARI, F.TOPLAM_TUTAR) END tutar, RTRIM(ISNULL(V.KOD,'')) vezne,
+          RTRIM(ISNULL(D.ETTN,'')) ettn, ISNULL(D.IPTAL,0) iptal, D.E_BELGE_DURUMU eskiDurum, D.E_BELGE_HATA_ACIKLAMASI eskiHata, D.ARBITRAJ arbitraj
+        FROM ${dovizKaynagi} D
         LEFT JOIN dbo.TODVZ_FIS F ON F.FIS_ID=D.BELGE_ID
         LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID${faturaSql}
       )

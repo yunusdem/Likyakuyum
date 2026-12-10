@@ -2,7 +2,7 @@ import sql from "mssql";
 import { ApiError } from "../../../utils/ApiError.js";
 import type { RaporSonucVeri, RaporTanim } from "../raporTanim.js";
 import { type RaporParametreler, TL_PARA_SQL, aralikOzeti, filtreler, gunOnce, kurTarihlerde, kurTarihte, ozetEk, paraKumesi, sinirla, vezneBakiyeleri } from "../raporOrtak.js";
-import { CARI_HAREKET_KOLONLARI, PERAKENDE_SATIR_PARASI, YEREL_GUN, belgeTablolari, cariDevirAcilisi, cariHareketleriSql, faturaIptalsiz, sarrafAdetliKurSql, sarrafIptalsiz } from "../kaynak.js";
+import { ARBITRAJ_TIP_SQL, CARI_HAREKET_KOLONLARI, PERAKENDE_SATIR_PARASI, YEREL_GUN, belgeTablolari, cariDevirAcilisi, cariHareketleriSql, faturaIptalsiz, sarrafAdetliKurSql, sarrafIptalsiz } from "../kaynak.js";
 import { BOLUM_ADI, acikBolumler } from "../fisKaynak.js";
 import { kuyumParasiMi } from "../paraGrup.js";
 
@@ -226,6 +226,20 @@ export const KARZAR_SORGULARI: Record<string, Sorgu> = {
         FROM dbo.TODVZ_FIS F JOIN dbo.TODVZ_FIS_SATIRI S ON S.FIS_ID=F.FIS_ID JOIN dbo.TODVZ_PARA P ON P.PARA_ID=S.PARA_ID LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID
         WHERE ISNULL(F.IPTAL,0)=0 AND CAST(F.TARIH AS date)<=@bit AND ${tlDegil} ${f}
         ORDER BY F.TARIH, F.FIS_ID, S.SATIR_NO;`);
+      for (const x of r.recordset) hareketler.push({ bolum: 1, paraId: Number(x.paraId), paraKod: x.paraKod, paraAd: x.paraAd, siraNo: Number(x.siraNo), gun: gunMetni(x.gun), zamanMs: zamanMs(x.zaman),
+        tip: Number(x.tip) === 0 ? 0 : 1, miktar: Number(x.miktar), tutar: Number(x.tutar), kur: Number(x.kur), komisyon: Number(x.komisyon), vergiler: Number(x.vergiler), iscilik: 0 });
+    }
+    // 1b) Döviz fişinin arbitraj bacakları (TODVZ_FIS_ARBITRAJ) kendi yönleriyle alış / satıştır: devir pozisyonu (vezneBakiyeleri) bacakları içerir
+    // (yusuf c0cae4428); hareketlere girmezlerse kapanış vezneden sapar, bacağın satış kârı / alış maliyeti kaybolur. Fiş Listeleme de bacakları ayrı fiş sayar (fisKaynak.ts).
+    if (d.arbitraj) {
+      const req = pool.request().input("bit", sql.Date, p.bitis);
+      const f = filtreler(req, p, { vezne: "V", para: "A.PARA_ID" });
+      const r = await req.query(`
+        SELECT CONVERT(char(10), CAST(F.TARIH AS date), 23) gun, F.ZAMAN zaman, ${ARBITRAJ_TIP_SQL()} tip, A.PARA_ID paraId, ${paraKolonlari},
+          ISNULL(A.MIKTAR,0) miktar, ISNULL(A.KUR,0) kur, ISNULL(A.TUTAR,0) tutar, ISNULL(A.KOMISYON,0) komisyon, ISNULL(A.BMV,0)+ISNULL(A.KMV,0) vergiler
+        FROM dbo.TODVZ_FIS F JOIN dbo.TODVZ_FIS_ARBITRAJ A ON A.FIS_ID=F.FIS_ID JOIN dbo.TODVZ_PARA P ON P.PARA_ID=A.PARA_ID LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID
+        WHERE ISNULL(F.IPTAL,0)=0 AND CAST(F.TARIH AS date)<=@bit AND ${tlDegil} ${f}
+        ORDER BY F.TARIH, F.FIS_ID, A.SATIR_NO;`);
       for (const x of r.recordset) hareketler.push({ bolum: 1, paraId: Number(x.paraId), paraKod: x.paraKod, paraAd: x.paraAd, siraNo: Number(x.siraNo), gun: gunMetni(x.gun), zamanMs: zamanMs(x.zaman),
         tip: Number(x.tip) === 0 ? 0 : 1, miktar: Number(x.miktar), tutar: Number(x.tutar), kur: Number(x.kur), komisyon: Number(x.komisyon), vergiler: Number(x.vergiler), iscilik: 0 });
     }

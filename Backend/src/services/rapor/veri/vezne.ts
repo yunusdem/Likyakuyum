@@ -3,7 +3,7 @@ import { maliyetYurut } from "./analiz.js";
 import { ApiError } from "../../../utils/ApiError.js";
 import type { RaporSonucVeri, RaporTanim } from "../raporTanim.js";
 import { type RaporParametreler, aralikOzeti, ek, filtreler, hedefPara, kurCoz, ozetEk, paraKumesi, sinirla, tarihTr } from "../raporOrtak.js";
-import { saatTr } from "../kaynak.js";
+import { SATIR_TIP_SQL, belgeTablolari, dovizSatirKaynagi, saatTr } from "../kaynak.js";
 import { paraBasliklariEkle, paraGrupBilgisi } from "../paraGrup.js";
 import { LISTELEME_ADI, bakiyeListele, baslikliSonuc, listelemeSekli, secimDegeri } from "./vezneTemel.js";
 
@@ -43,8 +43,9 @@ export const VEZNE_SORGULARI: Record<string, Sorgu> = {
       ORDER BY V.KOD, ${sira};`);
     const paraSet = await paraKumesi(pool, p), hedef = await hedefPara(pool, p, kur);
     // Birim maliyet (eski "Birim Maliyet Göster"): kayıtların başından yürütülen ağırlıklı ortalama maliyetin para başına son değeri — Kârlılık / Kâr-Zarar raporlarıyla aynı kural; tüm vezneler için ortaktır
-    const mh = await pool.request().query(`SELECT S.PARA_ID paraId, F.TIP tip, ISNULL(S.MIKTAR,0) miktar, ISNULL(S.TUTAR,0) tutar, ISNULL(S.KUR,0) kur
-      FROM dbo.TODVZ_FIS F JOIN dbo.TODVZ_FIS_SATIRI S ON S.FIS_ID=F.FIS_ID WHERE ISNULL(F.IPTAL,0)=0 ORDER BY S.PARA_ID, F.TARIH, F.FIS_ID, S.SATIR_NO`);
+    // Arbitraj karşı bacağı kendi yönüyle alış / satıştır (dovizSatirKaynagi; Kârlılık / Kâr-Zarar ile aynı havuz)
+    const mh = await pool.request().query(`SELECT S.PARA_ID paraId, ${SATIR_TIP_SQL} tip, ISNULL(S.MIKTAR,0) miktar, ISNULL(S.TUTAR,0) tutar, ISNULL(S.KUR,0) kur
+      FROM dbo.TODVZ_FIS F JOIN ${dovizSatirKaynagi(await belgeTablolari(pool))} ON S.FIS_ID=F.FIS_ID WHERE ISNULL(F.IPTAL,0)=0 ORDER BY S.PARA_ID, F.TARIH, F.FIS_ID, S.SATIR_NO`);
     const birimMaliyet = new Map<number, number>();
     for (const h of maliyetYurut(mh.recordset.map((r: any) => ({ paraId: Number(r.paraId), tip: Number(r.tip), miktar: Number(r.miktar), tutar: Number(r.tutar), kur: Number(r.kur) })))) if (h.ortMaliyet) birimMaliyet.set(h.paraId, h.ortMaliyet);
     const satirlar = res.recordset.filter((r: any) => !paraSet || paraSet.has(Number(r.paraId))).map((r: any) => {
@@ -70,14 +71,16 @@ export const VEZNE_SORGULARI: Record<string, Sorgu> = {
     // Varsayılan eski rapordaki "Genel" (kullanıcı kararı B13); "ayrinti" ve "gun" bizim ek kiplerimizdir
     const kip = kurKontrolKipi(p.birlestir || ek(p, "birlestir"));
     const gunlu = kip === "ayrinti" || kip === "gun", vezneli = kip === "ayrinti" || kip === "vezne", kullanicili = kip === "ayrinti" || kip === "kullanici";
+    const d = await belgeTablolari(pool);
     const sorgu = async (kaynak: "fis" | "dekont") => {
       const req = pool.request().input("bas", sql.Date, p.baslangic).input("bit", sql.Date, p.bitis);
       const f = filtreler(req, p, { vezne: "V", para: "S.PARA_ID" });
       const fis = kaynak === "fis";
       // Dekont: satır TIP 0 = borç, 1 = alacak; tutar = meblağ × kur; yalnızca kur cinsinden (KUR_CINSI = 0) ve iptal edilmemiş dekontlar
-      const tarih = fis ? "F.TARIH" : "D.TARIH", tip = fis ? "F.TIP" : "S.TIP", miktar = fis ? "S.MIKTAR" : "S.MEBLAG", tutar = fis ? "S.TUTAR" : "S.MEBLAG*ISNULL(S.KUR,0)";
+      // Fiş: arbitraj karşı bacağı kendi yönüyle alış / satış miktarına ve tutarına girer (dovizSatirKaynagi)
+      const tarih = fis ? "F.TARIH" : "D.TARIH", tip = fis ? SATIR_TIP_SQL : "S.TIP", miktar = fis ? "S.MIKTAR" : "S.MEBLAG", tutar = fis ? "S.TUTAR" : "S.MEBLAG*ISNULL(S.KUR,0)";
       const from = fis
-        ? `dbo.TODVZ_FIS F JOIN dbo.TODVZ_FIS_SATIRI S ON S.FIS_ID=F.FIS_ID JOIN dbo.TODVZ_PARA P ON P.PARA_ID=S.PARA_ID LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID LEFT JOIN dbo.TODVZ_KULLANICI U ON U.KULLANICI_ID=F.EKLEYEN_ID WHERE ISNULL(F.IPTAL,0)=0`
+        ? `dbo.TODVZ_FIS F JOIN ${dovizSatirKaynagi(d)} ON S.FIS_ID=F.FIS_ID JOIN dbo.TODVZ_PARA P ON P.PARA_ID=S.PARA_ID LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID LEFT JOIN dbo.TODVZ_KULLANICI U ON U.KULLANICI_ID=F.EKLEYEN_ID WHERE ISNULL(F.IPTAL,0)=0`
         : `dbo.TODVZ_CARI_DEKONT D JOIN dbo.TODVZ_CARI_DEKONT_SATIRI S ON S.CARI_DEKONT_ID=D.CARI_DEKONT_ID JOIN dbo.TODVZ_PARA P ON P.PARA_ID=S.PARA_ID LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=D.VEZNE_ID LEFT JOIN dbo.TODVZ_KULLANICI U ON U.KULLANICI_ID=D.EKLEYEN_ID WHERE D.IPTAL_TARIHI IS NULL AND ISNULL(D.KUR_CINSI,0)=0 AND ISNULL(S.KUR,0)>0`;
       const grup = [gunlu ? `CAST(${tarih} AS date)` : "", "P.KOD", "P.AD", "P.SIRA_NO", vezneli ? "V.KOD" : "", kullanicili ? "U.AD" : ""].filter(Boolean).join(", ");
       return (await req.query(`

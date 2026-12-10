@@ -5,7 +5,7 @@ import {
   type RaporParametreler, tarihTr, kurCoz, hedefPara, sinirla, TL_PARA_SQL, aralikOzeti, filtreler, paraKumesi, ozetEk, ek,
   vezneBakiyeleri, VEZNE_BAKIYE_DIPNOT,
 } from "../raporOrtak.js";
-import { FIS_BELGELERI, VEZNE_BELGE, VEZNE_HAREKET_KOLONLARI, belgeTablolari, saatTr, sarrafAdetliKurSql, sarrafIptalsiz, vezneHareketleriSql } from "../kaynak.js";
+import { ARBITRAJ_SERI_SQL, ARBITRAJ_TIP_SQL, FIS_BELGELERI, VEZNE_BELGE, VEZNE_HAREKET_KOLONLARI, belgeTablolari, odemeAyagiMi, saatTr, sarrafAdetliKurSql, sarrafIptalsiz, vezneHareketleriSql } from "../kaynak.js";
 import { type ParaGrubu, paraBasliklariEkle, paraGrubunaGoreSirala, paraGrupBilgisi } from "../paraGrup.js";
 import { ISCILIK_SEKLI, sarrafIscilikTutari } from "./analiz.js";
 
@@ -163,8 +163,9 @@ export const VEZNE_TEMEL_SORGULARI: Record<string, Sorgu> = {
           // Tutar / seçilen kurla TL / satış kuruyla TL toplamları net (giriş − çıkış): çıkış satırı toplama eksi girer, satırda pozitif görünür
           // (tanımda toplamIsareti). Komisyon ve BSMV her iki yönde alınır, brüt toplanır.
           isaret: giris ? 1 : -1 };
-        // Fişin ödeme ayağı (döviz fişinin TL ödemesi, sarraf fişinin vezneden ödemesi): satırların karşılığıdır; miktar ve "seçilen kurla TL" kolonlarına yazılırsa aynı fiş iki kez toplanır
-        if (Number(r.ayak) === 1) return { ...ortak, aciklama: `${r.aciklama} — ödeme`, miktar: null, kur: null, tutar: 0, komisyon: 0, bmv: 0, secilenKur: null, secilenTl: 0, kurSatis: null, tlSatis: 0 };
+        // Fişin ödeme ayağı (döviz fişinin TL ödemesi, arbitraj bacağının TL'si, sarraf fişinin vezneden ödemesi): satırların karşılığıdır; miktar ve "seçilen kurla TL"
+        // kolonlarına yazılırsa aynı fiş iki kez toplanır
+        if (odemeAyagiMi(Number(r.belgeTipi), Number(r.ayak))) return { ...ortak, aciklama: `${r.aciklama} — ödeme`, miktar: null, kur: null, tutar: 0, komisyon: 0, bmv: 0, secilenKur: null, secilenTl: 0, kurSatis: null, tlSatis: 0 };
         return { ...ortak, miktar, kur: Number(r.kur) || 0, tutar: Number(r.tutar) || 0, komisyon: Number(r.komisyon) || 0, bmv: Number(r.bmv) || 0,
           secilenKur, secilenTl: miktar * secilenKur, kurSatis: ks, tlSatis: miktar * ks }; });
     // Vezne × para giriş / çıkış toplamı (eski raporda gizli genel toplam; paralar karışmasın diye para başına)
@@ -242,7 +243,7 @@ export const VEZNE_TEMEL_SORGULARI: Record<string, Sorgu> = {
           // görünür (tanımda toplamIsareti). Komisyon ve BSMV brüt toplanır.
           isaret: giris ? 1 : -1,
         };
-        if (Number(r.ayak) === 1) return { ...ortak, aciklama: `${r.aciklama} — ödeme`, miktar: null, kur: null, tutar: 0, komisyon: 0, bmv: 0, secilenKur: null, secilenTl: 0, kurSatis: null, tlSatis: 0 };
+        if (odemeAyagiMi(Number(r.belgeTipi), Number(r.ayak))) return { ...ortak, aciklama: `${r.aciklama} — ödeme`, miktar: null, kur: null, tutar: 0, komisyon: 0, bmv: 0, secilenKur: null, secilenTl: 0, kurSatis: null, tlSatis: 0 };
         return {
           ...ortak,
           miktar,
@@ -383,6 +384,35 @@ export const VEZNE_TEMEL_SORGULARI: Record<string, Sorgu> = {
         ${fDoviz}
       ORDER BY F.TARIH, F.FIS_ID, S.SATIR_NO;`);
     satirlarHam.push(...dres.recordset);
+
+    // 4. Döviz fişinin arbitraj bacağındaki altın (TODVZ_FIS_ARBITRAJ): bacak kendi yönüyle vezneye girer / çıkar (vezne bakiyesi ve Vezne Hareket Listesi ile aynı
+    // kural, kaynak.ts ARBITRAJ_TIP_SQL); ana fişin banka hesabı varsa bacak vezneyi etkilemez
+    if (d.arbitraj) {
+      const { req: aReq, f: fArb } = yeniReq("A.PARA_ID");
+      const ares = await aReq.query(`
+        SELECT
+          F.FIS_ID fisId, A.SATIR_NO satirNo, F.TARIH tarih, ISNULL(F.ZAMAN, F.EKLEME_ZAMANI) zaman,
+          'Döviz fişi' belge, ${ARBITRAJ_SERI_SQL()} belgeNo,
+          RTRIM(ISNULL(F.UNVAN,'')) unvan, ${ARBITRAJ_TIP_SQL()} tipKod, RTRIM(ISNULL(V.KOD,'')) vezneKod, RTRIM(ISNULL(V.AD,'')) vezneAd,
+          COALESCE(NULLIF(RTRIM(P.AD),''), RTRIM(P.KOD)) cins, RTRIM(P.KOD) paraKod, A.PARA_ID paraId,
+          0 adet, ISNULL(A.MIKTAR,0) miktar,
+          CAST(ROUND(ISNULL(P.HAS_ORANI,0)*1000, 0) AS int) milyem,
+          ISNULL(A.MIKTAR,0) * ISNULL(P.HAS_ORANI,0) hasGram,
+          0 sekilKod, 0 iscilikMiktari, 0 iscilikHasGram, 0 iscilikTutariKayit, 0 hasKuru, ISNULL(A.KUR,0) kur, ISNULL(A.TUTAR,0) tutar,
+          RTRIM(ISNULL(U.AD, '')) kaydeden
+        FROM dbo.TODVZ_FIS F
+          JOIN dbo.TODVZ_FIS_ARBITRAJ A ON A.FIS_ID=F.FIS_ID
+          JOIN dbo.TODVZ_PARA P ON P.PARA_ID=A.PARA_ID
+          LEFT JOIN dbo.TODVZ_VEZNE V ON V.VEZNE_ID=F.VEZNE_ID
+          LEFT JOIN dbo.TODVZ_KULLANICI U ON U.KULLANICI_ID=F.EKLEYEN_ID
+        WHERE ISNULL(F.IPTAL,0)=0 AND F.BANKA_HESABI_ID IS NULL
+          AND CAST(F.TARIH AS date) BETWEEN @bas AND @bit
+          AND (@tip IS NULL OR (${ARBITRAJ_TIP_SQL()})=@tip)
+          AND ISNULL(P.HAS_ORANI,0) > 0
+          ${fArb}
+        ORDER BY F.TARIH, F.FIS_ID, A.SATIR_NO;`);
+      satirlarHam.push(...ares.recordset);
+    }
 
     const sb = (p.baslangicSaat || "00:00").slice(0, 5), se = (p.bitisSaat || "23:59").slice(0, 5), saatSuz = sb !== "00:00" || se !== "23:59";
     const satirlar = satirlarHam.map((r: any) => ({ ...r, saat: saatTr(r.zaman) }))

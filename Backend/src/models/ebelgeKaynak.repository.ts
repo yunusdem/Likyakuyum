@@ -8,6 +8,7 @@ import { PERAKENDE_EVRAK_TURU } from "../services/ebelgePerakende.js";
 import { PerakendeSqlRepository } from "./perakendeSql.repository.js";
 import { PosEntegrasyonSqlRepository } from "./posEntegrasyonSql.repository.js";
 import { gibeGonderildiMi } from "./ebelgeGonderimKilidi.js";
+import { arbitrajDovizDetay, arbitrajTablosuVar, dovizBelgeKaynagiSql } from "./arbitrajEbelge.js";
 
 export type KaynakKimlik = { evrakTuru: number; belgeId: number; belgeTuru: number; belgeNo?: string };
 /** Perakende fişi (TODVZ_FATURA) — docs/PERAKENDE_EBELGE_YOL_HARITASI.md P11 */
@@ -151,6 +152,8 @@ export class EbelgeKaynakRepository {
       .input("gD", sql.Bit, grup("doviz")).input("gS", sql.Bit, grup("sarraf")).input("gP", sql.Bit, grup("perakende")).input("gT", sql.Bit, grup("ticari"))
       .input("ilk", sql.Date, f.baslangicTarihi || null).input("son", sql.Date, f.bitisTarihi || null)
       .input("sinir", sql.Int, KAYNAK_LISTE_SINIRI);
+    // Arbitraj karşı bacağı ana fişin ek e-Döviz belgesidir (docs/ARBITRAJ_EBELGE_RAPOR.md A8): görünüm satırlarıyla birlikte gelir
+    const dovizKaynagi = dovizBelgeKaynagiSql(await arbitrajTablosuVar(pool));
     // e-Döviz fişleri görünümden gelir (EVRAK_TURU yoktur; DOVIZ_EVRAK_TURU sabitiyle temsil edilir).
     // İptal edilmiş döviz fişleri de listelenir (docs/EBELGE_IPTAL_YOL_HARITASI.md K2, Y2): gönderilmemiş / iptali
     // gitmemiş belge "İptal — gönderilecek" (IPTAL_GONDERILECEK), sonra İptal ediliyor / İptal edildi. Eski programın
@@ -181,9 +184,10 @@ export class EbelgeKaynakRepository {
         G.UUID uuid,
         CAST(NULL AS varchar(20)) aliciVkn, CAST(0 AS int) posBekliyor, CAST(ISNULL(D.IPTAL,0) AS int) fisIptal
       INTO #Kaynak
-      FROM dbo.VODVZ_GONDERIME_HAZIR_E_DOVIZ_FISI D
+      FROM ${dovizKaynagi} D
+      -- Numarasız eski anahtar (99:FIS_ID:TIP, veri aktarımı) yalnız fişin kendi satırlarınındır; bacak yalnız numaralı anahtarıyla eşleşir
       OUTER APPLY (SELECT TOP 1 R.* FROM dbo.TODVZ_EBELGE_KAYNAK R
-        WHERE R.ANAHTAR=CONCAT('${DOVIZ_EVRAK_TURU}:',D.BELGE_ID,':',D.FIS_TIPI)
+        WHERE (D.ARBITRAJ=0 AND R.ANAHTAR=CONCAT('${DOVIZ_EVRAK_TURU}:',D.BELGE_ID,':',D.FIS_TIPI))
           OR R.ANAHTAR=CONCAT('${DOVIZ_EVRAK_TURU}:',D.BELGE_ID,':',D.FIS_TIPI,':',RTRIM(D.BELGE_NO))
         ORDER BY CASE WHEN R.DURUM='HATA' THEN 1 ELSE 0 END,R.TARIH DESC) R
       OUTER APPLY (SELECT TOP 1 * FROM dbo.TODVZ_EBELGE_GIDEN G
@@ -348,6 +352,11 @@ export class EbelgeKaynakRepository {
       WHERE D.BELGE_ID=@id AND D.FIS_TIPI=@tip AND (@no IS NULL OR RTRIM(D.BELGE_NO)=@no);
     `);
     const sets = res.recordsets as any;
+    // Arbitraj karşı bacağı görünümde yoktur: belge ana fişin görünüm satırı şablon alınarak kurulur (docs/ARBITRAJ_EBELGE_RAPOR.md A3)
+    if (!sets[0].length && k.belgeNo?.trim()) {
+      const bacak = await arbitrajDovizDetay(pool, k, notKolonu);
+      if (bacak) return { baslik: bacak, satirlar: [] as any[] };
+    }
     if (sets[0].length !== 1) {
       throw ApiError.notFound("Kaynak döviz fişi bulunamadı veya tekil değil.");
     }
