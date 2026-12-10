@@ -45,7 +45,7 @@ import { aktifYilOnbelleginiTemizle } from "./aktifYil.js";
 import { devirdekiFirmalar, devirSuruyorMu } from "./devirKilidi.js";
 import { acikIsler, devirKalemleri, secimHatalari, type DevirKalemleri } from "./devirOnKontrol.js";
 import { devirRaporu, farkOzeti, type DevirRaporu } from "./devirRaporu.js";
-import { BOSALTILACAK_TABLOLAR, STOK_KART_ALT_TABLOLARI, adinYili, yeniAdOnerisi } from "./devirTablolari.js";
+import { BOSALTILACAK_TABLOLAR, STOK_KART_ALT_TABLOLARI, adinYili, gecerliAdYili, yeniAdOnerisi } from "./devirTablolari.js";
 
 /**
  * Yıl sonu devri — yürütme (docs/DEVIR_YOL_HARITASI.md, F3–F6).
@@ -364,17 +364,19 @@ const YENILE_KARTLARI: { t: string; pk: string; ad: string; kod: (a: string) => 
 ];
 
 export class DevirService {
-  /** Firmanın eski yılı: veritabanı adındaki yıl; yoksa takvim (ocak–haziran: geçen yıl) */
+  /** Firmanın eski yılı: veritabanı adındaki yıl (takvime yakınsa, gecerliAdYili); yoksa takvim (ocak–haziran: geçen yıl) */
   public static eskiYil(firma: FirmaDto): number {
-    const ad = adinYili(firma.dbName);
-    if (ad) return ad;
     const { yil, ay } = trYil();
-    return ay <= 6 ? yil - 1 : yil;
+    return gecerliAdYili(firma.dbName, yil) ?? (ay <= 6 ? yil - 1 : yil);
   }
 
-  /** Eş alanlar (R + A, K8): aynı müşteri numarası, aynı yıl, bulut. Birden çok aday varsa Fiş Aktarma eşi (DIGER_VERITABANI_ADI). */
+  /**
+   * Eş alanlar (R + A, K8): aynı müşteri numarası, adında aynı yıl (eski programın sabit adları R2016 + A2016 dahil), bulut. Birden çok
+   * aday varsa Fiş Aktarma eşi (DIGER_VERITABANI_ADI). Adında yıl olmayan veritabanı tek devredilir.
+   */
   public static async grup(firma: FirmaDto, eskiYil: number): Promise<{ firmalar: FirmaDto[]; uyari: string | null }> {
-    if (!firma.musteriNo || adinYili(firma.dbName) !== eskiYil) return { firmalar: [firma], uyari: null };
+    const ham = adinYili(firma.dbName);
+    if (!firma.musteriNo || ham === null) return { firmalar: [firma], uyari: null };
     const no = firma.musteriNo.toUpperCase();
     const adaylar = (await FirmaService.listele()).filter(
       (f) =>
@@ -383,7 +385,7 @@ export class DevirService {
         f.baglantiModu === "cloud" &&
         f.durum !== "SILINDI" &&
         f.durum !== "SILINECEK" &&
-        adinYili(f.dbName) === eskiYil
+        adinYili(f.dbName) === ham
     );
     if (!adaylar.length) return { firmalar: [firma], uyari: null };
     // Eş yalnız Fiş Aktarma bağıyla (DIGER_VERITABANI_ADI, iki yönden) belirlenir: aynı müşteri numarasındaki bağımsız iki veritabanı birlikte
@@ -401,7 +403,7 @@ export class DevirService {
     }
     return es
       ? { firmalar: [firma, es], uyari: null }
-      : { firmalar: [firma], uyari: `Aynı müşteri numarasında ${eskiYil} yılına ait başka veritabanı var (${adaylar.map((f) => alanKodu(f.dbName)).join(", ")}) ama Fiş Aktarma eşi değil; yalnız bu veritabanı devredilir.` };
+      : { firmalar: [firma], uyari: `Aynı müşteri numarasında ${ham === eskiYil ? `${eskiYil} yılına ait` : `adında ${ham} geçen`} başka veritabanı var (${adaylar.map((f) => alanKodu(f.dbName)).join(", ")}) ama Fiş Aktarma eşi değil; yalnız bu veritabanı devredilir.` };
   }
 
   public static async devredilemezNedeni(firma: FirmaDto): Promise<string | null> {
@@ -492,13 +494,15 @@ export class DevirService {
     }
     if (d || !yonetici) return bos;
     const firma = await FirmaService.getir(firmaId).catch(() => null);
-    const yil = firma ? adinYili(firma.dbName) : null;
+    const takvim = trYil().yil;
+    // Adında yıl olmayan ya da eski programın sabit adını taşıyan (R2016_dvz) veritabanına hatırlatma yok
+    const yil = firma ? gecerliAdYili(firma.dbName, takvim) : null;
     if (!firma || firma.baglantiModu !== "cloud" || !yil) return bos;
     const bugun = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
     if (bugun < `${yil}-12-15`) return bos;
     if (firma.musteriNo) {
       const liste = await FirmaSqlRepository.musteriNoIleListele(firma.musteriNo.toUpperCase()).catch(() => []);
-      if (liste.some((f) => (adinYili(f.dbName) ?? 0) > yil)) return bos;
+      if (liste.some((f) => (gecerliAdYili(f.dbName, takvim) ?? 0) > yil)) return bos;
     }
     return { devredildi: null, hatirlatma: { eskiYil: yil, yeniYil: yil + 1 } };
   }
@@ -513,10 +517,11 @@ export class DevirService {
     const [gecerli, firmalar] = await Promise.all([DevirSqlRepository.gecerliKaynaklar(), FirmaService.listele()]);
     const bugun = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
     const canli = firmalar.filter((f) => f.durum === "AKTIF" || f.durum === "DONDURULMUS");
-    // müşteri no → en yeni yıl (yeni yılı açılmış firma tekrar "bekliyor" görünmesin)
+    const takvim = trYil().yil;
+    // müşteri no → en yeni yıl (yeni yılı açılmış firma tekrar "bekliyor" görünmesin); eski programın sabit adı (R2016_dvz) yıl sayılmaz
     const enYeni = new Map<string, number>();
     for (const f of canli) {
-      const y = adinYili(f.dbName);
+      const y = gecerliAdYili(f.dbName, takvim);
       const no = (f.musteriNo || "").toUpperCase();
       if (y && no && y > (enYeni.get(no) ?? 0)) enYeni.set(no, y);
     }
@@ -526,7 +531,7 @@ export class DevirService {
         sonuc[f.firmaId] = { durum: d.durum === "CALISIYOR" ? "SURUYOR" : "DEVREDILDI", yeniYil: d.yeniYil, hedefFirmaKodu: d.hedefFirmaKodu ?? null, gecisYapildi: !!d.gecisYapildi };
         continue;
       }
-      const yil = adinYili(f.dbName);
+      const yil = gecerliAdYili(f.dbName, takvim);
       if (f.baglantiModu !== "cloud" || !yil || bugun < `${yil}-12-15`) continue;
       const no = (f.musteriNo || "").toUpperCase();
       if (no && (enYeni.get(no) ?? 0) > yil) continue;
@@ -556,9 +561,9 @@ export class DevirService {
   public static async baslat(yapan: DevirYapan, firmaId: number, istek: DevirIstegi): Promise<DevirIsi> {
     if (!GUN_KURALI.test(istek.kesim || "") || Number.isNaN(Date.parse(istek.kesim))) throw ApiError.badRequest("Kesim tarihi YYYY-AA-GG olmalı.");
     const firma = await FirmaService.getir(firmaId);
-    // Adında yıl yoksa: ocak–haziran kesimi geç devirdir (geçen yılın devri)
-    const kesimYili = Number(istek.kesim.slice(0, 4));
-    const eskiYil = adinYili(firma.dbName) ?? (Number(istek.kesim.slice(5, 7)) <= 6 ? kesimYili - 1 : kesimYili);
+    // Eski yıl Devir sekmesinin gösterdiğiyle aynı (eskiYil: ad yılı ya da takvim; ocak–haziranda geçen yıl, geç devir). Kesimden çıkarılmaz:
+    // adında yıl olmayan firmada temmuzdan sonra seçilen ocak–haziran kesimi bir önceki yılı devrederdi (geçiş anı geçmişte kalırdı)
+    const eskiYil = this.eskiYil(firma);
     const kh = kesimHatasi(istek.kesim, eskiYil);
     if (kh) throw ApiError.badRequest(`${kh} (veritabanı ${firma.dbName})`);
     const yeniYil = eskiYil + 1;

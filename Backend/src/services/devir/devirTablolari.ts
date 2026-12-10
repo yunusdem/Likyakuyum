@@ -125,10 +125,25 @@ export const adinYili = (ad: string): number | null => {
   return m ? Number(m[2]) : null;
 };
 
-/** Yeni yıl veritabanı / firma kodu önerisi (K1, K7): adın içindeki yıl değişir; yoksa sona yeni yıl eklenir. */
+/**
+ * Firmanın yılı olarak sayılan ad yılı: yalnız takvime yakınsa (±1). Eski programın sabit adları (R2016_dvz, A2016_dvz: 2016'dan beri
+ * her yıl aynı veritabanı) yıl değildir; o firmanın yılı takvimden bulunur ve 15.12 hatırlatması "2017 devri" demez (10.12.2026, LIKYA01).
+ */
+export const gecerliAdYili = (ad: string, takvimYili: number): number | null => {
+  const y = adinYili(ad);
+  return y !== null && Math.abs(y - takvimYili) <= 1 ? y : null;
+};
+
+/**
+ * Yeni yıl veritabanı / firma kodu önerisi (K1, K7): adın içindeki yıl değişir; adda eski yıldan daha eski bir yıl varsa (eski programın
+ * sabit adı, R2016_dvz) o yeni yılla değişir (R2027_dvz); yıl yoksa sona yeni yıl eklenir.
+ */
 export const yeniAdOnerisi = (ad: string, eskiYil: number, yeniYil: number, enUzun = 128): string => {
   const d = yilDegistir(ad, eskiYil, yeniYil);
   if (d) return d.slice(0, enUzun);
+  const ham = adinYili(ad);
+  const s = ham !== null && ham < eskiYil ? yilDegistir(ad, ham, yeniYil) : null;
+  if (s) return s.slice(0, enUzun);
   const ek = `_${yeniYil}`;
   // "_dvz" sonu korunur: alan kodu veritabanı adından bu sonla çıkarılır (utils/alanKodu.ts)
   const m = /^(.*?)(_dvz)$/i.exec(String(ad));
