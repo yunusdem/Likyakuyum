@@ -80,6 +80,29 @@ export class VezneIzlemeService {
     return res.data;
   }
 
+  public static async getUrunHareketleri(params: {
+    paraId?: number;
+    vezneId?: number;
+    startDate?: string;
+    endDate?: string;
+    yon?: "GIRIS" | "CIKIS" | "";
+    search?: string;
+    limit?: number;
+  } = {}): Promise<VezneSonIslemItem[]> {
+    const query = new URLSearchParams();
+    if (params.limit) query.set("limit", String(params.limit));
+    if (params.paraId && params.paraId > 0) query.set("paraId", String(params.paraId));
+    if (params.vezneId && params.vezneId > 0) query.set("vezneId", String(params.vezneId));
+    if (params.startDate) query.set("startDate", params.startDate);
+    if (params.endDate) query.set("endDate", params.endDate);
+    if (params.yon === "GIRIS" || params.yon === "CIKIS") query.set("yon", params.yon);
+    if (params.search && params.search.trim()) query.set("search", params.search.trim());
+    const res = await apiClient.request<VezneSonIslemItem[]>(`/vezne/izleme/urun-hareketleri?${query.toString()}`, {
+      method: "GET",
+    });
+    return res.data || [];
+  }
+
   public static async saveSettings(
     settings: VezneIzlemeSettings
   ): Promise<VezneIzlemeSettings> {

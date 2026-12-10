@@ -1146,15 +1146,6 @@ export const KasaHareketPage: React.FC = () => {
                         <IconBinoculars size={15} />
                       </Button>
                     </InputGroup>
-                    {hesapAd && (
-                      <div className="text-truncate fw-medium" style={{ fontSize: "11px", marginTop: "2px", lineHeight: "1.2" }} title={hesapAd}>
-                        <span className="text-muted">{hesapAd}</span> {hesapBakiye !== 0 && (
-                          <span className={`ms-1 fw-bold ${hesapBakiye < 0 ? "text-danger" : "text-success"}`}>
-                            ({Number(hesapBakiye).toLocaleString("tr-TR", { minimumFractionDigits: 2 })})
-                          </span>
-                        )}
-                      </div>
-                    )}
                   </div>
                 </Col>
               </Form.Group>
@@ -1362,6 +1353,81 @@ export const KasaHareketPage: React.FC = () => {
                   </div>
                 </Col>
               </Form.Group>
+            </Col>
+
+            {/* Sağ Panel: Hesap Seçimi'nde Seçilen Kasa Hesabının Bakiyesi */}
+            <Col lg={6} md={4} sm={12}>
+              {(() => {
+                const selectedHesapObj = hesapId ? hesapList.find((h) => h.hesapId === hesapId) : null;
+                const activeParaUpper = (paraKod || "").trim().toUpperCase();
+                const rawBakiyeler =
+                  selectedHesapObj?.bakiyeler && selectedHesapObj.bakiyeler.length > 0
+                    ? selectedHesapObj.bakiyeler
+                    : hesapId
+                    ? [{ paraKod: paraKod || "TL", bakiye: Number(hesapBakiye || 0) }]
+                    : [];
+
+                const sortedBakiyeler = [...rawBakiyeler].sort((a, b) => {
+                  const aIsActive = activeParaUpper && (a.paraKod || "").toUpperCase() === activeParaUpper ? 0 : 1;
+                  const bIsActive = activeParaUpper && (b.paraKod || "").toUpperCase() === activeParaUpper ? 0 : 1;
+                  if (aIsActive !== bIsActive) return aIsActive - bIsActive;
+                  const aIsTl = ["TL", "TRY"].includes((a.paraKod || "").toUpperCase()) ? 0 : 1;
+                  const bIsTl = ["TL", "TRY"].includes((b.paraKod || "").toUpperCase()) ? 0 : 1;
+                  if (aIsTl !== bIsTl) return aIsTl - bIsTl;
+                  return (a.paraKod || "").localeCompare(b.paraKod || "");
+                });
+
+                return (
+                  <div className="border rounded-2 bg-light-subtle overflow-hidden">
+                    <div className="d-flex align-items-center justify-content-between px-2.5 py-1.5 bg-light border-bottom">
+                      <div className="d-flex align-items-center gap-1.5 fw-bold text-dark" style={{ fontSize: "12px" }}>
+                        <IconBuildingBank size={15} className="text-primary flex-shrink-0" />
+                        <span className="text-truncate" title={hesapId ? `${hesapKod} - ${hesapAd}` : "Seçili Hesap Bakiyesi"}>
+                          {hesapId ? `${hesapKod} — ${hesapAd}` : "Hesap Bakiyesi"}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div style={{ maxHeight: "200px", overflowY: "auto" }}>
+                      {!hesapId ? (
+                        <div className="text-muted text-center py-3 small">
+                          Bakiye görüntülemek için soldan bir hesap seçiniz.
+                        </div>
+                      ) : sortedBakiyeler.length === 0 ? (
+                        <div className="text-muted text-center py-3 small">
+                          Seçili hesapta bakiye bulunmuyor.
+                        </div>
+                      ) : (
+                        <Table size="sm" hover className="mb-0 align-middle" style={{ fontSize: "12px" }}>
+                          <tbody>
+                            {sortedBakiyeler.map((hb) => {
+                              const val = Number(hb.bakiye || 0);
+                              const isActivePara = activeParaUpper && (hb.paraKod || "").toUpperCase() === activeParaUpper;
+                              return (
+                                <tr key={hb.paraKod} className={isActivePara ? "table-primary" : ""}>
+                                  <td className="ps-2.5 py-1.5 fw-bold font-monospace text-primary" style={{ width: "80px" }}>
+                                    {hb.paraKod}
+                                  </td>
+                                  <td
+                                    className={`pe-2.5 py-1.5 text-end fw-bold font-monospace ${
+                                      val < 0 ? "text-danger" : val > 0 ? "text-success" : "text-secondary"
+                                    }`}
+                                  >
+                                    {val.toLocaleString("tr-TR", {
+                                      minimumFractionDigits: 2,
+                                      maximumFractionDigits: 2,
+                                    })}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </Table>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
             </Col>
           </Row>
         </Card.Body>

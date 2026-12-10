@@ -389,18 +389,54 @@ export class VezneIzlemeSqlRepository {
   public static async getSonIslemler(
     dbContext?: { dbServer?: string; dbName?: string },
     limit = 100,
-    vezneId?: number
+    vezneId?: number,
+    filters?: {
+      paraId?: number;
+      startDate?: string;
+      endDate?: string;
+      yon?: "GIRIS" | "CIKIS";
+      search?: string;
+    }
   ): Promise<VezneSonIslemItem[]> {
     const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
     const d = await belgeTablolari(pool);
 
-    const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
+    const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 1000);
     const request = pool.request();
     let whereFilter = "(ABS(ISNULL(X.giris, 0)) > 0.0000001 OR ABS(ISNULL(X.cikis, 0)) > 0.0000001)";
 
     if (vezneId !== undefined && vezneId !== null && Number(vezneId) > 0) {
       request.input("vezneId", sql.Int, Number(vezneId));
       whereFilter += " AND X.vezneId = @vezneId";
+    }
+    if (filters?.paraId !== undefined && filters.paraId !== null && Number(filters.paraId) > 0) {
+      request.input("paraId", sql.Int, Number(filters.paraId));
+      whereFilter += " AND X.paraId = @paraId";
+    }
+    if (filters?.startDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.startDate.trim())) {
+      request.input("startDate", sql.Date, filters.startDate.trim());
+      whereFilter += " AND CAST(X.tarih AS date) >= @startDate";
+    }
+    if (filters?.endDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.endDate.trim())) {
+      request.input("endDate", sql.Date, filters.endDate.trim());
+      whereFilter += " AND CAST(X.tarih AS date) <= @endDate";
+    }
+    if (filters?.yon === "GIRIS") {
+      whereFilter += " AND ISNULL(X.giris, 0) > 0.0000001";
+    } else if (filters?.yon === "CIKIS") {
+      whereFilter += " AND ISNULL(X.cikis, 0) > 0.0000001";
+    }
+    if (filters?.search && filters.search.trim() !== "") {
+      request.input("searchLike", sql.NVarChar(120), `%${filters.search.trim()}%`);
+      whereFilter += ` AND (
+        ISNULL(X.belgeNo, '') LIKE @searchLike
+        OR ISNULL(X.unvan, '') LIKE @searchLike
+        OR ISNULL(X.aciklama, '') LIKE @searchLike
+        OR ISNULL(P.KOD, '') LIKE @searchLike
+        OR ISNULL(P.AD, '') LIKE @searchLike
+        OR ISNULL(V.KOD, '') LIKE @searchLike
+        OR ISNULL(V.AD, '') LIKE @searchLike
+      )`;
     }
 
     const query = `

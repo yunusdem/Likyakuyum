@@ -136,6 +136,29 @@ export const VezneIzlemePage: React.FC = () => {
   const [sonIslemlerVezneFilter, setSonIslemlerVezneFilter] = useState<string>("ALL");
   const [sonIslemlerYonFilter, setSonIslemlerYonFilter] = useState<string>("ALL");
 
+  // Ürün Hareket Modalı (Giriş / Çıkış / Tarih / Ürün / Vezne filtreli)
+  const [showUrunHareketModal, setShowUrunHareketModal] = useState<boolean>(false);
+  const [urunHareketList, setUrunHareketList] = useState<VezneSonIslemItem[]>([]);
+  const [isLoadingUrunHareket, setIsLoadingUrunHareket] = useState<boolean>(false);
+  const [urunHareketError, setUrunHareketError] = useState<string | null>(null);
+  const [uhParaId, setUhParaId] = useState<string>("ALL");
+  const [uhParaInput, setUhParaInput] = useState<string>("");
+  const [showUhParaModal, setShowUhParaModal] = useState<boolean>(false);
+  const [uhParaSearch, setUhParaSearch] = useState<string>("");
+  const [uhParaActiveIdx, setUhParaActiveIdx] = useState<number>(0);
+  const uhParaInputRef = useRef<HTMLInputElement | null>(null);
+  const uhParaSearchRef = useRef<HTMLInputElement | null>(null);
+  const uhVezneRef = useRef<HTMLSelectElement | null>(null);
+  const uhYonRef = useRef<HTMLSelectElement | null>(null);
+  const uhStartDateRef = useRef<HTMLInputElement | null>(null);
+  const uhEndDateRef = useRef<HTMLInputElement | null>(null);
+  const uhSearchRef = useRef<HTMLInputElement | null>(null);
+  const [uhVezneId, setUhVezneId] = useState<string>("ALL");
+  const [uhYon, setUhYon] = useState<"ALL" | "GIRIS" | "CIKIS">("ALL");
+  const [uhStartDate, setUhStartDate] = useState<string>("");
+  const [uhEndDate, setUhEndDate] = useState<string>("");
+  const [uhSearch, setUhSearch] = useState<string>("");
+
   const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false);
   const [editSettings, setEditSettings] = useState<VezneIzlemeSettings>({
     tazelemeSuresi: 5,
@@ -422,6 +445,121 @@ export const VezneIzlemePage: React.FC = () => {
     setSonIslemlerVezneFilter("ALL");
     fetchSonIslemler(undefined);
   }, [canViewSonIslemler, fetchSonIslemler]);
+
+  // Ürün Hareketleri getir
+  const fetchUrunHareketleri = useCallback(
+    async (override?: {
+      paraId?: string;
+      vezneId?: string;
+      yon?: "ALL" | "GIRIS" | "CIKIS";
+      startDate?: string;
+      endDate?: string;
+      search?: string;
+    }) => {
+      const pId = override?.paraId ?? uhParaId;
+      const vId = override?.vezneId ?? uhVezneId;
+      const y = override?.yon ?? uhYon;
+      const sDate = override?.startDate ?? uhStartDate;
+      const eDate = override?.endDate ?? uhEndDate;
+      const q = override?.search ?? uhSearch;
+
+      setIsLoadingUrunHareket(true);
+      setUrunHareketError(null);
+      try {
+        const list = await VezneIzlemeService.getUrunHareketleri({
+          paraId: pId !== "ALL" ? Number(pId) : undefined,
+          vezneId: vId !== "ALL" ? Number(vId) : undefined,
+          yon: y === "GIRIS" || y === "CIKIS" ? y : undefined,
+          startDate: sDate || undefined,
+          endDate: eDate || undefined,
+          search: q || undefined,
+          limit: 500,
+        });
+        setUrunHareketList(list || []);
+      } catch (err: any) {
+        setUrunHareketList([]);
+        setUrunHareketError(err?.message || "Ürün hareketleri yüklenemedi.");
+      } finally {
+        setIsLoadingUrunHareket(false);
+      }
+    },
+    [uhParaId, uhVezneId, uhYon, uhStartDate, uhEndDate, uhSearch]
+  );
+
+  const handleOpenUrunHareket = useCallback(() => {
+    const today = new Date();
+    const fmt = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const weekAgo = new Date(today);
+    weekAgo.setDate(today.getDate() - 7);
+    const startStr = fmt(weekAgo);
+    const endStr = fmt(today);
+
+    setUhParaId("ALL");
+    setUhParaInput("");
+    setUhVezneId("ALL");
+    setUhYon("ALL");
+    setUhStartDate(startStr);
+    setUhEndDate(endStr);
+    setUhSearch("");
+    setShowUrunHareketModal(true);
+
+    void fetchUrunHareketleri({
+      paraId: "ALL",
+      vezneId: "ALL",
+      yon: "ALL",
+      startDate: startStr,
+      endDate: endStr,
+      search: "",
+    });
+    setTimeout(() => {
+      uhParaInputRef.current?.focus();
+    }, 80);
+  }, [fetchUrunHareketleri]);
+
+  const handleUhFilterArrowNav = useCallback(
+    (
+      e: React.KeyboardEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>,
+      currentIdx: number
+    ): boolean => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return false;
+      const el = e.currentTarget;
+      if (el instanceof HTMLInputElement && el.type === "text") {
+        const val = el.value || "";
+        const start = el.selectionStart ?? 0;
+        const end = el.selectionEnd ?? 0;
+        const allSelected = start === 0 && end === val.length;
+        if (e.key === "ArrowLeft" && !(allSelected || (start === 0 && end === 0))) {
+          return false;
+        }
+        if (e.key === "ArrowRight" && !(allSelected || (start === val.length && end === val.length))) {
+          return false;
+        }
+      }
+      const filterRefs = [
+        uhParaInputRef,
+        uhVezneRef,
+        uhYonRef,
+        uhStartDateRef,
+        uhEndDateRef,
+        uhSearchRef,
+      ];
+      const targetIdx = e.key === "ArrowRight" ? currentIdx + 1 : currentIdx - 1;
+      if (targetIdx >= 0 && targetIdx < filterRefs.length) {
+        e.preventDefault();
+        const target = filterRefs[targetIdx].current;
+        if (target) {
+          target.focus();
+          if (target instanceof HTMLInputElement && target.type === "text") {
+            target.select();
+          }
+        }
+        return true;
+      }
+      return false;
+    },
+    []
+  );
 
   // F6) Open Detay Modal
   const handleOpenDetay = useCallback(() => {
@@ -1494,6 +1632,28 @@ export const VezneIzlemePage: React.FC = () => {
               <span style={{ color: "#16a34a", fontWeight: "bold", fontSize: "13px", marginRight: "7px" }}>✔</span>
               <span>Shift+F9) Firma durumu kur</span>
             </button>
+
+            {/* Ürün Hareket */}
+            <button
+              type="button"
+              onClick={handleOpenUrunHareket}
+              className="btn btn-sm d-inline-flex align-items-center"
+              style={{
+                backgroundColor: "#eef6ff",
+                border: "1px solid #3b82f6",
+                borderRadius: "2px",
+                padding: "2px 12px",
+                height: "28px",
+                fontSize: "12px",
+                fontWeight: 600,
+                color: "#1d4ed8",
+                boxShadow: "0 1px 1px rgba(0,0,0,0.05)",
+              }}
+              title="Ürün / Para Birimi Giriş-Çıkış Hareketlerini Filtreli Görüntüle"
+            >
+              <span style={{ color: "#2563eb", fontWeight: "bold", fontSize: "13px", marginRight: "7px" }}>⇄</span>
+              <span>Ürün Hareket</span>
+            </button>
           </div>
         </div>
       </div>
@@ -2400,6 +2560,490 @@ export const VezneIzlemePage: React.FC = () => {
           </div>
         </Modal.Body>
       </Modal>
+
+      {/* ─── MODAL 8: Ürün Hareketleri (Giriş / Çıkış / Tarih / Vezne / Ürün Filtreli) ─── */}
+      <Modal
+        show={showUrunHareketModal}
+        onHide={() => setShowUrunHareketModal(false)}
+        size="xl"
+        centered
+      >
+        <Modal.Header closeButton className="bg-light py-2 px-3">
+          <Modal.Title className="fs-6 fw-bold text-primary d-flex align-items-center gap-2">
+            <span>⇄ Ürün Hareketleri (Giriş / Çıkış Dökümü)</span>
+            <Badge bg="primary-subtle" text="primary" className="border">
+              {urunHareketList.length} kayıt
+            </Badge>
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body className="p-3">
+          {/* Filtre Alanı */}
+          <div className="p-2.5 bg-light rounded border mb-2.5">
+            <Row className="g-2 align-items-end">
+              <Col xs={12} sm={6} md={3} lg={2}>
+                <Form.Label className="small fw-semibold text-secondary mb-0.5">Ürün / Para Birimi</Form.Label>
+                <InputGroup size="sm">
+                  <Form.Control
+                    ref={uhParaInputRef}
+                    type="text"
+                    placeholder="Tümü / Kod yazın..."
+                    value={uhParaInput}
+                    className="font-monospace fw-bold text-uppercase"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setUhParaInput(val);
+                      if (!val.trim()) {
+                        setUhParaId("ALL");
+                      }
+                    }}
+                    onFocus={(e) => e.target.select()}
+                    onKeyDown={(e) => {
+                      if (handleUhFilterArrowNav(e, 0)) return;
+                      if (e.key === "F4") {
+                        e.preventDefault();
+                        setUhParaSearch(uhParaInput.trim());
+                        setUhParaActiveIdx(0);
+                        setShowUhParaModal(true);
+                        return;
+                      }
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        const term = uhParaInput.trim();
+                        if (!term) {
+                          setUhParaId("ALL");
+                          void fetchUrunHareketleri({ paraId: "ALL" });
+                          uhVezneRef.current?.focus();
+                          return;
+                        }
+                        const lower = term.toLocaleLowerCase("tr-TR");
+                        const exact = rows.find(
+                          (r) => (r.paraKodu || "").trim().toLocaleLowerCase("tr-TR") === lower
+                        );
+                        if (exact) {
+                          const idStr = String(exact.paraId);
+                          setUhParaId(idStr);
+                          setUhParaInput(exact.paraKodu);
+                          void fetchUrunHareketleri({ paraId: idStr });
+                          uhVezneRef.current?.focus();
+                          return;
+                        }
+                        const matches = rows.filter(
+                          (r) =>
+                            (r.paraKodu || "").toLocaleLowerCase("tr-TR").includes(lower) ||
+                            (r.paraAdi || "").toLocaleLowerCase("tr-TR").includes(lower)
+                        );
+                        if (matches.length === 1) {
+                          const idStr = String(matches[0].paraId);
+                          setUhParaId(idStr);
+                          setUhParaInput(matches[0].paraKodu);
+                          void fetchUrunHareketleri({ paraId: idStr });
+                          uhVezneRef.current?.focus();
+                        } else {
+                          setUhParaSearch(term);
+                          setUhParaActiveIdx(0);
+                          setShowUhParaModal(true);
+                        }
+                      }
+                    }}
+                  />
+                  <Button
+                    variant="outline-secondary"
+                    onClick={() => {
+                      setUhParaSearch("");
+                      setUhParaActiveIdx(0);
+                      setShowUhParaModal(true);
+                    }}
+                    title="Ürün / Para Birimi Seç (Dürbün / F4)"
+                  >
+                    <IconBinoculars size={14} />
+                  </Button>
+                </InputGroup>
+              </Col>
+
+              <Col xs={12} sm={6} md={3} lg={2}>
+                <Form.Label className="small fw-semibold text-secondary mb-0.5">Vezne / Kasa</Form.Label>
+                <Form.Select
+                  ref={uhVezneRef}
+                  size="sm"
+                  value={uhVezneId}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setUhVezneId(v);
+                    void fetchUrunHareketleri({ vezneId: v });
+                  }}
+                  onKeyDown={(e) => {
+                    if (handleUhFilterArrowNav(e, 1)) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      uhYonRef.current?.focus();
+                    }
+                  }}
+                >
+                  <option value="ALL">Tüm Vezneler</option>
+                  {columns.map((c) => (
+                    <option key={c.vezneId} value={String(c.vezneId)}>
+                      {c.kod} — {c.ad}
+                    </option>
+                  ))}
+                </Form.Select>
+              </Col>
+
+              <Col xs={6} sm={4} md={2} lg={2}>
+                <Form.Label className="small fw-semibold text-secondary mb-0.5">Hareket Yönü</Form.Label>
+                <Form.Select
+                  ref={uhYonRef}
+                  size="sm"
+                  value={uhYon}
+                  onChange={(e) => {
+                    const v = e.target.value as "ALL" | "GIRIS" | "CIKIS";
+                    setUhYon(v);
+                    void fetchUrunHareketleri({ yon: v });
+                  }}
+                  onKeyDown={(e) => {
+                    if (handleUhFilterArrowNav(e, 2)) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      uhStartDateRef.current?.focus();
+                    }
+                  }}
+                >
+                  <option value="ALL">Tümü (Giriş & Çıkış)</option>
+                  <option value="GIRIS">Sadece Giriş</option>
+                  <option value="CIKIS">Sadece Çıkış</option>
+                </Form.Select>
+              </Col>
+
+              <Col xs={6} sm={4} md={2} lg={2}>
+                <Form.Label className="small fw-semibold text-secondary mb-0.5">Başlangıç Tarihi</Form.Label>
+                <Form.Control
+                  ref={uhStartDateRef}
+                  type="date"
+                  size="sm"
+                  value={uhStartDate}
+                  onChange={(e) => setUhStartDate(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (handleUhFilterArrowNav(e, 3)) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      uhEndDateRef.current?.focus();
+                    }
+                  }}
+                />
+              </Col>
+
+              <Col xs={6} sm={4} md={2} lg={2}>
+                <Form.Label className="small fw-semibold text-secondary mb-0.5">Bitiş Tarihi</Form.Label>
+                <Form.Control
+                  ref={uhEndDateRef}
+                  type="date"
+                  size="sm"
+                  value={uhEndDate}
+                  onChange={(e) => setUhEndDate(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (handleUhFilterArrowNav(e, 4)) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void fetchUrunHareketleri();
+                      uhSearchRef.current?.focus();
+                    }
+                  }}
+                />
+              </Col>
+
+              <Col xs={6} sm={12} md={12} lg={2}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  className="w-100 fw-semibold"
+                  disabled={isLoadingUrunHareket}
+                  onClick={() => void fetchUrunHareketleri()}
+                >
+                  {isLoadingUrunHareket ? "Yükleniyor..." : "Filtrele / Yenile"}
+                </Button>
+              </Col>
+            </Row>
+
+            <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mt-2 pt-2 border-top">
+              <div className="d-flex align-items-center gap-1.5 flex-wrap">
+                <span className="small text-muted fw-semibold">Hızlı Tarih:</span>
+                {(() => {
+                  const fmt = (d: Date) =>
+                    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+                  const applyRange = (s: string, e: string) => {
+                    setUhStartDate(s);
+                    setUhEndDate(e);
+                    void fetchUrunHareketleri({ startDate: s, endDate: e });
+                  };
+                  const now = new Date();
+                  const todayStr = fmt(now);
+                  const d7 = new Date(now);
+                  d7.setDate(now.getDate() - 7);
+                  const dMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+                  return (
+                    <>
+                      <Button size="sm" variant="outline-secondary" className="py-0 px-2" style={{ fontSize: "11px" }} onClick={() => applyRange(todayStr, todayStr)}>
+                        Bugün
+                      </Button>
+                      <Button size="sm" variant="outline-secondary" className="py-0 px-2" style={{ fontSize: "11px" }} onClick={() => applyRange(fmt(d7), todayStr)}>
+                        Son 7 Gün
+                      </Button>
+                      <Button size="sm" variant="outline-secondary" className="py-0 px-2" style={{ fontSize: "11px" }} onClick={() => applyRange(fmt(dMonth), todayStr)}>
+                        Bu Ay
+                      </Button>
+                      <Button size="sm" variant="outline-secondary" className="py-0 px-2" style={{ fontSize: "11px" }} onClick={() => applyRange("", "")}>
+                        Tümü
+                      </Button>
+                    </>
+                  );
+                })()}
+              </div>
+
+              <div style={{ minWidth: "240px", flex: "1 1 240px", maxWidth: "360px" }}>
+                <Form.Control
+                  ref={uhSearchRef}
+                  type="text"
+                  size="sm"
+                  placeholder="Belge No, Ünvan veya Açıklama ara..."
+                  value={uhSearch}
+                  onChange={(e) => setUhSearch(e.target.value)}
+                  onFocus={(e) => e.target.select()}
+                  onKeyDown={(e) => {
+                    if (handleUhFilterArrowNav(e, 5)) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void fetchUrunHareketleri();
+                    }
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Özet Toplamlar */}
+          {(() => {
+            const topGiris = urunHareketList.reduce((acc, x) => acc + (Number(x.giris) || 0), 0);
+            const topCikis = urunHareketList.reduce((acc, x) => acc + (Number(x.cikis) || 0), 0);
+            const netFark = topGiris - topCikis;
+            const seciliKod = uhParaId !== "ALL" ? (rows.find((r) => String(r.paraId) === uhParaId)?.paraKodu || "") : "";
+            return (
+              <div className="d-flex flex-wrap gap-2 mb-2.5">
+                <div className="px-3 py-1.5 rounded border bg-success-subtle text-success small fw-bold font-monospace">
+                  Toplam Giriş: +{topGiris.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 4 })} {seciliKod}
+                </div>
+                <div className="px-3 py-1.5 rounded border bg-danger-subtle text-danger small fw-bold font-monospace">
+                  Toplam Çıkış: -{topCikis.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 4 })} {seciliKod}
+                </div>
+                <div className={`px-3 py-1.5 rounded border small fw-bold font-monospace ${netFark >= 0 ? "bg-primary-subtle text-primary" : "bg-warning-subtle text-dark"}`}>
+                  Net Fark: {netFark >= 0 ? "+" : ""}{netFark.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 4 })} {seciliKod}
+                </div>
+              </div>
+            );
+          })()}
+
+          {urunHareketError && (
+            <Alert variant="danger" className="py-1.5 px-2.5 small mb-2">
+              {urunHareketError}
+            </Alert>
+          )}
+
+          {/* Hareket Tablosu */}
+          <div className="table-responsive border rounded" style={{ maxHeight: "52vh", overflowY: "auto" }}>
+            <Table bordered hover size="sm" className="mb-0 align-middle" style={{ fontSize: "12px" }}>
+              <thead className="table-light sticky-top">
+                <tr className="text-nowrap">
+                  <th style={{ width: "125px" }}>Tarih / Saat</th>
+                  <th style={{ width: "110px" }}>Vezne</th>
+                  <th style={{ width: "145px" }}>İşlem Türü</th>
+                  <th style={{ width: "125px" }}>Belge / Seri No</th>
+                  <th style={{ width: "80px" }}>Ürün</th>
+                  <th style={{ width: "110px" }} className="text-end text-success">Giriş</th>
+                  <th style={{ width: "110px" }} className="text-end text-danger">Çıkış</th>
+                  <th style={{ width: "90px" }} className="text-end">Kur</th>
+                  <th style={{ width: "115px" }} className="text-end">Tutar (TL)</th>
+                  <th>Ünvan / Açıklama</th>
+                </tr>
+              </thead>
+              <tbody>
+                {isLoadingUrunHareket ? (
+                  <tr>
+                    <td colSpan={10} className="text-center py-4 text-muted">
+                      Hareketler yükleniyor...
+                    </td>
+                  </tr>
+                ) : urunHareketList.length === 0 ? (
+                  <tr>
+                    <td colSpan={10} className="text-center py-4 text-muted">
+                      Seçilen filtrelere uygun ürün hareketi bulunamadı.
+                    </td>
+                  </tr>
+                ) : (
+                  urunHareketList.map((item) => (
+                    <tr key={item.id}>
+                      <td className="font-monospace text-nowrap">
+                        {item.tarih ? item.tarih.split("-").reverse().join(".") : "-"} <span className="text-muted">{item.saat}</span>
+                      </td>
+                      <td className="text-nowrap">
+                        <span className="fw-semibold">{item.vezneKod || item.vezneAd || "-"}</span>
+                      </td>
+                      <td className="text-nowrap">
+                        <Badge bg={item.yon === "GIRIS" ? "success" : "danger"} className="me-1" style={{ fontSize: "10px" }}>
+                          {item.yon === "GIRIS" ? "GİRİŞ" : "ÇIKIŞ"}
+                        </Badge>
+                        <span>{item.belgeTipiAdi}</span>
+                      </td>
+                      <td className="font-monospace text-nowrap">{item.belgeNo || "-"}</td>
+                      <td className="fw-bold font-monospace text-primary text-nowrap">{item.paraKod}</td>
+                      <td className="text-end font-monospace fw-bold text-success text-nowrap">
+                        {item.giris > 0 ? item.giris.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 4 }) : "-"}
+                      </td>
+                      <td className="text-end font-monospace fw-bold text-danger text-nowrap">
+                        {item.cikis > 0 ? item.cikis.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 4 }) : "-"}
+                      </td>
+                      <td className="text-end font-monospace text-nowrap">
+                        {item.kur > 0 ? item.kur.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 4 }) : "-"}
+                      </td>
+                      <td className="text-end font-monospace text-nowrap">
+                        {item.tutar > 0 ? item.tutar.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "-"}
+                      </td>
+                      <td className="text-truncate" style={{ maxWidth: "220px" }} title={[item.unvan, item.aciklama].filter(Boolean).join(" — ")}>
+                        {item.unvan && <span className="fw-semibold me-1">{item.unvan}</span>}
+                        {item.aciklama && <span className="text-muted">{item.aciklama}</span>}
+                        {!item.unvan && !item.aciklama && "-"}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </Table>
+          </div>
+        </Modal.Body>
+        <Modal.Footer className="bg-light py-1.5 px-3">
+          <Button variant="secondary" size="sm" onClick={() => setShowUrunHareketModal(false)}>
+            Kapat
+          </Button>
+        </Modal.Footer>
+      </Modal>
+
+      {/* ─── MODAL 8.1: Ürün Hareketleri — Ürün / Para Birimi Seçim (Dürbün) Modalı ─── */}
+      {(() => {
+        const term = uhParaSearch.trim().toLocaleLowerCase("tr-TR");
+        const options: Array<{ id: string; kod: string; ad: string }> = [
+          ...(!term ? [{ id: "ALL", kod: "TÜMÜ", ad: "Tüm Ürünler / Para Birimleri" }] : []),
+          ...rows
+            .filter(
+              (r) =>
+                !term ||
+                (r.paraKodu || "").toLocaleLowerCase("tr-TR").includes(term) ||
+                (r.paraAdi || "").toLocaleLowerCase("tr-TR").includes(term)
+            )
+            .map((r) => ({ id: String(r.paraId), kod: r.paraKodu, ad: r.paraAdi })),
+        ];
+        const safeIdx = options.length > 0 ? Math.min(Math.max(0, uhParaActiveIdx), options.length - 1) : -1;
+
+        const chooseOption = (opt: { id: string; kod: string; ad: string }) => {
+          setUhParaId(opt.id);
+          setUhParaInput(opt.id === "ALL" ? "" : opt.kod);
+          setShowUhParaModal(false);
+          void fetchUrunHareketleri({ paraId: opt.id });
+          setTimeout(() => {
+            uhVezneRef.current?.focus();
+          }, 30);
+        };
+
+        return (
+          <Modal
+            show={showUhParaModal}
+            onHide={() => setShowUhParaModal(false)}
+            onEntered={() => {
+              uhParaSearchRef.current?.focus();
+              uhParaSearchRef.current?.select();
+            }}
+            centered
+            size="sm"
+            style={{ zIndex: 1090 }}
+          >
+            <Modal.Header closeButton className="bg-light py-2 px-3">
+              <Modal.Title className="fs-6 fw-bold text-primary d-flex align-items-center gap-2">
+                <IconBinoculars size={17} />
+                <span>Ürün / Para Birimi Seç</span>
+              </Modal.Title>
+            </Modal.Header>
+            <Modal.Body className="p-2">
+              <Form.Control
+                ref={uhParaSearchRef}
+                type="text"
+                size="sm"
+                placeholder="Kod veya ad ile ara..."
+                value={uhParaSearch}
+                onChange={(e) => {
+                  setUhParaSearch(e.target.value);
+                  setUhParaActiveIdx(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    if (options.length === 0) return;
+                    setUhParaActiveIdx((prev) => {
+                      const next = Math.min(prev + 1, options.length - 1);
+                      document.getElementById(`uh-para-row-${next}`)?.scrollIntoView({ block: "nearest" });
+                      return next;
+                    });
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    if (options.length === 0) return;
+                    setUhParaActiveIdx((prev) => {
+                      const next = Math.max(prev - 1, 0);
+                      document.getElementById(`uh-para-row-${next}`)?.scrollIntoView({ block: "nearest" });
+                      return next;
+                    });
+                  } else if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (safeIdx >= 0 && options[safeIdx]) {
+                      chooseOption(options[safeIdx]);
+                    }
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setShowUhParaModal(false);
+                  }
+                }}
+                className="mb-2"
+              />
+              <div style={{ maxHeight: "320px", overflowY: "auto" }}>
+                <Table bordered hover size="sm" className="mb-0" style={{ fontSize: "12px" }}>
+                  <thead className="table-light sticky-top">
+                    <tr>
+                      <th style={{ width: "80px" }}>Kod</th>
+                      <th>Ürün / Para Adı</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {options.map((opt, idx) => (
+                      <tr
+                        key={opt.id}
+                        id={`uh-para-row-${idx}`}
+                        style={{ cursor: "pointer" }}
+                        className={idx === safeIdx ? "table-primary fw-bold" : ""}
+                        onMouseEnter={() => setUhParaActiveIdx(idx)}
+                        onClick={() => chooseOption(opt)}
+                      >
+                        <td className="font-monospace fw-bold">{opt.kod}</td>
+                        <td>{opt.ad}</td>
+                      </tr>
+                    ))}
+                    {options.length === 0 && (
+                      <tr>
+                        <td colSpan={2} className="text-center text-muted py-3">
+                          Eşleşen ürün / para birimi bulunamadı.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </Table>
+              </div>
+            </Modal.Body>
+          </Modal>
+        );
+      })()}
     </div>
   );
 };

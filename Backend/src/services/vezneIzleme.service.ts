@@ -16,9 +16,16 @@ export class VezneIzlemeService {
   public static async getSonIslemler(
     dbContext?: { dbServer?: string; dbName?: string },
     limit = 100,
-    vezneId?: number
+    vezneId?: number,
+    filters?: {
+      paraId?: number;
+      startDate?: string;
+      endDate?: string;
+      yon?: "GIRIS" | "CIKIS";
+      search?: string;
+    }
   ): Promise<VezneSonIslemItem[]> {
-    return await VezneIzlemeSqlRepository.getSonIslemler(dbContext, limit, vezneId);
+    return await VezneIzlemeSqlRepository.getSonIslemler(dbContext, limit, vezneId, filters);
   }
 
   public static async saveSettings(

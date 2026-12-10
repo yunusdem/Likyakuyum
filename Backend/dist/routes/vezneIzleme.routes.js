@@ -8,6 +8,7 @@ router.use(authenticate);
 router.get("/", okumaYetkisi("vezneIzleme"), VezneIzlemeController.getIzlemeData);
 router.get("/data", okumaYetkisi("vezneIzleme"), VezneIzlemeController.getIzlemeData);
 router.get("/son-islemler", VezneIzlemeController.getSonIslemler);
+router.get("/urun-hareketleri", okumaYetkisi("vezneIzleme"), VezneIzlemeController.getUrunHareketleri);
 router.get("/stream", okumaYetkisi("vezneIzleme"), VezneIzlemeController.stream);
 router.post("/tanim", VezneIzlemeController.saveSettings);
 router.post("/bakiye", VezneIzlemeController.updateBakiye);

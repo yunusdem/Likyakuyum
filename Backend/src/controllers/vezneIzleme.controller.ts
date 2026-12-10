@@ -58,6 +58,38 @@ export class VezneIzlemeController {
   });
 
   /**
+   * GET /api/v1/vezne/izleme/urun-hareketleri
+   * Ürün / para birimi, tarih, vezne, yön (giriş/çıkış) ve arama filtreli vezne hareketleri
+   */
+  public static getUrunHareketleri = asyncHandler(async (req: Request, res: Response) => {
+    const yetki = await kullaniciYetkisi(req);
+    const dbContext = VezneIzlemeController.getDbContext(req);
+    const limit = req.query.limit ? Number(req.query.limit) : 300;
+    let vezneId = req.query.vezneId ? Number(req.query.vezneId) : undefined;
+    const paraId = req.query.paraId ? Number(req.query.paraId) : undefined;
+    const startDate = req.query.startDate ? String(req.query.startDate).trim() : undefined;
+    const endDate = req.query.endDate ? String(req.query.endDate).trim() : undefined;
+    const yonRaw = req.query.yon ? String(req.query.yon).trim().toUpperCase() : undefined;
+    const yon = yonRaw === "GIRIS" || yonRaw === "CIKIS" ? yonRaw : undefined;
+    const search = req.query.search ? String(req.query.search).trim() : undefined;
+
+    if (yetki.kendiKayitlari) {
+      const u = req.user as any;
+      const userId = u?.userId || u?.id || 1;
+      vezneId = (await fisVeznesi(userId, dbContext)) ?? undefined;
+    }
+
+    const data = await VezneIzlemeService.getSonIslemler(dbContext, limit, vezneId, {
+      paraId,
+      startDate,
+      endDate,
+      yon,
+      search,
+    });
+    return ApiResponse.ok(res, "Ürün hareketleri getirildi.", data);
+  });
+
+  /**
    * POST /api/v1/vezne/izleme/tanim
    * Calls SODVZ_VEZNE_IZLEME_TANIMI_KAYDET
    */
