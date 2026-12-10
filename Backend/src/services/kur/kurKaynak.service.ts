@@ -6,6 +6,7 @@ import { PiyasaService } from "../piyasa.service.js";
 import { KurService } from "../kur.service.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { komisyonUygula, type HamKur, type Komisyon, type KomisyonluKur } from "./kurKomisyon.js";
+import { ESKI_ZIYNET, kartAltinTuru, siteAltinKurlari, siteHasVerir, type AltinTuru } from "./kurSarrafiye.js";
 
 /**
  * Anlık Fiyat Listesi kur kaynağı (docs/KUR_KAYNAGI_YOL_HARITASI.md).
@@ -156,6 +157,7 @@ export const KurKaynakService = {
   async cek(kaynakArg: string | undefined, ctx: DbContext): Promise<KaynakSonucu> {
     const kaynak = kaynakArg || (await KurKaynakRepository.seciliKaynak(ctx));
     let ham: Map<string, HamKur>;
+    let altin: Map<AltinTuru, HamKur> | undefined;
     let kaynakAd: string;
     let sonGuncelleme: string | null;
 
@@ -172,6 +174,8 @@ export const KurKaynakService = {
         throw ApiError.badRequest(`${a.ad} kaynağına şu an bağlanılamıyor; fiyatlar uygulanmadı.`);
       }
       ham = siteHamKurlari(a);
+      // HAS vermeyen kaynakta F12 çalışamaz: sarrafiye + gram altın siteden doğrudan (K22)
+      altin = siteHasVerir(a) ? undefined : siteAltinKurlari(a);
       kaynakAd = a.ad;
       sonGuncelleme = a.sonGuncelleme;
     }
@@ -181,17 +185,21 @@ export const KurKaynakService = {
       CompanySqlRepository.getDefinitions(ctx),
     ]);
     const ondalik = tanim?.KUR_KURUS_SAYISI ?? 6;
-    return KurKaynakService.eslestir(kaynak, kaynakAd, sonGuncelleme, ham, komisyonlar, Number(ondalik));
+    return KurKaynakService.eslestir(kaynak, kaynakAd, sonGuncelleme, ham, komisyonlar, Number(ondalik), altin);
   },
 
-  /** Saf eşleme (testte doğrudan çağrılır) */
+  /**
+   * Saf eşleme (testte doğrudan çağrılır).
+   * `altinKurlari` yalnız HAS vermeyen kaynakta verilir: sarrafiye / gram kartı siteden doğrudan dolar (K21–K23).
+   */
   eslestir(
     kaynak: string,
     kaynakAd: string,
     sonGuncelleme: string | null,
     ham: Map<string, HamKur>,
     birimler: KurKomisyonSatiri[],
-    ondalik: number
+    ondalik: number,
+    altinKurlari?: Map<AltinTuru, HamKur>
   ): KaynakSonucu {
     const satirlar: KaynakSatiri[] = [];
     const eksikBirimler: string[] = [];
@@ -205,6 +213,16 @@ export const KurKaynakService = {
         satirlar.push({ paraId: b.paraId, kod: b.kod, ...sonuc });
         if (kod === HAS) hasGeldi = true;
         continue;
+      }
+      if (altinKurlari && kod !== HAS) {
+        const tur = kartAltinTuru(b.kod, b.ad, b.urunTipi);
+        if (tur) {
+          const k = tur === ESKI_ZIYNET ? undefined : altinKurlari.get(tur);
+          const s = k ? komisyonUygula(k, b, ondalik) : null;
+          if (s) satirlar.push({ paraId: b.paraId, kod: b.kod, ...s });
+          else eksikBirimler.push(b.kod);
+          continue;
+        }
       }
       // Altınlar F12 ile hesaplanır; HAS yalnız sitelerde beklenir (TCMB'de yok)
       if (kod === HAS ? kaynak !== TCMB : !altin) eksikBirimler.push(b.kod);
