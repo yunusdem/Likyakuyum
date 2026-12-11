@@ -369,6 +369,9 @@ const KISAYOL_SAYFA_KURALLARI: Record<string, (acik: string[] | null | undefined
   // Üst çubuktaki Stok Kartı / Stok Giriş / Gün Sonu (docs/TICARI_ADISYON_YOL_HARITASI.md §17 İ4, S19): sayfa hem Ticari hem Restorant
   // menüsünde. Kullanıcı, firmada AÇIK olan menüdeki maddeyle denetlenir (sol menüde gördüğü madde): yalnız Restorant lisanslı firmada
   // Restorant menüsü kapalı kullanıcının, ekranda görünmeyen Ticari menü harfi kısayolu açmasın.
+  // Ayarlar › Servis (docs/VERI_SILME_SERVIS_YOL_HARITASI.md V11): kart menü yetkisine bakılmaz; sayfa ve sunucu yalnız paneldeki
+  // Firma Yöneticisini içeri alır (lisans kapısı sayfaErisimi'nin ilk adımında yine geçerli)
+  "ayarlar/servis-islemleri": () => true,
   "ticari/stok-kartlari": (acik, y) => lisansliMenuYetkisi(acik, y, "ticari/stok-kartlari"),
   "ticari/stok-giris-fisi": (acik, y) => lisansliMenuYetkisi(acik, y, "ticari/stok-giris-fisi"),
   "ticari/gun-sonu": (acik, y) => lisansliMenuYetkisi(acik, y, "ticari/gun-sonu"),

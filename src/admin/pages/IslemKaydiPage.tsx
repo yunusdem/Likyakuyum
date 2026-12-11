@@ -35,6 +35,15 @@ const ISLEM_ETIKETI: Record<string, string> = {
   POS_MOD_DEGISTI: "POS modu",
   POS_DOGRULAMA: "POS doğrulama işareti",
   POS_DENEME: "POS deneme tahsilatı (gerçek cihaz)",
+  SERVIS_SIFRESI_SIFIRLANDI: "Servis şifresi oluşturuldu / sıfırlandı",
+  SERVIS_SIFRESI_DEGISTI: "Servis şifresi değişti",
+  SERVIS_GIRISI_KILITLENDI: "Servis girişi kilitlendi",
+  VERI_SILINDI: "Seçerek veri silindi",
+  VERI_SILINEMEDI: "Seçerek veri silme yarıda kaldı",
+  SILME_GERI_YUKLENDI: "Silme yedeğinden geri yüklendi",
+  SILME_YEDEGI_TEMIZLENDI: "Silme yedeği temizlendi (30 gün)",
+  DEVIR_SILME_KILIDI_ACILDI: "Devredilmiş geçmiş silmeye açıldı",
+  DEVIR_SILME_KILIDI_KAPATILDI: "Devredilmiş geçmiş yeniden kilitlendi",
 };
 
 /** JSON değerini "alan: değer" satırları olarak yazar; çözülemezse olduğu gibi gösterir. */

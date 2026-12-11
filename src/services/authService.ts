@@ -197,7 +197,9 @@ export const AuthService = {
    */
   /** Tek oturum yoklaması (TO3): oturum başka yerden girişle kapandıysa 401 döner, apiClient kapanma penceresini açar */
   async oturumYokla(): Promise<void> {
-    await apiClient.get("/auth/oturum");
+    const r = await apiClient.get<{ gecerli: boolean; duraklama?: unknown }>("/auth/oturum");
+    // Seçerek silme sürüyorsa açık ekran uyarı perdesini gösterir (docs/VERI_SILME_SERVIS_YOL_HARITASI.md V24)
+    window.dispatchEvent(new CustomEvent("likya_servis_duraklama", { detail: r?.data?.duraklama ?? null }));
   },
 
   async getMe(): Promise<UserProfileDto> {

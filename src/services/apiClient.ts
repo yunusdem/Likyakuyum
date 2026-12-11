@@ -142,6 +142,11 @@ class ApiClient {
           window.dispatchEvent(new CustomEvent("likya_moduller_degisti"));
         }
 
+        // Seçerek silme sürüyor (423 SERVIS_DURAKLAMA): bütün ekranlarda uyarı perdesi (docs/VERI_SILME_SERVIS_YOL_HARITASI.md V24)
+        if (response.status === 423 && json?.errors?.kod === "SERVIS_DURAKLAMA") {
+          window.dispatchEvent(new CustomEvent("likya_servis_duraklama", { detail: json.errors.duraklama ?? null }));
+        }
+
         // Kurulum sürümü: lisans kilidi (423) her ekranda kilit penceresini açar (giriş/lisans ekranları kendileri gösterir)
         if (response.status === 423 && json?.errors?.kod === "LISANS_KILIT" && !url.includes("/auth/login") && !url.includes("/auth/lisans")) {
           window.dispatchEvent(new CustomEvent("likya_lisans_kilit", { detail: { mesaj: errorMessage, ...json.errors } }));

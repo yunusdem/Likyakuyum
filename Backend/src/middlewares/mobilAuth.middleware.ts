@@ -6,6 +6,7 @@ import { MobilAuthService } from "../services/mobil/mobilAuth.service.js";
 import { MobilYetkiler } from "../models/admin/mobilKullaniciSql.repository.js";
 import { ApiError } from "../utils/ApiError.js";
 import { istemciIp } from "../utils/istemci.utils.js";
+import { SilmeDuraklama } from "../services/servis/silmeDuraklama.js";
 
 /** Mobil cari uçları (docs/MOBIL_CARI_YOL_HARITASI.md, Faz 3). Kurulum (exe) sürümünde bu tur yok (K24). */
 export const mobilKapisi = (req: Request, res: Response, next: NextFunction) => {
@@ -31,7 +32,8 @@ export const mobilAuthenticate = async (req: Request, _res: Response, next: Next
     const h = req.headers.authorization;
     if (!h || !h.startsWith("Bearer ")) throw ApiError.unauthorized("Oturum bulunamadı. Lütfen giriş yapınız.");
     req.mobil = await MobilAuthService.baglam(h.substring(7));
-    next();
+    // Seçili veritabanında servis silmesi sürüyorsa kayıt (emir, sipariş) 423 (docs/VERI_SILME_SERVIS_YOL_HARITASI.md V30)
+    next(SilmeDuraklama.cihazEngeli(req.method, req.originalUrl, req.path, req.mobil.ctx));
   } catch (error: any) {
     if (error instanceof ApiError) return next(error);
     if (error?.name === "TokenExpiredError") return next(ApiError.unauthorized("Oturum süreniz doldu, lütfen tekrar giriş yapınız."));

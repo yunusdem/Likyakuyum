@@ -295,8 +295,10 @@ const Sidebar: React.FC<SidebarProps> = ({ hideLogo = false, containerId }) => {
   const gorunenMenu = useMemo(() => {
     // Süzme boş dönerse menü boş kalır: eskiden tam menü (lisans + yetki süzmesiz) gösteriliyordu
     // (docs/YETKI_DASHBOARD_ISCILIK_YOL_HARITASI.md Y4)
-    return solMenuyuBirlestir(menuyuKullaniciyaSuz(menuyuSuz(DashboardMenu, user?.merkez?.moduller), kullaniciYetkisi));
-  }, [user?.merkez?.moduller, kullaniciYetkisi]);
+    return solMenuyuBirlestir(menuyuKullaniciyaSuz(menuyuSuz(DashboardMenu, user?.merkez?.moduller), kullaniciYetkisi), {
+      servis: !!user?.merkez?.firmaYoneticisi,
+    });
+  }, [user?.merkez?.moduller, user?.merkez?.firmaYoneticisi, kullaniciYetkisi]);
   const gorunenMenuRef = useRef(gorunenMenu);
   gorunenMenuRef.current = gorunenMenu;
 

@@ -31,6 +31,7 @@ import MobilAyarlarPage from "./pages/mobil/MobilAyarlarPage";
 import MobilEmirlerPage from "./pages/mobil/MobilEmirlerPage";
 import MobilEmirBildirimi from "./pages/mobil/MobilEmirBildirimi";
 import VezneTransferOnayDinleyici from "./pages/vezne/VezneTransferOnayDinleyici";
+import ServisDuraklamaPerdesi from "./components/servis/ServisDuraklamaPerdesi";
 import PanoPage from "./pages/kur/PanoPage";
 import TvKatalogPage from "./pages/katalog/TvKatalogPage";
 import MasakListsPage from "./pages/settings/MasakListsPage";
@@ -128,6 +129,7 @@ import EBelgeMustahsilPage from "./pages/ebelge/EBelgeMustahsilPage";
 import EBelgeSettingsPage from "./pages/settings/EBelgeSettingsPage";
 import GibHesapSettingsPage from "./pages/settings/GibHesapSettingsPage";
 import BelgeTasarimiPage from "./pages/settings/BelgeTasarimiPage";
+import ServisIslemleriPage from "./pages/settings/ServisIslemleriPage";
 import LoginPage from "./pages/auth/LoginPage";
 import LandingPage from "./pages/LandingPage";
 import LandingFeaturesPage from "./pages/landing/LandingFeaturesPage";
@@ -422,6 +424,7 @@ const DashboardLayout: React.FC = () => {
           <Outlet />
         </React.Suspense>
         <VezneTransferOnayDinleyici />
+        <ServisDuraklamaPerdesi />
       </div>
     );
   }
@@ -459,6 +462,8 @@ const DashboardLayout: React.FC = () => {
           <MobilEmirBildirimi />
           {/* Vezne transferi işlem izni (onay) popup dinleyicisi */}
           <VezneTransferOnayDinleyici />
+          {/* Seçerek veri silme sürerken bütün ekranlarda uyarı (docs/VERI_SILME_SERVIS_YOL_HARITASI.md V24) */}
+          <ServisDuraklamaPerdesi />
         </main>
         <footer className="custom-container py-3 border-top mt-auto bg-body">
           <div className="d-flex align-items-center">
@@ -614,6 +619,7 @@ export default function App({ isErpSite: isErpSiteProp }: AppProps = {}) {
               <Route path="ayarlar/e-belge" element={<EBelgeSettingsPage />} />
               <Route path="ayarlar/gib-sorgu" element={<GibHesapSettingsPage />} />
               <Route path="ayarlar/belge-tasarimi" element={<BelgeTasarimiPage />} />
+              <Route path="ayarlar/servis-islemleri" element={<ServisIslemleriPage />} />
               <Route path="tanimlar/e-belge" element={<EBelgeSettingsPage />} />
               <Route path="tanimlar/banknot-tanimlari" element={<BanknotDefinitionsPage />} />
               <Route path="cari/kart-kayit" element={<CariCardRegistrationPage />} />

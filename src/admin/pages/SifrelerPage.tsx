@@ -9,8 +9,8 @@ import { adminApi, FirmaDto, SifreGosterimi, SifreKaynak, SifreSatiri, SifreTur,
  * "geçici" rozetiyle görünür, kişi ilk girişte değiştirince yenisi kaydedilir.
  */
 
-const TUR_ADI: Record<SifreTur, string> = { FIRMA: "Firma kullanıcısı", MOBIL: "Mobil cari", DESTEK: "Destek personeli" };
-const TUR_RENGI: Record<SifreTur, string> = { FIRMA: "primary", MOBIL: "info", DESTEK: "dark" };
+const TUR_ADI: Record<SifreTur, string> = { FIRMA: "Firma kullanıcısı", SERVIS: "Servis şifresi", MOBIL: "Mobil cari", DESTEK: "Destek personeli" };
+const TUR_RENGI: Record<SifreTur, string> = { FIRMA: "primary", SERVIS: "danger", MOBIL: "info", DESTEK: "dark" };
 const KAYNAK_ADI: Record<SifreKaynak, string> = {
   GIRIS: "girişte kaydedildi",
   DEGISTIRME: "kişi kendisi değiştirdi",
@@ -116,6 +116,7 @@ const SifrelerPage: React.FC = () => {
             <Form.Select size="sm" style={{ width: 170 }} value={tur} onChange={(e) => setTur(e.target.value as "" | SifreTur)}>
               <option value="">Bütün hesaplar</option>
               <option value="FIRMA">Firma kullanıcıları</option>
+              <option value="SERVIS">Servis şifreleri</option>
               <option value="MOBIL">Mobil cari</option>
               <option value="DESTEK">Destek personeli</option>
             </Form.Select>
@@ -179,7 +180,12 @@ const SifrelerPage: React.FC = () => {
                       </td>
                       <td>
                         {s.firmaUnvan || (s.tur === "DESTEK" ? "—" : "-")}
-                        {s.firmaSayisi > 1 && <small className="text-muted"> +{s.firmaSayisi - 1} firma</small>}
+                        {s.firmaSayisi > 1 && (
+                          <small className="text-muted" title={s.tur === "SERVIS" ? "Aynı müşteri numaralı bütün firma kayıtlarında geçer" : undefined}>
+                            {" "}
+                            +{s.firmaSayisi - 1} firma
+                          </small>
+                        )}
                         {s.musteriNo && <div className="small text-muted">Müşteri no: {s.musteriNo}</div>}
                       </td>
                       <td>

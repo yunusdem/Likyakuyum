@@ -120,8 +120,25 @@ const tamHarfler = () => {
   return tamHarflerOnbellek;
 };
 
+/**
+ * Ayarlar › Servis İşlemleri (docs/VERI_SILME_SERVIS_YOL_HARITASI.md V11, V16): S8'de menüden kaldırılmıştı; yalnız paneldeki
+ * Firma Yöneticisine, Ayarlar menüsünün EN SONUNA eklenir. Öbür maddelerin harfi ve kısayolu değişmez.
+ */
+const SERVIS_YOLU = "ayarlar/servis-islemleri";
+const servisiSonaEkle = (sonuc: MenuItemType[]): MenuItemType[] => {
+  // Kart menü yetkisine bakılmaz (karar V11: yalnız Firma Yöneticisi); Ayarlar menüsü çizilmiyorsa eklenmez
+  const kaynak = DashboardMenu.flatMap((a) => a.children || []).find((m) => m.link && yol(m.link) === SERVIS_YOLU);
+  if (!kaynak) return sonuc;
+  return sonuc.map((ana) =>
+    ana.key === "ayarlar" && ana.children ? { ...ana, children: [...ana.children, yeniHarf(kaynak, sonHarf(ana.children) + 1)] } : ana
+  );
+};
+
 /** Firmaya göre süzülmüş sol menüyü (menuyuSuz sonucu) birleşik hale getirir. */
-export const solMenuyuBirlestir = (suzulmus: MenuItemType[]): MenuItemType[] => {
+export const solMenuyuBirlestir = (suzulmus: MenuItemType[], secenek?: { servis?: boolean }): MenuItemType[] =>
+  secenek?.servis ? servisiSonaEkle(birlestir(suzulmus)) : birlestir(suzulmus);
+
+const birlestir = (suzulmus: MenuItemType[]): MenuItemType[] => {
   const { gelen: harf, ev: planEvi, kayik } = tamHarfler();
 
   // Kaldırılan ve başka menüye taşınan maddeler kaynak menüden çıkar; ardındakilerin harfi kayar

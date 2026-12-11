@@ -14,6 +14,7 @@ import { MobilAdminController } from "../controllers/admin/mobilAdmin.controller
 import { DestekAdminController } from "../controllers/admin/destekAdmin.controller.js";
 import { DagitimController } from "../controllers/admin/dagitim.controller.js";
 import { SifreController } from "../controllers/admin/sifre.controller.js";
+import { ServisAdminController } from "../controllers/admin/servis.controller.js";
 import { piyasaDenetimRotalariniEkle } from "./piyasaDenetim.routes.js";
 import {
   adminKonuListeSchema,
@@ -118,6 +119,20 @@ router.post("/firmalar/:id/sil", validate(firmaSilSchema), FirmaController.sil);
 router.post("/firmalar/:id/sil/geri-al", validate(adminIdSchema), FirmaController.silmeyiGeriAl);
 router.get("/firmalar/:id/sifirlama-bilgisi", validate(adminIdSchema), FirmaController.sifirlamaBilgisi);
 router.post("/firmalar/:id/sifirla", validate(firmaSilSchema), FirmaController.sifirla);
+// Ayarlar › Servis şifresi ve seçerek veri silme (docs/VERI_SILME_SERVIS_YOL_HARITASI.md)
+router.get("/firmalar/:id/servis-sifresi", validate(adminIdSchema), ServisAdminController.sifreDurumu);
+router.post("/firmalar/:id/servis-sifresi/sifirla", validate(adminIdSchema), ServisAdminController.sifreSifirla);
+router.get("/firmalar/:id/veri-silme/turler", validate(adminIdSchema), ServisAdminController.silmeTurleri);
+router.get("/firmalar/:id/veri-silme/liste", validate(adminIdSchema), ServisAdminController.silmeListe);
+router.get("/firmalar/:id/veri-silme/tumu", validate(adminIdSchema), ServisAdminController.silmeTumu);
+router.get("/firmalar/:id/veri-silme/cari/:cariId", ServisAdminController.cariOzeti);
+router.get("/firmalar/:id/veri-silme/gecmis", validate(adminIdSchema), ServisAdminController.gecmis);
+router.post("/firmalar/:id/veri-silme", validate(adminIdSchema), ServisAdminController.sil);
+router.get("/firmalar/:id/veri-silme/:silmeId", ServisAdminController.silmeDurumu);
+router.post("/firmalar/:id/veri-silme/:silmeId/geri-yukle", ServisAdminController.geriYukle);
+router.get("/firmalar/:id/veri-silme/:silmeId/silinenler", ServisAdminController.silinenler);
+router.get("/firmalar/:id/devir-silme-kilidi", validate(adminIdSchema), ServisAdminController.devirKilidi);
+router.post("/firmalar/:id/devir-silme-kilidi", validate(adminIdSchema), ServisAdminController.devirKilidiYaz);
 router.get("/firmalar/:id", validate(adminIdSchema), FirmaController.getir);
 router.put("/firmalar/:id", validate(firmaGuncelleSchema), FirmaController.guncelle);
 router.put("/firmalar/:id/durum", validate(firmaDurumSchema), FirmaController.durum);

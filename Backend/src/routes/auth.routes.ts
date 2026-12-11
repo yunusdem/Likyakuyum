@@ -3,6 +3,7 @@ import rateLimit from "express-rate-limit";
 import { AuthController } from "../controllers/auth.controller.js";
 import { validate } from "../middlewares/validate.middleware.js";
 import { authenticate } from "../middlewares/auth.middleware.js";
+import { SilmeDuraklama, veritabaniAnahtari } from "../services/servis/silmeDuraklama.js";
 import { authRateLimiter } from "../middlewares/rateLimiter.middleware.js";
 import {
   loginSchema,
@@ -37,8 +38,10 @@ router.post("/logout", authenticate, AuthController.logout);
 router.get("/me", authenticate, AuthController.getMe);
 // Tek oturum yoklaması (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md TO3): görünür sekme 15 sn'de bir sorar; oturum başka yerden
 // girişle kapandıysa authenticate 401 + errors.kod BASKA_GIRIS döner. Gövde boş tutulur (veritabanına ek sorgu yok).
-router.get("/oturum", authenticate, (_req, res) => {
-  res.json({ success: true, data: { gecerli: true } });
+router.get("/oturum", authenticate, (req, res) => {
+  // Seçerek silme sürüyorsa açık ekranlar uyarıyı buradan alır (docs/VERI_SILME_SERVIS_YOL_HARITASI.md V24); bellekten, sorgusuz
+  const duraklama = SilmeDuraklama.durum(veritabaniAnahtari(req.user?.dbServer, req.user?.dbName));
+  res.json({ success: true, data: { gecerli: true, duraklama } });
 });
 router.post("/change-password", authenticate, validate(changePasswordSchema), AuthController.changePassword);
 // Alan değiştirme (sol menünün üstü): aynı müşteri noya bağlı veritabanları arasında şifresiz geçiş, yalnız yetkili kullanıcı

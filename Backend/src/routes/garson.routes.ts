@@ -16,6 +16,7 @@ import { manifestMusteriNo, uygulamaManifesti } from "../services/adisyon/uygula
 import { QrMenuService } from "../services/adisyon/qrMenu.service.js";
 import { gorselIstegi } from "../services/adisyon/urunGorseli.js";
 import { resimGonder } from "../controllers/qrMenu.controller.js";
+import { SilmeDuraklama } from "../services/servis/silmeDuraklama.js";
 
 /**
  * Garson adresi uçları (docs/TICARI_ADISYON_YOL_HARITASI.md, TA23, D4; §11 G1–G4): kendi kimlik doğrulaması (garson jetonu; giriş
@@ -46,7 +47,7 @@ router.post("/giris", adisyonGirisSiniri, sar(async (req) => GarsonAuthService.g
 router.use((req: Request, _res: Response, next: NextFunction) => {
   const h = String(req.headers.authorization || "");
   if (!h.startsWith("Bearer ")) return next(ApiError.unauthorized("Garson girişi gerekli."));
-  GarsonAuthService.baglam(h.slice(7)).then((b) => { (req as any).garson = b; next(); }).catch(next);
+  GarsonAuthService.baglam(h.slice(7)).then((b) => { (req as any).garson = b; next(SilmeDuraklama.cihazEngeli(req.method, req.originalUrl, req.path, b.ctx)); }).catch(next);
 });
 /**
  * Garson yalnız açık masa adisyonlarını görür ve işler (TA23; 26.11.2026 denetimi): kimlik deneyerek kapanmış / iptal adisyonlar

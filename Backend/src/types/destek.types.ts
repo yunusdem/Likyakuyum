@@ -18,7 +18,11 @@ export type SistemOlay =
   | "FIRMA_DURUM"
   | "OTURUM_KAPATILDI"
   | "GUNCELLEME_KURULDU"
-  | "EBELGE_HATA";
+  | "EBELGE_HATA"
+  // Ayarlar › Servis ve seçerek veri silme (docs/VERI_SILME_SERVIS_YOL_HARITASI.md)
+  | "SERVIS_KILIT"
+  | "VERI_SILME"
+  | "DEVIR_YENILEME";
 export type KullaniciSekmesi = "tumu" | "talepler" | "bildirimler" | "arsiv";
 
 export const TALEP_TURLERI: TalepTuru[] = ["HATA", "ONERI", "SORU", "DIGER"];

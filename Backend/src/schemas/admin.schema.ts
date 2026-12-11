@@ -267,7 +267,7 @@ export const girisLogSchema = z.object({
 export const islemLogSchema = z.object({ query: z.object(sayfalama) });
 
 // Şifreler (docs/KAYNAK_ALTIN_SIFRELER_YOL_HARITASI.md K8–K10)
-const sifreTur = z.enum(["FIRMA", "MOBIL", "DESTEK"]);
+const sifreTur = z.enum(["FIRMA", "MOBIL", "DESTEK", "SERVIS"]);
 export const sifreListeSchema = z.object({
   query: z.object({
     tur: sifreTur.optional(),

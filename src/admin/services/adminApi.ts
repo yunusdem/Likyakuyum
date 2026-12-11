@@ -702,7 +702,59 @@ export interface DestekHedefSecenekleri {
 }
 
 // Şifreler (docs/KAYNAK_ALTIN_SIFRELER_YOL_HARITASI.md K8–K10)
-export type SifreTur = "FIRMA" | "MOBIL" | "DESTEK";
+export type SifreTur = "FIRMA" | "MOBIL" | "DESTEK" | "SERVIS";
+/** Ayarlar › Servis şifresi (docs/VERI_SILME_SERVIS_YOL_HARITASI.md V12, V17): müşteri numarası başına tek */
+/** Seçerek veri silme geçmişi (ADM_SILME_GECMISI) */
+export interface SilmeGecmisiSatiri {
+  silmeId: number;
+  firmaId: number;
+  dbName: string;
+  yapan: string;
+  durum: "CALISIYOR" | "TAMAM" | "HATA";
+  istek: { secim?: { tur: string; idler: number[] }[]; kaynak?: string } | null;
+  sonuc: import("../../components/servis/SecmeliSilme").SilmeIsDurumu["sonuc"];
+  silinenAdet: number;
+  silinemeyenAdet: number;
+  yedekDosyasi: string | null;
+  yedekSilindi: string | null;
+  baslangic: string;
+  bitis: string | null;
+  hata: string | null;
+}
+
+/** Bir silmede silinen kayıt (V31) */
+export interface SilinenKayit {
+  tur: string;
+  turAdi: string;
+  id: number;
+  no: string;
+  tarih: string | null;
+  cari: string;
+  tutar: string;
+  /** Cari kartla birlikte silindiyse cari kodu */
+  cariyle?: string;
+}
+
+export interface DevirSilmeKilidi {
+  eskiYil: boolean;
+  kilitli: boolean;
+  devirId: number | null;
+  yeniYil: number | null;
+  hedefFirmaKodu: string | null;
+  hedefDbName: string | null;
+  silmeAcik: string | null;
+  silmeAcan: string | null;
+}
+
+export interface ServisSifreDurumu {
+  kurulu: boolean;
+  musteriNo: string | null;
+  tanimli: boolean;
+  sifreDegismeli: boolean;
+  kilitKalanSn: number;
+  sonGiris: string | null;
+  guncelleme: string | null;
+}
 export type SifreKaynak = "GIRIS" | "DEGISTIRME" | "SIFIRLAMA" | "OLUSTURMA" | "FIRMA_DB";
 export interface SifreSatiri {
   tur: SifreTur;
@@ -927,6 +979,25 @@ export const adminApi = {
     return istek<{ satirlar: SifreSatiri[]; kasaVar: boolean }>("GET", `/sifreler${s ? `?${s}` : ""}`);
   },
   sifreGoster: (tur: SifreTur, kayitId: number) => istek<SifreGosterimi>("POST", "/sifreler/goster", { tur, kayitId }),
+  servisSifreDurumu: (firmaId: number) => istek<ServisSifreDurumu>("GET", `/firmalar/${firmaId}/servis-sifresi`),
+  servisSifreSifirla: (firmaId: number) =>
+    istek<{ geciciSifre: string; musteriNo: string }>("POST", `/firmalar/${firmaId}/servis-sifresi/sifirla`),
+  // Seçerek veri silme (docs/VERI_SILME_SERVIS_YOL_HARITASI.md V15)
+  veriSilmeTurleri: (firmaId: number) => istek<import("../../components/servis/SecmeliSilme").SilmeOnDurumu>("GET", `/firmalar/${firmaId}/veri-silme/turler`),
+  veriSilmeListe: (firmaId: number, q: import("../../components/servis/SecmeliSilme").SilmeSorgusu) =>
+    istek<{ satirlar: import("../../components/servis/SecmeliSilme").SilmeSatiri[]; sinir: number; tasma: boolean }>("GET", `/firmalar/${firmaId}/veri-silme/liste${sorgu({ ...q })}`),
+  veriSilmeTumu: (firmaId: number, q: import("../../components/servis/SecmeliSilme").SilmeSorgusu) =>
+    istek<{ adet: number; kilitli: number; tasma: boolean }>("GET", `/firmalar/${firmaId}/veri-silme/tumu${sorgu({ ...q })}`),
+  veriSilmeCari: (firmaId: number, cariId: number) => istek<any>("GET", `/firmalar/${firmaId}/veri-silme/cari/${cariId}`),
+  silmeSilinenleri: (firmaId: number, silmeId: number) =>
+    istek<{ kayitlar: SilinenKayit[]; saklandi: boolean }>("GET", `/firmalar/${firmaId}/veri-silme/${silmeId}/silinenler`),
+  veriSil: (firmaId: number, g: unknown) => istek<import("../../components/servis/SecmeliSilme").SilmeIsDurumu>("POST", `/firmalar/${firmaId}/veri-silme`, g),
+  veriSilmeDurumu: (firmaId: number, silmeId: number) => istek<import("../../components/servis/SecmeliSilme").SilmeIsDurumu>("GET", `/firmalar/${firmaId}/veri-silme/${silmeId}`),
+  silmeGecmisi: (firmaId: number) => istek<SilmeGecmisiSatiri[]>("GET", `/firmalar/${firmaId}/veri-silme/gecmis`),
+  silmeYedegindenGeriYukle: (firmaId: number, silmeId: number, onayKodu: string) =>
+    istek<{ guvenlikYedegi: string; devir: { yenilendi: boolean; hata: string | null } | null }>("POST", `/firmalar/${firmaId}/veri-silme/${silmeId}/geri-yukle`, { onayKodu }),
+  devirSilmeKilidi: (firmaId: number) => istek<DevirSilmeKilidi>("GET", `/firmalar/${firmaId}/devir-silme-kilidi`),
+  devirSilmeKilidiYaz: (firmaId: number, ac: boolean) => istek<DevirSilmeKilidi>("POST", `/firmalar/${firmaId}/devir-silme-kilidi`, { ac }),
   // Destek (docs/DESTEK_VE_BILDIRIM_YOL_HARITASI.md, Faz 3)
   destekOzet: () => istek<DestekOzet>("GET", "/destek/ozet"),
   destekKonular: (f: DestekKonuFiltresi) => istek<{ satirlar: KonuOzet[]; toplam: number; kurulu: boolean }>("GET", `/destek/konular${sorgu({ ...f })}`),

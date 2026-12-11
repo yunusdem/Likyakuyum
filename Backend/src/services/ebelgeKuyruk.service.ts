@@ -36,6 +36,7 @@ import {
 import { toBase64 } from "./ice/ubl/invoiceBuilder.js";
 import { DestekOlay } from "./destek/destekOlay.js";
 import { kopyaKaydet } from "./firmaKlasoru.js";
+import { SilmeDuraklama } from "./servis/silmeDuraklama.js";
 
 /**
  * e-Belge gönderim kuyruğu (docs/EBELGE_KUYRUK_YOL_HARITASI.md).
@@ -390,6 +391,8 @@ export class EbelgeKuyrukService {
         let z = this.zamanlar.get(anahtar);
         if (!z) this.zamanlar.set(anahtar, (z = { sonraki: 0, sonTarama: 0, uyandirildi: false }));
         if (simdi < z.sonraki) continue;
+        // Veritabanında servis silmesi sürüyor: silinmekte olan fiş GİB'e gitmesin, iş silme bitince sürer (V30)
+        if (SilmeDuraklama.suruyorMu(ctx.dbServer, ctx.dbName)) continue;
         z.uyandirildi = false;
         try {
           if (!kurulabilir && !(await EbelgeKuyrukRepository.tabloVarMi(ctx))) {

@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { Alert, Button, Col, Form, Modal, Row, Spinner, Table } from "react-bootstrap";
 import { adminApi, FirmaDto, SifirlamaBilgisi, tarihYaz } from "../services/adminApi";
+import FirmaServis from "./FirmaServis";
+import FirmaSecmeliSilme from "./FirmaSecmeliSilme";
 
 interface Props {
   firma: FirmaDto;
@@ -242,6 +244,9 @@ const FirmaYedekSilme: React.FC<Props> = ({ firma, degisti }) => {
           )}
         </Col>
       </Row>
+
+      <FirmaServis firma={firma} />
+      <FirmaSecmeliSilme firma={firma} />
 
       <Modal show={silAcik} onHide={() => setSilAcik(false)} centered>
         <Modal.Header closeButton>
