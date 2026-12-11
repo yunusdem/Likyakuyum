@@ -32,7 +32,7 @@ import {
   SaveDovizFisPayload,
   IstatistikSecimItem,
 } from "../../services/dovizFisService";
-import { parseDecimal, parseKur, formatMiktar, formatTutar } from "../../utils/numericInput";
+import { parseDecimal, parseKur, formatMiktar, formatTutar, formatTutarInput, hesaplaMiktarVeKurTutardan, findFormattedCursorPos } from "../../utils/numericInput";
 import { yerelGun } from "../../utils/fisTarihi";
 import { dovizFisleriHtml } from "../../utils/belgeSablon/fisCikti";
 import { fisiYazdir } from "../../utils/belgeSablon/yazdir";
@@ -711,9 +711,14 @@ export const DovizFisiSatirGridPage: React.FC = () => {
     [resolveCurrencyRate, kurKurusSayisi, recalcRow, userDovizZiynetGirisSekli, colVisibility.adet, colVisibility.miktar, focusCell]
   );
 
+  const tutarEditBaseKurRef = useRef<{ rowId: string; kur: number } | null>(null);
+
   // Satır alan güncelleme
   const updateRowField = useCallback(
     (rowId: string, field: keyof SatirGridRow, value: any) => {
+      if (field === "kur" && tutarEditBaseKurRef.current?.rowId === rowId) {
+        tutarEditBaseKurRef.current = null;
+      }
       setRows((prev) =>
         prev.map((r) => {
           if (r.id !== rowId) return r;
@@ -756,18 +761,32 @@ export const DovizFisiSatirGridPage: React.FC = () => {
 
           if (field === "tutar") {
             const tNum = parseDecimal(value);
-            const kurNum = parseKur(r.kur);
             const isPZ = isDovizOrZiynetItem(r.paraKodu, r.paraAdi, r.urunTipi);
-            if (tNum > 0 && kurNum > 0) {
-              const minQty = dovizKurusSayisi > 0 ? Number((1 / Math.pow(10, dovizKurusSayisi)).toFixed(dovizKurusSayisi)) : 1;
-              const rawQty = tNum / kurNum;
-              const roundedQty = Number(Math.min(rawQty, 999_999_999).toFixed(dovizKurusSayisi));
-              const safeQty = roundedQty < minQty ? minQty : roundedQty;
-              const formattedQty = formatMiktar(safeQty);
+            const curQty = parseDecimal(isPZ && userDovizZiynetGirisSekli === 0 ? r.adet : r.miktar);
+            const baseKur =
+              tutarEditBaseKurRef.current?.rowId === rowId && tutarEditBaseKurRef.current.kur > 0
+                ? tutarEditBaseKurRef.current.kur
+                : parseKur(r.kur);
+            const miktarDec = r.urunTipi === 1 || r.urunTipi === 2 ? 3 : dovizKurusSayisi;
+            if (tNum > 0) {
+              const res = hesaplaMiktarVeKurTutardan(tNum, curQty, baseKur, miktarDec, kurKurusSayisi);
+              const formattedQty = formatMiktar(res.miktar);
               if (isPZ && userDovizZiynetGirisSekli === 0) {
                 next.adet = formattedQty;
               } else {
                 next.miktar = formattedQty;
+              }
+              if (res.kur > 0) {
+                next.kur = formatTutar(res.kur, kurKurusSayisi);
+              }
+            } else if (tNum === 0 || value === "") {
+              if (isPZ && userDovizZiynetGirisSekli === 0) {
+                next.adet = "";
+              } else {
+                next.miktar = "";
+              }
+              if (baseKur > 0) {
+                next.kur = formatTutar(baseKur, kurKurusSayisi);
               }
             }
             return next;
@@ -2405,9 +2424,74 @@ export const DovizFisiSatirGridPage: React.FC = () => {
                         className="form-control form-control-sm border-0 p-0 px-2 shadow-none font-monospace text-end fw-bold text-primary"
                         style={{ height: "26px", fontSize: "13px", backgroundColor: "transparent" }}
                         value={row.tutar}
-                        onFocus={() => setActiveRowIndex(idx)}
-                        onChange={(e) => updateRowField(row.id, "tutar", e.target.value)}
-                        onKeyDown={(e) => handleCellKeyDown(e, idx, "tutar")}
+                        onFocus={() => {
+                          setActiveRowIndex(idx);
+                          const curKur = parseKur(row.kur);
+                          tutarEditBaseKurRef.current = curKur > 0 ? { rowId: row.id, kur: curKur } : null;
+                        }}
+                        onChange={(e) => {
+                          const input = e.target;
+                          const selStart = input.selectionStart ?? input.value.length;
+                          let rawVal = input.value;
+                          let rawBeforeCursor = rawVal.slice(0, selStart);
+                          if (rawVal.length > 1 && rawVal.startsWith("0") && !rawVal.startsWith("0,") && !rawVal.startsWith("0.")) {
+                            const stripped = rawVal.replace(/^0+/, "") || "0";
+                            const removedCount = rawVal.length - stripped.length;
+                            rawVal = stripped;
+                            rawBeforeCursor = rawVal.slice(0, Math.max(0, selStart - removedCount));
+                          }
+                          const normalizedBefore = rawVal.endsWith(".") && selStart === rawVal.length
+                            ? rawBeforeCursor.slice(0, -1) + ","
+                            : rawBeforeCursor;
+                          const formatted = formatTutarInput(rawVal);
+                          const nextCursor = findFormattedCursorPos(normalizedBefore, formatted);
+                          updateRowField(row.id, "tutar", formatted);
+                          requestAnimationFrame(() => {
+                            input.setSelectionRange(nextCursor, nextCursor);
+                          });
+                        }}
+                        onBlur={(e) => {
+                          const val = e.target.value.trim();
+                          if (val !== "") {
+                            const num = parseDecimal(val);
+                            if (!isNaN(num) && num > 0) {
+                              updateRowField(row.id, "tutar", formatTutar(num, tlKurusSayisi));
+                            }
+                          }
+                          tutarEditBaseKurRef.current = null;
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Backspace" || e.key === "Delete") {
+                            const input = e.currentTarget;
+                            const start = input.selectionStart;
+                            const end = input.selectionEnd;
+                            const val = input.value;
+                            if (start !== null && end !== null && start === end) {
+                              if (e.key === "Backspace" && start > 0 && val[start - 1] === ".") {
+                                e.preventDefault();
+                                const delPos = start - 2;
+                                if (delPos >= 0) {
+                                  const nextRaw = val.slice(0, delPos) + val.slice(start);
+                                  const formatted = formatTutarInput(nextRaw);
+                                  const nextCursor = findFormattedCursorPos(val.slice(0, delPos), formatted);
+                                  updateRowField(row.id, "tutar", formatted);
+                                  requestAnimationFrame(() => input.setSelectionRange(nextCursor, nextCursor));
+                                }
+                                return;
+                              }
+                              if (e.key === "Delete" && start < val.length && val[start] === ".") {
+                                e.preventDefault();
+                                const nextRaw = val.slice(0, start) + val.slice(start + 2);
+                                const formatted = formatTutarInput(nextRaw);
+                                const nextCursor = findFormattedCursorPos(val.slice(0, start), formatted);
+                                updateRowField(row.id, "tutar", formatted);
+                                requestAnimationFrame(() => input.setSelectionRange(nextCursor, nextCursor));
+                                return;
+                              }
+                            }
+                          }
+                          handleCellKeyDown(e, idx, "tutar");
+                        }}
                       />
                     </td>
                   )}

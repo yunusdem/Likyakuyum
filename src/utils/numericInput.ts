@@ -559,6 +559,69 @@ export function hesaplaKurTutardan(
   return { kur: rounded, clamped: null };
 }
 
+export interface TutarDegisimSonucu {
+  miktar: number;
+  kur: number;
+  degisenAlan: "miktar" | "kur" | "none";
+  clamped: "min" | "max" | null;
+}
+
+/**
+ * Tutar değiştiğinde önce Kur'u sabit tutup Miktar'ı günceller (Miktar = Tutar / Kur).
+ * Hesaplanan Miktar 1'in altına düşecekse Miktar 1'e sabitlenir ve bundan sonra Kur güncellenir (Kur = Tutar / 1).
+ * Kur 0 veya geçersizse mevcut Miktar (yoksa 1) üzerinden Kur hesaplanır.
+ */
+export function hesaplaMiktarVeKurTutardan(
+  tutarNum: number,
+  mevcutMiktar: number,
+  mevcutKur: number,
+  miktarBasamak: number = 2,
+  kurBasamak: number = 4
+): TutarDegisimSonucu {
+  if (!Number.isFinite(tutarNum) || tutarNum <= 0) {
+    return {
+      miktar: Number.isFinite(mevcutMiktar) && mevcutMiktar > 0 ? mevcutMiktar : 0,
+      kur: Number.isFinite(mevcutKur) && mevcutKur > 0 ? mevcutKur : 0,
+      degisenAlan: "none",
+      clamped: null,
+    };
+  }
+
+  const mDec = Math.max(0, Math.min(6, Math.floor(miktarBasamak)));
+
+  if (Number.isFinite(mevcutKur) && mevcutKur > 0) {
+    const rawMiktar = tutarNum / mevcutKur;
+    if (Number.isFinite(rawMiktar) && rawMiktar >= 1) {
+      const clampedMaxMiktar = rawMiktar > MAX_HESAP_KURU ? MAX_HESAP_KURU : rawMiktar;
+      const roundedMiktar = parseFloat(clampedMaxMiktar.toFixed(mDec));
+      return {
+        miktar: Math.max(1, roundedMiktar),
+        kur: mevcutKur,
+        degisenAlan: "miktar",
+        clamped: rawMiktar > MAX_HESAP_KURU ? "max" : null,
+      };
+    }
+    // Miktar 1'in altına düşeceği için miktar 1'e sabitlenir, kur değişir
+    const { kur: nextKur, clamped } = hesaplaKurTutardan(tutarNum, 1, kurBasamak);
+    return {
+      miktar: 1,
+      kur: nextKur,
+      degisenAlan: "kur",
+      clamped,
+    };
+  }
+
+  // Kur 0 veya tanımsızsa mevcut miktar (yoksa 1) ile kur hesapla
+  const effMiktar = Number.isFinite(mevcutMiktar) && mevcutMiktar > 0 ? mevcutMiktar : 1;
+  const { kur: nextKur, clamped } = hesaplaKurTutardan(tutarNum, effMiktar, kurBasamak);
+  return {
+    miktar: effMiktar,
+    kur: nextKur,
+    degisenAlan: "kur",
+    clamped,
+  };
+}
+
 /**
  * Binlik nokta (.) eklenip çıkarıldığında imlecin (caret) kullanıcının tıklayıp düzenlediği yerde kalmasını sağlar.
  * rawBeforeCursor içindeki anlamlı karakter sayısını (rakamlar + ondalık virgül) sayar ve formatted içinde aynı noktayı döner.

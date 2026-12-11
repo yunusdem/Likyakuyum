@@ -20,7 +20,16 @@ import { TodvzTanimDto } from "../../services/companyService";
 import { DovizFisService, DovizFisListItem } from "../../services/dovizFisService";
 import LookupModal, { LookupColumn } from "../../components/common/LookupModal";
 import { KimlikDegistirmeNedeniBelgeSection } from "../../components/cari/KimlikDegistirmeNedeniBelgeSection";
-import { parseDecimal, formatTutar, formatTutarInput } from "../../utils/numericInput";
+import {
+  onlyDecimal,
+  parseDecimal,
+  parseKur,
+  formatMiktar,
+  formatTutar,
+  formatTutarInput,
+  hesaplaMiktarVeKurTutardan,
+  findFormattedCursorPos,
+} from "../../utils/numericInput";
 
 export interface ArbitrajCurrencyItem {
   id: number;
@@ -254,7 +263,8 @@ export const ArbitrajModal: React.FC<ArbitrajModalProps> = ({
   const activeLookupLineIndexRef = useRef<number | null>(null);
 
   const [isSaving, setIsSaving] = useState<boolean>(false);
-  const [saveMessage, setSaveMessage] = useState<{ type: "success" | "danger"; text: string } | null>(null);
+  const [saveMessage, setSaveMessage] = useState<{ type: "success" | "danger" | "warning" | "info"; text: string } | null>(null);
+  const tutarEditBaseKurRef = useRef<{ rowId: string; kur: number } | null>(null);
 
   // Fiş Tipi Ref ve İstatistik Kodu Ref (Odaklanma Sırası İçin)
   const tipSelectRef = useRef<HTMLSelectElement | null>(null);
@@ -580,7 +590,7 @@ export const ArbitrajModal: React.FC<ArbitrajModalProps> = ({
       currentDirection?: "alis" | "satis";
     }) => {
       const m = parseNum(params.miktar);
-      const k = parseNum(params.kur);
+      const k = parseKur(params.kur);
       const isTL = (params.kod || "").toUpperCase().trim() === "TL" || (params.kod || "").toUpperCase().trim() === "TRY";
       const brutTutar = m > 0 ? (isTL ? m : parseFloat((m * k).toFixed(tlKurusSayisi))) : 0;
 
@@ -879,8 +889,56 @@ export const ArbitrajModal: React.FC<ArbitrajModalProps> = ({
   const handleUpdateLine = (
     lineId: string,
     field: "miktar" | "kur" | "tutar" | "kod" | "ad" | "komisyonOrani" | "bmvOrani" | "kmvOrani",
-    value: string
+    value: string,
+    snapTutarOnCommit = false
   ) => {
+    if (field === "kur" && tutarEditBaseKurRef.current?.rowId === lineId) {
+      tutarEditBaseKurRef.current = null;
+    }
+
+    let sanitizedValue = value;
+    if (field === "miktar") {
+      sanitizedValue = formatMiktar(value);
+    } else if (
+      field === "kur" ||
+      field === "tutar" ||
+      field === "komisyonOrani" ||
+      field === "bmvOrani" ||
+      field === "kmvOrani"
+    ) {
+      sanitizedValue = onlyDecimal(value);
+    }
+
+    let roundingNotice: string | null = null;
+    if (field === "tutar" && snapTutarOnCommit) {
+      const targetRow = lines.find((r) => r.id === lineId);
+      if (targetRow) {
+        const tNumCheck = parseDecimal(sanitizedValue);
+        const mValCheck = parseDecimal(targetRow.miktar);
+        const baseKurCheck =
+          tutarEditBaseKurRef.current?.rowId === lineId && tutarEditBaseKurRef.current.kur > 0
+            ? tutarEditBaseKurRef.current.kur
+            : parseKur(targetRow.kur);
+        const miktarDecCheck = targetRow.isMaden ? 3 : dovizKurusSayisi;
+        if (tNumCheck > 0) {
+          const resCheck = hesaplaMiktarVeKurTutardan(
+            tNumCheck,
+            mValCheck,
+            baseKurCheck,
+            miktarDecCheck,
+            kurKurusSayisi
+          );
+          if (resCheck.clamped === "min") {
+            const snappedStr = formatTutar(parseFloat((resCheck.miktar * resCheck.kur).toFixed(tlKurusSayisi)), tlKurusSayisi);
+            roundingNotice = `Girilen tutar çok küçük olduğu için hesaplanabilecek en düşük kura (${resCheck.kur.toFixed(kurKurusSayisi)}) ve tutara (${snappedStr}) yuvarlama yapıldı.`;
+          } else if (resCheck.clamped === "max") {
+            const snappedStr = formatTutar(parseFloat((resCheck.miktar * resCheck.kur).toFixed(tlKurusSayisi)), tlKurusSayisi);
+            roundingNotice = `Girilen tutar çok büyük olduğu için hesaplanabilecek en yüksek değere (${snappedStr}) yuvarlama yapıldı.`;
+          }
+        }
+      }
+    }
+
     setLines((prev) =>
       prev.map((l) => {
         if (l.id !== lineId) return l;
@@ -904,6 +962,9 @@ export const ArbitrajModal: React.FC<ArbitrajModalProps> = ({
             const targetTl = Number(hedefTlTutar) > 0 ? Number(hedefTlTutar) : parseNum(l.tutar);
             const calcMiktar =
               rate > 0 && targetTl > 0 ? targetTl / rate : parseNum(l.miktar) > 0 ? parseNum(l.miktar) : 100;
+            const formattedCalcMiktar = formatMiktar(
+              Number(calcMiktar.toFixed(found.isMaden ? 3 : dovizKurusSayisi))
+            );
 
             const stat = activeStat;
             const kmvMode = companyDefinitions?.KMV_UYGULAMA_SEKLI ?? 3;
@@ -913,7 +974,7 @@ export const ArbitrajModal: React.FC<ArbitrajModalProps> = ({
             const komRate = stat?.komisyonOrani !== undefined && Number(stat.komisyonOrani) > 0 ? Number(stat.komisyonOrani) : 0;
 
             const calc = calculateRow({
-              miktar: calcMiktar.toFixed(found.isMaden ? 3 : dovizKurusSayisi),
+              miktar: formattedCalcMiktar,
               kur: rate.toFixed(kurKurusSayisi),
               kod: found.kod,
               komisyonOrani: l.komisyonOrani || (komRate > 0 ? komRate.toString() : ""),
@@ -928,7 +989,7 @@ export const ArbitrajModal: React.FC<ArbitrajModalProps> = ({
               kod: found.kod,
               ad: found.ad,
               kur: rate.toFixed(kurKurusSayisi),
-              miktar: calcMiktar.toFixed(found.isMaden ? 3 : dovizKurusSayisi),
+              miktar: formattedCalcMiktar,
               tutar: calc.tutar,
               komisyonOrani: calc.komisyonOrani,
               komisyon: calc.komisyon,
@@ -947,18 +1008,59 @@ export const ArbitrajModal: React.FC<ArbitrajModalProps> = ({
           return { ...l, ad: value };
         }
 
-        let newMiktar = field === "miktar" ? value : l.miktar;
-        let newKur = field === "kur" ? value : l.kur;
-        let newKomOrani = field === "komisyonOrani" ? value : l.komisyonOrani;
-        let newBmvOrani = field === "bmvOrani" ? value : l.bmvOrani;
-        let newKmvOrani = field === "kmvOrani" ? value : l.kmvOrani;
+        let newMiktar: number | string = field === "miktar" ? sanitizedValue : l.miktar;
+        let newKur: number | string = field === "kur" ? sanitizedValue : l.kur;
+        let newKomOrani = field === "komisyonOrani" ? sanitizedValue : l.komisyonOrani;
+        let newBmvOrani = field === "bmvOrani" ? sanitizedValue : l.bmvOrani;
+        let newKmvOrani = field === "kmvOrani" ? sanitizedValue : l.kmvOrani;
 
         if (field === "tutar") {
-          const tNum = parseNum(value);
-          const kNum = parseNum(l.kur);
-          if (tNum > 0 && kNum > 0) {
-            newMiktar = (tNum / kNum).toFixed(l.isMaden ? 3 : dovizKurusSayisi);
+          const tNum = parseDecimal(sanitizedValue);
+          const mVal = parseDecimal(l.miktar);
+          const baseKur =
+            tutarEditBaseKurRef.current?.rowId === lineId && tutarEditBaseKurRef.current.kur > 0
+              ? tutarEditBaseKurRef.current.kur
+              : parseKur(l.kur);
+          const miktarDec = l.isMaden ? 3 : dovizKurusSayisi;
+          let snappedTutarStr = sanitizedValue;
+
+          if (tNum > 0) {
+            const res = hesaplaMiktarVeKurTutardan(tNum, mVal, baseKur, miktarDec, kurKurusSayisi);
+            newMiktar = formatMiktar(res.miktar);
+            newKur = res.kur > 0 ? res.kur.toFixed(kurKurusSayisi) : l.kur;
+            if (snapTutarOnCommit && res.clamped !== null) {
+              const snappedNum = parseFloat((res.miktar * res.kur).toFixed(tlKurusSayisi));
+              snappedTutarStr = formatTutar(snappedNum, tlKurusSayisi);
+            }
+          } else if (tNum === 0 || sanitizedValue === "") {
+            newMiktar = "";
+            if (baseKur > 0) {
+              newKur = baseKur.toFixed(kurKurusSayisi);
+            }
           }
+
+          const calc = calculateRow({
+            miktar: newMiktar,
+            kur: newKur,
+            kod: l.kod,
+            komisyonOrani: newKomOrani,
+            bmvOrani: newBmvOrani,
+            kmvOrani: newKmvOrani,
+            currentDirection: islemYonu,
+          });
+
+          return {
+            ...l,
+            miktar: newMiktar,
+            kur: newKur,
+            komisyonOrani: calc.komisyonOrani,
+            komisyon: calc.komisyon,
+            bmvOrani: calc.bmvOrani,
+            bmv: calc.bmv,
+            kmvOrani: calc.kmvOrani,
+            kmv: calc.kmv,
+            tutar: snappedTutarStr,
+          };
         }
 
         const calc = calculateRow({
@@ -985,6 +1087,10 @@ export const ArbitrajModal: React.FC<ArbitrajModalProps> = ({
         };
       })
     );
+
+    if (roundingNotice) {
+      setSaveMessage({ type: "info", text: roundingNotice });
+    }
   };
 
   // Select currency from lookup for a line
@@ -2238,8 +2344,57 @@ export const ArbitrajModal: React.FC<ArbitrajModalProps> = ({
                             className="text-end font-monospace fw-bold px-1.5"
                             style={{ fontSize: "12px", height: "26px" }}
                             value={l.miktar}
-                            onChange={(e) => handleUpdateLine(l.id, "miktar", e.target.value)}
+                            onChange={(e) => {
+                              const input = e.target;
+                              const selStart = input.selectionStart ?? input.value.length;
+                              let rawVal = input.value;
+                              let rawBeforeCursor = rawVal.slice(0, selStart);
+                              if (rawVal.length > 1 && rawVal.startsWith("0") && !rawVal.startsWith("0,") && !rawVal.startsWith("0.")) {
+                                const stripped = rawVal.replace(/^0+/, "") || "0";
+                                const removedCount = rawVal.length - stripped.length;
+                                rawVal = stripped;
+                                rawBeforeCursor = rawVal.slice(0, Math.max(0, selStart - removedCount));
+                              }
+                              const normalizedBefore = rawVal.endsWith(".") && selStart === rawVal.length
+                                ? rawBeforeCursor.slice(0, -1) + ","
+                                : rawBeforeCursor;
+                              const formatted = formatTutarInput(rawVal);
+                              const nextCursor = findFormattedCursorPos(normalizedBefore, formatted);
+                              handleUpdateLine(l.id, "miktar", formatted);
+                              requestAnimationFrame(() => {
+                                input.setSelectionRange(nextCursor, nextCursor);
+                              });
+                            }}
                             onKeyDown={(e) => {
+                              if (e.key === "Backspace" || e.key === "Delete") {
+                                const input = e.currentTarget;
+                                const start = input.selectionStart;
+                                const end = input.selectionEnd;
+                                const val = input.value;
+                                if (start !== null && end !== null && start === end) {
+                                  if (e.key === "Backspace" && start > 0 && val[start - 1] === ".") {
+                                    e.preventDefault();
+                                    const delPos = start - 2;
+                                    if (delPos >= 0) {
+                                      const nextRaw = val.slice(0, delPos) + val.slice(start);
+                                      const formatted = formatTutarInput(nextRaw);
+                                      const nextCursor = findFormattedCursorPos(val.slice(0, delPos), formatted);
+                                      handleUpdateLine(l.id, "miktar", formatted);
+                                      requestAnimationFrame(() => input.setSelectionRange(nextCursor, nextCursor));
+                                    }
+                                    return;
+                                  }
+                                  if (e.key === "Delete" && start < val.length && val[start] === ".") {
+                                    e.preventDefault();
+                                    const nextRaw = val.slice(0, start) + val.slice(start + 2);
+                                    const formatted = formatTutarInput(nextRaw);
+                                    const nextCursor = findFormattedCursorPos(val.slice(0, start), formatted);
+                                    handleUpdateLine(l.id, "miktar", formatted);
+                                    requestAnimationFrame(() => input.setSelectionRange(nextCursor, nextCursor));
+                                    return;
+                                  }
+                                }
+                              }
                               if (e.key === "Enter" && (e.ctrlKey || e.altKey)) {
                                 e.preventDefault();
                                 focusArbCell(idx, "kur");
@@ -2314,17 +2469,71 @@ export const ArbitrajModal: React.FC<ArbitrajModalProps> = ({
                                 ? (typeof l.tutar === "number" ? formatTutar(l.tutar, tlKurusSayisi) : l.tutar)
                                 : ""
                             }
-                            onChange={(e) => handleUpdateLine(l.id, "tutar", formatTutarInput(e.target.value))}
+                            onFocus={() => {
+                              const curKur = parseKur(l.kur);
+                              tutarEditBaseKurRef.current = curKur > 0 ? { rowId: l.id, kur: curKur } : null;
+                            }}
+                            onChange={(e) => {
+                              const input = e.target;
+                              const selStart = input.selectionStart ?? input.value.length;
+                              let rawVal = input.value;
+                              let rawBeforeCursor = rawVal.slice(0, selStart);
+                              if (rawVal.length > 1 && rawVal.startsWith("0") && !rawVal.startsWith("0,") && !rawVal.startsWith("0.")) {
+                                const stripped = rawVal.replace(/^0+/, "") || "0";
+                                const removedCount = rawVal.length - stripped.length;
+                                rawVal = stripped;
+                                rawBeforeCursor = rawVal.slice(0, Math.max(0, selStart - removedCount));
+                              }
+                              const normalizedBefore = rawVal.endsWith(".") && selStart === rawVal.length
+                                ? rawBeforeCursor.slice(0, -1) + ","
+                                : rawBeforeCursor;
+                              const formatted = formatTutarInput(rawVal);
+                              const nextCursor = findFormattedCursorPos(normalizedBefore, formatted);
+                              handleUpdateLine(l.id, "tutar", formatted);
+                              requestAnimationFrame(() => {
+                                input.setSelectionRange(nextCursor, nextCursor);
+                              });
+                            }}
                             onBlur={(e) => {
                               const val = e.target.value.trim();
                               if (val !== "") {
                                 const num = parseDecimal(val);
                                 if (!isNaN(num) && num > 0) {
-                                  handleUpdateLine(l.id, "tutar", formatTutar(num, tlKurusSayisi));
+                                  handleUpdateLine(l.id, "tutar", formatTutar(num, tlKurusSayisi), true);
                                 }
                               }
+                              tutarEditBaseKurRef.current = null;
                             }}
                             onKeyDown={(e) => {
+                              if (e.key === "Backspace" || e.key === "Delete") {
+                                const input = e.currentTarget;
+                                const start = input.selectionStart;
+                                const end = input.selectionEnd;
+                                const val = input.value;
+                                if (start !== null && end !== null && start === end) {
+                                  if (e.key === "Backspace" && start > 0 && val[start - 1] === ".") {
+                                    e.preventDefault();
+                                    const delPos = start - 2;
+                                    if (delPos >= 0) {
+                                      const nextRaw = val.slice(0, delPos) + val.slice(start);
+                                      const formatted = formatTutarInput(nextRaw);
+                                      const nextCursor = findFormattedCursorPos(val.slice(0, delPos), formatted);
+                                      handleUpdateLine(l.id, "tutar", formatted);
+                                      requestAnimationFrame(() => input.setSelectionRange(nextCursor, nextCursor));
+                                    }
+                                    return;
+                                  }
+                                  if (e.key === "Delete" && start < val.length && val[start] === ".") {
+                                    e.preventDefault();
+                                    const nextRaw = val.slice(0, start) + val.slice(start + 2);
+                                    const formatted = formatTutarInput(nextRaw);
+                                    const nextCursor = findFormattedCursorPos(val.slice(0, start), formatted);
+                                    handleUpdateLine(l.id, "tutar", formatted);
+                                    requestAnimationFrame(() => input.setSelectionRange(nextCursor, nextCursor));
+                                    return;
+                                  }
+                                }
+                              }
                               if (e.key === "Enter" && (e.ctrlKey || e.altKey)) {
                                 e.preventDefault();
                                 focusArbCell(idx, "kur");
@@ -2332,6 +2541,14 @@ export const ArbitrajModal: React.FC<ArbitrajModalProps> = ({
                               }
                               if (e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) {
                                 e.preventDefault();
+                                const val = e.currentTarget.value.trim();
+                                if (val !== "") {
+                                  const num = parseDecimal(val);
+                                  if (!isNaN(num) && num > 0) {
+                                    handleUpdateLine(l.id, "tutar", formatTutar(num, tlKurusSayisi), true);
+                                  }
+                                }
+                                tutarEditBaseKurRef.current = null;
                                 focusArbCell(idx, "komisyonOrani");
                               } else if (e.key === "ArrowLeft") {
                                 const el = e.currentTarget;

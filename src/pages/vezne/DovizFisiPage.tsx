@@ -90,7 +90,7 @@ import { getUrunTipiInfo } from "./SarrafFisiPage";
 import { triggerSilentPrint, checkAndAutoUpdatePrinterAgent } from "../../services/silentPrintService";
 import { dovizFisHtml, dovizFisleriHtml, incrementDocNo } from "../../utils/belgeSablon/fisCikti";
 import { extractPlainTextFromFis, fisiYazdir } from "../../utils/belgeSablon/yazdir";
-import { onlyDecimal, blockNonNumericKeys, parseDecimal, parseKur, formatMiktar, formatTutar, formatTutarInput, hesaplaKurTutardan, findFormattedCursorPos } from "../../utils/numericInput";
+import { onlyDecimal, blockNonNumericKeys, parseDecimal, parseKur, formatMiktar, formatTutar, formatTutarInput, hesaplaKurTutardan, hesaplaMiktarVeKurTutardan, findFormattedCursorPos } from "../../utils/numericInput";
 import { useEBankaFisKesimi } from "../ebanka/useEBankaFisKesimi";
 import { ebelgeService } from "../../services/ebelgeService";
 import { gibService } from "../../services/gibService";
@@ -2812,6 +2812,8 @@ export const DovizFisiPage: React.FC = () => {
     return kalan > 0 ? (kalan / (kur * carpan)).toFixed(2) : null;
   };
 
+  const tutarEditBaseKurRef = useRef<{ rowId: string; kur: number } | null>(null);
+
   const handleLineFieldChange = (
     id: string,
     field: keyof GridLineItem,
@@ -2820,6 +2822,9 @@ export const DovizFisiPage: React.FC = () => {
   ) => {
     if (isLocked) return;
     if (field === "bmv" || field === "bmvOrani" || field === "kmv" || field === "kmvOrani") return;
+    if (field === "kur" && tutarEditBaseKurRef.current?.rowId === id) {
+      tutarEditBaseKurRef.current = null;
+    }
     if (field === "miktar" || field === "adet") {
       value = formatMiktar(value);
     } else if (
@@ -2837,14 +2842,25 @@ export const DovizFisiPage: React.FC = () => {
       if (targetRow) {
         const tutarNumCheck = parseDecimal(value);
         const mValCheck = parseMiktar(targetRow.miktar) > 0 ? parseMiktar(targetRow.miktar) : parseMiktar(targetRow.adet);
-        if (tutarNumCheck > 0 && mValCheck > 0) {
-          const { kur: checkedKur, clamped } = hesaplaKurTutardan(tutarNumCheck, mValCheck, kurKurusSayisi);
-          if (clamped === "min") {
-            const snappedStr = formatTutar(parseFloat((mValCheck * checkedKur).toFixed(tlKurusSayisi)), tlKurusSayisi);
-            roundingNotice = `Girilen tutar çok küçük olduğu için hesaplanabilecek en düşük kura (${checkedKur.toFixed(kurKurusSayisi)}) ve tutara (${snappedStr}) yuvarlama yapıldı.`;
-          } else if (clamped === "max") {
-            const snappedStr = formatTutar(parseFloat((mValCheck * checkedKur).toFixed(tlKurusSayisi)), tlKurusSayisi);
-            roundingNotice = `Girilen tutar çok büyük olduğu için hesaplanabilecek en yüksek kura (${checkedKur.toFixed(kurKurusSayisi)}) ve tutara (${snappedStr}) yuvarlama yapıldı.`;
+        const baseKurCheck =
+          tutarEditBaseKurRef.current?.rowId === id && tutarEditBaseKurRef.current.kur > 0
+            ? tutarEditBaseKurRef.current.kur
+            : parseKur(targetRow.kur);
+        const miktarDecCheck = targetRow.urunTipi === 1 || targetRow.urunTipi === 2 ? 3 : dovizKurusSayisi;
+        if (tutarNumCheck > 0) {
+          const resCheck = hesaplaMiktarVeKurTutardan(
+            tutarNumCheck,
+            mValCheck,
+            baseKurCheck,
+            miktarDecCheck,
+            kurKurusSayisi
+          );
+          if (resCheck.clamped === "min") {
+            const snappedStr = formatTutar(parseFloat((resCheck.miktar * resCheck.kur).toFixed(tlKurusSayisi)), tlKurusSayisi);
+            roundingNotice = `Girilen tutar çok küçük olduğu için hesaplanabilecek en düşük kura (${resCheck.kur.toFixed(kurKurusSayisi)}) ve tutara (${snappedStr}) yuvarlama yapıldı.`;
+          } else if (resCheck.clamped === "max") {
+            const snappedStr = formatTutar(parseFloat((resCheck.miktar * resCheck.kur).toFixed(tlKurusSayisi)), tlKurusSayisi);
+            roundingNotice = `Girilen tutar çok büyük olduğu için hesaplanabilecek en yüksek değere (${snappedStr}) yuvarlama yapıldı.`;
           }
         }
       }
@@ -2903,20 +2919,32 @@ export const DovizFisiPage: React.FC = () => {
         if (field === "tutar") {
           const tutarNum = parseDecimal(value);
           const mVal = parseMiktar(updated.miktar) > 0 ? parseMiktar(updated.miktar) : parseMiktar(updated.adet);
-          const effectiveMiktarStr = parseMiktar(updated.miktar) > 0 ? updated.miktar : updated.adet;
+          const baseKur =
+            tutarEditBaseKurRef.current?.rowId === id && tutarEditBaseKurRef.current.kur > 0
+              ? tutarEditBaseKurRef.current.kur
+              : parseKur(updated.kur);
+          const miktarDec = updated.urunTipi === 1 || updated.urunTipi === 2 ? 3 : dovizKurusSayisi;
           let snappedTutarStr = value;
-          if (tutarNum > 0 && mVal > 0) {
-            const { kur: newRate, clamped } = hesaplaKurTutardan(tutarNum, mVal, kurKurusSayisi);
-            updated.kur = newRate.toFixed(kurKurusSayisi);
-            if (snapTutarOnCommit && clamped !== null) {
-              const snappedNum = parseFloat((mVal * newRate).toFixed(tlKurusSayisi));
+          if (tutarNum > 0) {
+            const res = hesaplaMiktarVeKurTutardan(tutarNum, mVal, baseKur, miktarDec, kurKurusSayisi);
+            const formattedMiktar = formatMiktar(res.miktar);
+            updated.miktar = formattedMiktar;
+            updated.adet = formattedMiktar;
+            updated.kur = res.kur > 0 ? res.kur.toFixed(kurKurusSayisi) : updated.kur;
+            if (snapTutarOnCommit && res.clamped !== null) {
+              const snappedNum = parseFloat((res.miktar * res.kur).toFixed(tlKurusSayisi));
               snappedTutarStr = formatTutar(snappedNum, tlKurusSayisi);
             }
           } else if (tutarNum === 0 || value === "") {
-            updated.kur = "";
+            updated.miktar = "";
+            updated.adet = "";
+            if (baseKur > 0) {
+              updated.kur = baseKur.toFixed(kurKurusSayisi);
+            }
           }
           updated.tutar = snappedTutarStr;
 
+          const effectiveMiktarStr = parseMiktar(updated.miktar) > 0 ? updated.miktar : updated.adet;
           const calculated = calculateRowValues({
             miktar: effectiveMiktarStr,
             kur: updated.kur,
@@ -9331,6 +9359,8 @@ export const DovizFisiPage: React.FC = () => {
                             onFocus={() => {
                               setActiveRowIndex(idx);
                               cleanupEmptyRows(idx);
+                              const curKur = parseKur(row.kur);
+                              tutarEditBaseKurRef.current = curKur > 0 ? { rowId: row.id, kur: curKur } : null;
                             }}
                             onChange={(e) => {
                               if (kurAcik) {
@@ -9365,6 +9395,7 @@ export const DovizFisiPage: React.FC = () => {
                                   handleLineFieldChange(row.id, "tutar", formatTutar(num, tlKurusSayisi), true);
                                 }
                               }
+                              tutarEditBaseKurRef.current = null;
                             }}
                             onKeyDown={(e) => {
                               if (kurAcik && (e.key === "Backspace" || e.key === "Delete")) {
