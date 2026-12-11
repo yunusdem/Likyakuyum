@@ -102,8 +102,12 @@ export interface KolonKurali {
   hedef: string;
   /** Kaynakta bulunması gereken kolonlar (hepsi). Yoksa kural uygulanmaz (sonraki kural ya da varsayılan denenir). */
   gereken: string[];
-  /** Kaynak kolonu K.[ad] olarak verir; kaynakTablo(ad) kaynak veritabanındaki başka tablonun tam adını verir */
-  ifade: (k: (kolon: string) => string, kaynakTablo: (tablo: string) => string) => string;
+  /** Kaynak kolonu K.[ad] olarak verir; kaynakTablo(ad) kaynak veritabanındaki başka tablonun tam adını verir; hedef: yazılacak kolon */
+  ifade: (k: (kolon: string) => string, kaynakTablo: (tablo: string) => string, hedef: KolonBilgisi) => string;
+  /** Kural yalnız bu koşulda uygulanır (kaynak / hedef tablonun yapısına göre; ör. kaynak kolon hedeften uzunsa) */
+  uygula?: (kaynak: TabloBilgisi, hedef: TabloBilgisi) => boolean;
+  /** Kuralın karşılık bulamadığı (değeri kaybolacak) kaynak satırları: koşulu sağlayan satır varsa aktarım durur (ENGEL) */
+  kayip?: { kosul: (k: (kolon: string) => string, kaynakTablo: (tablo: string) => string) => string; mesaj: string };
   /** Bu kuralın okuduğu ve hedefte karşılığı olmayan kaynak kolonlar ("kayıp" sayılmaz) */
   tuketilen?: string[];
   deterministik?: boolean;
@@ -112,9 +116,19 @@ export interface KolonKurali {
   /** Kaynakta aynı adlı kolon olsa da uygulanır (eski sürümün başka kolonu hedef kolonun değerini değiştirir; doğrulama da kuralla hesaplar) */
   kaynaktaVarsaDa?: boolean;
   /** Kuralın değiştirdiği satırlar rapora UYARI olarak yazılır: kaynakta bu koşulu sağlayan satır sayısı (K.[kolon]) */
-  bilgi?: { kosul: (k: (kolon: string) => string) => string; mesaj: string };
+  bilgi?: { kosul: (k: (kolon: string) => string, hedef: KolonBilgisi) => string; mesaj: string };
   aciklama: string;
 }
+
+/**
+ * Eski programın adını değiştirdiği kolonlar: hedef kolon kaynakta yoksa ve eski adı kaynakta varsa değer eski addan, aynı tip
+ * dönüşümü ve denetimleriyle (sığmama, boş zorunlu) birebir taşınır. Kaynakta iki ad birden varsa eski ad eşlenmez (kayıp kolon denetimi
+ * yakalar). Yeni ad farkı çıktığında buraya eklenir; tetik karşılığı aktarimCift TETIK_KOLON_DONUSUMLERI.
+ */
+export const AD_DEGISIKLIKLERI: { tablo: string; eski: string; yeni: string; aciklama: string }[] = [
+  // 2026.05.23 sürümü (§15): ICE portal adresi
+  { tablo: "TODVZ_TANIM", eski: "E_BELGE_PORTAL_ADRESI", yeni: "E_FATURA_PORTAL_ADRESI", aciklama: "Eski (2026) E_BELGE_PORTAL_ADRESI → E_FATURA_PORTAL_ADRESI (e-Belge portal adresi)" },
+];
 
 /**
  * Eski sürümde olup bizim şemada karşılığı olmayan kolonlar: yalnız izinli değerdeyse (varsayılan) kaybolmaz sayılır;
@@ -283,6 +297,45 @@ export const KOLON_KURALLARI: KolonKurali[] = [
     bilgi: {
       kosul: (k) => `TRY_CONVERT(int, ${k("YONETICI")}) = 1 AND ISNULL(CAST(${k("SISTEM_YONETICISI")} AS int), 0) = 0`,
       mesaj: "TODVZ_KULLANICI: eski programda YONETICI = 1 olan kullanıcı Sistem Yöneticisi işaretlendi",
+    },
+  },
+  // 2026.05.23 sürümü (§15): bağlı para kodu yerine kimliği tutuluyor → kaynağın ürün kodu yazılır; kimlik bir ürüne denk gelmiyorsa durur
+  {
+    tablo: "TODVZ_PARA",
+    hedef: "BAGLI_PARA_KODU",
+    gereken: ["BAGLI_PARA_ID"],
+    ifade: (k, kt) => `(SELECT P.KOD FROM ${kt("TODVZ_PARA")} P WHERE P.PARA_ID = ${k("BAGLI_PARA_ID")})`,
+    tuketilen: ["BAGLI_PARA_ID"],
+    aciklama: "Eski (2026) BAGLI_PARA_ID → BAGLI_PARA_KODU (bağlı ürünün kodu)",
+    kayip: {
+      kosul: (k, kt) =>
+        `${k("BAGLI_PARA_ID")} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${kt("TODVZ_PARA")} P WHERE P.PARA_ID = ${k("BAGLI_PARA_ID")} AND LEN(LTRIM(RTRIM(ISNULL(P.KOD, '')))) > 0)`,
+      mesaj: "TODVZ_PARA.BAGLI_PARA_ID kodu olan bir ürünü göstermiyor; bağlı para BAGLI_PARA_KODU'na yazılamaz",
+    },
+  },
+  // 2026.05.23 sürümü (§15): eski program şifreyi uzun, şifreli özet olarak saklıyor (varchar(512), 44 karakter). Bizim uygulama özeti
+  // çözemez ve 30 karakterden uzun değeri tutmaz: sığmayan şifre boş gelir (kullanıcı kullanıcı adı ve boş şifreyle giremez; panelden şifre
+  // verilir). Kaynak kolon hedeften uzun değilse kural uygulanmaz, şifre birebir gelir.
+  {
+    tablo: "TODVZ_KULLANICI",
+    hedef: "SIFRE",
+    gereken: ["SIFRE"],
+    kaynaktaVarsaDa: true,
+    uygula: (kt, ht) => {
+      const k = kolonBul(kt, "SIFRE");
+      const h = kolonBul(ht, "SIFRE");
+      if (!k || !h || !METIN_TIPLERI.includes(k.tip) || !METIN_TIPLERI.includes(h.tip)) return false;
+      const ku = karakterUzunlugu(k);
+      const hu = karakterUzunlugu(h);
+      return hu !== null && (ku === null || ku > hu);
+    },
+    ifade: (k, _kt, h) => `CASE WHEN LEN(${k("SIFRE")}) > ${karakterUzunlugu(h)} THEN NULL ELSE ${k("SIFRE")} END`,
+    aciklama: "Eski programın uzun (şifreli özet) kullanıcı şifresi bizde çözülemez ve sığmaz: boş aktarılır",
+    bilgi: {
+      kosul: (k, h) => `LEN(${k("SIFRE")}) > ${karakterUzunlugu(h)}`,
+      mesaj:
+        "TODVZ_KULLANICI: eski program bu kullanıcıların şifresini şifreli (özet) saklıyor; bizim program çözemez, şifre boş aktarılır. " +
+        "Aktarımdan sonra panelden bu kullanıcılara şifre verilmeli",
     },
   },
   {
@@ -557,7 +610,11 @@ const tabloPlani = (plan: AktarimPlani, kt: TabloBilgisi, ht: TabloBilgisi, sece
   };
   const kural = (hedefKolon: string): KolonKurali | undefined =>
     KOLON_KURALLARI.find(
-      (r) => r.tablo.toUpperCase() === ht.ad.toUpperCase() && r.hedef.toUpperCase() === hedefKolon.toUpperCase() && r.gereken.every((g) => !!kolonBul(kt, g))
+      (r) =>
+        r.tablo.toUpperCase() === ht.ad.toUpperCase() &&
+        r.hedef.toUpperCase() === hedefKolon.toUpperCase() &&
+        r.gereken.every((g) => !!kolonBul(kt, g)) &&
+        (!r.uygula || r.uygula(kt, ht))
     );
   const tuketilen = new Set<string>();
   const taslaklar = new Set<string>();
@@ -573,15 +630,31 @@ const tabloPlani = (plan: AktarimPlani, kt: TabloBilgisi, ht: TabloBilgisi, sece
       continue;
     }
     const r = kural(hk.ad);
-    const kk = kolonBul(kt, hk.ad);
+    const ayniAdli = kolonBul(kt, hk.ad);
+    // Adı değişmiş kolon (§15): hedefin adı kaynakta yoksa eski adı (kaynakta iki ad birden yoksa) aynı kolon sayılır
+    const adDegisikligi = ayniAdli
+      ? undefined
+      : AD_DEGISIKLIKLERI.find((a) => ayni(a.tablo, ht.ad) && ayni(a.yeni, hk.ad) && !!kolonBul(kt, a.eski) && !kolonBul(ht, a.eski));
+    const kk = ayniAdli ?? (adDegisikligi ? kolonBul(kt, adDegisikligi.eski) : undefined);
     if (kk && secenek.yapilandirmaKarsilastirmaDisi && YAPILANDIRMA_KOLONLARI.some((y) => ayni(y.tablo, ht.ad) && ayni(y.kolon, hk.ad))) {
       tp.kolonlar.push({ hedef: hk.ad, ifade: `K.${q(kk.ad)}`, deterministik: true, kaynak: kk.ad, kural: "Yapılandırma (ortama göre yeniden yazılır)", karsilastirmaDisi: true });
       continue;
     }
     if (r && (!kk || r.kaynaktaVarsaDa)) {
       // Kural yalnız kaynakta aynı adlı kolon yoksa (eski sürüm farkı); kolon varsa kaynağın kendi değeri yazılır (kaynaktaVarsaDa hariç)
-      tp.kolonlar.push({ hedef: hk.ad, ifade: r.ifade(kAd, (t) => tamAd(plan.kaynakDb, t)), deterministik: r.deterministik !== false, kaynak: r.gereken[0] ?? null, kural: r.aciklama });
+      const kaynakTablo = (t: string) => tamAd(plan.kaynakDb, t);
+      tp.kolonlar.push({ hedef: hk.ad, ifade: r.ifade(kAd, kaynakTablo, hk), deterministik: r.deterministik !== false, kaynak: r.gereken[0] ?? null, kural: r.aciklama });
       for (const t of r.tuketilen ?? []) tuketilen.add(t.toUpperCase());
+      if (r.kayip && kt.satir > 0) {
+        plan.denetimler.push({
+          kod: "KURAL_KAYBI",
+          tablo: ht.ad,
+          kolon: hk.ad,
+          sorgu: `SELECT COUNT(*) AS N FROM ${tamAd(plan.kaynakDb, kt.ad)} K WHERE ${r.kayip.kosul(kAd, kaynakTablo)}`,
+          seviye: "ENGEL",
+          mesaj: r.kayip.mesaj,
+        });
+      }
       if (kt.satir > 0) plan.kurallar.push({ tablo: ht.ad, kolon: hk.ad, aciklama: r.aciklama + (r.taslak ? " (taslak)" : "") });
       if (r.taslak && kt.satir > 0) taslaklar.add(r.aciklama);
       if (r.bilgi && kt.satir > 0) {
@@ -589,7 +662,7 @@ const tabloPlani = (plan: AktarimPlani, kt: TabloBilgisi, ht: TabloBilgisi, sece
           kod: "KURAL_BILGI",
           tablo: ht.ad,
           kolon: hk.ad,
-          sorgu: `SELECT COUNT(*) AS N FROM ${tamAd(plan.kaynakDb, kt.ad)} K WHERE ${r.bilgi.kosul(kAd)}`,
+          sorgu: `SELECT COUNT(*) AS N FROM ${tamAd(plan.kaynakDb, kt.ad)} K WHERE ${r.bilgi.kosul(kAd, hk)}`,
           seviye: "UYARI",
           mesaj: r.bilgi.mesaj,
         });
@@ -637,7 +710,11 @@ const tabloPlani = (plan: AktarimPlani, kt: TabloBilgisi, ht: TabloBilgisi, sece
           });
         }
       }
-      tp.kolonlar.push({ hedef: hk.ad, ifade, deterministik: true, kaynak: kk.ad, kural: null });
+      tp.kolonlar.push({ hedef: hk.ad, ifade, deterministik: true, kaynak: kk.ad, kural: adDegisikligi?.aciklama ?? null });
+      if (adDegisikligi) {
+        tuketilen.add(kk.ad.toUpperCase());
+        if (kt.satir > 0) plan.kurallar.push({ tablo: ht.ad, kolon: hk.ad, aciklama: adDegisikligi.aciklama });
+      }
       if (d.denetim && kt.satir > 0) {
         plan.denetimler.push({
           kod: "DONUSUM_KAYBI",

@@ -25,7 +25,26 @@ export const normalIfade = (ifade, k) => {
         return `CONVERT(varchar(36), ${c})`;
     return `CAST(${c} AS nvarchar(max))`;
 };
-const ozetIfadesi = (parcalar) => parcalar.length === 0 ? "CAST(0x00 AS varbinary(32))" : `HASHBYTES('SHA2_256', CONCAT(${parcalar.map((p) => `ISNULL(${p}, ${NULL_ISARETI})`).join(`, ${AYRAC}, `)}, N''))`;
+/**
+ * Metinleri tek metne birleştirir. SQL CONCAT en fazla 254 argüman alır: geniş tablolarda (TODVZ_TANIM 137 kolon → kolon + ayraç
+ * 270+ argüman, 12.12.2026 RARE aktarımında "The concat function requires 2 to 254 arguments" ile doğrulama düştü) parçalar 250'lik
+ * iç CONCAT'lere bölünür. Her CONCAT nvarchar(max) ile başlar: LOB argümanı olmayan CONCAT sonucu 8000 baytta kesilir.
+ */
+export const metinBirlestir = (arglar) => {
+    const PARCA = 250;
+    const concat = (l) => `CONCAT(CAST(N'' AS nvarchar(max)), ${l.join(", ")})`;
+    let liste = arglar.length ? arglar : ["N''"];
+    while (liste.length > PARCA) {
+        const ust = [];
+        for (let i = 0; i < liste.length; i += PARCA)
+            ust.push(concat(liste.slice(i, i + PARCA)));
+        liste = ust;
+    }
+    return concat(liste);
+};
+const ozetIfadesi = (parcalar) => parcalar.length === 0
+    ? "CAST(0x00 AS varbinary(32))"
+    : `HASHBYTES('SHA2_256', ${metinBirlestir(parcalar.flatMap((p, i) => (i ? [AYRAC, `ISNULL(${p}, ${NULL_ISARETI})`] : [`ISNULL(${p}, ${NULL_ISARETI})`])))})`;
 const metinMi = (k) => ["varchar", "char", "nvarchar", "nchar", "text", "ntext"].includes(k.tip);
 // Metin anahtar ikili (BIN2) karşılaştırılır: DATABASE_DEFAULT bağlamın harf düzenidir (canlı sunucuda master = SQL_Latin1, büyük/küçük
 // harf duyarsız) — Türkçe'de ayrı olan "KADIR" / "kadir" orada aynı sayılıp eşleşmeyi bozabilirdi. Değer birebir kopyalandığı için tam eşitlik doğru ölçü.

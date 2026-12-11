@@ -46,6 +46,9 @@ export const TETIK_KOLON_DONUSUMLERI = [
     { tablo: "TODVZ_PARA", eski: "KUYUM", yeni: ["URUN_TIPI", "BIRIM"] },
     { tablo: "TODVZ_TANIM", eski: "KMV_KURA_DAHIL", yeni: ["KMV_UYGULAMA_SEKLI"] },
     { tablo: "TODVZ_FIS", eski: "KMV_KURA_DAHIL", yeni: ["KMV_UYGULAMA_SEKLI"] },
+    // 2026.05.23 sürümü (§15): adı değişen kolonlar (aktarimPlani AD_DEGISIKLIKLERI ve BAGLI_PARA_KODU kuralı)
+    { tablo: "TODVZ_TANIM", eski: "E_BELGE_PORTAL_ADRESI", yeni: ["E_FATURA_PORTAL_ADRESI"] },
+    { tablo: "TODVZ_PARA", eski: "BAGLI_PARA_ID", yeni: ["BAGLI_PARA_KODU"] },
 ];
 /** Tetik gövdesindeki eski kolonları yeni karşılıklarıyla değiştirir (saf). */
 export const tetikKolonlariniUyarla = (tanim, tablo) => {
