@@ -132,7 +132,15 @@ export interface SarrafFisModel {
   odemeSatirlari: OdemeSatiriItem[];
 }
 
+/** F10 kaydının e-Belge sonucu (docs/NUMARATOR_YOL_HARITASI.md §5b) */
+export interface SarrafF10Sonucu {
+  tur: "EFatura" | "EArsiv" | "EGider" | "EIrsaliye" | null;
+  uyari?: string;
+}
+
 export interface SaveSarrafFisPayload {
+  /** F10: e-Fatura mükellefi sorgulanır, belge no doğru seriden asıl numara olur */
+  f10?: boolean;
   sarrafFisiId?: number | null;
   vezneId: number;
   cariKartId?: number | null;
@@ -328,8 +336,8 @@ export class SarrafFisService {
     return res.data || null;
   }
 
-  static async saveFis(payload: SaveSarrafFisPayload): Promise<{ sarrafFisiId: number; fisNo: string; seriNo?: string; belgeNo?: string; yeniKayit: boolean }> {
-    const res = await apiClient.post<{ sarrafFisiId: number; fisNo: string; seriNo?: string; belgeNo?: string; yeniKayit: boolean }>("/sarraf-fis", payload);
+  static async saveFis(payload: SaveSarrafFisPayload): Promise<{ sarrafFisiId: number; fisNo: string; seriNo?: string; belgeNo?: string; yeniKayit: boolean; belgeTuru?: number; eBelge?: SarrafF10Sonucu }> {
+    const res = await apiClient.post<{ sarrafFisiId: number; fisNo: string; seriNo?: string; belgeNo?: string; yeniKayit: boolean; belgeTuru?: number; eBelge?: SarrafF10Sonucu }>("/sarraf-fis", payload);
     notifyVezneBakiyeChanged({ type: "sarraf", id: res.data?.sarrafFisiId });
     return res.data!;
   }

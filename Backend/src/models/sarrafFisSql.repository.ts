@@ -136,6 +136,12 @@ export interface SaveSarrafFisDto {
   istatistikId?: number | null;
   istatistikKodu?: string | null;
   resetNumbers?: boolean;
+  /** Sarraf F10 (services/sarrafF10Belge.ts) kurar; istekten alınmaz. Kesin belge no */
+  belgeNoKesin?: string | null;
+  /** Belge no üretilmez, boş kalır (alışta mükellef müşteri, sorgu yapılamadı) */
+  belgeNoBos?: boolean;
+  /** Gayri resmi fiş: belge no e-Belge serilerinden değil, Alış / Satış belge no (8 / 9) satırından */
+  gayriResmiNumara?: boolean;
   satirlar: SarrafFisSatiriDto[];
   odemeSatirlari: OdemeSatiriDto[];
 }
@@ -635,7 +641,14 @@ export class SarrafFisSqlRepository {
 
     const isResetNumbers = Boolean(dto.resetNumbers);
     const rawSeriNo = isResetNumbers ? "" : (dto.seriNo || "").trim();
-    const rawBelgeNo = isResetNumbers ? "" : (dto.belgeNo || dto.irsaliyeNo || dto.fisNo || "").trim();
+    const rawBelgeNo = dto.belgeNoKesin?.trim() || (isResetNumbers ? "" : (dto.belgeNo || dto.irsaliyeNo || dto.fisNo || "").trim());
+    // Belge no'su boş kaydedilmiş fiş yeniden kaydedilince de boş kalır (docs/NUMARATOR_YOL_HARITASI.md §5b)
+    let belgeNoBos = Boolean(dto.belgeNoBos);
+    if (!belgeNoBos && dto.sarrafFisiId && !isResetNumbers && !dto.gayriResmiNumara && (!rawBelgeNo || rawBelgeNo === rawSeriNo)) {
+      const kayitli = await pool.request().input("id", sql.Int, Number(dto.sarrafFisiId))
+        .query(`SELECT RTRIM(ISNULL(IRSALIYE_NO,'')) B FROM dbo.TODVZ_SARRAF_FISI WHERE SARRAF_FISI_ID=@id`);
+      belgeNoBos = kayitli.recordset.length > 0 && !kayitli.recordset[0].B;
+    }
 
     let effectiveSeriNo: string | null = null;
     if (rawSeriNo && /\d/.test(rawSeriNo)) {
@@ -668,6 +681,8 @@ export class SarrafFisSqlRepository {
     req.input("IN_SAAT", sql.DateTime, dto.saat ? (safeDate(dto.saat) || parseDate(dto.tarih)) : new Date());
     req.input("IN_FIS_NO", sql.Char(20), effectiveSeriNo);
     req.input("IN_IRSALIYE_NO", sql.Char(20), effectiveBelgeNo);
+    req.input("IN_BELGE_NO_BOS", sql.Bit, belgeNoBos);
+    req.input("IN_GAYRI_RESMI_NO", sql.Bit, Boolean(dto.gayriResmiNumara));
     req.input("IN_TIP", sql.TinyInt, parseNum(dto.tip));
     req.input("IN_ALTIN_HAS_KURU", sql.Float, parseNum(dto.altinHasKuru));
     req.input("IN_KDV_ORANI", sql.Float, dto.kdvOrani != null && !isNaN(parseNum(dto.kdvOrani)) ? parseNum(dto.kdvOrani) : null);
@@ -1160,9 +1175,10 @@ export class SarrafFisSqlRepository {
       -- 2. BELGE NO (IRSALIYE_NO) Otomatik Atama
       -- Alışta (TIP = 0): e-Gider pusulası belge no (TUR 28)
       -- Satışta (TIP = 1): İstatistik Kodu Fiş Dizayn Tipi'ne göre: 0 -> e-Fatura (TUR 27), 1 -> e-Arşiv (TUR 26), 2 -> e-Gider Pusulası (TUR 28), 3 -> e-İrsaliye (TUR 22)
-      IF (@OUT_IRSALIYE_NO IS NULL OR LEN(LTRIM(RTRIM(@OUT_IRSALIYE_NO))) = 0)
+      IF @IN_BELGE_NO_BOS = 0 AND (@OUT_IRSALIYE_NO IS NULL OR LEN(LTRIM(RTRIM(@OUT_IRSALIYE_NO))) = 0)
       BEGIN
         DECLARE @TARGET_BELGE_TUR INT = CASE
+          WHEN @IN_GAYRI_RESMI_NO = 1 THEN 8 + @IN_TIP  -- Gayri resmi fiş: Alış / Satış belge no
           WHEN @IN_TIP = 0 THEN 28  -- Alışta e-Gider pusulası belge no
           ELSE
             CASE ISNULL(@CALC_FIS_DIZAYN_TIPI, 0)
@@ -1174,7 +1190,7 @@ export class SarrafFisSqlRepository {
             END
         END;
 
-        IF OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @TARGET_BELGE_TUR)
+        IF @IN_GAYRI_RESMI_NO = 0 AND OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @TARGET_BELGE_TUR)
         BEGIN
           IF @IN_TIP = 1
           BEGIN
@@ -1464,6 +1480,11 @@ export class SarrafFisSqlRepository {
           UPDATE [dbo].[TODVZ_SARRAF_FISI] SET FIS_NO = LTRIM(RTRIM(@OUT_FIS_NO)) WHERE SARRAF_FISI_ID = @OUT_SARRAF_FISI_ID;
         IF (@OUT_IRSALIYE_NO IS NOT NULL AND LEN(LTRIM(RTRIM(@OUT_IRSALIYE_NO))) > 0)
           UPDATE [dbo].[TODVZ_SARRAF_FISI] SET IRSALIYE_NO = LTRIM(RTRIM(@OUT_IRSALIYE_NO)) WHERE SARRAF_FISI_ID = @OUT_SARRAF_FISI_ID;
+        IF @IN_BELGE_NO_BOS = 1
+        BEGIN
+          UPDATE [dbo].[TODVZ_SARRAF_FISI] SET IRSALIYE_NO = NULL WHERE SARRAF_FISI_ID = @OUT_SARRAF_FISI_ID;
+          SET @OUT_IRSALIYE_NO = NULL;
+        END;
         ${isResetNumbers ? `
         IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'GUID') IS NOT NULL
           EXEC sp_executesql N'UPDATE [dbo].[TODVZ_SARRAF_FISI] SET GUID = NEWID() WHERE SARRAF_FISI_ID = @I', N'@I INT', @I = @OUT_SARRAF_FISI_ID;
@@ -1663,7 +1684,7 @@ export class SarrafFisSqlRepository {
       }
       const sarrafFisiId = Number(outRecord?.OUT_SARRAF_FISI_ID || dto.sarrafFisiId || 0);
       const fullFisNo = String(outRecord?.OUT_FIS_NO || dto.fisNo || "").trim();
-      const rawIrsaliye = String(outRecord?.OUT_IRSALIYE_NO || dto.irsaliyeNo || "").trim();
+      const rawIrsaliye = belgeNoBos ? "" : String(outRecord?.OUT_IRSALIYE_NO || dto.irsaliyeNo || "").trim();
       const yeniKayit = outRecord?.OUT_YENI_KAYIT === 1 || outRecord?.OUT_YENI_KAYIT === true;
       return { sarrafFisiId, fisNo: fullFisNo, seriNo: fullFisNo, belgeNo: rawIrsaliye, yeniKayit };
     } catch (err: any) {

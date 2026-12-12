@@ -2590,12 +2590,19 @@ export class EbelgeService {
     const seri = /^[A-Z0-9]{3}$/.test(secili) ? secili : VARSAYILAN_ON_EK[belgeTuru];
     const sayac = EbelgeSeriRepository.enKucukSira(tanim, yil);
     const verilen = String(fisNo ?? "").trim().toUpperCase();
+    // Numaratör tanımlı değilse F10'da verilmiş numara (fişlerdeki son sıraya kadar) geçerlidir
+    const ust = tanim?.numarator ? sayac : Math.max(sayac, (await EbelgeSqlRepository.seriYerelSonSira(seri, yil, dbContext)) + 1);
     // Bekleyen Perakende fişinin daha büyük numarası engel değildir: önce küçük numara gider, sonra o
-    if (fisNumarasiUygun(verilen, seri, yil, 0, sayac)
-      && fisNumarasiUygun(verilen, seri, yil, await this.turSonSira(belgeTuru, null, seri, yil, dbContext, false), sayac)
+    if (fisNumarasiUygun(verilen, seri, yil, 0, ust)
+      && fisNumarasiUygun(verilen, seri, yil, await this.turSonSira(belgeTuru, null, seri, yil, dbContext, false), ust)
       && !(await ebelgeNumarasiKullanildi(verilen, dbContext))) return verilen;
     const sonSira = await this.turSonSira(belgeTuru, null, seri, yil, dbContext);
     return faturaNoUret(seri, yil, Math.max(sonSira + 1, sayac));
+  }
+
+  /** Serinin GİB'e gitmiş son sırası: ICE + giden kutusu (Sarraf F10 numarası; docs/NUMARATOR_YOL_HARITASI.md §5b) */
+  public static async seriIceSonSira(belgeTuru: SeriBelgeTuru, seri: string, yil: number, dbContext?: DbContext): Promise<number> {
+    return this.turSonSira(belgeTuru, null, seri, yil, dbContext, false);
   }
 
   /** Serinin o yıldaki son sırası, belge türünün ICE sayacına göre */

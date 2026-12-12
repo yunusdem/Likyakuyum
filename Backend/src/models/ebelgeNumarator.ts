@@ -114,6 +114,12 @@ const FATURA_NUMARA_URET = `
   DECLARE @NUMARATOR BIT = CASE WHEN OBJECT_ID('dbo.TODVZ_NUMERATOR','U') IS NULL THEN 0 ELSE 1 END;
   DECLARE @GIDEN BIT = CASE WHEN OBJECT_ID('dbo.TODVZ_EBELGE_GIDEN','U') IS NULL THEN 0 ELSE 1 END;
   IF @GEN_NO IS NOT NULL AND EXISTS (SELECT 1 FROM dbo.TODVZ_FATURA WHERE FATURA_NO = @GEN_NO AND FATURA_ID <> @IN_FATURA_ID) SET @GEN_NO = NULL;
+  -- Sarraf fişine F10'da ayrılmış numara (docs/NUMARATOR_YOL_HARITASI.md §5b)
+  DECLARE @SARRAF BIT = CASE WHEN OBJECT_ID('dbo.TODVZ_SARRAF_FISI','U') IS NULL THEN 0 ELSE 1 END;
+  IF @GEN_NO IS NOT NULL AND @IN_FATURA_ID = 0 AND @SARRAF = 1
+  BEGIN
+    IF EXISTS (SELECT 1 FROM dbo.TODVZ_SARRAF_FISI WHERE IRSALIYE_NO = @GEN_NO) SET @GEN_NO = NULL;
+  END;
   -- Yeni fiş: numara ekranda dururken Sarraf / e-Banka belgesi aynı seriden gönderilmiş olabilir
   IF @GEN_NO IS NOT NULL AND @IN_FATURA_ID = 0 AND @GIDEN = 1
     EXEC sp_executesql N'IF EXISTS (SELECT 1 FROM dbo.TODVZ_EBELGE_GIDEN WHERE BELGE_NO = @n) SET @n = NULL', N'@n VARCHAR(50) OUTPUT', @n = @GEN_NO OUTPUT;
@@ -130,6 +136,11 @@ const FATURA_NUMARA_URET = `
         FROM dbo.TODVZ_EBELGE_GIDEN WHERE LEN(BELGE_NO) = 16 AND LEFT(BELGE_NO, 7) = @o', N'@s INT OUTPUT, @o VARCHAR(7)', @s = @SON OUTPUT, @o = @IN_ONEK;
     IF @SAYAC IS NULL OR @SAYAC < @SON + 1 SET @SAYAC = @SON + 1;
     SET @GEN_NO = @IN_ONEK + RIGHT(REPLICATE('0', 9) + CAST(@SAYAC AS VARCHAR(10)), 9);
+    IF @SARRAF = 1 WHILE EXISTS (SELECT 1 FROM dbo.TODVZ_SARRAF_FISI WHERE IRSALIYE_NO = @GEN_NO)
+    BEGIN
+      SET @SAYAC = @SAYAC + 1;
+      SET @GEN_NO = @IN_ONEK + RIGHT(REPLICATE('0', 9) + CAST(@SAYAC AS VARCHAR(10)), 9);
+    END;
   END;
   -- Yalnız kullanılan serinin sayacı, yalnız ileri
   DECLARE @SIRA INT = CASE WHEN LEN(@GEN_NO) = 16 AND LEFT(@GEN_NO, 7) = @IN_ONEK THEN TRY_CAST(RIGHT(@GEN_NO, 9) AS INT) END;
@@ -152,4 +163,86 @@ export async function faturaNumarasiUret(
     .input("IN_SERI", sql.VarChar(7), yil === buYil() ? g.seri : onek)
     .query(FATURA_NUMARA_URET);
   return String(r.recordset?.[0]?.GENERATED_FATURA_NO || "").trim();
+}
+
+/**
+ * Sarraf fişinin F10'daki asıl numarası (docs/NUMARATOR_YOL_HARITASI.md §5b): fiş kaydedilmeden hemen önce ayrılır, sayaç ilerler.
+ * Fişin numarası bu serideyse, sayaçtan çıkmışsa ve hâlâ gönderilebilecek sıradaysa değişmez.
+ */
+const SARRAF_NUMARA_AYIR = `
+  SET XACT_ABORT ON;
+  BEGIN TRAN;
+  DECLARE @KILIT NVARCHAR(60) = N'LKY_FATURA_NO_' + @ONEK;
+  DECLARE @KS INT;
+  EXEC @KS = sp_getapplock @Resource = @KILIT, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000;
+  IF @KS < 0 THROW 50010, N'Belge numarası başka bir kayıt tarafından alınıyor; yeniden deneyin.', 1;
+  DECLARE @SAYAC INT = NULL, @SON INT = 0, @GIDENSON INT = 0, @NO VARCHAR(16) = NULL, @AYRILDI BIT = 0;
+  IF OBJECT_ID('dbo.TODVZ_NUMERATOR','U') IS NOT NULL
+    SELECT TOP 1 @SAYAC = ISNULL(NULLIF(BASLANGIC, 0), 1) FROM dbo.TODVZ_NUMERATOR WITH (UPDLOCK)
+      WHERE TUR = @TUR AND RTRIM(ONEK) IN (@ONEK, @SERI) ORDER BY CASE WHEN YAZICI_ID IS NULL THEN 1 ELSE 0 END, YAZICI_ID;
+  IF OBJECT_ID('dbo.TODVZ_EBELGE_GIDEN','U') IS NOT NULL
+    EXEC sp_executesql N'SELECT @s = ISNULL(MAX(TRY_CAST(RIGHT(RTRIM(BELGE_NO), 9) AS INT)), 0) FROM dbo.TODVZ_EBELGE_GIDEN WHERE LEN(BELGE_NO) = 16 AND LEFT(BELGE_NO, 7) = @o',
+      N'@s INT OUTPUT, @o VARCHAR(7)', @s = @GIDENSON OUTPUT, @o = @ONEK;
+  IF @ICESON > @GIDENSON SET @GIDENSON = @ICESON;
+  IF OBJECT_ID('dbo.TODVZ_FATURA','U') IS NOT NULL
+    EXEC sp_executesql N'SELECT @s = ISNULL(MAX(TRY_CAST(RIGHT(RTRIM(FATURA_NO), 9) AS INT)), 0) FROM dbo.TODVZ_FATURA WHERE LEN(FATURA_NO) = 16 AND LEFT(FATURA_NO, 7) = @o',
+      N'@s INT OUTPUT, @o VARCHAR(7)', @s = @SON OUTPUT, @o = @ONEK;
+  DECLARE @VSIRA INT = CASE WHEN LEN(@VERILEN) = 16 AND LEFT(@VERILEN, 7) = @ONEK THEN TRY_CAST(RIGHT(@VERILEN, 9) AS INT) END;
+  -- Numaratör tanımlı değilse yalnız fişin kendi kayıtlı numarası korunur
+  IF @VSIRA > @GIDENSON
+    AND (@VSIRA < @SAYAC OR (@SAYAC IS NULL AND @VSIRA < 100000000 AND EXISTS (SELECT 1 FROM dbo.TODVZ_SARRAF_FISI WHERE SARRAF_FISI_ID = @FIS AND IRSALIYE_NO = @VERILEN)))
+    AND NOT EXISTS (SELECT 1 FROM dbo.TODVZ_SARRAF_FISI WHERE IRSALIYE_NO = @VERILEN AND SARRAF_FISI_ID <> @FIS)
+  BEGIN
+    SET @NO = @VERILEN;
+    IF OBJECT_ID('dbo.TODVZ_FATURA','U') IS NOT NULL
+      EXEC sp_executesql N'IF EXISTS (SELECT 1 FROM dbo.TODVZ_FATURA WHERE FATURA_NO = @n) SET @n = NULL', N'@n VARCHAR(16) OUTPUT', @n = @NO OUTPUT;
+  END;
+  IF @NO IS NULL
+  BEGIN
+    IF @GIDENSON > @SON SET @SON = @GIDENSON;
+    DECLARE @SIRA INT = CASE WHEN ISNULL(@SAYAC, 1) > @SON + 1 THEN ISNULL(@SAYAC, 1) ELSE @SON + 1 END;
+    SET @NO = @ONEK + RIGHT(REPLICATE('0', 9) + CAST(@SIRA AS VARCHAR(10)), 9);
+    WHILE EXISTS (SELECT 1 FROM dbo.TODVZ_SARRAF_FISI WHERE IRSALIYE_NO = @NO AND SARRAF_FISI_ID <> @FIS)
+    BEGIN
+      SET @SIRA = @SIRA + 1;
+      SET @NO = @ONEK + RIGHT(REPLICATE('0', 9) + CAST(@SIRA AS VARCHAR(10)), 9);
+    END;
+    IF @SAYAC IS NOT NULL
+      UPDATE dbo.TODVZ_NUMERATOR SET BASLANGIC = @SIRA + 1 WHERE TUR = @TUR AND RTRIM(ONEK) IN (@ONEK, @SERI) AND BASLANGIC < @SIRA + 1;
+    SET @AYRILDI = 1;
+  END;
+  COMMIT;
+  SELECT @NO NO, @AYRILDI AYRILDI;`;
+
+export async function sarrafNumarasiAyir(
+  g: { fisId: number | null; verilen: string | null; belgeTuru: SeriBelgeTuru; seri: string; yil: number; iceSon: number },
+  ctx?: DbBaglam
+): Promise<{ no: string; ayrildi: boolean }> {
+  const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
+  const onek = `${g.seri}${g.yil}`;
+  const r = await pool.request()
+    .input("FIS", sql.Int, g.fisId || 0)
+    .input("VERILEN", sql.VarChar(20), String(g.verilen || "").trim().toUpperCase() || null)
+    .input("TUR", sql.Int, EBELGE_NUMARATOR_TURU[g.belgeTuru])
+    .input("ONEK", sql.VarChar(7), onek)
+    .input("SERI", sql.VarChar(7), g.yil === buYil() ? g.seri : onek)
+    .input("ICESON", sql.Int, Math.max(0, Math.trunc(g.iceSon) || 0))
+    .query(SARRAF_NUMARA_AYIR);
+  const x = r.recordset?.[0];
+  return { no: String(x?.NO || "").trim(), ayrildi: Boolean(x?.AYRILDI) };
+}
+
+/** Fiş kaydedilemediyse ayrılan numara geri verilir (arada başka numara alınmadıysa) */
+export async function sarrafNumarasiGeriVer(belgeTuru: SeriBelgeTuru, no: string, ctx?: DbBaglam): Promise<void> {
+  if (!FATURA_NO_BICIMI.test(no)) return;
+  const sira = Number(no.slice(7));
+  try {
+    const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
+    await pool.request().input("tur", sql.Int, EBELGE_NUMARATOR_TURU[belgeTuru]).input("sira", sql.Int, sira)
+      .input("onek", sql.VarChar(7), no.slice(0, 7)).input("seri", sql.VarChar(7), Number(no.slice(3, 7)) === buYil() ? no.slice(0, 3) : no.slice(0, 7))
+      .query(`IF OBJECT_ID('dbo.TODVZ_NUMERATOR','U') IS NOT NULL
+        UPDATE dbo.TODVZ_NUMERATOR SET BASLANGIC=@sira WHERE TUR=@tur AND RTRIM(ONEK) IN (@onek,@seri) AND BASLANGIC=@sira+1`);
+  } catch (e: any) {
+    logger.warn(`[e-Belge] Ayrılan sarraf numarası geri verilemedi (${no}): ${e?.message}`);
+  }
 }

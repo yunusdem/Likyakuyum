@@ -7,6 +7,7 @@ import { kullaniciYetkisi } from "../services/yetki/kullaniciYetkisi.js";
 import { bankaHesabiDenetle, sarrafKurDenetle, sarrafMilyemDenetle } from "../services/yetki/fisIcerikYetkisi.js";
 import { notifyVezneBakiyeDegisti } from "../services/vezneEventService.js";
 import { fisDurbunFiltresiOku } from "../utils/fisDurbunFiltre.js";
+import { sarrafF10Kaydet } from "../services/sarrafF10Belge.js";
 import { KuyumFisIptalService } from "../services/kuyumFisIptal.service.js";
 
 export const SarrafFisController = {
@@ -114,7 +115,12 @@ export const SarrafFisController = {
         dto.seriNo = nolar.FIS_NO ?? null;
         dto.fisNo = dto.belgeNo = dto.irsaliyeNo = nolar.IRSALIYE_NO ?? null;
       }
-      const result = await SarrafFisService.saveFis(dto, dbContext);
+      // Numara kararları yalnız sunucuda verilir
+      const { f10, ...kayit } = dto;
+      delete kayit.belgeNoKesin; delete kayit.belgeNoBos; delete kayit.gayriResmiNumara;
+      const result = f10 === true
+        ? await sarrafF10Kaydet(kayit, String(req.user?.username || req.user?.userId || "bilinmiyor"), dbContext)
+        : await SarrafFisService.saveFis(kayit, dbContext);
       notifyVezneBakiyeDegisti({ type: "sarraf", id: result?.sarrafFisiId });
       res.json({ success: true, data: result });
     } catch (err) { next(err); }

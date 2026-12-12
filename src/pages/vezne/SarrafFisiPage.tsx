@@ -1149,7 +1149,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const [notification, setNotification] = useState<{ type: "success" | "danger" | "warning" | "info"; message: string } | null>(null);
   const [isRecordLockedByUser, setIsRecordLockedByUser] = useState<boolean>(false);
   const notifTimerRef = useRef<any>(null);
-  const showNotif = useCallback((type: "success" | "danger" | "warning" | "info", msg: string) => {
+  const showNotif = useCallback((type: "success" | "danger" | "warning" | "info", msg: string, sureMs = 3500) => {
     if (notifTimerRef.current) {
       clearTimeout(notifTimerRef.current);
     }
@@ -1157,7 +1157,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     notifTimerRef.current = setTimeout(() => {
       setNotification(null);
       notifTimerRef.current = null;
-    }, 3500);
+    }, sureMs);
   }, []);
 
   // Lookups (FastLookupCache senkron ön-dolum ile 0ms ilk render ve çift render önleme)
@@ -3782,10 +3782,10 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     // POS cihazı tahsilatı (docs/POS_ENTEGRASYON_YOL_HARITASI.md, K28): satışta fiş ÖNCE kaydedilir (numara oluşur),
     // POS satırları SONRA cihazdan çekilir; bilgi fişine fiş numarası böyle gider. Ret / vazgeçmede fiş kayıtlı kalır (K29).
     // Entegrasyon kapalıysa ya da veznenin cihazı yoksa hiçbir şey sormadan geçer.
-    const posIstegi = (belgeId: number | null, belgeNo: string | null) => ({
+    const posIstegi = (belgeId: number | null, belgeNo: string | null, tur: number = belgeTuru) => ({
       belgeTuru: "sarraf" as const,
       belgeNo,
-      belgeTipi: belgeTuru === 1 ? ("efatura" as const) : ("earsiv" as const),
+      belgeTipi: tur === 1 ? ("efatura" as const) : ("earsiv" as const),
       belgeId,
       kayitSonrasi: !fisId,
       vezneId,
@@ -3956,14 +3956,16 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         }),
         odemeSatirlari: odemeSatirlariniHazirla({}),
       };
-      const result = await SarrafFisService.saveFis(payload);
+      // F10: sunucu e-Fatura mükellefini sorar, belge no'yu doğru seriden verir (docs/NUMARATOR_YOL_HARITASI.md §5b)
+      const result = await SarrafFisService.saveFis(andPrint ? { ...payload, f10: true } : payload);
+      const kayitliBelgeTuru = result.belgeTuru ?? belgeTuru;
       resetNumbersFlagRef.current = false;
       const kayitliSeriNo: string | null = result.seriNo || result.fisNo || seriNo.trim() || null;
-      const kayitliBelgeNo: string | null = result.belgeNo || fisNo.trim() || null;
+      const kayitliBelgeNo: string | null = result.belgeNo || (result.eBelge ? null : fisNo.trim()) || null;
       const kayitliNo: string | null = kayitliBelgeNo || kayitliSeriNo;
 
       // Kart, fiş kaydedildikten sonra çekilir (K28)
-      const posSonuc = tip === 1 ? await pos.tahsilEt(posIstegi(result.sarrafFisiId, kayitliNo)) : { tamam: true, kartlar: {} as Record<string, PosKarti> };
+      const posSonuc = tip === 1 ? await pos.tahsilEt(posIstegi(result.sarrafFisiId, kayitliNo, kayitliBelgeTuru)) : { tamam: true, kartlar: {} as Record<string, PosKarti> };
       if (Object.keys(posSonuc.kartlar).length > 0) {
         // Cihazdan dönen banka başka bir muhasebe POS kartına eşliyse fiş o kartla güncellenir (K15)
         await SarrafFisService.saveFis({
@@ -3973,6 +3975,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           fisNo: kayitliSeriNo,
           belgeNo: kayitliBelgeNo,
           irsaliyeNo: kayitliBelgeNo,
+          belgeTuru: kayitliBelgeTuru,
           odemeSatirlari: odemeSatirlariniHazirla(posSonuc.kartlar),
         });
       }
@@ -4181,10 +4184,15 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       }
 
       if (andPrint) {
-        if (printSuccess) {
-          showNotif("success", `✅ Fiş ${result.yeniKayit ? "kaydedildi" : "güncellendi"} ve doğrudan yazıcıya gönderildi — ${result.fisNo || result.sarrafFisiId}`);
+        const eBelgeAdi = result.eBelge?.tur && result.belgeNo
+          ? ` — ${{ EFatura: "e-Fatura", EArsiv: "e-Arşiv", EGider: "e-Gider pusulası", EIrsaliye: "e-İrsaliye" }[result.eBelge.tur]} ${result.belgeNo}`
+          : "";
+        if (!printSuccess) {
+          showNotif("warning", `⚠️ Fiş ${result.yeniKayit ? "kaydedildi" : "güncellendi"}${eBelgeAdi} ANCAK YAZICIDAN ÇIKTI ALINAMADI: ${printErrorMessage}${result.eBelge?.uyari ? ` · ${result.eBelge.uyari}` : ""}`);
+        } else if (result.eBelge?.uyari) {
+          showNotif("warning", `Fiş ${result.yeniKayit ? "kaydedildi" : "güncellendi"} — ${result.fisNo || result.sarrafFisiId}. ${result.eBelge.uyari}`, 10000);
         } else {
-          showNotif("warning", `⚠️ Fiş ${result.yeniKayit ? "kaydedildi" : "güncellendi"} ANCAK YAZICIDAN ÇIKTI ALINAMADI: ${printErrorMessage}`);
+          showNotif("success", `✅ Fiş ${result.yeniKayit ? "kaydedildi" : "güncellendi"} ve doğrudan yazıcıya gönderildi — ${result.fisNo || result.sarrafFisiId}${eBelgeAdi}`);
         }
       } else {
         showNotif("success", `Fiş ${result.yeniKayit ? "kaydedildi" : "güncellendi"} — ${result.fisNo || result.sarrafFisiId}`);
@@ -12016,7 +12024,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                   onChange={(e) => setBelgeTuru(Number(e.target.value))}
                   style={{ width: "135px", fontSize: "12px", fontWeight: 600 }}
                 >
-                  <option value={0}>Kağıt fatura</option>
+                  <option value={0}>{isKdvDisabled ? "Kağıt fatura" : tip === 0 ? "e-Gider pusulası" : "e-Arşiv fatura"}</option>
                   <option value={1}>e-Fatura</option>
                   <option value={2}>e-İrsaliye</option>
                 </Form.Select>
