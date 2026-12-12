@@ -3591,11 +3591,48 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       if (tip === 1 && !(parseDecimal(kdvOrani) > 0) && !kodTemiz) { showNotif("warning", "KDV %0 satışta KDV istisna kodu seçilmeli (dürbünden; altın için 805)."); return; }
     }
 
-    // Ürün tablosu ile Ödeme tablosu arasındaki fark kontrolü (Fark var ise doğrudan kaydetmez, onay modalını açar)
-    const currentOdemeTutar = activeOdemeRows.reduce((sum, r) => sum + (parseDecimal(r.tutar) || 0), 0);
-    const curFarkTL = totalTutar - currentOdemeTutar;
+    // Ürün tablosu ile Ödeme tablosu arasındaki fark kontrolü:
+    // F1 / F10 ile kaydederken ÖDEME / TAHSİLAT TABLOSU boşsa veya kalan tutar varsa
+    // mevcut alınan satırlara kesinlikle dokunmadan kalan tutar otomatik Nakit TL satırı olarak kapatılır.
+    let currentOdemeTutar = activeOdemeRows.reduce((sum, r) => sum + (parseDecimal(r.tutar) || 0), 0);
+    let curFarkTL = parseFloat((totalTutar - currentOdemeTutar).toFixed(2));
 
-    if (!forceFarkApprove && (Math.abs(curFarkTL) > 0.01 || Math.abs(farkHas) > 0.0001)) {
+    if (!overrideOdemeRows && curFarkTL > 0.01 && totalTutar > 0) {
+      const tlUrun = urunList.find((u) => {
+        const k = (u.kod || "").trim().toUpperCase();
+        return k === "TL" || k === "TRY" || k === "TRL";
+      });
+      const preservedRows = activeOdemeRows.filter((r) => {
+        const hasVal =
+          parseDecimal(r.tutar) > 0 ||
+          parseDecimal(r.miktar) > 0 ||
+          parseDecimal(r.adet) > 0 ||
+          parseDecimal(r.hasGram) > 0;
+        const hasTarget = Boolean(r.cariKartId || r.bankaId || r.posCihaziId || r.iskontoId);
+        const pk = (r.paraKodu || "").trim().toUpperCase();
+        const hasNonTlCode = Boolean(pk && pk !== "TL" && pk !== "TRY" && pk !== "TRL");
+        return hasVal || hasTarget || hasNonTlCode;
+      });
+      const autoCloseRow: OdemeRow = {
+        ...createEmptyOdemeRow(preservedRows.length + 1),
+        odemeAraciTuru: 0,
+        paraId: tlUrun?.paraId || tlUrun?.id || null,
+        paraKodu: "TL",
+        paraAdi: tlUrun?.ad || "TÜRK LİRASI",
+        urunTipi: 0,
+        adet: userDovizZiynetGirisSekli === 1 ? "" : formatMiktar(curFarkTL),
+        miktar: userDovizZiynetGirisSekli === 1 ? formatMiktar(curFarkTL) : "",
+        kur: "",
+        tutar: curFarkTL,
+        hasGram: "",
+      };
+      activeOdemeRows = [...preservedRows, autoCloseRow].map((r, i) => ({ ...r, satirNo: i + 1 }));
+      setOdemeRows(activeOdemeRows);
+      currentOdemeTutar = activeOdemeRows.reduce((sum, r) => sum + (parseDecimal(r.tutar) || 0), 0);
+      curFarkTL = parseFloat((totalTutar - currentOdemeTutar).toFixed(2));
+    }
+
+    if (!forceFarkApprove && (Math.abs(curFarkTL) > 0.01 || (Math.abs(curFarkTL) > 0.01 && Math.abs(farkHas) > 0.0001))) {
       setShowFarkConfirmModal({ show: true, andPrint });
       return;
     }
