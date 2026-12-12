@@ -5,7 +5,7 @@ import { MenuUrunu, SecenekGrubu } from "../../services/adisyonService";
 import { para } from "../../services/ticariService";
 import { miktarOku } from "../../utils/sayiGirisi";
 import {
-  CARPAN_ALT, CARPAN_UST, HIZLI_CARPANLAR, carpanDenetle, carpanYazisi, kalemBirimFiyati, kalemPorsiyonAdi, porsiyonMiktariYazisi, secimDenetle, secimMetni, tartiliPorsiyonYazisi,
+  CARPAN_ALT, CARPAN_UST, HIZLI_CARPANLAR, carpanDenetle, carpanYazisi, kalemBirimFiyati, kalemPorsiyonAdi, porsiyonMiktariYazisi, secimDenetle, secimMetni, siparisMiktariDenetle,
 } from "../../../Backend/src/services/adisyon/adisyonHesap";
 import { BekleyenKalem } from "./adisyonBekleyen";
 
@@ -15,9 +15,10 @@ const sayiYaz = (n: number) => String(Math.round(n * 10000) / 10000).replace("."
  * Ürün seçenekleri (TA28): porsiyon, seçenek grupları (zorunlu tek seçim / çoklu ücretli), not, miktar. Fiyat canlı hesaplanır
  * (ön izleme; asıl fiyatı sunucu hesaplar). Zorunlu grup seçilmeden "Ekle" kapalı.
  *
- * Garson porsiyon çarpanı (docs/TICARI_ADISYON_YOL_HARITASI.md §12, yalnız garson telefonu): `carpanli` verilince ve üründe en çok bir
- * porsiyon tanımlıysa adet yerine çarpan sorulur — üstte − değer + (0,25 adım, kısayoldan seçilen değerin üstünden: 1,5 → + → 1,75),
- * altta kısayollar Az (0,5) / 1 / 1,5 / 2, elle yazılabilir; varsayılan 1 (30.11.2026 kullanıcı düzeltmesi PC9). Fiyat × çarpan; tartılı üründe 1 = 1 restoran porsiyonu (porsiyon fiyatı × çarpan, miktar porsiyon miktarı × çarpan).
+ * Adet × porsiyon (docs/TICARI_ADISYON_YOL_HARITASI.md §12, §18; garson telefonu ve kasa masa ekranı, `carpanli`): üstte büyük Adet − / +
+ * (tam sayı, elle yazılır); üründe en çok bir porsiyon tanımlıysa altında Porsiyon — kısayol Az (0,5) / 1 / 1,5 / Duble (2), küçük − / + 0,25
+ * adım ve elle yazma. 2 adet × 1,5 = 3 porsiyon. Birim fiyat = porsiyon fiyatı × çarpan, tutar adetle çarpılır; tartılı üründe 1 = 1 restoran
+ * porsiyonu (miktar = adet × çarpan × porsiyon miktarı).
  */
 export const UrunSecimModal: React.FC<{
   urun: MenuUrunu | null;
@@ -27,19 +28,19 @@ export const UrunSecimModal: React.FC<{
   onEkle: (k: Omit<BekleyenKalem, "anahtar">) => void;
   kapat: () => void;
   buyuk?: boolean;
-  /** Garson telefonu: adet yerine porsiyon çarpanı sorulur (§12) */
+  /** Masa ekranları (garson + kasa): üstte adet, altında porsiyon çarpanı sorulur (§12, §18) */
   carpanli?: boolean;
 }> = ({ urun, gruplar, sabitMiktar, onEkle, kapat, buyuk, carpanli }) => {
   const [porsiyonId, setPorsiyonId] = useState<number | null>(null);
   const [secilen, setSecilen] = useState<number[]>([]);
   const [notu, setNotu] = useState("");
-  const [miktar, setMiktar] = useState(1);
+  const [adetMetni, setAdetMetni] = useState("1");
   const [carpanMetni, setCarpanMetni] = useState("1");
   useEffect(() => {
     if (!urun) return;
     const p = urun.porsiyonlar;
     setPorsiyonId(p.length ? (p.find((x) => x.carpan === 1) ?? p[0]).porsiyonId : null);
-    setSecilen([]); setNotu(""); setMiktar(1); setCarpanMetni("1");
+    setSecilen([]); setNotu(""); setAdetMetni("1"); setCarpanMetni("1");
   }, [urun]);
   const urunGruplari = useMemo(() => (urun ? urun.secenekGrupIdler.map((id) => gruplar.find((g) => g.sgId === id)).filter(Boolean) as SecenekGrubu[] : []), [urun, gruplar]);
   if (!urun) return null;
@@ -56,18 +57,19 @@ export const UrunSecimModal: React.FC<{
     ? Math.round(((porsiyon.fiyat ?? 0) * gc + ek) * 10000) / 10000
     : kalemBirimFiyati(urun.fiyat, porsiyon?.carpan ?? 1, porsiyon?.fiyat ?? null, ek, gc));
   const birimFiyat = fiyatHesap(c, ekFiyat);
-  const adet = sabitMiktar ?? (carpanModu ? 1 : miktar);
+  const adetHam = miktarOku(adetMetni);
+  const adetHata = sabitMiktar ? null : siparisMiktariDenetle(adetHam, false) && "Adet 1 ile 999 arasında tam sayı olmalı.";
+  const adet = sabitMiktar ?? (adetHata ? 1 : adetHam);
   const sec = (g: SecenekGrubu, id: number) => {
     const grupIdleri = g.secenekler.map((s) => s.secenekId);
     if (g.coklu) setSecilen((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]));
     else setSecilen((o) => (o.includes(id) && !g.zorunlu ? o.filter((x) => x !== id) : [...o.filter((x) => !grupIdleri.includes(x)), id]));
   };
-  const ekleKapali = "hata" in denetim || urun.fiyat === null || !!carpanHata;
+  const ekleKapali = "hata" in denetim || urun.fiyat === null || !!carpanHata || !!adetHata;
   const ekle = () => {
     if (ekleKapali || "hata" in denetim) return;
-    const porsiyonAd = carpanModu
-      ? (tartiPorsiyon ? tartiliPorsiyonYazisi(c, porsiyon?.ad, false) : kalemPorsiyonAdi(porsiyon?.ad, c))
-      : porsiyon?.ad ?? null;
+    // Listede adet satırın başında durur; yazı tek tabağındır ("2 × Şaşlık (1,5 PORSİYON)")
+    const porsiyonAd = carpanModu ? kalemPorsiyonAdi(porsiyon?.ad, c) : porsiyon?.ad ?? null;
     onEkle({ stokKartId: urun.stokKartId, ad: urun.ad, miktar: adet, birim: urun.birim, tartili: urun.tartili, porsiyonId: porsiyon?.porsiyonId ?? null, porsiyonAd,
       secenekIdler: denetim.secimler.map((s) => s.secenekId), secimMetni: secimMetni(denetim.secimler), notu: notu.trim().slice(0, 200), birimFiyat,
       ...(carpanModu ? { carpan: c } : {}) });
@@ -81,10 +83,18 @@ export const UrunSecimModal: React.FC<{
     const y = Math.min(CARPAN_UST, Math.max(CARPAN_ALT, Math.round((t + d) * 100) / 100));
     setCarpanMetni(sayiYaz(y));
   };
-  const adimDugmesi = (d: number, etiket: React.ReactNode, aria: string) => (
-    <button type="button" aria-label={aria} onClick={() => adimla(d)}
-      style={{ minHeight: 64, width: 72, flexShrink: 0, borderRadius: 12, border: "2px solid #0f766e", background: "#f0fdfa", color: "#0f766e", display: "flex", alignItems: "center", justifyContent: "center", touchAction: "manipulation" }}>{etiket}</button>
+  const adetAdimla = (d: number) => setAdetMetni(String(Math.min(999, Math.max(1, Math.round(Number.isFinite(adetHam) ? adetHam : 1) + d))));
+  const adimDugmesi = (tikla: () => void, etiket: React.ReactNode, aria: string, kucuk = false) => (
+    <button type="button" aria-label={aria} onClick={tikla}
+      style={{ minHeight: kucuk ? 44 : 64, width: kucuk ? 56 : 72, flexShrink: 0, borderRadius: kucuk ? 8 : 12, border: "2px solid #0f766e", background: "#f0fdfa", color: "#0f766e", display: "flex", alignItems: "center", justifyContent: "center", touchAction: "manipulation" }}>{etiket}</button>
   );
+  const enterEkle = (e: React.KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); ekle(); } };
+  const adetUstte = !!carpanli && !sabitMiktar;
+  const toplamPorsiyon = Math.round(adet * c * 100) / 100;
+  // Seçimin özeti: 1 adet → porsiyonun yazısı; daha çok → "2 adet × 1,5 porsiyon = 3 porsiyon"; tartılıda toplam gramaj
+  const ozet = (adet === 1 ? carpanYazisi(c) || (tartiPorsiyon ? "1 porsiyon" : "Normal porsiyon")
+    : c === 1 ? `${adet} ${tartiPorsiyon ? "porsiyon" : "adet"}` : `${adet} adet × ${sayiYaz(c)} porsiyon = ${sayiYaz(toplamPorsiyon)} porsiyon`)
+    + (tartiPorsiyon && porsiyon ? ` · ${porsiyonMiktariYazisi(Math.round(porsiyon.carpan * adet * c * 10000) / 10000, urun.birim)}` : "");
   // Seçeneksiz üründe çarpan penceresi telefonda tam ekran değil, ortada küçük (her ürüne basınca açılır; hızlı olsun)
   const tamEkran = buyuk && (!carpanModu || urunGruplari.length > 0);
   return (
@@ -93,42 +103,48 @@ export const UrunSecimModal: React.FC<{
         <Modal.Title className="h6 mb-0">{urun.ad} <span className="text-muted fw-normal ms-2">{para(birimFiyat)} TL</span></Modal.Title>
       </Modal.Header>
       <Modal.Body>
+        {adetUstte && (
+          <div className="mb-3">
+            <div className="small fw-bold mb-1">Adet</div>
+            <div className="d-flex align-items-stretch gap-2">
+              {adimDugmesi(() => adetAdimla(-1), <IconMinus size={30} stroke={3} />, "Adedi azalt")}
+              <Form.Control aria-label="Adet" inputMode="numeric" className="text-center fw-bold" isInvalid={!!adetHata}
+                style={{ fontSize: 32, minHeight: 64, flex: 1, minWidth: 0 }} value={adetMetni}
+                onChange={(e) => setAdetMetni(e.target.value.replace(/\D/g, "").slice(0, 3))} onFocus={(e) => e.target.select()} onKeyDown={enterEkle} />
+              {adimDugmesi(() => adetAdimla(1), <IconPlus size={30} stroke={3} />, "Adedi artır")}
+            </div>
+            {adetHata && <div className="small text-danger mt-1">{adetHata}</div>}
+          </div>
+        )}
         {carpanModu && (
-          <div className="mb-3" aria-label="Porsiyon çarpanı">
+          <div className="mb-3" role="group" aria-label="Porsiyon">
+            <div className="small fw-bold mb-1">Porsiyon</div>
             <div className="small text-muted mb-2">
               {tartiPorsiyon && porsiyon
                 ? <>1 porsiyon = <b>{porsiyonMiktariYazisi(porsiyon.carpan, urun.birim)}</b> · <b>{para(porsiyon.fiyat ?? 0)} TL</b>{porsiyon.ad ? ` (${porsiyon.ad})` : ""}</>
                 : <>1 porsiyon = <b>{para(fiyatHesap(1, 0))} TL</b>{porsiyon?.ad ? ` (${porsiyon.ad})` : ""}</>}
             </div>
-            {/* Üstte − değer + (0,25 adım; kısayoldan seçilen değerin üstünden artar / azalır), altında yazı + fiyat; en altta kısayollar */}
-            <div className="d-flex align-items-stretch gap-2">
-              {adimDugmesi(-0.25, <IconMinus size={30} stroke={3} />, "Çarpanı 0,25 azalt")}
-              <Form.Control aria-label="Porsiyon çarpanı" inputMode="decimal" className="text-center fw-bold" isInvalid={!!carpanHata}
-                style={{ fontSize: 32, minHeight: 64, flex: 1, minWidth: 0 }} value={carpanMetni}
-                onChange={(e) => setCarpanMetni(e.target.value.replace(/[^\d.,]/g, "").slice(0, 6))}
-                onFocus={(e) => e.target.select()} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); ekle(); } }} />
-              {adimDugmesi(0.25, <IconPlus size={30} stroke={3} />, "Çarpanı 0,25 artır")}
-            </div>
-            <div className="d-flex justify-content-between align-items-baseline mt-1" aria-live="polite">
-              <span className={carpanHata ? "small text-danger" : "small fw-semibold"} style={carpanHata ? undefined : { color: "#0f766e" }}>
-                {carpanHata || (tartiPorsiyon ? tartiliPorsiyonYazisi(c, porsiyon?.ad, false) || "1 porsiyon" : carpanYazisi(c) || "Normal porsiyon")}
-                {!carpanHata && tartiPorsiyon && porsiyon ? ` · ${porsiyonMiktariYazisi(Math.round(porsiyon.carpan * c * 10000) / 10000, urun.birim)}` : ""}
-              </span>
-              {!carpanHata && <span className="fw-bold" style={{ fontSize: 20 }} aria-label="Çarpanlı fiyat">{para(birimFiyat)} TL</span>}
-            </div>
-            <div className="small fw-bold mt-3 mb-1 text-muted">Kısayol</div>
             <div className="d-grid gap-2" style={{ gridTemplateColumns: "repeat(4, 1fr)" }}>
               {HIZLI_CARPANLAR.map((h) => {
                 const secili = !carpanHata && c === h;
                 return (
-                  <button key={h} type="button" aria-pressed={secili} aria-label={`Kısayol ${h === 0.5 ? "Az" : sayiYaz(h)}`} onClick={() => setCarpanMetni(sayiYaz(h))}
+                  <button key={h} type="button" aria-pressed={secili} aria-label={`Porsiyon ${h === 0.5 ? "Az" : h === 2 ? "Duble" : sayiYaz(h)}`} onClick={() => setCarpanMetni(sayiYaz(h))}
                     style={{ ...secimStili(secili, "#0f766e"), minWidth: 0, minHeight: buyuk ? 60 : 48, padding: "4px 2px" }}>
-                    <div style={{ fontSize: 17 }}>{h === 0.5 ? "Az" : sayiYaz(h)}</div>
-                    <div style={{ fontSize: 11, fontWeight: 500 }}>{h === 0.5 ? "0,5 · " : ""}{para(fiyatHesap(h, 0))}</div>
+                    <div style={{ fontSize: 17 }}>{h === 0.5 ? "Az" : h === 2 ? "Duble" : sayiYaz(h)}</div>
+                    <div style={{ fontSize: 11, fontWeight: 500 }}>{h === 0.5 ? "0,5 · " : h === 2 ? "2 · " : ""}{para(fiyatHesap(h, 0))}</div>
                   </button>
                 );
               })}
             </div>
+            <div className="d-flex align-items-stretch justify-content-center gap-2 mt-2">
+              {adimDugmesi(() => adimla(-0.25), <IconMinus size={20} stroke={3} />, "Porsiyonu 0,25 azalt", true)}
+              <Form.Control aria-label="Porsiyon çarpanı" inputMode="decimal" className="text-center fw-bold" isInvalid={!!carpanHata}
+                style={{ fontSize: 20, minHeight: 44, width: 110, flexShrink: 0 }} value={carpanMetni}
+                onChange={(e) => setCarpanMetni(e.target.value.replace(/[^\d.,]/g, "").slice(0, 6))}
+                onFocus={(e) => e.target.select()} onKeyDown={enterEkle} />
+              {adimDugmesi(() => adimla(0.25), <IconPlus size={20} stroke={3} />, "Porsiyonu 0,25 artır", true)}
+            </div>
+            <div className={carpanHata ? "small text-danger mt-2" : "fw-semibold mt-2"} style={carpanHata ? undefined : { color: "#0f766e" }} aria-live="polite">{carpanHata || ozet}</div>
           </div>
         )}
         {!carpanModu && urun.porsiyonlar.length > 0 && (
@@ -161,12 +177,12 @@ export const UrunSecimModal: React.FC<{
         </Form.Group>
         {sabitMiktar ? (
           <div className="small">Miktar: <b>{String(sabitMiktar).replace(".", ",")} {urun.birim}</b> (tartıdan)</div>
-        ) : !carpanModu && (
+        ) : !adetUstte && (
           <div className="d-flex align-items-center gap-2">
             <span className="small fw-bold">Adet</span>
-            <Button variant="outline-secondary" style={dugme} aria-label="Azalt" onClick={() => setMiktar((m) => Math.max(1, m - 1))}><IconMinus size={16} /></Button>
-            <span className="fw-bold fs-5" style={{ minWidth: 36, textAlign: "center" }}>{miktar}</span>
-            <Button variant="outline-secondary" style={dugme} aria-label="Artır" onClick={() => setMiktar((m) => Math.min(999, m + 1))}><IconPlus size={16} /></Button>
+            <Button variant="outline-secondary" style={dugme} aria-label="Azalt" onClick={() => adetAdimla(-1)}><IconMinus size={16} /></Button>
+            <span className="fw-bold fs-5" style={{ minWidth: 36, textAlign: "center" }}>{adet}</span>
+            <Button variant="outline-secondary" style={dugme} aria-label="Artır" onClick={() => adetAdimla(1)}><IconPlus size={16} /></Button>
           </div>
         )}
         {"hata" in denetim && <div className="small text-danger mt-2">{denetim.hata}</div>}

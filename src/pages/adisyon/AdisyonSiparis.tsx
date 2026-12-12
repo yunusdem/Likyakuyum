@@ -198,15 +198,22 @@ export const AdisyonSiparis: React.FC<{
   };
   const miktarDegistir = (anahtar: string, fark: number) => {
     if (sepet.belirsiz) return;
-    setSepet({ ...sepet, istekId: null, kalemler: sepet.kalemler.map((k) => (k.anahtar === anahtar && !k.tartili ? { ...k, miktar: Math.min(999, Math.max(1, k.miktar + fark)) } : k)) });
+    setSepet({ ...sepet, istekId: null, kalemler: sepet.kalemler.map((k) => (k.anahtar === anahtar && (!k.tartili || k.porsiyonId) ? { ...k, miktar: Math.min(999, Math.max(1, k.miktar + fark)) } : k)) });
   };
   const sil = (anahtar: string) => { if (!sepet.belirsiz) setSepet({ ...sepet, istekId: null, kalemler: sepet.kalemler.filter((k) => k.anahtar !== anahtar) }); };
-  /** Gönderilmemiş tartılı porsiyon kaleminin miktarı (§12 PC7): porsiyon sayısı × porsiyon miktarı, ör. "375 gr" */
+  /** Gönderilmemiş tartılı porsiyon kaleminin toplam miktarı (§12 PC7, §18 AP5): adet × porsiyon × porsiyon miktarı, ör. 2 × 1,5 × 250 gr = "750 gr" */
   const tartiPorsiyonMiktari = (k: BekleyenKalem): string | null => {
     if (!k.tartili || !k.porsiyonId) return null;
     const p = menu?.urunler.find((u) => u.stokKartId === k.stokKartId)?.porsiyonlar.find((x) => x.porsiyonId === k.porsiyonId);
     const sayi = k.miktar * (Number(k.carpan) || 1);
     return p ? porsiyonMiktariYazisi(Math.round(p.carpan * sayi * 10000) / 10000, k.birim) : `${String(sayi).replace(".", ",")} porsiyon`;
+  };
+  /** Gönderilmemiş satırın başındaki miktar: adet ("2 ×"); yalnız porsiyonsuz tartılı üründe kg / gr */
+  const bekleyenMiktari = (k: BekleyenKalem): string => (k.tartili && !k.porsiyonId ? miktarYazi(k.miktar, k.birim, true) : `${k.miktar} ×`);
+  /** Gönderilmemiş satırın adı: ürün (porsiyon) · tartılı porsiyonda gramaj */
+  const bekleyenAdi = (k: BekleyenKalem): string => {
+    const gr = tartiPorsiyonMiktari(k);
+    return `${k.ad}${k.porsiyonAd ? ` (${k.porsiyonAd})` : ""}${gr ? ` · ${gr}` : ""}`;
   };
 
   /** Gönderim: başarılıysa true (çıkış penceresi "Gönder ve çık" buna bakar) */
@@ -650,8 +657,8 @@ export const AdisyonSiparis: React.FC<{
           <div className="border rounded mb-2" style={{ maxHeight: 200, overflowY: "auto" }}>
             {sepet.kalemler.map((k) => (
               <div key={k.anahtar} className="d-flex gap-2 px-2 py-1 border-bottom small">
-                <span className="fw-semibold text-nowrap">{k.tartili ? tartiPorsiyonMiktari(k) ?? miktarYazi(k.miktar, k.birim, true) : `${k.miktar} ×`}</span>
-                <span className="flex-grow-1">{k.ad}{k.porsiyonAd ? ` (${k.porsiyonAd})` : ""}</span>
+                <span className="fw-semibold text-nowrap">{bekleyenMiktari(k)}</span>
+                <span className="flex-grow-1">{bekleyenAdi(k)}</span>
                 <span className="text-nowrap">{para(Math.round(k.miktar * k.birimFiyat * 100) / 100)}</span>
               </div>
             ))}
@@ -753,14 +760,14 @@ export const AdisyonSiparis: React.FC<{
             )}
             {sepet.kalemler.map((k) => (
               <div key={k.anahtar} className="px-2 py-1 d-flex align-items-center gap-2">
-                {k.tartili ? <span className="fw-semibold text-nowrap"><IconScale size={14} /> {tartiPorsiyonMiktari(k) ?? miktarYazi(k.miktar, k.birim, true)}</span> : (
+                {k.tartili && !k.porsiyonId ? <span className="fw-semibold text-nowrap"><IconScale size={14} /> {bekleyenMiktari(k)}</span> : (
                   <span className="d-flex align-items-center gap-1">
                     <Button size="sm" variant="outline-secondary" className="py-0 px-1" disabled={sepet.belirsiz} aria-label={`${k.ad} azalt`} style={{ minHeight: telefon ? 36 : undefined }} onClick={() => miktarDegistir(k.anahtar, -1)}><IconMinus size={12} /></Button>
                     <span className="fw-bold" style={{ minWidth: 20, textAlign: "center" }}>{k.miktar}</span>
                     <Button size="sm" variant="outline-secondary" className="py-0 px-1" disabled={sepet.belirsiz} aria-label={`${k.ad} artır`} style={{ minHeight: telefon ? 36 : undefined }} onClick={() => miktarDegistir(k.anahtar, 1)}><IconPlus size={12} /></Button>
                   </span>
                 )}
-                <span className="flex-grow-1">{k.ad}{k.porsiyonAd ? ` (${k.porsiyonAd})` : ""}
+                <span className="flex-grow-1">{bekleyenAdi(k)}
                   {k.secimMetni && <div className="small text-muted">{k.secimMetni}</div>}
                   {k.notu && <div className="small fst-italic" style={{ color: "#b45309" }}>Not: {k.notu}</div>}
                 </span>
@@ -966,8 +973,8 @@ export const AdisyonSiparis: React.FC<{
             <div className="border rounded" style={{ maxHeight: 220, overflowY: "auto" }}>
               {sepet.kalemler.map((k) => (
                 <div key={k.anahtar} className="d-flex gap-2 px-2 py-1 border-bottom small">
-                  <span className="fw-semibold text-nowrap">{k.tartili ? tartiPorsiyonMiktari(k) ?? miktarYazi(k.miktar, k.birim, true) : `${k.miktar} ×`}</span>
-                  <span className="flex-grow-1">{k.ad}{k.porsiyonAd ? ` (${k.porsiyonAd})` : ""}</span>
+                  <span className="fw-semibold text-nowrap">{bekleyenMiktari(k)}</span>
+                  <span className="flex-grow-1">{bekleyenAdi(k)}</span>
                   <span className="text-nowrap">{para(Math.round(k.miktar * k.birimFiyat * 100) / 100)}</span>
                 </div>
               ))}

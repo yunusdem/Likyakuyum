@@ -406,7 +406,7 @@ export class AdisyonSqlRepository {
             yazMiktar = t.miktar;
             birimFiyat = t.birimFiyat;
             carpan = 1;
-            porsiyonAd = tartiliPorsiyonYazisi(miktar * gc, temiz(porsiyon.AD), false);
+            porsiyonAd = tartiliPorsiyonYazisi(miktar, gc, temiz(porsiyon.AD), false);
           } else if (tartiPorsiyonlu) {
             // Kartın biriminde yazılır (PC7): satış fişi / e-Belge satırı ve stok hareketi kg (gr) olarak doğru kalır; kart kg fiyatı kullanılmaz
             const t = tartiliPorsiyonKalemi({ porsiyonMiktari: Number(porsiyon.CARPAN), porsiyonFiyati: porsiyon.FIYAT === null ? 0 : Number(porsiyon.FIYAT), sayi: miktar * gc, adet: miktar, ekFiyat: secim.ekFiyat });
@@ -414,7 +414,7 @@ export class AdisyonSqlRepository {
             yazMiktar = t.miktar;
             birimFiyat = t.birimFiyat;
             carpan = 1;
-            porsiyonAd = tartiliPorsiyonYazisi(miktar * gc, temiz(porsiyon.AD), porsiyonlar.length > 1);
+            porsiyonAd = tartiliPorsiyonYazisi(miktar, gc, temiz(porsiyon.AD), porsiyonlar.length > 1);
           } else {
             // Taban: kartın masa fiyatı (§15; porsiyon satırı yoksa porsiyon fiyatı, varsa birim fiyatı), kartta masa alanı yoksa kart fiyatı
             const taban = !tablo.length && mb.porsiyonFiyat !== null ? mb.porsiyonFiyat : mb.tabanBirim;

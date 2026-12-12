@@ -151,7 +151,7 @@ export const kalemBirimFiyati = (taban: number, carpan: number, porsiyonFiyat: n
 
 // ───────────── Garson porsiyon çarpanı (§12, 30.11.2026) ─────────────
 
-/** Garson penceresindeki hızlı çarpanlar (PC1): Az, 1, 1,5, 2 */
+/** Ürün penceresindeki hızlı porsiyonlar (PC1, AP4): Az, 1, 1,5, Duble (tek tabakta iki porsiyon; "2 adet" ayrı sorulur) */
 export const HIZLI_CARPANLAR = [0.5, 1, 1.5, 2] as const;
 export const CARPAN_ALT = 0.25;
 export const CARPAN_UST = 20;
@@ -165,11 +165,12 @@ export function carpanDenetle(c: unknown): string | null {
   return null;
 }
 
-/** Çarpanın yazısı (PC3): 1 → null, 0,5 → "AZ", öbürleri "1,5 PORSİYON" */
+/** Çarpanın yazısı (PC3, §18 AP4): 1 → null, 0,5 → "AZ", 2 → "DUBLE", öbürleri "1,5 PORSİYON" */
 export function carpanYazisi(c: number): string | null {
   const m = Math.round(Number(c) * 100) / 100;
   if (!(m > 0) || m === 1) return null;
   if (m === 0.5) return "AZ";
+  if (m === 2) return "DUBLE";
   return `${sayiYazisi(m)} PORSİYON`;
 }
 
@@ -178,15 +179,16 @@ export const kalemPorsiyonAdi = (porsiyonAd: string | null | undefined, c: numbe
   (Math.round(Number(c) * 100) / 100 === 1 ? (porsiyonAd ? String(porsiyonAd).slice(0, 30) : null) : carpanYazisi(c));
 
 /**
- * Tartılı ürünün porsiyon yazısı (PC7): porsiyon sayısı 1 → porsiyonun adı; tek porsiyon tanımında çarpan yazısı ("AZ", "1,5 PORSİYON");
- * birden çok porsiyon tanımında "2 × Büyük".
+ * Kartın biriminde yazılan porsiyonlu kalemin yazısı (PC7, §18 AP3; tartılı ürün ve "1 porsiyon = N adet"): satırın miktarı kg / adet olduğu
+ * için kaç tabak olduğu yazıda durur. 1 adet → çarpan yazısı ("AZ", "1,5 PORSİYON", "DUBLE"; 1 ise porsiyonun adı); 2 adet × 1,5 →
+ * "2 × 1,5 PORSİYON", 2 adet × 1 → "2 PORSİYON"; birden çok porsiyon tanımında "2 × Büyük".
  */
-export function tartiliPorsiyonYazisi(sayi: number, porsiyonAd: string | null | undefined, cokPorsiyon: boolean): string | null {
-  const m = Math.round(Number(sayi) * 100) / 100;
-  const ad = porsiyonAd ? String(porsiyonAd) : "";
-  if (m === 1) return ad ? ad.slice(0, 30) : null;
-  if (cokPorsiyon && ad) return `${sayiYazisi(m)} × ${ad}`.slice(0, 30);
-  return carpanYazisi(m);
+export function tartiliPorsiyonYazisi(adet: number, carpan: number, porsiyonAd: string | null | undefined, cokPorsiyon: boolean): string | null {
+  const n = Math.round(Number(adet) * 100) / 100;
+  if (n === 1) return kalemPorsiyonAdi(porsiyonAd, carpan);
+  if (cokPorsiyon && porsiyonAd) return `${sayiYazisi(n)} × ${porsiyonAd}`.slice(0, 30);
+  const c = carpanYazisi(carpan);
+  return c ? `${sayiYazisi(n)} × ${c}`.slice(0, 30) : `${sayiYazisi(n)} PORSİYON`;
 }
 
 /**
