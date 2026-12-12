@@ -2,18 +2,22 @@ import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { DbContext } from "./ebelgeSql.repository.js";
+import { ebelgeNumaratorleri, numaratorSirasi, EbelgeNumaratoru, SeriBelgeTuru } from "./ebelgeNumarator.js";
 
 /**
  * Fatura serileri — E-Belge Ayarları'nda belge türüne göre tanımlanır (docs/GIRIS_VE_EBELGE_DUZENLEME.md R3).
  * Fatura formundaki numara listesi yalnızca bu serilerden gelir; numara ICE'deki son sıra + 1 ile hesaplanır.
  * Tür başına en fazla bir varsayılan seri.
  */
-/** EGider: Perakende alış fişlerinin gider pusulası serisi (docs/PERAKENDE_EBELGE_YOL_HARITASI.md P3) */
-export type SeriBelgeTuru = "EFatura" | "EArsiv" | "EGider";
+export type { SeriBelgeTuru } from "./ebelgeNumarator.js";
 export interface SeriKaydi {
   belgeTuru: SeriBelgeTuru;
   seri: string;
   varsayilan: boolean;
+}
+/** Numara verirken kullanılan seri: Numaratör'de o tür tanımlıysa o, yoksa e-Belge Ayarları (docs/NUMARATOR_YOL_HARITASI.md N1) */
+export interface GecerliSeri extends SeriKaydi {
+  numarator?: EbelgeNumaratoru;
 }
 
 const hazirlanan = hazirlikKumesi();
@@ -50,6 +54,26 @@ export class EbelgeSeriRepository {
       .query(`SELECT RTRIM(BELGE_TURU) AS belgeTuru, RTRIM(SERI) AS seri, VARSAYILAN AS varsayilan
               FROM dbo.TODVZ_EBELGE_SERI WHERE @tur IS NULL OR BELGE_TURU = @tur ORDER BY BELGE_TURU, SIRA, ID`);
     return r.recordset.map((x: any) => ({ belgeTuru: x.belgeTuru, seri: x.seri, varsayilan: !!x.varsayilan }));
+  }
+
+  /**
+   * Numara vermede kullanılacak seriler. Ayarlar › Numaratörler'de bu tür tanımlıysa o seri varsayılandır; e-Belge Ayarları'ndaki
+   * seriler yalnız elle seçilebilen ek seri olarak kalır. Numaratör yoksa e-Belge Ayarları olduğu gibi geçerlidir.
+   */
+  static async gecerli(belgeTuru: SeriBelgeTuru | undefined, ctx?: DbContext): Promise<GecerliSeri[]> {
+    const [ayar, numarator] = await Promise.all([this.listele(belgeTuru, ctx), ebelgeNumaratorleri(ctx)]);
+    const n = numarator.filter((x) => !belgeTuru || x.belgeTuru === belgeTuru);
+    return [
+      ...n.map((x) => ({ belgeTuru: x.belgeTuru, seri: x.seri, varsayilan: true, numarator: x })),
+      ...ayar
+        .filter((a) => !n.some((x) => x.belgeTuru === a.belgeTuru && x.seri === a.seri))
+        .map((a) => ({ ...a, varsayilan: a.varsayilan && !n.some((x) => x.belgeTuru === a.belgeTuru) })),
+    ];
+  }
+
+  /** Serinin numaratörden gelen en küçük sırası (numaratör yoksa 1) */
+  static enKucukSira(s: GecerliSeri | undefined, yil: number): number {
+    return numaratorSirasi(s?.numarator, yil);
   }
 
   /** Listenin tamamını değiştirir (tek işlem içinde). */

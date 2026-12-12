@@ -330,6 +330,8 @@ export const ebelgeIrsaliyeSchema = z.object({
   siparisNo: z.string().trim().max(60).optional(),
   siparisTarihi: z.string().trim().regex(TARIH).optional(),
   aliciAlias: z.string().trim().max(150).optional(),
+  /** Sarraf satış fişinden oluşturulan irsaliye (docs/NUMARATOR_YOL_HARITASI.md N3) */
+  sarrafFisId: z.number().int().positive().optional(),
   onizleme: z.boolean().default(true),
 });
 
@@ -539,7 +541,7 @@ export const ebelgeYerelTaslakKaydetSchema = z.object({
 /** Fatura serileri — E-Belge Ayarları (docs/GIRIS_VE_EBELGE_DUZENLEME.md R3) */
 export const ebelgeSeriKaydetSchema = z.object({
   liste: z.array(z.object({
-    belgeTuru: z.enum(["EFatura", "EArsiv", "EGider"]),
+    belgeTuru: z.enum(["EFatura", "EArsiv", "EGider", "EIrsaliye"]),
     seri: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{3}$/, "Seri 3 karakter (harf/rakam) olmalıdır."),
     varsayilan: z.boolean().default(false),
   })).max(30, "En fazla 30 seri tanımlanabilir."),

@@ -25,8 +25,8 @@ const turAdi = (k: { kaynak?: string; belgeTuru: number }) =>
     : k.kaynak === 'PERAKENDE' ? ({ 0: 'Perakende Alış (e-Gider)', 1: 'Perakende Satış', 2: 'Perakende İade' }[k.belgeTuru] || 'Perakende')
     // Ticari satış fişi (docs/TICARI_ISLEMLER_YOL_HARITASI.md): Perakende tablolarından, yalnız satış
     : k.kaynak === 'TICARI' ? 'Ticari Satış'
-    // Sarraf fişi: belgeTuru 1 satış, 2 e-İrsaliye seçili satış, 3 alış (e-Gider)
-    : k.kaynak === 'SARRAF' ? ({ 1: 'Sarraf Satış', 2: 'Sarraf Satış (e-İrsaliye)', 3: 'Sarraf Alış (e-Gider)' }[k.belgeTuru] || 'Sarraf')
+    // Sarraf fişi: belgeTuru 1 satış, 2 satışın e-İrsaliyesi (faturaya ek), 3 alış (e-Gider)
+    : k.kaynak === 'SARRAF' ? ({ 1: 'Sarraf Satış', 2: 'Sarraf e-İrsaliye', 3: 'Sarraf Alış (e-Gider)' }[k.belgeTuru] || 'Sarraf')
     : ({ 0: 'Fatura', 1: 'Fatura', 2: 'e-İrsaliye', 3: 'e-Gider' }[k.belgeTuru] || `Tür ${k.belgeTuru}`);
 // Ekranda yalnızca Gönderildi / Gönderilmedi / Hatalı gösterilir; arka plandaki kilit durumları
 // (KONTROL_GEREKLI, BELIRSIZ, GONDERILIYOR…) "Hatalı" rozetiyle görünür. Bkz. docs/ebelge-revizyon.md K6
@@ -136,7 +136,7 @@ export default function EBelgeKaynakPage() {
       ...(/^[A-Za-z0-9]{3}\d{13}$/.test(arama.trim()) ? {} : { baslangicTarihi: ilk || undefined, bitisTarihi: son || undefined }) });
       if (id === requestId.current) { setKayitlar(data.kayitlar); setToplam(data.toplam); setKesildi(!!data.kesildi);
         if (pSec && !secUygulandi.current) { secUygulandi.current = true;
-          const k = data.kayitlar.find(r => `${r.evrakTuru}:${r.belgeId}` === pSec);
+          const adaylar = data.kayitlar.filter(r => `${r.evrakTuru}:${r.belgeId}` === pSec); const k = adaylar.find(r => r.secilebilir) || adaylar[0];
           if (k && k.secilebilir) { setSecili([key(k)]); setSecBilgi({ tur: 'info', metin: `${k.belgeNo} fişi seçildi (${k.unvan}, ${ebelgeTutar(k.tutar, k.paraBirimi)}). Fatura fişin bilgileriyle oluşturulur; kontrol edip Gönder'e basın.` }); }
           else setSecBilgi({ tur: 'warning', metin: k ? `${k.belgeNo} fişi gönderilemez: ${k.engel || k.hata || 'seçilemiyor'}` : 'Banka hareketinin fişi bu listede bulunamadı; tarih ve kaynak süzgecini kontrol edin.' }); } }
     } catch (e: any) { if (id === requestId.current) { setKayitlar([]); setToplam(0); setKesildi(false); setHata(e.message || 'Kaynak belgeler alınamadı.'); } }
@@ -237,6 +237,7 @@ export default function EBelgeKaynakPage() {
               {Number(k.eskiDurum) !== 0 && <span className="small">Kaynak durum kodu: {k.eskiDurum}</span>}
             </div>
             {metin && neden(`n:${key(k)}`, metin)}
+            {k.irsaliyeBekliyor && <Link className="btn btn-sm btn-outline-primary py-0 mt-1" to={`/e-belge/irsaliye?sarraf=${k.belgeId}`}>e-İrsaliye oluştur</Link>}
             {sonuc && neden(`s:${key(k)}`, sonucMesaji, <strong>{sonuc.durum}{sonucMesaji ? ': ' : ''}</strong>)}</td>
         </tr>; })}{!kayitlar.length && <tr><td colSpan={7}>{busy ? 'Yükleniyor…' : listelendi ? 'Seçilen tarih ve filtrelerde kayıt bulunamadı.' : 'Filtreleri seçip Listele düğmesine basın.'}</td></tr>}</tbody>
       </Table>

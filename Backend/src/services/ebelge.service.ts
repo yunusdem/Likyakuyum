@@ -4,6 +4,7 @@ import { SureliOnbellek } from "../utils/sureliOnbellek.js";
 import { getPoolKey } from "../config/mssql.config.js";
 import { FATURA_NO_BICIMI, faturaNoUret } from "../utils/faturaNo.utils.js";
 import { EbelgeSeriRepository, SeriBelgeTuru } from "../models/ebelgeSeri.repository.js";
+import { ebelgeNumarasiKullanildi, fisNumarasiUygun } from "../models/ebelgeNumarator.js";
 import { VARSAYILAN_ON_EK } from "./ebelgePerakende.js";
 import { isEncryptionConfigured } from "../utils/crypto.utils.js";
 import {
@@ -913,7 +914,9 @@ export class EbelgeService {
   public static async irsaliyeGonder(
     girdi: IrsaliyeGirdi & { aliciAlias?: string },
     kullanici: string,
-    dbContext?: DbContext
+    dbContext?: DbContext,
+    /** Sarraf fişinden gelen irsaliye: Kaynak listesindeki satırın anahtarı */
+    secenek: { kaynakFisId?: string } = {}
   ): Promise<{
     uuid: string;
     belgeNo: string;
@@ -1018,6 +1021,7 @@ export class EbelgeService {
         semaGecerli,
         schematronGecerli,
         iceResponseMesaj: "Gönderim kuyruğunda.",
+        kaynakFisId: secenek.kaynakFisId,
         xmlIcerik: xml,
         olusturan: kullanici,
         gonderen: kullanici,
@@ -2547,43 +2551,72 @@ export class EbelgeService {
   }
 
   /**
-   * Fatura no önerileri (R3): YALNIZCA E-Belge Ayarları'nda bu tür için tanımlı seriler. Her seri için ICE'deki son sıra
-   * (`Get_Son_Belge_ID`) alınır ve bir fazlası önerilir; varsayılan seri işaretlenir. Tanımlı seri yoksa boş liste.
+   * Fatura no önerileri (R3): YALNIZCA tanımlı seriler (Numaratörler, yoksa E-Belge Ayarları). Her seri için ICE'deki son sıra
+   * (`Get_Son_Belge_ID`) alınır ve bir fazlası önerilir (numaratör sayacı ilerideyse o); varsayılan seri işaretlenir. Tanımlı seri
+   * yoksa boş liste.
    */
   public static async faturaNoOnerileri(
     belgeTuru: SeriBelgeTuru,
     yil: number,
     dbContext?: DbContext
   ): Promise<{ seri: string; sonSira: number; onerilenNo: string; varsayilan: boolean }[]> {
-    const tanimli = await EbelgeSeriRepository.listele(belgeTuru, dbContext);
+    const tanimli = await EbelgeSeriRepository.gecerli(belgeTuru, dbContext);
     if (!tanimli.length) return [];
     const config = await EbelgeSqlRepository.getConnectionConfig(dbContext);
 
     const sonuc: { seri: string; sonSira: number; onerilenNo: string; varsayilan: boolean }[] = [];
-    for (const { seri, varsayilan } of tanimli) {
-      const sonSira = belgeTuru === "EGider"
-        ? await this.giderSonSira(config, seri, yil, dbContext)
-        : await this.seriSonSira(config, seri, yil, dbContext);
-      sonuc.push({ seri, sonSira, onerilenNo: faturaNoUret(seri, yil, sonSira + 1), varsayilan });
+    for (const tanim of tanimli) {
+      const { seri, varsayilan } = tanim;
+      const sonSira = await this.turSonSira(belgeTuru, config, seri, yil, dbContext);
+      const sira = Math.max(sonSira + 1, EbelgeSeriRepository.enKucukSira(tanim, yil));
+      sonuc.push({ seri, sonSira, onerilenNo: faturaNoUret(seri, yil, sira), varsayilan });
     }
     return sonuc;
   }
 
   /**
-   * Gönderim anında numara verilen kaynak fişler için (Sarraf): fişin kendi numarası hangi biçimde olursa olsun
-   * kullanılmaz. Seri, e-Belge Ayarları'nda bu tür için varsayılan seri (yoksa ilk tanımlı, o da yoksa EAR / GIB / GDR);
+   * Gönderim anında numara verilen kaynak fişler için (Sarraf). `fisNo`: fişin kayıtta aldığı belge numarası; aynı seri ve
+   * yıldansa, numaratör sayacından çıkmışsa (sayaçtan küçük), son kullanılan sıradan büyükse ve başka belgede yoksa aynen
+   * kullanılır; böylece seride boşluk kalmaz. Değilse yeni numara verilir.
+   * Seri, Numaratörler'de bu türün serisi; tanımlı değilse e-Belge Ayarları'ndaki varsayılan (yoksa ilk tanımlı, o da yoksa EAR / GIB / GDR; docs/NUMARATOR_YOL_HARITASI.md). Sıra numaratör sayacından küçük olamaz;
    * sıra, ICE + giden kutusu + henüz gönderilmemiş Perakende fiş numaralarının en büyüğünden bir fazla
    * (Perakende fişinin önceden aldığı numarayla çakışmasın). Gider pusulası ICE'nin fatura sayaçlarında değil, kendi
    * EGiderPusulasi sayacında: yerel kayıt + ICE EGider son sırası (bkz. giderSonSira).
    */
-  public static async siradakiBelgeNo(belgeTuru: SeriBelgeTuru, yil: number, dbContext?: DbContext): Promise<string> {
-    const tanimli = await EbelgeSeriRepository.listele(belgeTuru, dbContext);
-    const secili = String((tanimli.find((s) => s.varsayilan) || tanimli[0])?.seri || "").trim().toUpperCase();
+  public static async siradakiBelgeNo(belgeTuru: SeriBelgeTuru, yil: number, dbContext?: DbContext, fisNo?: unknown): Promise<string> {
+    const tanimli = await EbelgeSeriRepository.gecerli(belgeTuru, dbContext);
+    const tanim = tanimli.find((s) => s.varsayilan) || tanimli[0];
+    const secili = String(tanim?.seri || "").trim().toUpperCase();
     const seri = /^[A-Z0-9]{3}$/.test(secili) ? secili : VARSAYILAN_ON_EK[belgeTuru];
-    const sonSira = belgeTuru === "EGider"
-      ? await this.giderSonSira(null, seri, yil, dbContext)
-      : await this.seriSonSira(await EbelgeSqlRepository.getConnectionConfig(dbContext), seri, yil, dbContext, true);
-    return faturaNoUret(seri, yil, sonSira + 1);
+    const sayac = EbelgeSeriRepository.enKucukSira(tanim, yil);
+    const verilen = String(fisNo ?? "").trim().toUpperCase();
+    // Bekleyen Perakende fişinin daha büyük numarası engel değildir: önce küçük numara gider, sonra o
+    if (fisNumarasiUygun(verilen, seri, yil, 0, sayac)
+      && fisNumarasiUygun(verilen, seri, yil, await this.turSonSira(belgeTuru, null, seri, yil, dbContext, false), sayac)
+      && !(await ebelgeNumarasiKullanildi(verilen, dbContext))) return verilen;
+    const sonSira = await this.turSonSira(belgeTuru, null, seri, yil, dbContext);
+    return faturaNoUret(seri, yil, Math.max(sonSira + 1, sayac));
+  }
+
+  /** Serinin o yıldaki son sırası, belge türünün ICE sayacına göre */
+  private static async turSonSira(
+    belgeTuru: SeriBelgeTuru,
+    config: Awaited<ReturnType<typeof EbelgeSqlRepository.getConnectionConfig>> | null,
+    seri: string,
+    yil: number,
+    dbContext?: DbContext,
+    perakendeDahil = true
+  ): Promise<number> {
+    if (belgeTuru === "EGider") return this.giderSonSira(config, seri, yil, dbContext, perakendeDahil);
+    const baglanti = config || (await EbelgeSqlRepository.getConnectionConfig(dbContext));
+    if (belgeTuru !== "EIrsaliye") return this.seriSonSira(baglanti, seri, yil, dbContext, perakendeDahil);
+    // e-İrsaliyenin ICE'de kendi sayacı var; gönderim ICE son sırasından büyük numara ister (irsaliyeGonder)
+    const son = await getSonBelgeId(baglanti, seri, "EIrsaliye", yil);
+    const sira = Number(son?.Son_Belge_ID);
+    if (son?.Son_Belge_ID == null || String(son.Son_Belge_ID).trim() === "" || !Number.isInteger(sira) || sira < 0) {
+      throw ApiError.unprocessable(`ICE'den ${seri} serisinin e-İrsaliye son numarası alınamadı; işlem durduruldu.`);
+    }
+    return Math.max(sira, await EbelgeSqlRepository.seriYerelSonSira(seri, yil, dbContext, perakendeDahil));
   }
 
   /**
@@ -2596,9 +2629,10 @@ export class EbelgeService {
     config: Awaited<ReturnType<typeof EbelgeSqlRepository.getConnectionConfig>> | null,
     seri: string,
     yil: number,
-    dbContext?: DbContext
+    dbContext?: DbContext,
+    perakendeDahil = true
   ): Promise<number> {
-    const yerel = await EbelgeSqlRepository.seriYerelSonSira(seri, yil, dbContext, true);
+    const yerel = await EbelgeSqlRepository.seriYerelSonSira(seri, yil, dbContext, perakendeDahil);
     try {
       const son = await getSonBelgeId(config || (await EbelgeSqlRepository.getConnectionConfig(dbContext)), seri, "EGiderPusulasi", yil);
       const sira = Number(son?.Son_Belge_ID);

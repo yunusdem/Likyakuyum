@@ -292,13 +292,13 @@ export function perakendeKuyumGiderGirdisi(kaynak: { baslik: PerakendeBaslik; sa
 }
 
 /**
- * Perakende numaratörünün ön eki (P3): e-Belge Ayarları'ndaki varsayılan seri; yoksa eski ön ek.
+ * Perakende numarasının serisi (P3): geçerli seri (Numaratörler, yoksa e-Belge Ayarları); tanımlı değilse eski ön ek.
  * faturaTipi 0 → EGider, 1 → senaryoya göre EArsiv / EFatura.
  */
 export const perakendeSeriTuru = (faturaTipi: number, senaryo: string | null | undefined): "EGider" | "EArsiv" | "EFatura" =>
   Number(faturaTipi) === 0 ? "EGider" : temiz(senaryo).toUpperCase() === "EARSIVFATURA" ? "EArsiv" : "EFatura";
 
-export const VARSAYILAN_ON_EK: Record<"EGider" | "EArsiv" | "EFatura", string> = { EGider: "GDR", EArsiv: "EAR", EFatura: "GIB" };
+export const VARSAYILAN_ON_EK: Record<"EGider" | "EArsiv" | "EFatura" | "EIrsaliye", string> = { EGider: "GDR", EArsiv: "EAR", EFatura: "GIB", EIrsaliye: "IRS" };
 
 export const perakendeOnEki = (faturaTipi: number, senaryo: string | null | undefined, varsayilanSeri: string | null | undefined): string => {
   const tur = perakendeSeriTuru(faturaTipi, senaryo);

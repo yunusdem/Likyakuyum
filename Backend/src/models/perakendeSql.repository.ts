@@ -16,7 +16,9 @@ export const PERAKENDE_DURBUN_KOLONLARI: FisDurbunKolonlari = {
   belgeNo: ["f.[FATURA_NO]"],
 };
 import { EbelgeSeriRepository } from "./ebelgeSeri.repository.js";
-import { perakendeOnEki, perakendeSeriTuru } from "../services/ebelgePerakende.js";
+import { VARSAYILAN_ON_EK, perakendeOnEki, perakendeSeriTuru } from "../services/ebelgePerakende.js";
+import { faturaNoUret } from "../utils/faturaNo.utils.js";
+import { SERI_BELGE_TURLERI, SeriBelgeTuru, ebelgeNumaratorleri, faturaNumarasiUret, numaratorSirasi } from "./ebelgeNumarator.js";
 
 export interface FaturaSatiriModel {
   faturaSatirId: number;
@@ -649,126 +651,76 @@ export class PerakendeSqlRepository {
    * Generates next Invoice Number (guaranteed unused and synchronized with TODVZ_NUMERATOR & TODVZ_FATURA)
    */
   /**
-   * Numaratör ön eki (docs/PERAKENDE_EBELGE_YOL_HARITASI.md P3): e-Belge Ayarları'ndaki varsayılan seri
-   * (satış e-Arşiv → EArsiv, satış e-Fatura → EFatura, alış → EGider); tanımlı değilse eski ön ek (EAR / GIB / GDR).
+   * Fişin serisi (docs/NUMARATOR_YOL_HARITASI.md N1): Ayarlar › Numaratörler'deki e-Fatura / e-Arşiv / e-Gider satırı, yoksa
+   * e-Belge Ayarları'ndaki varsayılan seri (satış e-Arşiv → EArsiv, satış e-Fatura → EFatura, alış → EGider); o da yoksa EAR / GIB / GDR.
    */
   public static async numaratorOnEki(faturaTipi: number, senaryo: string | null | undefined, dbContext?: { dbServer?: string; dbName?: string }): Promise<string> {
     const tur = perakendeSeriTuru(faturaTipi, senaryo);
     let varsayilan: string | null = null;
     try {
-      varsayilan = (await EbelgeSeriRepository.listele(tur, dbContext)).find((x) => x.varsayilan)?.seri ?? null;
+      varsayilan = (await EbelgeSeriRepository.gecerli(tur, dbContext)).find((x) => x.varsayilan)?.seri ?? null;
     } catch (err: any) {
       logger.warn(`[Perakende] Varsayılan seri okunamadı (${tur}): ${err?.message}`);
     }
     return perakendeOnEki(faturaTipi, senaryo, varsayilan);
   }
 
+  /**
+   * Numara başka belge türünün serisinden mi (ör. alışta ekranda kalmış e-Arşiv numarası). Aynı seri iki türde tanımlıysa
+   * ya da seri hiçbir türde tanımlı değilse (elle yazılmış numara) numara olduğu gibi kalır.
+   */
+  private static async baskaTurunNumarasi(faturaNo: string | null | undefined, tur: SeriBelgeTuru, dbContext?: { dbServer?: string; dbName?: string }): Promise<boolean> {
+    const seri = String(faturaNo || "").trim().toUpperCase();
+    if (!/^[A-Z0-9]{3}\d{13}$/.test(seri)) return false;
+    const seriler = [
+      ...(await EbelgeSeriRepository.gecerli(undefined, dbContext)).map((x) => ({ tur: x.belgeTuru, seri: x.seri })),
+      ...SERI_BELGE_TURLERI.map((t) => ({ tur: t, seri: VARSAYILAN_ON_EK[t] })),
+    ].filter((x) => x.seri === seri.slice(0, 3));
+    return seriler.length > 0 && !seriler.some((x) => x.tur === tur);
+  }
+
+  /** Kaydedilecek fişin numarası (kayıt işleminin içinde); Perakende ve Ticari satış ortak */
+  public static async faturaNumarasi(
+    tx: sql.Transaction,
+    g: { faturaId: number; faturaNo: string | null; faturaTipi: number; senaryo: string | null | undefined; tarih: Date },
+    dbContext?: { dbServer?: string; dbName?: string }
+  ): Promise<string> {
+    const tur = perakendeSeriTuru(g.faturaTipi, g.senaryo);
+    const seri = await this.numaratorOnEki(g.faturaTipi, g.senaryo, dbContext);
+    const faturaNo = (await this.baskaTurunNumarasi(g.faturaNo, tur, dbContext)) ? null : g.faturaNo;
+    const no = await faturaNumarasiUret(new sql.Request(tx), { faturaId: g.faturaId, faturaNo, belgeTuru: tur, seri, tarih: g.tarih });
+    if (!no) throw new Error("Fatura numarası üretilemedi.");
+    return no;
+  }
+
+  /**
+   * Ekrandaki ön izleme numarası; hiçbir sayacı değiştirmez, kesin numara kayıtta verilir. Ekran tür yerine eski ön eki gönderir
+   * (GIB e-Fatura, EAR e-Arşiv, GDR gider); numara o türün geçerli serisinden gelir.
+   */
   public static async getNextFaturaNo(
     prefix: string = "EAR",
     dbContext?: { dbServer?: string; dbName?: string }
   ): Promise<string> {
+    const p = (prefix || "EAR").trim().toUpperCase();
+    const tur = SERI_BELGE_TURLERI.find((t) => VARSAYILAN_ON_EK[t] === p) ?? "EArsiv";
+    const yil = new Date().getFullYear();
+    const tanimli = await EbelgeSeriRepository.gecerli(tur, dbContext).catch(() => []);
+    const seri = tanimli.find((x) => x.varsayilan)?.seri || VARSAYILAN_ON_EK[tur];
     try {
       const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
       await this.ensureTablesAndProcedures(pool);
-
-      const targetPfx = (prefix || "EAR").trim().toUpperCase();
-      const req = pool.request();
-      req.input("IN_PREFIX", sql.VarChar(20), targetPfx);
-
-      const query = `
-        DECLARE @ONEK VARCHAR(20) = NULL;
-        DECLARE @SAYAC INT = 1;
-        DECLARE @UZUNLUK INT = 16;
-        DECLARE @ONUNE_SIFIR BIT = 1;
-        DECLARE @TARGET_TUR INT = CASE WHEN @IN_PREFIX = 'EAR' THEN 26 ELSE 24 END;
-
-        IF OBJECT_ID('dbo.TODVZ_NUMERATOR') IS NOT NULL
-        BEGIN
-          SELECT TOP 1 
-            @TARGET_TUR = TUR,
-            @ONEK = ONEK, 
-            @SAYAC = BASLANGIC, 
-            @UZUNLUK = UZUNLUK, 
-            @ONUNE_SIFIR = ONUNE_SIFIR_KOY
-          FROM dbo.TODVZ_NUMERATOR
-          WHERE (ONEK LIKE @IN_PREFIX + '%' OR TUR = @TARGET_TUR OR (@IN_PREFIX = 'GIB' AND TUR IN (24, 25)) OR (@IN_PREFIX = 'EAR' AND TUR = 26))
-          ORDER BY 
-            CASE 
-              WHEN ONEK LIKE @IN_PREFIX + '%' THEN 0 
-              WHEN TUR = @TARGET_TUR THEN 1 
-              ELSE 2 
-            END,
-            CASE WHEN YAZICI_ID IS NOT NULL THEN 0 ELSE 1 END;
-        END;
-
-        IF @ONEK IS NULL OR LEN(LTRIM(RTRIM(@ONEK))) = 0 OR @ONEK NOT LIKE @IN_PREFIX + '%'
-        BEGIN
-          SET @ONEK = @IN_PREFIX + CAST(YEAR(GETDATE()) AS VARCHAR(4));
-        END;
-
-        IF @UZUNLUK IS NULL OR @UZUNLUK < 2 SET @UZUNLUK = 16;
-        IF @SAYAC IS NULL OR @SAYAC < 1 SET @SAYAC = 1;
-
-        DECLARE @SAYAC_BOYU INT = @UZUNLUK - LEN(@ONEK);
-        IF @SAYAC_BOYU < 2 SET @SAYAC_BOYU = 2;
-
-        -- Kayıtlı en büyük numaradan devam (fiş tablosu + giden kutusu); sayaç geride kalmışsa yakalar
-        DECLARE @SON_SIRA INT = 0;
-        SELECT @SON_SIRA = ISNULL(MAX(TRY_CAST(RIGHT(FATURA_NO, @SAYAC_BOYU) AS INT)), 0) FROM dbo.TODVZ_FATURA
-          WHERE LEN(FATURA_NO) = @UZUNLUK AND LEFT(FATURA_NO, LEN(@ONEK)) = @ONEK;
-        -- Giden kutusu her veritabanında olmayabilir: doğrudan yazılırsa toplu işlem derlenmez, bu yüzden dinamik SQL
-        IF OBJECT_ID('dbo.TODVZ_EBELGE_GIDEN') IS NOT NULL
-          EXEC sp_executesql N'SELECT @s = ISNULL(MAX(TRY_CAST(RIGHT(BELGE_NO, @b) AS INT)), @s) FROM dbo.TODVZ_EBELGE_GIDEN WHERE LEN(BELGE_NO) = @u AND LEFT(BELGE_NO, LEN(@o)) = @o AND TRY_CAST(RIGHT(BELGE_NO, @b) AS INT) > @s',
-            N'@s INT OUTPUT, @b INT, @u INT, @o VARCHAR(20)', @s = @SON_SIRA OUTPUT, @b = @SAYAC_BOYU, @u = @UZUNLUK, @o = @ONEK;
-        IF @SON_SIRA + 1 > @SAYAC SET @SAYAC = @SON_SIRA + 1;
-
-        -- Candidate loop to guarantee non-duplicate against TODVZ_FATURA and the outbox
-        DECLARE @CANDIDATE VARCHAR(50);
-        DECLARE @EXISTS BIT = 1;
-        DECLARE @GIDEN_VAR BIT = 0;
-
-        WHILE @EXISTS = 1
-        BEGIN
-          DECLARE @NUM_STR VARCHAR(20) = STR(@SAYAC, @SAYAC_BOYU, 0);
-          IF @ONUNE_SIFIR = 1 SET @NUM_STR = REPLACE(@NUM_STR, ' ', '0');
-          SET @CANDIDATE = RTRIM(@ONEK) + LTRIM(@NUM_STR);
-
-          SET @GIDEN_VAR = 0;
-          IF OBJECT_ID('dbo.TODVZ_EBELGE_GIDEN') IS NOT NULL
-            EXEC sp_executesql N'SELECT @v = CASE WHEN EXISTS (SELECT 1 FROM dbo.TODVZ_EBELGE_GIDEN WHERE BELGE_NO = @n) THEN 1 ELSE 0 END',
-              N'@v BIT OUTPUT, @n VARCHAR(50)', @v = @GIDEN_VAR OUTPUT, @n = @CANDIDATE;
-          IF EXISTS (SELECT 1 FROM dbo.TODVZ_FATURA WHERE FATURA_NO = @CANDIDATE) OR @GIDEN_VAR = 1
-          BEGIN
-            SET @SAYAC = @SAYAC + 1;
-          END
-          ELSE
-          BEGIN
-            SET @EXISTS = 0;
-          END;
-        END;
-
-        -- Keep TODVZ_NUMERATOR.BASLANGIC updated so it doesn't fall behind
-        IF OBJECT_ID('dbo.TODVZ_NUMERATOR') IS NOT NULL
-        BEGIN
-          UPDATE dbo.TODVZ_NUMERATOR
-          SET BASLANGIC = @SAYAC
-          WHERE TUR = @TARGET_TUR AND BASLANGIC < @SAYAC;
-        END;
-
-        SELECT @CANDIDATE AS NEXT_FATURA_NO;
-      `;
-
-      const res = await req.query(query);
-      if (res.recordset && res.recordset[0]?.NEXT_FATURA_NO) {
-        return res.recordset[0].NEXT_FATURA_NO.trim();
-      }
-
-      const year = new Date().getFullYear();
-      return `${targetPfx}${year}000000001`;
+      const r = await pool.request().input("o", sql.VarChar(7), `${seri}${yil}`).query(`
+        DECLARE @s INT = (SELECT MAX(TRY_CAST(RIGHT(RTRIM(FATURA_NO), 9) AS INT)) FROM dbo.TODVZ_FATURA WHERE LEN(FATURA_NO) = 16 AND LEFT(FATURA_NO, 7) = @o);
+        DECLARE @g INT = 0;
+        IF OBJECT_ID('dbo.TODVZ_EBELGE_GIDEN','U') IS NOT NULL
+          EXEC sp_executesql N'SELECT @g = MAX(TRY_CAST(RIGHT(RTRIM(BELGE_NO), 9) AS INT)) FROM dbo.TODVZ_EBELGE_GIDEN WHERE LEN(BELGE_NO) = 16 AND LEFT(BELGE_NO, 7) = @o',
+            N'@g INT OUTPUT, @o VARCHAR(7)', @g = @g OUTPUT, @o = @o;
+        SELECT ISNULL(@s, 0) AS S, ISNULL(@g, 0) AS G`);
+      const sayac = numaratorSirasi((await ebelgeNumaratorleri(dbContext)).find((x) => x.belgeTuru === tur), yil);
+      return faturaNoUret(seri, yil, Math.max(Number(r.recordset[0]?.S) + 1, Number(r.recordset[0]?.G) + 1, sayac));
     } catch (err) {
       logger.warn("PerakendeSqlRepository.getNextFaturaNo warning:", err);
-      const year = new Date().getFullYear();
-      return `${prefix || "EAR"}${year}000000001`;
+      return faturaNoUret(seri, yil, 1);
     }
   }
 
@@ -1042,136 +994,12 @@ export class PerakendeSqlRepository {
     await transaction.begin();
 
     try {
-      const req = new sql.Request(transaction);
-
-      // 1. Numerator Generation & Collision Resolution for both new records and scenario changes
-      req.input("IN_FATURA_ID", sql.Int, dto.faturaId || 0);
-      req.input("IN_FATURA_NO", sql.VarChar(50), faturaNo || null);
-      req.input("IN_SENARYO", sql.VarChar(50), senaryo);
-      // Ön ek e-Belge Ayarları'ndaki varsayılan seriden (docs/PERAKENDE_EBELGE_YOL_HARITASI.md P3)
-      req.input("IN_PREFIX", sql.VarChar(10), await PerakendeSqlRepository.numaratorOnEki(faturaTipi, senaryo, dbContext));
-      req.input("IN_FATURA_TIPI", sql.Int, faturaTipi);
-
-      const numGenQuery = `
-        DECLARE @CURRENT_FID INT = @IN_FATURA_ID;
-        DECLARE @GEN_NO VARCHAR(50) = @IN_FATURA_NO;
-        DECLARE @PREFIX_KEY VARCHAR(10) = @IN_PREFIX;
-        DECLARE @TARGET_TUR INT = CASE WHEN @IN_FATURA_TIPI = 0 THEN 28 WHEN @IN_SENARYO = 'EARSIVFATURA' THEN 26 ELSE 24 END;
-        DECLARE @ONEK VARCHAR(20) = NULL;
-        DECLARE @ONUNE_SIFIR BIT = 1;
-        DECLARE @SAYAC INT = 1;
-        DECLARE @UZUNLUK INT = 16;
-        DECLARE @YAZICI_ID INT = NULL;
-
-        IF OBJECT_ID('dbo.TODVZ_NUMERATOR') IS NOT NULL
-        BEGIN
-          SELECT TOP 1 
-            @TARGET_TUR = TUR, 
-            @YAZICI_ID = YAZICI_ID,
-            @ONEK = ONEK,
-            @SAYAC = BASLANGIC,
-            @UZUNLUK = UZUNLUK,
-            @ONUNE_SIFIR = ONUNE_SIFIR_KOY
-          FROM dbo.TODVZ_NUMERATOR
-          WHERE (ONEK LIKE @PREFIX_KEY + '%' OR TUR = @TARGET_TUR OR (@PREFIX_KEY = 'GIB' AND TUR IN (24, 25)) OR (@PREFIX_KEY = 'EAR' AND TUR = 26))
-          ORDER BY 
-            CASE 
-              WHEN ONEK LIKE @PREFIX_KEY + '%' THEN 0 
-              WHEN TUR = @TARGET_TUR THEN 1 
-              ELSE 2 
-            END,
-            CASE WHEN YAZICI_ID IS NOT NULL THEN 0 ELSE 1 END;
-        END;
-
-        IF @ONEK IS NULL OR LEN(LTRIM(RTRIM(@ONEK))) = 0 OR @ONEK NOT LIKE @PREFIX_KEY + '%'
-        BEGIN
-          SET @ONEK = @PREFIX_KEY + CAST(YEAR(GETDATE()) AS VARCHAR(4));
-        END;
-
-        IF @UZUNLUK IS NULL OR @UZUNLUK < 2 SET @UZUNLUK = 16;
-        IF @SAYAC IS NULL OR @SAYAC < 1 SET @SAYAC = 1;
-
-        DECLARE @SAYAC_BOYU INT = @UZUNLUK - LEN(@ONEK);
-        IF @SAYAC_BOYU < 2 SET @SAYAC_BOYU = 2;
-
-        -- Check if @GEN_NO is empty, or if it collides with ANOTHER invoice record:
-        DECLARE @IS_COLLISION BIT = 0;
-        IF (@GEN_NO IS NULL OR LEN(LTRIM(RTRIM(@GEN_NO))) = 0)
-        BEGIN
-          SET @IS_COLLISION = 1;
-        END
-        ELSE IF EXISTS(SELECT 1 FROM dbo.TODVZ_FATURA WHERE FATURA_NO = @GEN_NO AND (@CURRENT_FID = 0 OR FATURA_ID <> @CURRENT_FID))
-        BEGIN
-          SET @IS_COLLISION = 1;
-        END;
-
-        IF @IS_COLLISION = 1
-        BEGIN
-          -- Kayıtlı en büyük numaradan devam (fiş tablosu + giden kutusu); sayaç geride kalmışsa yakalar
-          DECLARE @SON_SIRA INT = 0;
-          SELECT @SON_SIRA = ISNULL(MAX(TRY_CAST(RIGHT(FATURA_NO, @SAYAC_BOYU) AS INT)), 0) FROM dbo.TODVZ_FATURA
-            WHERE LEN(FATURA_NO) = @UZUNLUK AND LEFT(FATURA_NO, LEN(@ONEK)) = @ONEK AND (@CURRENT_FID = 0 OR FATURA_ID <> @CURRENT_FID);
-          -- Giden kutusu her veritabanında olmayabilir: dinamik SQL ile okunur
-          IF OBJECT_ID('dbo.TODVZ_EBELGE_GIDEN') IS NOT NULL
-            EXEC sp_executesql N'SELECT @s = ISNULL(MAX(TRY_CAST(RIGHT(BELGE_NO, @b) AS INT)), @s) FROM dbo.TODVZ_EBELGE_GIDEN WHERE LEN(BELGE_NO) = @u AND LEFT(BELGE_NO, LEN(@o)) = @o AND TRY_CAST(RIGHT(BELGE_NO, @b) AS INT) > @s',
-              N'@s INT OUTPUT, @b INT, @u INT, @o VARCHAR(20)', @s = @SON_SIRA OUTPUT, @b = @SAYAC_BOYU, @u = @UZUNLUK, @o = @ONEK;
-          IF @SON_SIRA + 1 > @SAYAC SET @SAYAC = @SON_SIRA + 1;
-
-          -- Find next guaranteed unused sequence number for this prefix (fiş tablosu + giden kutusu)
-          DECLARE @EXISTS BIT = 1;
-          DECLARE @GIDEN_VAR BIT = 0;
-          WHILE @EXISTS = 1
-          BEGIN
-            DECLARE @NUM_S VARCHAR(20) = STR(@SAYAC, @SAYAC_BOYU, 0);
-            IF @ONUNE_SIFIR = 1 SET @NUM_S = REPLACE(@NUM_S, ' ', '0');
-            SET @GEN_NO = RTRIM(@ONEK) + LTRIM(@NUM_S);
-
-            SET @GIDEN_VAR = 0;
-            IF OBJECT_ID('dbo.TODVZ_EBELGE_GIDEN') IS NOT NULL
-              EXEC sp_executesql N'SELECT @v = CASE WHEN EXISTS (SELECT 1 FROM dbo.TODVZ_EBELGE_GIDEN WHERE BELGE_NO = @n) THEN 1 ELSE 0 END',
-                N'@v BIT OUTPUT, @n VARCHAR(50)', @v = @GIDEN_VAR OUTPUT, @n = @GEN_NO;
-            IF EXISTS (SELECT 1 FROM dbo.TODVZ_FATURA WHERE FATURA_NO = @GEN_NO AND (@CURRENT_FID = 0 OR FATURA_ID <> @CURRENT_FID)) OR @GIDEN_VAR = 1
-            BEGIN
-              SET @SAYAC = @SAYAC + 1;
-            END
-            ELSE
-            BEGIN
-              SET @EXISTS = 0;
-            END;
-          END;
-
-          -- Advance numerator in TODVZ_NUMERATOR so next call gets @SAYAC + 1
-          IF OBJECT_ID('dbo.TODVZ_NUMERATOR') IS NOT NULL
-          BEGIN
-            UPDATE dbo.TODVZ_NUMERATOR 
-            SET BASLANGIC = @SAYAC + 1
-            WHERE TUR = @TARGET_TUR;
-          END;
-        END
-        ELSE
-        BEGIN
-          -- Caller gave a clean number: if it matches the current counter, advance counter by 1
-          IF OBJECT_ID('dbo.TODVZ_NUMERATOR') IS NOT NULL
-          BEGIN
-            UPDATE dbo.TODVZ_NUMERATOR 
-            SET BASLANGIC = BASLANGIC + 1
-            WHERE TUR = @TARGET_TUR AND @GEN_NO = RTRIM(@ONEK) + LTRIM(REPLACE(STR(@SAYAC, @SAYAC_BOYU, 0), ' ', '0'));
-          END;
-        END;
-
-        SELECT @GEN_NO AS GENERATED_FATURA_NO;
-      `;
-
-      const numRes = await req.query(numGenQuery);
-      if (numRes.recordset && numRes.recordset[0]?.GENERATED_FATURA_NO) {
-        finalFaturaNo = numRes.recordset[0].GENERATED_FATURA_NO.trim();
-      }
-
-      if (!finalFaturaNo) {
-        const year = new Date().getFullYear();
-        const pfx = await PerakendeSqlRepository.numaratorOnEki(faturaTipi, senaryo, dbContext);
-        finalFaturaNo = `${pfx}${year}000000001`;
-      }
+      // 1. Numara: belge türünün kendi numaratöründen (docs/NUMARATOR_YOL_HARITASI.md Y3)
+      finalFaturaNo = await PerakendeSqlRepository.faturaNumarasi(
+        transaction,
+        { faturaId: dto.faturaId || 0, faturaNo: faturaNo || null, faturaTipi, senaryo, tarih: dto.tarih ? new Date(dto.tarih) : new Date() },
+        dbContext
+      );
 
       // 1.b Düzeltme: faturanın eski vezne etkisi (barkodsuz satırlar + vezneden tahsilat) başlık güncellenmeden, eski vezne / tiple geri alınır
       if (dto.faturaId && dto.faturaId > 0) {

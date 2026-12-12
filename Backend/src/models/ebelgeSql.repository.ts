@@ -1,5 +1,6 @@
 import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
+import { ebelgeNumaratorIlerlet } from "./ebelgeNumarator.js";
 import { getDbPool } from "../config/mssql.config.js";
 import { logger } from "../utils/logger.js";
 import { ApiError } from "../utils/ApiError.js";
@@ -947,6 +948,7 @@ export class EbelgeSqlRepository {
              @iceResponseCode, @iceResponseMesaj, @kaynakFisId, @xmlIcerik,
              @olusturan, GETDATE(), @gonderen, @gonderimTarihi)
         `);
+      await ebelgeNumaratorIlerlet(kayit.belgeTuru || "EFatura", kayit.belgeNo, dbContext);
     } catch (err: any) {
       // 2601/2627: benzersiz indeks ihlali → aynı fatura numarası zaten var
       if (err?.number === 2601 || err?.number === 2627) {

@@ -21,9 +21,12 @@ import { faturaTipiKodlardan, kuyumNotlari, kuyumUblSatirlari, sarrafKuyumCoz } 
  *  - Satış → e-Arşiv / e-Fatura (mükellef sorgusu), nihai tüketiciden alış → e-Gider pusulası, VKN'li alış gönderilmez.
  */
 
-/** Listede ve kaynak anahtarında belge türü: 1 satış faturası, 2 e-İrsaliye seçili satış, 3 alış (e-Gider) */
-export const sarrafKaynakTuru = (tip: unknown, belgeTuru: unknown): 1 | 2 | 3 =>
-  Number(tip) === 0 ? 3 : Number(belgeTuru) === 2 ? 2 : 1;
+/**
+ * Listede ve kaynak anahtarında fişin asıl belgesi: 1 satış faturası, 3 alış (e-Gider). Fişte belge türü e-İrsaliye (2) seçiliyse
+ * satış ayrıca SARRAF_IRSALIYE satırıyla gelir: irsaliye faturaya ek, kendi numaralı belgedir (docs/NUMARATOR_YOL_HARITASI.md N3).
+ */
+export const sarrafKaynakTuru = (tip: unknown): 1 | 3 => (Number(tip) === 0 ? 3 : 1);
+export const SARRAF_IRSALIYE = 2;
 
 export interface SarrafBaslik {
   SARRAF_FISI_ID: number;
@@ -46,6 +49,8 @@ export interface SarrafBaslik {
   /** Fişin kendi numarası (gider pusulasına not olarak yazılır); SARRAF_FIS_NO tablodan (Kaynak detay sorgusu) */
   FIS_NO?: string | null;
   SARRAF_FIS_NO?: string | null;
+  /** Kayıtta Numaratörler'den verilen belge numarası; gönderimde uygunsa aynen kullanılır */
+  SARRAF_BELGE_NO?: string | null;
   /** Fişte seçilen GİB kodu (kuyumKodlari.ts); boşsa altın 805, gümüş 808 (docs/EBANKA_FATURALANDIRMA_YOL_HARITASI.md EF29) */
   E_BELGE_ISTISNA_KODU?: string | null;
 }
@@ -189,7 +194,6 @@ export const sarrafKuyumCozumu = (kaynak: { baslik: SarrafBaslik; satirlar: Sarr
 /** Satış fişi → e-Fatura / e-Arşiv girdisi (kuyum düzeni, EF16 + EF27). Senaryo çağıranda mükellef sorgusuyla kesinleşir. */
 export function sarrafFaturaGirdisi(kaynak: { baslik: SarrafBaslik; satirlar: SarrafSatir[] }, belgeNo: string): Omit<UblFaturaGirdi, "gonderici"> {
   if (Number(kaynak.baslik.TIP) === 0) throw ApiError.badRequest("Bu fiş alış fişi; fatura değil gider pusulası düzenlenir.");
-  if (Number(kaynak.baslik.BELGE_TURU) === 2) throw ApiError.badRequest("Fişte belge türü e-İrsaliye seçili; e-İrsaliye ekranından gönderin.");
   const no = temiz(belgeNo).toUpperCase();
   if (!BELGE_NO_BICIMI.test(no)) throw ApiError.badRequest(`Belge numarası GİB biçiminde değil (${no || "boş"}).`);
   const bicim = sarrafPerakendeBicimi(kaynak, no).baslik;
@@ -275,3 +279,28 @@ export function sarrafGiderGirdisi(
   const fisNo = temiz(b.SARRAF_FIS_NO) || temiz(b.FIS_NO);
   return { ...girdi, vergiTuruKodu: "0003", notlar: fisNo ? [`Sarraf fiş no: ${fisNo}`] : girdi.notlar };
 }
+
+/**
+ * Sarraf satışının e-İrsaliye ekranına gelen bilgileri: alıcı ve mallar. İrsaliyede tutar yoktur: adetli satır adet, değilse gram.
+ * Sevk tarihi / saati, plaka ve şoför fişte bulunmaz; ekranda girilir.
+ */
+export const sarrafIrsaliyeBilgisi = (kaynak: { baslik: SarrafBaslik; satirlar: SarrafSatir[] }) => {
+  const b = kaynak.baslik;
+  const alici = aliciTarafi({
+    ALICI_UNVAN: b.UNVAN, ALICI_VKN_TCKN: b.VERGI_KIMLIK_NO, ADRES: b.ADRES, IL: b.IL_ADI, ILCE: b.ILCE_ADI, VERGI_DAIRESI: b.VERGI_DAIRESI_ADI,
+    EPOSTA: b.EPOSTA, TELEFON: b.TELEFON_NO,
+  } as unknown as PerakendeBaslik);
+  return {
+    fisNo: temiz(b.SARRAF_FIS_NO || b.FIS_NO),
+    tarih: new Date(b.TARIH).toISOString().slice(0, 10),
+    alici,
+    satirlar: kaynak.satirlar
+      .map((s) => {
+        const ad = temiz(s.URUN_ADI) || "Ürün";
+        const adet = sayi(s.ADET), gram = sayi(s.MIKTAR);
+        const gramYazi = gram > 0 ? ` (${gram.toLocaleString("tr-TR", { maximumFractionDigits: 3 })} gr)` : "";
+        return adet > 0 ? { ad: `${ad}${gramYazi}`, miktar: adet, birimKodu: "C62" } : { ad, miktar: gram, birimKodu: Number(s.URUN_BIRIM) === 1 ? "GRM" : "C62" };
+      })
+      .filter((s) => s.miktar > 0),
+  };
+};

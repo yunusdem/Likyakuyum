@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Alert, Badge, Button, Card, Col, Form, Row, Spinner, Table } from "react-bootstrap";
 import { useYerelTaslak } from "./useYerelTaslak";
 import {
@@ -24,6 +25,7 @@ import {
   EbelgeIrsaliyeSatiri,
   EbelgeIrsaliyeTipi,
   EbelgePlakaTuru,
+  EbelgeTaraf,
   ebelgeService,
 } from "../../services/ebelgeService";
 import "./ebelgeForm.css";
@@ -46,6 +48,10 @@ const bugunISO = () => new Date().toISOString().slice(0, 10);
 const BOS_SATIR: EbelgeIrsaliyeSatiri = { ad: "", miktar: 1, birimKodu: "C62" };
 
 const EBelgeIrsaliyePage: React.FC = () => {
+  // Kaynak ekranından sarraf satış fişiyle açıldıysa (?sarraf=ID) irsaliye o fişe bağlanır (docs/NUMARATOR_YOL_HARITASI.md N3)
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [sarrafFis, setSarrafFis] = useState<{ id: number; fisNo: string; alici: EbelgeTaraf } | null>(null);
+  const onerilenNo = useRef("");
   const [belgeNo, setBelgeNo] = useState<string>("");
   const [tarih, setTarih] = useState<string>(bugunISO());
   const [irsaliyeTipi, setIrsaliyeTipi] = useState<EbelgeIrsaliyeTipi>("SEVK");
@@ -109,12 +115,56 @@ const EBelgeIrsaliyePage: React.FC = () => {
     setOnayAcik(false);
   };
 
+  /** e-İrsaliye serisinin sıradaki numarası; elle yazılan numaraya dokunulmaz, seri tanımlı değilse alan boş kalır */
+  const numaraOner = async (yil: number) => {
+    const oneriler = await ebelgeService.faturaNoOnerileri("EIrsaliye", yil).catch(() => []);
+    const no = (oneriler.find((o) => o.varsayilan) || oneriler[0])?.onerilenNo;
+    if (no) setBelgeNo((o) => { if (o.trim() && o !== onerilenNo.current) return o; onerilenNo.current = no; return no; });
+  };
+  const yil = Number(tarih.slice(0, 4));
+  useEffect(() => {
+    if (yil >= 2000) void numaraOner(yil);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [yil]);
+
+  const sarrafNo = Number(searchParams.get("sarraf"));
+  useEffect(() => {
+    if (!Number.isInteger(sarrafNo) || sarrafNo <= 0) return;
+    ebelgeService.irsaliyeSarraf(sarrafNo).then((b) => {
+      const a = b.alici;
+      setSarrafFis({ id: sarrafNo, fisNo: b.fisNo, alici: a });
+      setAliciVkn(a.vknTckn || ""); setAliciUnvan(a.unvan || ""); setAliciAd(a.ad || ""); setAliciSoyad(a.soyad || "");
+      setAliciIl(a.il || ""); setAliciIlce(a.ilce || "");
+      if (b.satirlar.length) setSatirlar(b.satirlar);
+    }).catch((e: any) => setAlertInfo({ type: "danger", message: e?.message || "Sarraf fişi okunamadı." }));
+  }, [sarrafNo]);
+
+  /** Yeni belge: form boşalır, sarraf fişi bağı kalkar, sıradaki numara yeniden alınır */
+  const yeniBelge = () => {
+    setBelgeNo("");
+    onerilenNo.current = "";
+    setSatirlar([{ ...BOS_SATIR }]);
+    setSonuc(null);
+    setGonderildi(null);
+    setOnayAcik(false);
+    setAlertInfo(null);
+    if (sarrafFis) {
+      setSarrafFis(null);
+      setAliciVkn(""); setAliciUnvan(""); setAliciAd(""); setAliciSoyad(""); setAliciIl(""); setAliciIlce("");
+      setSearchParams({}, { replace: true });
+    }
+    void numaraOner(yil);
+  };
+
   const istekGovdesi = () => ({
     belgeNo: belgeNo.trim().toUpperCase(),
     tarih,
     irsaliyeTipi,
     notlar: not.trim() ? [not.trim()] : undefined,
+    sarrafFisId: sarrafFis?.id,
     alici: {
+      // Adres, vergi dairesi ve iletişim fişten; alıcı numarası değiştirildiyse fişin adresi kullanılmaz
+      ...(sarrafFis && sarrafFis.alici.vknTckn === aliciVkn.trim() ? sarrafFis.alici : {}),
       vknTckn: aliciVkn.trim(),
       unvan: aliciUnvan.trim() || undefined,
       ad: aliciAd.trim() || undefined,
@@ -297,24 +347,12 @@ const EBelgeIrsaliyePage: React.FC = () => {
         pageTitle="E- İrsaliye"
         pageIcon={<IconTruckDelivery size={22} className="text-primary" />}
         onSave={dogrula}
-        onNew={() => {
-          setBelgeNo("");
-          setSatirlar([{ ...BOS_SATIR }]);
-          setSonuc(null);
-          setGonderildi(null);
-          setOnayAcik(false);
-          setAlertInfo(null);
-        }}
+        onNew={yeniBelge}
         onRefresh={() => {
           if (aliciVkn.trim().length >= 10) {
             void mukellefSorgula();
           } else {
-            setBelgeNo("");
-            setSatirlar([{ ...BOS_SATIR }]);
-            setSonuc(null);
-            setGonderildi(null);
-            setOnayAcik(false);
-            setAlertInfo(null);
+            yeniBelge();
           }
         }}
         onPrint={() => window.print()}
@@ -328,6 +366,11 @@ const EBelgeIrsaliyePage: React.FC = () => {
         GİB'e gönderilir.
       </Alert>
 
+      {sarrafFis && !gonderildi && (
+        <Alert variant="info" className="py-2 px-3 mb-3 border rounded shadow-2xs small">
+          Sarraf satış fişi <strong>{sarrafFis.fisNo}</strong> için e-İrsaliye. Plaka ve sevk bilgisini girip gönderin.
+        </Alert>
+      )}
       {taslak.taslakHata && <Alert variant="danger" className="py-2 px-3 mb-3 border rounded shadow-2xs small">{taslak.taslakHata}</Alert>}
       {taslak.taslakMesaj && !gonderildi && <Alert variant="info" className="py-2 px-3 mb-3 border rounded shadow-2xs small">{taslak.taslakMesaj}</Alert>}
       {alertInfo && (

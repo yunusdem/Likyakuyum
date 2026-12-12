@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Badge, Button, Card, Col, Form, Row, Spinner } from "react-bootstrap";
 import { IconDeviceFloppy, IconPlus, IconSearch, IconTrash } from "@tabler/icons-react";
-import { EbelgeSeriKaydi, ebelgeService } from "../../services/ebelgeService";
+import { EbelgeNumaratorSerisi, EbelgeSeriKaydi, EbelgeSeriTuru, ebelgeService } from "../../services/ebelgeService";
 import { useToast } from "../../context/ToastContext";
 import { useUrunOzellikleri } from "../../hooks/useUrunOzellikleri";
 
@@ -10,12 +10,14 @@ import { useUrunOzellikleri } from "../../hooks/useUrunOzellikleri";
  * gelir (numara = ICE'deki son sıra + 1); her tür için bir varsayılan seri formda kendiliğinden seçilir.
  * "ICE'den bul" daha önce kesilmiş belgelerden serileri bulup listeye ekler (kaydetmek gerekir).
  */
-type SeriTuru = "EFatura" | "EArsiv" | "EGider";
+type SeriTuru = EbelgeSeriTuru;
 const TURLER: { kod: SeriTuru; ad: string; iceBul: boolean }[] = [
   { kod: "EFatura", ad: "e-Fatura", iceBul: true },
   { kod: "EArsiv", ad: "e-Arşiv", iceBul: true },
   // Perakende ve Sarraf alış fişleri bu seriyle numaralanır ve gider pusulası olarak gider (docs/PERAKENDE_EBELGE_YOL_HARITASI.md P3)
   { kod: "EGider", ad: "e-Gider pusulası (Sarraf / Perakende alış, elle giriş)", iceBul: false },
+  // Sarraf satışında e-İrsaliye faturaya ek belgedir, kendi serisinden numara alır (docs/NUMARATOR_YOL_HARITASI.md N3)
+  { kod: "EIrsaliye", ad: "e-İrsaliye", iceBul: false },
 ];
 
 const EBelgeSeriKarti: React.FC = () => {
@@ -24,7 +26,9 @@ const EBelgeSeriKarti: React.FC = () => {
   const ozellik = useUrunOzellikleri();
   const turler = TURLER.filter((t) => t.kod !== "EGider" || ozellik.sarraf || ozellik.perakende || ozellik.egider);
   const [liste, setListe] = useState<EbelgeSeriKaydi[]>([]);
-  const [yeni, setYeni] = useState<Record<string, string>>({ EFatura: "", EArsiv: "", EGider: "" });
+  const [yeni, setYeni] = useState<Record<string, string>>({ EFatura: "", EArsiv: "", EGider: "", EIrsaliye: "" });
+  // Ayarlar › Numaratörler'de tanımlı seriler: numara önce buradan verilir, burada yalnız gösterilir
+  const [numaratorler, setNumaratorler] = useState<EbelgeNumaratorSerisi[]>([]);
   const [yukleniyor, setYukleniyor] = useState(true);
   const [kaydediliyor, setKaydediliyor] = useState(false);
   const [araniyor, setAraniyor] = useState<string | null>(null);
@@ -35,6 +39,7 @@ const EBelgeSeriKarti: React.FC = () => {
       .then(setListe)
       .catch((e: any) => showToast(e?.message || "Seriler alınamadı.", "danger", 0))
       .finally(() => setYukleniyor(false));
+    ebelgeService.seriNumarator().then(setNumaratorler).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -109,7 +114,8 @@ const EBelgeSeriKarti: React.FC = () => {
         <div className="fw-semibold" style={{ fontSize: "13px" }}>Fatura Serileri</div>
         <div className="text-secondary mb-2" style={{ fontSize: "12px" }}>
           Fatura formundaki numara listesi yalnızca buradaki serilerden gelir; numara ICE'deki son numaranın bir fazlasıdır.
-          Varsayılan seri formda kendiliğinden seçilir. Aynı seri hem e-Fatura hem e-Arşiv'de kullanılabilir: numara iki türün
+          Varsayılan seri formda kendiliğinden seçilir. Ayarlar › Numaratörler'de o belge türü tanımlıysa numara oradaki seriden
+          verilir. Aynı seri hem e-Fatura hem e-Arşiv'de kullanılabilir: numara iki türün
           en büyüğünden devam eder, çakışmaz.
         </div>
         {yukleniyor ? (
@@ -119,8 +125,9 @@ const EBelgeSeriKarti: React.FC = () => {
             <Row className="g-3">
               {turler.map((t) => {
                 const turdekiler = liste.filter((x) => x.belgeTuru === t.kod);
+                const numarator = numaratorler.find((x) => x.belgeTuru === t.kod);
                 return (
-                  <Col xs={12} md={4} key={t.kod}>
+                  <Col xs={12} md={6} xl={3} key={t.kod}>
                     <div className="border rounded-2 p-2 h-100">
                       <div className="d-flex align-items-center justify-content-between mb-2">
                         <span className="fw-semibold" style={{ fontSize: "12.5px" }}>{t.ad}</span>
@@ -129,13 +136,20 @@ const EBelgeSeriKarti: React.FC = () => {
                           {araniyor === t.kod ? <Spinner animation="border" size="sm" /> : <IconSearch size={13} />} ICE'den bul
                         </Button>}
                       </div>
-                      {!turdekiler.length && <div className="small text-secondary mb-2">Seri tanımlı değil.</div>}
+                      {numarator && (
+                        <div className="d-flex align-items-center gap-2 mb-1">
+                          <span className="font-monospace" style={{ fontSize: "13px" }}>{numarator.seri}</span>
+                          <Badge bg="primary-subtle" text="primary">Numaratörler</Badge>
+                          <span className="text-secondary" style={{ fontSize: "12px" }}>sıradaki {numarator.sonraki}</span>
+                        </div>
+                      )}
+                      {!turdekiler.length && !numarator && <div className="small text-secondary mb-2">Seri tanımlı değil.</div>}
                       {turdekiler.map((x) => (
                         <div key={x.seri} className="d-flex align-items-center gap-2 mb-1">
                           <Form.Check type="radio" name={`varsayilan-${t.kod}`} id={`seri-${t.kod}-${x.seri}`} checked={x.varsayilan}
                             onChange={() => varsayilanYap(t.kod, x.seri)} title="Varsayılan seri"
                             label={<span className="font-monospace">{x.seri}</span>} />
-                          {x.varsayilan && <Badge bg="success-subtle" text="success">varsayılan</Badge>}
+                          {x.varsayilan && !numarator && <Badge bg="success-subtle" text="success">varsayılan</Badge>}
                           <Button size="sm" variant="link" className="p-0 ms-auto" style={{ color: "#dc2626" }} title="Seriyi sil"
                             onClick={() => sil(t.kod, x.seri)}>
                             <IconTrash size={15} />

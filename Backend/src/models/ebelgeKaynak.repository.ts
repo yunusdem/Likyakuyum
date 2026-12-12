@@ -37,7 +37,7 @@ export const IPTAL_GONDERILECEK = 'IPTAL_GONDERILECEK';
  */
 export const ESKI_DONEM = 'ESKI_DONEM';
 const ESKI_DONEM_ENGELI = 'Eski program dönemine ait fiş; e-Döviz gönderilmez (veri aktarımında işaretlendi).';
-export function kaynakSecim(k: any): { secilebilir: boolean; engel: string | null } {
+export function kaynakSecim(k: any): { secilebilir: boolean; engel: string | null; irsaliyeBekliyor?: boolean } {
   let engel: string | null = null;
   if (k.durum === ESKI_DONEM) return { secilebilir: false, engel: k.hata?.trim() || ESKI_DONEM_ENGELI };
   // e-Döviz iptal durumları (Faz 2): iptal fişte gönderilecek ya da sonucu belirsiz kalmış iptal Kaynak'tan gönderilir;
@@ -57,8 +57,7 @@ export function kaynakSecim(k: any): { secilebilir: boolean; engel: string | nul
   // Perakende (P1, P6): iade gönderilmez; VKN'li cariden alışta belgeyi karşı taraf keser; POS onayı bitmeden satış gönderilmez
   else if (k.kaynak === 'PERAKENDE' && k.belgeTuru === 2) engel = 'İade fişi bu ekrandan gönderilmez.';
   else if (k.kaynak === 'PERAKENDE' && k.belgeTuru === 0 && String(k.aliciVkn || '').replace(/\D/g, '').length === 10) engel = 'Gönderilmez: mükellef (VKN\'li) cariden alışta faturayı karşı taraf keser.';
-  // Sarraf (evrakTuru 0; belgeTuru 1 satış, 2 e-İrsaliye seçili satış, 3 alış → e-Gider): Perakende ile aynı kurallar
-  else if (k.kaynak === 'SARRAF' && k.belgeTuru === 2) engel = 'Fişte belge türü e-İrsaliye seçili; e-İrsaliye ekranından gönderin.';
+  // Sarraf (evrakTuru 0; belgeTuru 1 satış, 2 satışın e-İrsaliyesi, 3 alış → e-Gider): Perakende ile aynı kurallar
   else if (k.kaynak === 'SARRAF' && k.belgeTuru === 3 && String(k.aliciVkn || '').replace(/\D/g, '').length === 10) engel = 'Gönderilmez: mükellef (VKN\'li) kişiden alışta faturayı karşı taraf keser.';
   else if ((k.kaynak === 'PERAKENDE' || k.kaynak === 'TICARI' || k.kaynak === 'SARRAF') && Number(k.posBekliyor) === 1) engel = 'POS tahsilatı bekleniyor: kart ödemesi cihazda onaylanmadan e-belge gönderilmez.';
   else if (k.kaynak !== 'DOVIZ' && k.kaynak !== 'PERAKENDE' && k.kaynak !== 'TICARI' && k.kaynak !== 'SARRAF' && ![0, 1].includes(k.belgeTuru)) engel = 'Bu belge türünü kendi e-İrsaliye / e-Gider ekranından gönderin.';
@@ -68,8 +67,12 @@ export function kaynakSecim(k: any): { secilebilir: boolean; engel: string | nul
   // Gönderilmiş belge (bizden ya da veri aktarımında "eski programla gönderildi" işaretli): sonuç belli, doğrulama gerekmez
   else if (k.durum === 'GONDERILDI') engel = 'Belge gönderilmiş; yeniden gönderilemez.';
   else if (!['GONDERILMEDI', 'HATA'].includes(k.durum)) engel = 'Belge daha önce işleme alınmış. Gönderim sonucu doğrulanmalıdır.';
+  // Sarraf satışının e-İrsaliyesi: taşıma bilgisi fişte olmadığı için toplu gönderime girmez, satırdaki düğmeyle ekranı açılır
+  else if (k.kaynak === 'SARRAF' && k.belgeTuru === 2) return { secilebilir: false, engel: IRSALIYE_BEKLIYOR, irsaliyeBekliyor: true };
   return { secilebilir: !engel, engel };
 }
+/** irsaliyeBekliyor satırında ekranda "e-İrsaliye oluştur" düğmesi görünür */
+const IRSALIYE_BEKLIYOR = 'Plaka ve sevk bilgisi girilip gönderilecek.';
 /**
  * Ekrandaki durum (docs/KAYNAK_ALTIN_SIFRELER_YOL_HARITASI.md K1): Hazır / Gönderilmedi / Gönderildi / İptal (+ Eski program dönemi).
  * Hazır = gönderilmemiş, engeli ve kayıtlı hatası yok; gönderilmemiş öteki her şey (hata, engel, sonucu doğrulanacak) Gönderilmedi.
@@ -206,13 +209,14 @@ export class EbelgeKaynakRepository {
       -- Sarraf fişleri doğrudan tablodan (eski görünüm yalnız "e-Fatura" seçili ve e-belge başlangıç tarihi tanımlı
       -- fişleri veriyordu, numara olarak da fişin iç numarasını). Fiş, belge türü ve numara biçimi ne olursa olsun
       -- listelenir; e-Belge numarası gönderimde seriden verilir ve kaynak kaydına yazılır (belgeNo: verilmiş e-Belge
-      -- numarası, yoksa fişin kendi numarası). belgeTuru: 1 satış, 2 e-İrsaliye seçili satış, 3 alış (e-Gider).
+      -- numarası, yoksa fişin kendi numarası). belgeTuru: 1 satış, 3 alış (e-Gider); fişte e-İrsaliye seçiliyse satış ayrıca
+      -- 2 ile de gelir (irsaliye faturaya ek belge, docs/NUMARATOR_YOL_HARITASI.md N3).
       -- Fişin kayıtta üretilmiş ETTN'si gönderim sayılmaz (eskiEttn boş); durum yalnız bizim kayıtlarımızdan.
       -- Reddedilen gönderimden sonra yeni numarayla yeniden gönderilebilsin diye HATA'daki giden kaydı seçimi kilitlemez.
       IF ((@kaynak IS NULL AND @gS=1) OR @kaynak IN ('FATURA','IRSALIYE','GIDER'))
       INSERT INTO #Kaynak (evrakTuru,belgeId,belgeTuru,kaynak,belgeNo,tarih,unvan,tutar,paraBirimi,eskiEttn,eskiDurum,eskiHata,durum,hata,uuid,aliciVkn,posBekliyor,fisIptal)
       SELECT 0, S.SARRAF_FISI_ID, S.kaynakTuru, 'SARRAF', COALESCE(NULLIF(RTRIM(R.BELGE_NO),''), NULLIF(RTRIM(S.FIS_NO),''), CAST(S.SARRAF_FISI_ID AS varchar(20))),
-        S.TARIH, RTRIM(S.UNVAN), ISNULL(T.TOPLAM,0), 'TRY', NULL, ISNULL(S.E_FATURA_DURUMU,0), NULLIF(RTRIM(S.E_FATURA_HATA_ACIKLAMASI),''),
+        S.TARIH, RTRIM(S.UNVAN), ISNULL(T.TOPLAM,0), 'TRY', NULL, CASE WHEN S.kaynakTuru=2 THEN 0 ELSE ISNULL(S.E_FATURA_DURUMU,0) END, CASE WHEN S.kaynakTuru<>2 THEN NULLIF(RTRIM(S.E_FATURA_HATA_ACIKLAMASI),'') END,
         -- İptal edilmiş fiş (docs/EBELGE_IPTAL_YOL_HARITASI.md Faz 4.2): belgenin iptal durumu; e-Fatura / e-Gider ICE'den iptal
         -- edilemediği için açık kalan belge IPTAL_PORTAL, gönderilmemiş belge IPTAL_FIS (gönderilmez)
         CASE WHEN ISNULL(S.IPTAL,0)=1 THEN
@@ -220,12 +224,13 @@ export class EbelgeKaynakRepository {
             WHEN G.GONDERIM_DURUMU='GONDERILDI' THEN 'IPTAL_PORTAL' ELSE 'IPTAL_FIS' END
         ELSE
         COALESCE(CASE WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN 'GONDERILDI' ELSE G.GONDERIM_DURUMU END, R.DURUM,
-          CASE WHEN NULLIF(RTRIM(S.E_FATURA_HATA_ACIKLAMASI),'') IS NOT NULL THEN 'HATA' WHEN ISNULL(S.E_FATURA_DURUMU,0)=0 THEN 'GONDERILMEDI' ELSE 'KONTROL_GEREKLI' END) END,
-        CASE WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN NULL ELSE COALESCE(G.ICE_RESPONSE_MESAJ,R.HATA,NULLIF(RTRIM(S.E_FATURA_HATA_ACIKLAMASI),'')) END,
+          CASE WHEN CASE WHEN S.kaynakTuru<>2 THEN NULLIF(RTRIM(S.E_FATURA_HATA_ACIKLAMASI),'') END IS NOT NULL THEN 'HATA' WHEN (S.kaynakTuru=2 OR ISNULL(S.E_FATURA_DURUMU,0)=0) THEN 'GONDERILMEDI' ELSE 'KONTROL_GEREKLI' END) END,
+        CASE WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN NULL ELSE COALESCE(G.ICE_RESPONSE_MESAJ,R.HATA,CASE WHEN S.kaynakTuru<>2 THEN NULLIF(RTRIM(S.E_FATURA_HATA_ACIKLAMASI),'') END) END,
         CASE WHEN G.GONDERIM_DURUMU='HATA' THEN NULL ELSE G.UUID END, RTRIM(S.VERGI_KIMLIK_NO),
         CASE WHEN EXISTS (SELECT 1 FROM dbo.TODVZ_POS_ISLEM I WHERE I.BELGE_TURU='sarraf' AND I.BELGE_ID=S.SARRAF_FISI_ID AND I.DURUM IN ('BEKLIYOR','BELIRSIZ'))
           THEN 1 ELSE 0 END, CAST(ISNULL(S.IPTAL,0) AS int)
-      FROM (SELECT X.*, CASE WHEN X.TIP=0 THEN 3 WHEN X.BELGE_TURU=2 THEN 2 ELSE 1 END kaynakTuru FROM dbo.TODVZ_SARRAF_FISI X) S
+      FROM (SELECT X.*, K.kaynakTuru FROM dbo.TODVZ_SARRAF_FISI X
+        CROSS APPLY (SELECT CASE WHEN X.TIP=0 THEN 3 ELSE 1 END kaynakTuru UNION ALL SELECT 2 WHERE ISNULL(X.TIP,1)<>0 AND X.BELGE_TURU=2) K) S
       OUTER APPLY (SELECT TOP 1 R.* FROM dbo.TODVZ_EBELGE_KAYNAK R WHERE R.ANAHTAR=CONCAT('0:',S.SARRAF_FISI_ID,':',S.kaynakTuru)
         ORDER BY R.TARIH DESC) R
       OUTER APPLY (SELECT TOP 1 * FROM dbo.TODVZ_EBELGE_GIDEN G WHERE G.KAYNAK_FIS_ID=CONCAT('0:',S.SARRAF_FISI_ID,':',S.kaynakTuru)
@@ -378,7 +383,7 @@ export class EbelgeKaynakRepository {
     const tlKolonu = (await pool.request().query(`SELECT COL_LENGTH('dbo.TODVZ_SARRAF_FISI_SATIRI', 'ISCILIK_TUTARI') AS L`)).recordset[0]?.L != null
       ? "ISNULL(S.ISCILIK_TUTARI, 0) ISCILIK_TUTARI" : "CAST(0 AS FLOAT) ISCILIK_TUTARI";
     const res = await pool.request().input("id", sql.Int, k.belgeId).query(`
-      SELECT F.*, S.E_FATURA_DURUMU, S.E_FATURA_HATA_ACIKLAMASI, RTRIM(S.FIS_NO) SARRAF_FIS_NO, T.E_FATURA_KDV_MUAFIYET_KODU, T.E_FATURA_KDV_MUAFIYET_ADI,
+      SELECT F.*, S.E_FATURA_DURUMU, S.E_FATURA_HATA_ACIKLAMASI, RTRIM(S.FIS_NO) SARRAF_FIS_NO, RTRIM(S.IRSALIYE_NO) SARRAF_BELGE_NO, T.E_FATURA_KDV_MUAFIYET_KODU, T.E_FATURA_KDV_MUAFIYET_ADI,
              ${istisnaKolonu}
       FROM dbo.VODVZ_SARRAF_FISI F
       JOIN dbo.TODVZ_SARRAF_FISI S ON S.SARRAF_FISI_ID=F.SARRAF_FISI_ID
@@ -471,7 +476,7 @@ export class EbelgeKaynakRepository {
     // Perakende fişine geri yazılır (P5): 1 = Gönderildi, diğerlerinde 0. GIB_STATU_KODU'na yazılmaz: canlı veritabanında
     // kolonun tipi farklı olabiliyor (metin yazınca "Conversion failed" verdi, 10.10.2026). Belge ICE'ye gitmiş olabilir;
     // fişe geri yazamamak gönderimi hatalı göstermemeli.
-    if (sarrafMi(k)) {
+    if (sarrafMi(k) && k.belgeTuru !== 2) { // e-İrsaliye fişin fatura durumunu değiştirmez
       // Sarraf fişine geri yazılır: 1 = Gönderildi; diğerlerinde 0 (reddedilen fiş yeniden gönderilebilsin). Hiç
       // yazılmamış (boş) alan boş kalır: fiş değişmemiş sayılsın, yeniden hazırlamadan tekrar gönderilebilsin.
       try {
@@ -479,6 +484,16 @@ export class EbelgeKaynakRepository {
           .query(`UPDATE dbo.TODVZ_SARRAF_FISI SET E_FATURA_DURUMU = CASE WHEN @durum='GONDERILDI' THEN 1 WHEN E_FATURA_DURUMU IS NULL THEN NULL ELSE 0 END WHERE SARRAF_FISI_ID=@id`);
       } catch (err: any) {
         logger.warn(`[e-Belge] Sarraf fişine durum yazılamadı (${k.belgeId}): ${err?.message}`);
+      }
+      // Fişin belge numarası GİB'e giden numarayla aynı olur (docs/NUMARATOR_YOL_HARITASI.md N2)
+      if (durum === "GONDERILDI") {
+        try {
+          await pool.request().input("id", sql.Int, k.belgeId).input("key", sql.VarChar(80), kaynakAnahtar(k))
+            .query(`UPDATE S SET IRSALIYE_NO = RTRIM(R.BELGE_NO) FROM dbo.TODVZ_SARRAF_FISI S JOIN dbo.TODVZ_EBELGE_KAYNAK R ON R.ANAHTAR=@key
+              WHERE S.SARRAF_FISI_ID=@id AND NULLIF(RTRIM(R.BELGE_NO),'') IS NOT NULL AND LEN(RTRIM(R.BELGE_NO)) <= 16 AND ISNULL(RTRIM(S.IRSALIYE_NO),'') <> RTRIM(R.BELGE_NO)`);
+        } catch (err: any) {
+          logger.warn(`[e-Belge] Sarraf fişine belge numarası yazılamadı (${k.belgeId}): ${err?.message}`);
+        }
       }
     }
     if (perakendeMi(k)) {

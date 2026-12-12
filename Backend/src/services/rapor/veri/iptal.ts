@@ -165,7 +165,7 @@ export async function iptalSatirlari(pool: sql.ConnectionPool, p: RaporParametre
       ${v.giden ? `OUTER APPLY (SELECT TOP 1 G.GONDERIM_DURUMU FROM dbo.TODVZ_EBELGE_GIDEN G
           WHERE (G.BELGE_NO=COALESCE(${belgeNo}, NULLIF(RTRIM(F.BELGE_NO),'')) OR G.UUID=${ettn}${kuyumAnahtar})
             AND (CASE WHEN F.BOLUM=1 THEN 1 ELSE 0 END)=(CASE WHEN G.BELGE_TURU='EDoviz' THEN 1 ELSE 0 END)
-          ORDER BY G.OLUSTURMA_TARIHI DESC) G` : ""}
+          ORDER BY CASE WHEN G.BELGE_TURU='EIrsaliye' THEN 1 ELSE 0 END, G.OLUSTURMA_TARIHI DESC) G` : ""}
       ${v.kaynak ? `OUTER APPLY (SELECT TOP 1 R.DURUM FROM dbo.TODVZ_EBELGE_KAYNAK R
           -- Kaynak listesindeki gibi: döviz anahtarı '99:<fiş>:<tip>' ya da '99:<fiş>:<tip>:<belge no>' (99 = DOVIZ_EVRAK_TURU)
           WHERE F.BOLUM=1 AND R.ANAHTAR LIKE CONCAT('99:', ${anaId}, ':%')

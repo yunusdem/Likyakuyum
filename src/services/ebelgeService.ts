@@ -249,10 +249,27 @@ export interface EbelgeFaturaNoOnerisi {
 
 /** E-Belge Ayarları'nda tanımlı fatura serisi */
 export interface EbelgeSeriKaydi {
-  /** EGider: Perakende alış fişlerinin gider pusulası serisi */
-  belgeTuru: "EFatura" | "EArsiv" | "EGider";
+  /** EGider: Sarraf / Perakende alış fişlerinin gider pusulası serisi */
+  belgeTuru: EbelgeSeriTuru;
   seri: string;
   varsayilan: boolean;
+}
+export type EbelgeSeriTuru = "EFatura" | "EArsiv" | "EGider" | "EIrsaliye";
+
+/** Ayarlar › Numaratörler'de tanımlı e-Belge serisi: tanımlıysa numara buradan verilir (docs/NUMARATOR_YOL_HARITASI.md N1) */
+export interface EbelgeNumaratorSerisi {
+  belgeTuru: EbelgeSeriTuru;
+  seri: string;
+  yil: number | null;
+  sonraki: number;
+}
+
+/** Sarraf satış fişinden e-İrsaliye formuna gelen bilgiler */
+export interface EbelgeSarrafIrsaliyeBilgisi {
+  fisNo: string;
+  tarih: string;
+  alici: EbelgeTaraf;
+  satirlar: EbelgeIrsaliyeSatiri[];
 }
 
 /** Yerel taslağın açılacağı form */
@@ -392,6 +409,8 @@ export interface EbelgeKaynakSatiri extends EbelgeKaynakKimlik {
   kaynak: "FATURA" | "SARRAF" | "DOVIZ" | "PERAKENDE" | "TICARI";
   belgeNo: string; tarih: string; unvan: string; tutar: number; paraBirimi: string; durum: string; hata: string | null;
   eskiEttn: string | null; eskiDurum: number; uuid: string | null; secilebilir: boolean; engel: string | null;
+  /** Sarraf satışının gönderilmemiş e-İrsaliyesi: satırdaki düğme e-İrsaliye ekranını açar */
+  irsaliyeBekliyor?: boolean;
   /** Döviz: fiş iptal edilmiş (1). Durum IPTAL_GONDERILECEK / IPTAL_EDILIYOR / IPTAL / IPTAL_BELIRSIZ olabilir (docs/EBELGE_IPTAL_YOL_HARITASI.md) */
   fisIptal?: number | null;
   /** Ekrandaki durum (docs/KAYNAK_ALTIN_SIFRELER_YOL_HARITASI.md K1) */
@@ -568,6 +587,8 @@ export interface EbelgeIrsaliyeIstegi {
   siparisTarihi?: string;
   aliciAlias?: string;
   onizleme?: boolean;
+  /** Sarraf satış fişinden açıldıysa fişin kimliği: irsaliye o fişe bağlanır */
+  sarrafFisId?: number;
 }
 
 export interface EbelgeIrsaliyeDogrulama {
@@ -930,6 +951,11 @@ export const ebelgeService = {
     return res.data;
   },
 
+  /** Sarraf satış fişinin alıcı ve mal bilgileri */
+  async irsaliyeSarraf(fisId: number): Promise<EbelgeSarrafIrsaliyeBilgisi> {
+    return (await apiClient.get<EbelgeSarrafIrsaliyeBilgisi>(`/e-belge/irsaliye/sarraf/${fisId}`)).data;
+  },
+
   /** Alıcının e-İrsaliye mükellefiyeti (e-Faturadan ayrıdır) */
   async irsaliyeMukellef(vkn: string): Promise<EbelgeMukellefSonucu> {
     const res = await apiClient.get<EbelgeMukellefSonucu>("/e-belge/irsaliye/mukellef", { vkn });
@@ -980,7 +1006,7 @@ export const ebelgeService = {
   },
 
   /** Fatura no önerileri: ayarlarda tanımlı her seri için ICE'deki son sıra + 1 (formun en üstündeki seçim) */
-  async faturaNoOnerileri(belgeTuru: "EFatura" | "EArsiv" | "EGider", yil: number): Promise<EbelgeFaturaNoOnerisi[]> {
+  async faturaNoOnerileri(belgeTuru: EbelgeSeriTuru, yil: number): Promise<EbelgeFaturaNoOnerisi[]> {
     const res = await apiClient.get<EbelgeFaturaNoOnerisi[]>("/e-belge/giden/fatura-no-onerileri", { belgeTuru, yil });
     return res.data || [];
   },
@@ -988,6 +1014,10 @@ export const ebelgeService = {
   /** E-Belge Ayarları: fatura serileri (docs/GIRIS_VE_EBELGE_DUZENLEME.md R3) */
   async seriListe(): Promise<EbelgeSeriKaydi[]> {
     return (await apiClient.get<EbelgeSeriKaydi[]>("/e-belge/seri")).data || [];
+  },
+  /** Ayarlar › Numaratörler'deki e-Belge serileri */
+  async seriNumarator(): Promise<EbelgeNumaratorSerisi[]> {
+    return (await apiClient.get<EbelgeNumaratorSerisi[]>("/e-belge/seri/numarator")).data || [];
   },
   async seriKaydet(liste: EbelgeSeriKaydi[]): Promise<EbelgeSeriKaydi[]> {
     return (await apiClient.put<EbelgeSeriKaydi[]>("/e-belge/seri", { liste })).data || [];

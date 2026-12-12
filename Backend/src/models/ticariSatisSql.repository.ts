@@ -129,61 +129,6 @@ export const ODEME_VEZNE_GERI_AL = `
       WHERE NOT EXISTS (SELECT 1 FROM dbo.TODVZ_VEZNE_BAKIYE B WHERE B.VEZNE_ID = @GA_VEZNE AND B.PARA_ID = G.PARA_ID);
   END;`;
 
-/** Perakende'nin numara üretimiyle aynı (aynı seri; fiş tablosu + giden kutusu çakışmasız) */
-const NUMARA_URET = `
-  DECLARE @CURRENT_FID INT = @IN_FATURA_ID;
-  DECLARE @GEN_NO VARCHAR(50) = @IN_FATURA_NO;
-  DECLARE @PREFIX_KEY VARCHAR(10) = @IN_PREFIX;
-  DECLARE @TARGET_TUR INT = CASE WHEN @IN_SENARYO = 'EARSIVFATURA' THEN 26 ELSE 24 END;
-  DECLARE @ONEK VARCHAR(20) = NULL;
-  DECLARE @ONUNE_SIFIR BIT = 1;
-  DECLARE @SAYAC INT = 1;
-  DECLARE @UZUNLUK INT = 16;
-  DECLARE @YAZICI_ID INT = NULL;
-  IF OBJECT_ID('dbo.TODVZ_NUMERATOR') IS NOT NULL
-    SELECT TOP 1 @TARGET_TUR = TUR, @YAZICI_ID = YAZICI_ID, @ONEK = ONEK, @SAYAC = BASLANGIC, @UZUNLUK = UZUNLUK, @ONUNE_SIFIR = ONUNE_SIFIR_KOY
-    FROM dbo.TODVZ_NUMERATOR
-    WHERE (ONEK LIKE @PREFIX_KEY + '%' OR TUR = @TARGET_TUR OR (@PREFIX_KEY = 'GIB' AND TUR IN (24, 25)) OR (@PREFIX_KEY = 'EAR' AND TUR = 26))
-    ORDER BY CASE WHEN ONEK LIKE @PREFIX_KEY + '%' THEN 0 WHEN TUR = @TARGET_TUR THEN 1 ELSE 2 END, CASE WHEN YAZICI_ID IS NOT NULL THEN 0 ELSE 1 END;
-  IF @ONEK IS NULL OR LEN(LTRIM(RTRIM(@ONEK))) = 0 OR @ONEK NOT LIKE @PREFIX_KEY + '%' SET @ONEK = @PREFIX_KEY + CAST(YEAR(GETDATE()) AS VARCHAR(4));
-  IF @UZUNLUK IS NULL OR @UZUNLUK < 2 SET @UZUNLUK = 16;
-  IF @SAYAC IS NULL OR @SAYAC < 1 SET @SAYAC = 1;
-  DECLARE @SAYAC_BOYU INT = @UZUNLUK - LEN(@ONEK);
-  IF @SAYAC_BOYU < 2 SET @SAYAC_BOYU = 2;
-  DECLARE @IS_COLLISION BIT = 0;
-  IF (@GEN_NO IS NULL OR LEN(LTRIM(RTRIM(@GEN_NO))) = 0) SET @IS_COLLISION = 1;
-  ELSE IF EXISTS (SELECT 1 FROM dbo.TODVZ_FATURA WHERE FATURA_NO = @GEN_NO AND (@CURRENT_FID = 0 OR FATURA_ID <> @CURRENT_FID)) SET @IS_COLLISION = 1;
-  IF @IS_COLLISION = 1
-  BEGIN
-    DECLARE @SON_SIRA INT = 0;
-    SELECT @SON_SIRA = ISNULL(MAX(TRY_CAST(RIGHT(FATURA_NO, @SAYAC_BOYU) AS INT)), 0) FROM dbo.TODVZ_FATURA
-      WHERE LEN(FATURA_NO) = @UZUNLUK AND LEFT(FATURA_NO, LEN(@ONEK)) = @ONEK AND (@CURRENT_FID = 0 OR FATURA_ID <> @CURRENT_FID);
-    IF OBJECT_ID('dbo.TODVZ_EBELGE_GIDEN') IS NOT NULL
-      EXEC sp_executesql N'SELECT @s = ISNULL(MAX(TRY_CAST(RIGHT(BELGE_NO, @b) AS INT)), @s) FROM dbo.TODVZ_EBELGE_GIDEN WHERE LEN(BELGE_NO) = @u AND LEFT(BELGE_NO, LEN(@o)) = @o AND TRY_CAST(RIGHT(BELGE_NO, @b) AS INT) > @s',
-        N'@s INT OUTPUT, @b INT, @u INT, @o VARCHAR(20)', @s = @SON_SIRA OUTPUT, @b = @SAYAC_BOYU, @u = @UZUNLUK, @o = @ONEK;
-    IF @SON_SIRA + 1 > @SAYAC SET @SAYAC = @SON_SIRA + 1;
-    DECLARE @EXISTS BIT = 1;
-    DECLARE @GIDEN_VAR BIT = 0;
-    WHILE @EXISTS = 1
-    BEGIN
-      DECLARE @NUM_S VARCHAR(20) = STR(@SAYAC, @SAYAC_BOYU, 0);
-      IF @ONUNE_SIFIR = 1 SET @NUM_S = REPLACE(@NUM_S, ' ', '0');
-      SET @GEN_NO = RTRIM(@ONEK) + LTRIM(@NUM_S);
-      SET @GIDEN_VAR = 0;
-      IF OBJECT_ID('dbo.TODVZ_EBELGE_GIDEN') IS NOT NULL
-        EXEC sp_executesql N'SELECT @v = CASE WHEN EXISTS (SELECT 1 FROM dbo.TODVZ_EBELGE_GIDEN WHERE BELGE_NO = @n) THEN 1 ELSE 0 END',
-          N'@v BIT OUTPUT, @n VARCHAR(50)', @v = @GIDEN_VAR OUTPUT, @n = @GEN_NO;
-      IF EXISTS (SELECT 1 FROM dbo.TODVZ_FATURA WHERE FATURA_NO = @GEN_NO AND (@CURRENT_FID = 0 OR FATURA_ID <> @CURRENT_FID)) OR @GIDEN_VAR = 1
-        SET @SAYAC = @SAYAC + 1;
-      ELSE SET @EXISTS = 0;
-    END;
-    IF OBJECT_ID('dbo.TODVZ_NUMERATOR') IS NOT NULL UPDATE dbo.TODVZ_NUMERATOR SET BASLANGIC = @SAYAC + 1 WHERE TUR = @TARGET_TUR;
-  END
-  ELSE IF OBJECT_ID('dbo.TODVZ_NUMERATOR') IS NOT NULL
-    UPDATE dbo.TODVZ_NUMERATOR SET BASLANGIC = BASLANGIC + 1
-    WHERE TUR = @TARGET_TUR AND @GEN_NO = RTRIM(@ONEK) + LTRIM(REPLACE(STR(@SAYAC, @SAYAC_BOYU, 0), ' ', '0'));
-  SELECT @GEN_NO AS GENERATED_FATURA_NO;`;
-
 /**
  * Fişin ödeme satırlarını yazar (satış ve iade ortak; docs/TICARI_ADISYON_YOL_HARITASI.md TA6). Vezneye işleme ayrı (vezneyeIsle):
  * yön fişin FATURA_TIPI'nden (1 satış giriş, 2 iade çıkış).
@@ -239,8 +184,7 @@ export async function vezneyeIsle(tx: sql.Transaction, faturaId: number): Promis
 export class TicariSatisSqlRepository {
   static async siradakiNo(senaryo: string | null | undefined, ctx?: DbBaglam): Promise<string> {
     const s = temiz(senaryo).toUpperCase() || "EARSIVFATURA";
-    const onEk = await PerakendeSqlRepository.numaratorOnEki(1, s, ctx);
-    return PerakendeSqlRepository.getNextFaturaNo(onEk, ctx);
+    return PerakendeSqlRepository.getNextFaturaNo(s === "EARSIVFATURA" ? "EAR" : "GIB", ctx);
   }
 
   /** Fişi düzeltilebilir / silinebilir mi: Ticari fişi olmalı, e-Belge'ye iletilmemiş olmalı */
@@ -383,7 +327,6 @@ export class TicariSatisSqlRepository {
       if (Number(o.odemeAraciTuru) === 1 && !o.cariKartId) throw ApiError.badRequest("Cari ödeme satırında cari seçilmeli.");
     }
 
-    const onEk = await PerakendeSqlRepository.numaratorOnEki(1, senaryo, ctx);
     const disIslem = !!ic?.tx;
     const tx = ic?.tx ?? new sql.Transaction(pool);
     if (!disIslem) await tx.begin();
@@ -413,13 +356,7 @@ export class TicariSatisSqlRepository {
       const malzemeOrt = malzemeIdler.length ? await TicariKarSqlRepository.ortalamalar(tx, malzemeIdler, tarih) : new Map<number, number>();
       const onceki = await bakiyeler(tx, [...kartIdler, ...eskiKartlar, ...malzemeIdler]);
 
-      const no = await new sql.Request(tx)
-        .input("IN_FATURA_ID", sql.Int, id0)
-        .input("IN_FATURA_NO", sql.VarChar(50), temiz(girdi.faturaNo) || null)
-        .input("IN_SENARYO", sql.VarChar(50), senaryo)
-        .input("IN_PREFIX", sql.VarChar(10), onEk)
-        .query(NUMARA_URET);
-      const faturaNo = temiz(no.recordset[0]?.GENERATED_FATURA_NO) || `${onEk}${tarih.getFullYear()}000000001`;
+      const faturaNo = await PerakendeSqlRepository.faturaNumarasi(tx, { faturaId: id0, faturaNo: temiz(girdi.faturaNo) || null, faturaTipi: 1, senaryo, tarih }, ctx);
       faturaNoSon = faturaNo;
 
       if (id0) await this.etkiyiKaldir(tx, id0);

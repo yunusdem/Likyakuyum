@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { EbelgeKaynakRepository, KaynakKimlik, dovizMi, kaynakAnahtar, kaynakKimlikCoz, perakendeMi, sarrafMi } from "../models/ebelgeKaynak.repository.js";
 import { NIHAI_TUKETICI, PERAKENDE_KDV_SIFIR_UYARISI, PerakendeBaslik, PerakendeSatir, perakendeFaturaGirdisi, perakendeKdvVar, perakendeKuyumGiderGirdisi } from "./ebelgePerakende.js";
 import { kuyumNotlari } from "./kuyumFatura.js";
-import { KDV_SIFIR_UYARISI, sarrafAliciVkn, sarrafFaturaGirdisi, sarrafFaturaOnizlemeSatirlari, sarrafGiderGirdisi, sarrafKaynakTuru, sarrafKdvVar, sarrafPerakendeBicimi, sarrafSatirKdvleri, sarrafToplam } from "./ebelgeSarraf.js";
+import { KDV_SIFIR_UYARISI, sarrafAliciVkn, sarrafFaturaGirdisi, sarrafFaturaOnizlemeSatirlari, sarrafGiderGirdisi, SARRAF_IRSALIYE, sarrafIrsaliyeBilgisi, sarrafKaynakTuru, sarrafKdvVar, sarrafPerakendeBicimi, sarrafSatirKdvleri, sarrafToplam } from "./ebelgeSarraf.js";
 import { EDovizGirdi, edovizIptalTarihi, getEDovizCikti, getEDovizStatus, previewEDoviz } from "./ice/ice.edoviz.js";
 import { trTarihSaat } from "./ice/ubl/edovizBuilder.js";
 import { DovizFisIptalService } from "./dovizFisIptal.service.js";
@@ -89,10 +89,10 @@ export class EbelgeKaynakService {
       let fatura: { URUN_ADI?: string | null; MIKTAR?: number | null; TUTAR?: number | null; KDV_TUTARI?: number | null }[] | null = null;
       // Satış: kuyum düzeni (altın + işçilik, docs/EBANKA_FATURALANDIRMA_YOL_HARITASI.md EF16); alış: gider pusulası satırları
       try {
-        fatura = sarrafKaynakTuru(b.TIP, b.BELGE_TURU) === 1 ? sarrafFaturaOnizlemeSatirlari({ baslik: b, satirlar }) : sarrafPerakendeBicimi({ baslik: b, satirlar }, '').satirlar;
+        fatura = sarrafKaynakTuru(b.TIP) === 1 ? sarrafFaturaOnizlemeSatirlari({ baslik: b, satirlar }) : sarrafPerakendeBicimi({ baslik: b, satirlar }, '').satirlar;
       } catch { fatura = null; }
       return { belgeNo: temiz(b.FIS_NO), tarih: new Date(b.TARIH).toISOString(), unvan: temiz(b.UNVAN),
-        tur: ({ 1: 'Sarraf Satış', 2: 'Sarraf Satış (e-İrsaliye)', 3: 'Sarraf Alış (e-Gider)' } as Record<number, string>)[sarrafKaynakTuru(b.TIP, b.BELGE_TURU)],
+        tur: ({ 1: 'Sarraf Satış', 2: 'Sarraf Satış (e-İrsaliye)', 3: 'Sarraf Alış (e-Gider)' } as Record<number, string>)[k.belgeTuru === SARRAF_IRSALIYE ? SARRAF_IRSALIYE : sarrafKaynakTuru(b.TIP)],
         paraBirimi: 'TRY', tutar: sarrafToplam(satirlar), ettn: '', durum: Number(b.E_FATURA_DURUMU || 0), firma: '', vergiKimlikNo: sarrafAliciVkn(b),
         satirlar: fatura
           ? fatura.map((s) => ({ ad: temiz(s.URUN_ADI) || 'Ürün', miktar: Number(s.MIKTAR) || 0, tutar: Number(s.TUTAR) || 0, kdv: Number(s.KDV_TUTARI) || 0 }))
@@ -422,14 +422,14 @@ export class EbelgeKaynakService {
   }
 
   /**
-   * Sarraf fişi okunur ve listedeki kimlikle (belge türü) hâlâ uyuştuğu doğrulanır. Numara fişten alınmaz:
-   * gönderim anında e-Belge Ayarları'ndaki seriden verilir (fiş numarası biçimi firmadan firmaya değişebilir).
+   * Sarraf fişi okunur ve listedeki kimlikle (belge türü) hâlâ uyuştuğu doğrulanır. Numara gönderim anında kesinleşir:
+   * fişin belge numarası türün serisindense ve hâlâ kullanılabiliyorsa o, değilse serinin sıradaki numarası (siradakiBelgeNo).
    */
   private static async sarrafOku(k: KaynakKimlik, ctx?: DbContext) {
     const kaynak = await EbelgeKaynakRepository.detay(k, ctx);
-    const tur = sarrafKaynakTuru(kaynak.baslik.TIP, kaynak.baslik.BELGE_TURU);
+    if (k.belgeTuru === SARRAF_IRSALIYE) throw ApiError.badRequest("e-İrsaliye taşıma bilgisiyle gönderilir; listedeki e-İrsaliye düğmesini kullanın.");
+    const tur = sarrafKaynakTuru(kaynak.baslik.TIP);
     if (tur !== k.belgeTuru) throw ApiError.conflict("Fişin türü değişmiş. Listeyi yenileyin.");
-    if (tur === 2) throw ApiError.badRequest("Fişte belge türü e-İrsaliye seçili; e-İrsaliye ekranından gönderin.");
     if (Number(kaynak.baslik.E_FATURA_DURUMU || 0) !== 0) throw ApiError.conflict("Fiş e-belge olarak gönderilmiş görünüyor; giden kutusunu kontrol edin.");
     const tarih = new Date(kaynak.baslik.TARIH);
     if (Number.isNaN(tarih.getTime())) throw ApiError.badRequest("Fiş tarihi okunamadı.");
@@ -440,11 +440,11 @@ export class EbelgeKaynakService {
   private static async sarrafGirdisi(k: KaynakKimlik, kullanici: string, ctx?: DbContext, secenek: { kdvSifir?: boolean } = {}) {
     const { kaynak, alis, yil } = await this.sarrafOku(k, ctx);
     if (alis) {
-      const belgeNo = await EbelgeService.siradakiBelgeNo("EGider", yil, ctx);
+      const belgeNo = await EbelgeService.siradakiBelgeNo("EGider", yil, ctx, kaynak.baslik.SARRAF_BELGE_NO);
       return { kaynak, alis, girdi: await this.aliciAdresiniTamamla(sarrafGiderGirdisi(kaynak, belgeNo, secenek), ctx), senaryo: "GIDERPUSULASI" };
     }
     const senaryo = await this.perakendeSenaryo(sarrafAliciVkn(kaynak.baslik), kullanici, ctx);
-    const belgeNo = await EbelgeService.siradakiBelgeNo(senaryo === "TICARIFATURA" ? "EFatura" : "EArsiv", yil, ctx);
+    const belgeNo = await EbelgeService.siradakiBelgeNo(senaryo === "TICARIFATURA" ? "EFatura" : "EArsiv", yil, ctx, kaynak.baslik.SARRAF_BELGE_NO);
     const girdi = await this.aliciAdresiniTamamla(sarrafFaturaGirdisi(kaynak, belgeNo), ctx);
     girdi.senaryo = senaryo;
     return { kaynak, alis, girdi, senaryo };
@@ -463,6 +463,35 @@ export class EbelgeKaynakService {
     if (!sonuc.semaGecerli || !sonuc.schematronGecerli) throw ApiError.unprocessable(sonuc.mesaj || "Sarraf fişi ICE doğrulamasından geçmedi.");
     return { ...k, belgeNo: girdi.belgeNo, unvan: girdi.alici.unvan, belgeTuruAdi: senaryo === "TICARIFATURA" ? "e-Fatura" : "e-Arşiv",
       parmakizi: kaynakParmakizi(kaynak), senaryo, tutar: sonuc.ozet.odenecekTutar, durum: "HAZIR" };
+  }
+
+  /** Sarraf satış fişinin e-İrsaliyesi için alıcı ve mallar (docs/NUMARATOR_YOL_HARITASI.md N3). Hiçbir şey gönderilmez. */
+  static async sarrafIrsaliyeBilgisi(belgeId: number, ctx?: DbContext) {
+    const k: KaynakKimlik = { evrakTuru: 0, belgeId, belgeTuru: SARRAF_IRSALIYE };
+    await EbelgeKaynakRepository.iptalFisEngeli(k, ctx);
+    await EbelgeKaynakRepository.gayriResmiEngeli(k, ctx);
+    const kaynak = await EbelgeKaynakRepository.detay(k, ctx);
+    if (sarrafKaynakTuru(kaynak.baslik.TIP) !== 1) throw ApiError.badRequest("e-İrsaliye yalnız satış fişinden oluşturulur.");
+    const bilgi = sarrafIrsaliyeBilgisi(kaynak);
+    return { ...bilgi, alici: (await this.aliciAdresiniTamamla({ alici: bilgi.alici } as any, ctx)).alici };
+  }
+
+  /** e-İrsaliye ekranından sarraf fişine bağlı gönderim: fiş başına bir irsaliye; sonuç Kaynak listesindeki irsaliye satırına yazılır */
+  static async sarrafIrsaliyeGonder(belgeId: number, girdi: Parameters<typeof EbelgeService.irsaliyeGonder>[0], kullanici: string, ctx?: DbContext) {
+    await this.sarrafIrsaliyeBilgisi(belgeId, ctx);
+    const k: KaynakKimlik = { evrakTuru: 0, belgeId, belgeTuru: SARRAF_IRSALIYE };
+    const belgeNo = temiz(girdi.belgeNo).toUpperCase();
+    if (await EbelgeSqlRepository.gidenBelgeNoVarMi(belgeNo, ctx)) throw ApiError.conflict(`${belgeNo} numarası giden kutusunda zaten var; yeni numara alın.`);
+    await EbelgeKaynakRepository.reserve(k, belgeNo, ctx);
+    try {
+      const sonuc = await EbelgeService.irsaliyeGonder(girdi, kullanici, ctx, { kaynakFisId: kaynakAnahtar(k) });
+      await EbelgeKaynakRepository.sonuc(k, await this.kuyrukKaynakDurumu(sonuc.uuid, ctx), sonuc.mesaj, ctx);
+      return sonuc;
+    } catch (e: any) {
+      const mevcut = await EbelgeSqlRepository.gidenBelgeNoVarMi(belgeNo, ctx).catch(() => true);
+      await EbelgeKaynakRepository.sonuc(k, mevcut ? "KONTROL_GEREKLI" : "HATA", e.message || "İşlem tamamlanamadı.", ctx).catch(() => undefined);
+      throw e;
+    }
   }
 
   /**

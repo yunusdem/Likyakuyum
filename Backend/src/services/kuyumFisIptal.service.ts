@@ -197,7 +197,9 @@ export class KuyumFisIptalService {
     const giden = (kosul: string) =>
       Number(v?.G)
         ? `OUTER APPLY (SELECT TOP 1 G.UUID, RTRIM(G.BELGE_NO) BELGE_NO, G.BELGE_TURU GIDEN_TURU, G.GONDERIM_DURUMU, G.ICE_RESPONSE_MESAJ
-             FROM dbo.TODVZ_EBELGE_GIDEN G WHERE ${kosul} ORDER BY G.OLUSTURMA_TARIHI DESC) G`
+             FROM dbo.TODVZ_EBELGE_GIDEN G WHERE ${kosul}
+             -- Faturası ve e-İrsaliyesi olan fişte iptal edilecek belge faturadır (docs/NUMARATOR_YOL_HARITASI.md N3)
+             ORDER BY CASE WHEN G.BELGE_TURU='EIrsaliye' THEN 1 ELSE 0 END, G.OLUSTURMA_TARIHI DESC) G`
         : `OUTER APPLY (SELECT CAST(NULL AS varchar(60)) UUID, CAST(NULL AS varchar(40)) BELGE_NO, CAST(NULL AS varchar(30)) GIDEN_TURU,
              CAST(NULL AS varchar(20)) GONDERIM_DURUMU, CAST(NULL AS nvarchar(1000)) ICE_RESPONSE_MESAJ) G`;
     const kaynak = Number(v?.K)
@@ -210,7 +212,7 @@ export class KuyumFisIptalService {
             SELECT CAST(ISNULL(S.IPTAL,0) AS int) IPTAL, S.TIP, RTRIM(S.VERGI_KIMLIK_NO) VKN, ISNULL(S.E_FATURA_DURUMU,0) ESKI_DURUM, A.ANAHTAR,
                    CAST(CASE WHEN ${gayriResmiSql("S.ISTATISTIK_ID")} THEN 1 ELSE 0 END AS int) GAYRI_RESMI, G.*, R.*
             FROM dbo.TODVZ_SARRAF_FISI S
-            CROSS APPLY (SELECT CONCAT('0:',S.SARRAF_FISI_ID,':',CASE WHEN S.TIP=0 THEN 3 WHEN S.BELGE_TURU=2 THEN 2 ELSE 1 END) ANAHTAR) A
+            CROSS APPLY (SELECT CONCAT('0:',S.SARRAF_FISI_ID,':',CASE WHEN S.TIP=0 THEN 3 ELSE 1 END) ANAHTAR) A
             ${giden(`G.KAYNAK_FIS_ID LIKE CONCAT('0:',S.SARRAF_FISI_ID,':%')`)}
             ${kaynak}
             WHERE S.SARRAF_FISI_ID=@ID`)
