@@ -17,6 +17,9 @@ import {
  * Kullanıcı kartı menü yetkileri (docs/YETKI_VE_VEZNE_YOL_HARITASI.md §4.1). Eski programla aynı biçim: her kolon bir harf
  * listesidir (ör. 'ABCDEF' → menünün A…F maddeleri). Kutular menünün özgün harfleriyle (DashboardRoute) çizilir;
  * menüde olmayan harfler (eski programın bizde bulunmayan maddeleri) kayıtta korunur.
+ * "Ana menü" her bölümün kapısıdır: orada kapalı bölümün maddeleri işlemez. Bu yüzden bölümden madde açılınca ana menüdeki
+ * harfi de açılır, ana menüde kapalı bölüm "Kapalı" görünür (12.12.2026: "Ana menü Yok + Vezne 2/16" kartında kullanıcı boş
+ * menü görüyor, ekran ise maddeleri açık gösteriyordu).
  */
 
 interface Madde {
@@ -30,6 +33,8 @@ interface Bolum {
   alan: MenuYetkiAlani;
   baslik: string;
   maddeler: Madde[];
+  /** Bölümün "Ana menü"deki harfi ("Ana menü" bölümünün kendisinde yok) */
+  anaHarf?: string;
 }
 
 const harfsiz = (ad?: string) => String(ad || "").replace(/^\s*[A-ZÇĞİÖŞÜ]\s*-\s*/, "");
@@ -49,7 +54,7 @@ const bolumler = (): Bolum[] => {
       const bagli = BAGLI_MADDELER[ana.key]?.[h];
       maddeler.push({ harf: h, ad: harfsiz(oge.name || oge.title), ...(bagli || !MENU_HARFLERI.includes(h) ? { bagli: bagli || "" } : {}) });
     }
-    liste.push({ alan: a.alan, baslik: harfsiz(ana.title), maddeler });
+    liste.push({ alan: a.alan, baslik: harfsiz(ana.title), maddeler, anaHarf: a.harf });
   }
   return [{ alan: "mainMenu", baslik: "Ana menü", maddeler: anaMaddeler }, ...liste];
 };
@@ -62,14 +67,26 @@ export const MenuYetkileriAlani: React.FC<{
   const liste = useMemo(bolumler, []);
   const [acik, setAcik] = useState<MenuYetkiAlani | null>(null);
 
+  const anaHarfleri = liste[0].maddeler.map((m) => m.harf);
+  const anaListe = harfListesi(deger.mainMenu);
+  const anaAcik = (h?: string) => !h || anaListe === null || anaListe.has(h);
+  const anaAc = (h: string) =>
+    degistir("mainMenu", harfListesiYaz(deger.mainMenu, anaHarfleri, anaHarfleri.filter((x) => x === h || anaAcik(x))));
+
   return (
     <div className="d-flex flex-column gap-1">
       {liste.map((b) => {
         const menuHarfleri = b.maddeler.filter((m) => m.bagli === undefined).map((m) => m.harf);
         const l = harfListesi(deger[b.alan]);
-        const secili = (h: string) => l === null || l.has(h);
-        const seciliSayi = menuHarfleri.filter(secili).length;
-        const yaz = (secim: string[]) => degistir(b.alan, harfListesiYaz(deger[b.alan], menuHarfleri, secim));
+        const kapali = !anaAcik(b.anaHarf);
+        const kayitliSayi = menuHarfleri.filter((h) => l === null || l.has(h)).length;
+        // Ana menüde kapalı bölümün kayıtlı maddeleri işlemez: kutular gerçek durumu (kapalı) gösterir
+        const secili = (h: string) => !kapali && (l === null || l.has(h));
+        const seciliSayi = kapali ? 0 : kayitliSayi;
+        const yaz = (secim: string[]) => {
+          degistir(b.alan, harfListesiYaz(deger[b.alan], menuHarfleri, secim));
+          if (kapali && b.anaHarf && secim.length) anaAc(b.anaHarf);
+        };
         const tumu = seciliSayi === menuHarfleri.length;
         return (
           <div key={b.alan} className="border rounded bg-white">
@@ -79,8 +96,15 @@ export const MenuYetkileriAlani: React.FC<{
                 {acik === b.alan ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
               </Button>
               <span className="small fw-semibold flex-grow-1 text-truncate" title={b.baslik}>{b.baslik}</span>
+              {/* Kayıtlı maddesi olan kapalı bölüm: seçimi bozmadan ana menüden açar */}
+              {kapali && kayitliSayi > 0 && !kilitli && (
+                <Button variant="link" size="sm" className="p-0 small" title="Ana menüde kapalı olduğu için işlemiyor; kayıtlı seçimle açar"
+                  onClick={() => anaAc(b.anaHarf!)}>
+                  Aç ({kayitliSayi === menuHarfleri.length ? "Tümü" : `${kayitliSayi}/${menuHarfleri.length}`})
+                </Button>
+              )}
               <Badge bg={tumu ? "success" : seciliSayi ? "warning" : "secondary"} text={seciliSayi && !tumu ? "dark" : undefined} className="fw-semibold">
-                {tumu ? "Tümü" : seciliSayi ? `${seciliSayi}/${menuHarfleri.length}` : "Yok"}
+                {tumu ? "Tümü" : seciliSayi ? `${seciliSayi}/${menuHarfleri.length}` : kapali && kayitliSayi ? "Kapalı" : "Yok"}
               </Badge>
               <Form.Check type="checkbox" id={`menu-tumu-${b.alan}`} title="Tümü" checked={tumu} disabled={kilitli}
                 onChange={(e) => yaz(e.target.checked ? menuHarfleri : [])} />
