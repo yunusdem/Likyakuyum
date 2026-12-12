@@ -44,6 +44,7 @@ export const corsOptions = {
         "X-Db-Name",
         "X-Db-User",
         "X-Db-Password",
+        "X-Servis-Bileti",
     ],
     exposedHeaders: [
         "Content-Range",
@@ -53,6 +54,7 @@ export const corsOptions = {
         "x-db-name",
         "x-db-user",
         "x-db-password",
+        "X-Servis-Bileti",
     ],
     maxAge: 86400, // 24 hours
 };

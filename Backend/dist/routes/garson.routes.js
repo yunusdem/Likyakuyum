@@ -16,6 +16,7 @@ import { manifestMusteriNo, uygulamaManifesti } from "../services/adisyon/uygula
 import { QrMenuService } from "../services/adisyon/qrMenu.service.js";
 import { gorselIstegi } from "../services/adisyon/urunGorseli.js";
 import { resimGonder } from "../controllers/qrMenu.controller.js";
+import { SilmeDuraklama } from "../services/servis/silmeDuraklama.js";
 /**
  * Garson adresi uçları (docs/TICARI_ADISYON_YOL_HARITASI.md, TA23, D4; §11 G1–G4): kendi kimlik doğrulaması (garson jetonu; giriş
  * garson kartına bağlı kullanıcının adı + şifresiyle). Personel oturumu (normal giriş) istemez. Garson yalnız masaları, paket / gel-al
@@ -45,7 +46,7 @@ router.use((req, _res, next) => {
     const h = String(req.headers.authorization || "");
     if (!h.startsWith("Bearer "))
         return next(ApiError.unauthorized("Garson girişi gerekli."));
-    GarsonAuthService.baglam(h.slice(7)).then((b) => { req.garson = b; next(); }).catch(next);
+    GarsonAuthService.baglam(h.slice(7)).then((b) => { req.garson = b; next(SilmeDuraklama.cihazEngeli(req.method, req.originalUrl, req.path, b.ctx)); }).catch(next);
 });
 /**
  * Garson yalnız açık masa adisyonlarını görür ve işler (TA23; 26.11.2026 denetimi): kimlik deneyerek kapanmış / iptal adisyonlar

@@ -16,6 +16,7 @@ import { EDovizOnKontrolHatasi, edovizBelgeDurumu, edovizIptalDurumu, getEDovizS
 import { toBase64 } from "./ice/ubl/invoiceBuilder.js";
 import { DestekOlay } from "./destek/destekOlay.js";
 import { kopyaKaydet } from "./firmaKlasoru.js";
+import { SilmeDuraklama } from "./servis/silmeDuraklama.js";
 /** Kullanıcıya "Gönderildi" gösterilen, arka planda sonucu beklenen durumlar */
 export const ASKIDAKI_DURUMLAR = ["KUYRUKTA", "GONDERILIYOR", "BELIRSIZ", "ONAYLANIYOR"];
 const MAKS_DENEME = 5;
@@ -324,6 +325,9 @@ export class EbelgeKuyrukService {
                 if (!z)
                     this.zamanlar.set(anahtar, (z = { sonraki: 0, sonTarama: 0, uyandirildi: false }));
                 if (simdi < z.sonraki)
+                    continue;
+                // Veritabanında servis silmesi sürüyor: silinmekte olan fiş GİB'e gitmesin, iş silme bitince sürer (V30)
+                if (SilmeDuraklama.suruyorMu(ctx.dbServer, ctx.dbName))
                     continue;
                 z.uyandirildi = false;
                 try {

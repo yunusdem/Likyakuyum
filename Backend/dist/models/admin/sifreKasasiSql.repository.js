@@ -51,6 +51,13 @@ export class SifreKasasiSqlRepository {
         else if (tur === "MOBIL") {
             s = (await req.query(`SELECT NULL AS FIRMA_ID, KULLANICI_ADI, SIFRE_OZET AS SIFRE_HASH FROM dbo.ADM_MOBIL_KULLANICI WHERE MOBIL_KULLANICI_ID = @id`)).recordset[0];
         }
+        else if (tur === "SERVIS") {
+            // Müşteri numarası başına tek servis şifresi (docs/VERI_SILME_SERVIS_YOL_HARITASI.md V12, V17)
+            s = (await req.query(`
+          SELECT (SELECT TOP 1 F.FIRMA_ID FROM dbo.ADM_FIRMA F WHERE F.MUSTERI_NO = S.MUSTERI_NO AND F.DURUM <> 'SILINDI' ORDER BY F.FIRMA_ID DESC) AS FIRMA_ID,
+                 'Servis şifresi' AS KULLANICI_ADI, S.SIFRE_HASH
+          FROM dbo.ADM_SERVIS_SIFRE S WHERE S.SERVIS_SIFRE_ID = @id`)).recordset[0];
+        }
         else {
             s = (await req.query(`SELECT NULL AS FIRMA_ID, KULLANICI_ADI, SIFRE_HASH FROM dbo.ADM_DESTEK_PERSONEL WHERE PERSONEL_ID = @id AND ADMIN_ID IS NULL`)).recordset[0];
         }
@@ -67,7 +74,8 @@ export class SifreKasasiSqlRepository {
         const v = (await pool.request().query(`
         SELECT CASE WHEN OBJECT_ID('dbo.ADM_MOBIL_KULLANICI') IS NULL OR OBJECT_ID('dbo.ADM_MOBIL_ERISIM') IS NULL THEN 0 ELSE 1 END AS MOBIL,
                CASE WHEN OBJECT_ID('dbo.ADM_DESTEK_PERSONEL') IS NULL THEN 0 ELSE 1 END AS DESTEK,
-               CASE WHEN OBJECT_ID('dbo.ADM_SIFRE_KASASI') IS NULL THEN 0 ELSE 1 END AS KASA`)).recordset[0];
+               CASE WHEN OBJECT_ID('dbo.ADM_SIFRE_KASASI') IS NULL THEN 0 ELSE 1 END AS KASA,
+               CASE WHEN OBJECT_ID('dbo.ADM_SERVIS_SIFRE') IS NULL THEN 0 ELSE 1 END AS SERVIS`)).recordset[0];
         const kasa = Number(v?.KASA) === 1;
         if (kasa) {
             kasaVar = true;
@@ -105,6 +113,19 @@ export class SifreKasasiSqlRepository {
         FROM dbo.ADM_DESTEK_PERSONEL P
         WHERE P.ADMIN_ID IS NULL`);
         }
+        if (Number(v?.SERVIS) === 1 && (!f.tur || f.tur === "SERVIS")) {
+            // Firma süzgecinde: o firmanın müşteri numarasının şifresi (R, A ve yıllar ortak)
+            parcalar.push(`
+        SELECT CAST('SERVIS' AS VARCHAR(10)), S.SERVIS_SIFRE_ID, F1.FIRMA_ID, ${m("F1.FIRMA_KODU", 20)}, ${m("F1.UNVAN")},
+               (SELECT COUNT(*) FROM dbo.ADM_FIRMA F WHERE F.MUSTERI_NO = S.MUSTERI_NO AND F.DURUM <> 'SILINDI'),
+               ${m("S.MUSTERI_NO", 20)}, CAST(N'Servis şifresi' AS NVARCHAR(50)) COLLATE DATABASE_DEFAULT, NULL, CAST('AKTIF' AS VARCHAR(12)), 0,
+               CAST(S.SIFRE_DEGISMELI AS INT), S.SON_GIRIS
+        FROM dbo.ADM_SERVIS_SIFRE S
+        OUTER APPLY (SELECT TOP 1 F.FIRMA_ID, F.FIRMA_KODU, F.UNVAN FROM dbo.ADM_FIRMA F
+                     WHERE F.MUSTERI_NO = S.MUSTERI_NO AND F.DURUM <> 'SILINDI'
+                     ORDER BY CASE WHEN F.FIRMA_ID = @firmaId THEN 0 ELSE 1 END, F.FIRMA_ID DESC) F1
+        WHERE @firmaId IS NULL OR S.MUSTERI_NO = (SELECT F.MUSTERI_NO FROM dbo.ADM_FIRMA F WHERE F.FIRMA_ID = @firmaId)`);
+        }
         if (!parcalar.length)
             return { satirlar: [], kasaVar: kasa };
         const arama = (f.arama || "").trim();
@@ -117,7 +138,7 @@ export class SifreKasasiSqlRepository {
         ${kasa ? "LEFT JOIN dbo.ADM_SIFRE_KASASI S ON S.TUR = X.TUR AND S.KAYIT_ID = X.KAYIT_ID" : ""}
         WHERE @arama IS NULL OR X.KULLANICI_ADI LIKE @arama OR X.AD_SOYAD LIKE @arama OR X.FIRMA_UNVAN LIKE @arama
               OR X.FIRMA_KODU LIKE @arama OR X.MUSTERI_NO LIKE @arama
-        ORDER BY CASE X.TUR WHEN 'FIRMA' THEN 0 WHEN 'MOBIL' THEN 1 ELSE 2 END, X.FIRMA_UNVAN, X.KULLANICI_ADI
+        ORDER BY CASE X.TUR WHEN 'FIRMA' THEN 0 WHEN 'SERVIS' THEN 1 WHEN 'MOBIL' THEN 2 ELSE 3 END, X.FIRMA_UNVAN, X.KULLANICI_ADI
       `);
         const satirlar = r.recordset.map((s) => ({
             tur: s.TUR,

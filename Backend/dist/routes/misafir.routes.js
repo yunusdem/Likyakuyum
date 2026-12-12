@@ -6,6 +6,7 @@ import { ApiError } from "../utils/ApiError.js";
 import { QrMenuService } from "../services/adisyon/qrMenu.service.js";
 import { gorselIstegi } from "../services/adisyon/urunGorseli.js";
 import { resimGonder } from "../controllers/qrMenu.controller.js";
+import { SilmeDuraklama } from "../services/servis/silmeDuraklama.js";
 /**
  * Masadaki misafir uçları (docs/TICARI_ADISYON_YOL_HARITASI.md §11, M1–M8): kendi jetonu (masa PIN'iyle alınır); personel / garson
  * oturumu istemez. Misafir yalnız kendi adisyonunu görür, menüden sipariş verir, hesap ister, garson çağırır.
@@ -24,7 +25,7 @@ router.use((req, _res, next) => {
     const h = String(req.headers.authorization || "");
     if (!h.startsWith("Bearer "))
         return next(ApiError.unauthorized("Masa PIN'iyle giriş gerekli."));
-    M.baglam(h.slice(7)).then((b) => { req.misafir = b; next(); }).catch(next);
+    M.baglam(h.slice(7)).then((b) => { req.misafir = b; next(SilmeDuraklama.cihazEngeli(req.method, req.originalUrl, req.path, b.ctx)); }).catch(next);
 });
 router.get("/ben", sar(async (req) => M.ozet(mb(req))));
 router.get("/menu", sar(async (req) => M.menu(mb(req))));

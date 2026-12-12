@@ -135,6 +135,7 @@ export interface SaveSarrafFisDto {
   bankaAciklama?: string | null;
   istatistikId?: number | null;
   istatistikKodu?: string | null;
+  resetNumbers?: boolean;
   satirlar: SarrafFisSatiriDto[];
   odemeSatirlari: OdemeSatiriDto[];
 }
@@ -632,8 +633,9 @@ export class SarrafFisSqlRepository {
       return dt || new Date();
     };
 
-    const rawSeriNo = (dto.seriNo || "").trim();
-    const rawBelgeNo = (dto.belgeNo || dto.irsaliyeNo || dto.fisNo || "").trim();
+    const isResetNumbers = Boolean(dto.resetNumbers);
+    const rawSeriNo = isResetNumbers ? "" : (dto.seriNo || "").trim();
+    const rawBelgeNo = isResetNumbers ? "" : (dto.belgeNo || dto.irsaliyeNo || dto.fisNo || "").trim();
 
     let effectiveSeriNo: string | null = null;
     if (rawSeriNo && /\d/.test(rawSeriNo)) {
@@ -902,6 +904,496 @@ export class SarrafFisSqlRepository {
         SELECT TOP 1 @EFFECTIVE_FAVORI_PARA_ID = PARA_ID FROM TODVZ_PARA ORDER BY SIRA_NO, PARA_ID;
       END;
 
+      -- İstatistik Kodu -> Fiş Dizayn Tipi (0..3) çözümlemesi (Seri No ve Belge No üretiminden önce)
+      DECLARE @CALC_FIS_DIZAYN_TIPI INT = 0;
+      IF (@IN_ISTATISTIK_ID IS NULL AND @IN_ISTATISTIK_KODU IS NOT NULL AND LEN(LTRIM(RTRIM(@IN_ISTATISTIK_KODU))) > 0)
+      BEGIN
+        SELECT TOP 1 @IN_ISTATISTIK_ID = ISTATISTIK_ID
+        FROM [dbo].[TODVZ_ISTATISTIK] WITH (NOLOCK)
+        WHERE LTRIM(RTRIM(KOD)) = LTRIM(RTRIM(@IN_ISTATISTIK_KODU));
+      END;
+      IF (@IN_ISTATISTIK_ID IS NOT NULL)
+      BEGIN
+        SELECT @CALC_FIS_DIZAYN_TIPI = ISNULL(FIS_DIZAYN_TIPI, 0)
+        FROM [dbo].[TODVZ_ISTATISTIK] WITH (NOLOCK)
+        WHERE ISTATISTIK_ID = @IN_ISTATISTIK_ID;
+      END;
+
+      -- 1. SERİ NO (FIS_NO) Otomatik Atama (Sarraf'a özel ayrı seri no: Alış #1..#4 -> TUR 29..32, Satış #1..#4 -> TUR 33..36; yoksa genel Alış/Satış seri no fallback)
+      -- SODVZ_SARRAF_FISI_KAYDET öncesinde üretilir ki SP içindeki eski TUR 22..26 mantığı üzerine yazmasın.
+      IF (@OUT_FIS_NO IS NULL OR LEN(LTRIM(RTRIM(@OUT_FIS_NO))) = 0)
+      BEGIN
+        DECLARE @SARRAF_BASE_TUR INT = CASE @IN_TIP WHEN 0 THEN 29 ELSE 33 END;
+        DECLARE @SARRAF_NUM_TUR INT = @SARRAF_BASE_TUR + ISNULL(@CALC_FIS_DIZAYN_TIPI, 0);
+        IF OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @SARRAF_NUM_TUR)
+        BEGIN
+          IF EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @SARRAF_BASE_TUR)
+            SET @SARRAF_NUM_TUR = @SARRAF_BASE_TUR;
+          ELSE IF EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR BETWEEN @SARRAF_BASE_TUR AND (@SARRAF_BASE_TUR + 3))
+            SELECT TOP 1 @SARRAF_NUM_TUR = TUR FROM TODVZ_NUMERATOR WHERE TUR BETWEEN @SARRAF_BASE_TUR AND (@SARRAF_BASE_TUR + 3) ORDER BY TUR ASC;
+          ELSE IF EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = (@IN_TIP * 4 + ISNULL(@CALC_FIS_DIZAYN_TIPI, 0)))
+            SET @SARRAF_NUM_TUR = @IN_TIP * 4 + ISNULL(@CALC_FIS_DIZAYN_TIPI, 0);
+          ELSE IF EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @IN_TIP * 4)
+            SET @SARRAF_NUM_TUR = @IN_TIP * 4;
+          ELSE IF EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR BETWEEN (@IN_TIP * 4) AND (@IN_TIP * 4 + 3))
+            SELECT TOP 1 @SARRAF_NUM_TUR = TUR FROM TODVZ_NUMERATOR WHERE TUR BETWEEN (@IN_TIP * 4) AND (@IN_TIP * 4 + 3) ORDER BY TUR ASC;
+        END;
+
+        DECLARE @NUM_YAZICI_ID INT = NULL;
+        IF OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL
+        BEGIN
+          SELECT TOP 1 @NUM_YAZICI_ID = YAZICI_ID
+          FROM TODVZ_NUMERATOR
+          WHERE TUR = @SARRAF_NUM_TUR
+          ORDER BY CASE WHEN YAZICI_ID IS NOT NULL AND YAZICI_ID > 0 THEN 0 ELSE 1 END, YAZICI_ID DESC;
+        END;
+
+        DECLARE @GEN_FIS_NO VARCHAR(20) = NULL;
+        DECLARE @GEN_ONEK VARCHAR(50) = NULL;
+        DECLARE @GEN_SIFIR BIT = 1;
+        DECLARE @GEN_RET INT = 0;
+
+        IF OBJECT_ID('SODVZ_NUMERATOR_URET') IS NOT NULL
+        BEGIN
+          BEGIN TRY
+            EXEC @GEN_RET = SODVZ_NUMERATOR_URET @SARRAF_NUM_TUR, @GEN_FIS_NO OUTPUT, @NUM_YAZICI_ID, 1, @GEN_ONEK OUTPUT, @GEN_SIFIR OUTPUT;
+          END TRY
+          BEGIN CATCH
+          END CATCH;
+
+          IF (@GEN_FIS_NO IS NULL OR LEN(LTRIM(RTRIM(@GEN_FIS_NO))) = 0) AND @NUM_YAZICI_ID IS NOT NULL
+          BEGIN
+            BEGIN TRY
+              EXEC @GEN_RET = SODVZ_NUMERATOR_URET @SARRAF_NUM_TUR, @GEN_FIS_NO OUTPUT, NULL, 1, @GEN_ONEK OUTPUT, @GEN_SIFIR OUTPUT;
+            END TRY
+            BEGIN CATCH
+            END CATCH;
+          END;
+
+          IF (@GEN_FIS_NO IS NULL OR LEN(LTRIM(RTRIM(@GEN_FIS_NO))) = 0) AND @SARRAF_NUM_TUR <> @SARRAF_BASE_TUR
+          BEGIN
+            DECLARE @BASE_TUR INT = @SARRAF_BASE_TUR;
+            DECLARE @BASE_YAZICI_ID INT = NULL;
+            IF OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL
+              SELECT TOP 1 @BASE_YAZICI_ID = YAZICI_ID FROM TODVZ_NUMERATOR WHERE TUR = @BASE_TUR ORDER BY CASE WHEN YAZICI_ID IS NOT NULL THEN 0 ELSE 1 END, YAZICI_ID DESC;
+            BEGIN TRY
+              EXEC @GEN_RET = SODVZ_NUMERATOR_URET @BASE_TUR, @GEN_FIS_NO OUTPUT, @BASE_YAZICI_ID, 1, @GEN_ONEK OUTPUT, @GEN_SIFIR OUTPUT;
+            END TRY
+            BEGIN CATCH
+            END CATCH;
+          END;
+        END;
+
+        -- Prosedürden üretilemediyse TODVZ_NUMERATOR tablosundan doğrudan üret ve sayacı artır
+        IF (@GEN_FIS_NO IS NULL OR LEN(LTRIM(RTRIM(@GEN_FIS_NO))) = 0) AND OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL
+        BEGIN
+          DECLARE @N_ONEK VARCHAR(50) = NULL;
+          DECLARE @N_BASLANGIC BIGINT = NULL;
+          DECLARE @N_UZUNLUK INT = 10;
+          DECLARE @N_SIFIR BIT = 1;
+          DECLARE @N_TUR INT = @SARRAF_NUM_TUR;
+          DECLARE @N_YAZICI_ID INT = NULL;
+
+          SELECT TOP 1
+            @N_ONEK = ONEK,
+            @N_BASLANGIC = BASLANGIC,
+            @N_UZUNLUK = ISNULL(UZUNLUK, 10),
+            @N_SIFIR = ISNULL(ONUNE_SIFIR_KOY, 1),
+            @N_YAZICI_ID = YAZICI_ID
+          FROM TODVZ_NUMERATOR
+          WHERE TUR = @SARRAF_NUM_TUR
+          ORDER BY CASE WHEN YAZICI_ID IS NOT NULL THEN 0 ELSE 1 END, YAZICI_ID DESC;
+
+          IF @N_BASLANGIC IS NULL
+          BEGIN
+            SET @N_TUR = @SARRAF_BASE_TUR;
+            SELECT TOP 1
+              @N_ONEK = ONEK,
+              @N_BASLANGIC = BASLANGIC,
+              @N_UZUNLUK = ISNULL(UZUNLUK, 10),
+              @N_SIFIR = ISNULL(ONUNE_SIFIR_KOY, 1),
+              @N_YAZICI_ID = YAZICI_ID
+            FROM TODVZ_NUMERATOR
+            WHERE TUR = @N_TUR
+            ORDER BY CASE WHEN YAZICI_ID IS NOT NULL THEN 0 ELSE 1 END, YAZICI_ID DESC;
+          END;
+
+          IF @N_BASLANGIC IS NOT NULL
+          BEGIN
+            UPDATE TODVZ_NUMERATOR
+            SET BASLANGIC = @N_BASLANGIC + 1
+            WHERE TUR = @N_TUR AND ((@N_YAZICI_ID IS NULL AND YAZICI_ID IS NULL) OR YAZICI_ID = @N_YAZICI_ID);
+
+            DECLARE @N_PAD_LEN INT = @N_UZUNLUK - LEN(LTRIM(RTRIM(ISNULL(@N_ONEK, ''))));
+            IF @N_PAD_LEN < 1 SET @N_PAD_LEN = 1;
+
+            DECLARE @N_NUM_STR VARCHAR(20) = ISNULL(TRY_CAST(@N_BASLANGIC AS VARCHAR(20)), '');
+            IF @N_SIFIR = 1 AND LEN(@N_NUM_STR) < @N_PAD_LEN
+              SET @N_NUM_STR = REPLICATE('0', @N_PAD_LEN - LEN(@N_NUM_STR)) + @N_NUM_STR;
+
+            SET @GEN_ONEK = LTRIM(RTRIM(ISNULL(@N_ONEK, '')));
+            SET @GEN_SIFIR = @N_SIFIR;
+            SET @GEN_FIS_NO = LEFT(@GEN_ONEK + @N_NUM_STR, 20);
+          END;
+        END;
+
+        -- Önde 0 koyma aktifse ve rakam kısmı 0 ile başlıyorsa ilk haneyi Fiş Dizayn Tipi yap
+        IF @GEN_FIS_NO IS NOT NULL AND LEN(LTRIM(RTRIM(@GEN_FIS_NO))) > 0
+        BEGIN
+          SET @GEN_FIS_NO = LTRIM(RTRIM(@GEN_FIS_NO));
+          IF @GEN_SIFIR = 1
+          BEGIN
+            DECLARE @SF_ONEK VARCHAR(50) = LTRIM(RTRIM(ISNULL(@GEN_ONEK, '')));
+            DECLARE @SF_NUM VARCHAR(50) = CASE
+              WHEN LEN(@SF_ONEK) > 0 AND LEFT(@GEN_FIS_NO, LEN(@SF_ONEK)) = @SF_ONEK
+                THEN SUBSTRING(@GEN_FIS_NO, LEN(@SF_ONEK) + 1, 50)
+              ELSE @GEN_FIS_NO
+            END;
+            IF LEN(@SF_NUM) > 1 AND LEFT(@SF_NUM, 1) = '0'
+            BEGIN
+              SET @SF_NUM = CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@SF_NUM, 2, 50);
+              SET @GEN_FIS_NO = LEFT(@SF_ONEK + @SF_NUM, 20);
+            END;
+          END;
+        END
+        ELSE
+        BEGIN
+          -- Numaratörde hiç yoksa son kayıttan türet
+          DECLARE @SON_FIS_NO VARCHAR(20) = NULL;
+          SELECT TOP 1 @SON_FIS_NO = RTRIM(FIS_NO)
+          FROM TODVZ_SARRAF_FISI
+          WHERE TIP = @IN_TIP AND FIS_NO IS NOT NULL AND LEN(RTRIM(FIS_NO)) > 0
+          ORDER BY SARRAF_FISI_ID DESC;
+
+          DECLARE @DEF_ONEK VARCHAR(5) = CASE WHEN @IN_TIP = 0 THEN 'A' ELSE 'S' END;
+          IF @SON_FIS_NO IS NOT NULL
+          BEGIN
+            DECLARE @DIGITS VARCHAR(30) = '';
+            DECLARE @PREFIX VARCHAR(30) = '';
+            DECLARE @P_IDX INT = 1;
+            WHILE @P_IDX <= LEN(@SON_FIS_NO)
+            BEGIN
+              DECLARE @CH CHAR(1) = SUBSTRING(@SON_FIS_NO, @P_IDX, 1);
+              IF @CH LIKE '[0-9]'
+                SET @DIGITS = @DIGITS + @CH;
+              ELSE IF LEN(@DIGITS) = 0
+                SET @PREFIX = @PREFIX + @CH;
+              SET @P_IDX = @P_IDX + 1;
+            END;
+            IF LEN(@DIGITS) > 0
+            BEGIN
+              DECLARE @NEXT_VAL BIGINT = ISNULL(TRY_CAST(@DIGITS AS BIGINT), 0) + 1;
+              DECLARE @NEXT_STR VARCHAR(30) = ISNULL(TRY_CAST(@NEXT_VAL AS VARCHAR(30)), '');
+              IF LEN(@NEXT_STR) < LEN(@DIGITS)
+                SET @NEXT_STR = REPLICATE('0', LEN(@DIGITS) - LEN(@NEXT_STR)) + @NEXT_STR;
+              IF LEN(@NEXT_STR) > 1 AND LEFT(@NEXT_STR, 1) = '0'
+                SET @NEXT_STR = CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@NEXT_STR, 2, 30);
+              SET @GEN_FIS_NO = LEFT((CASE WHEN LEN(@PREFIX) > 0 THEN @PREFIX ELSE @DEF_ONEK END) + @NEXT_STR, 20);
+            END
+            ELSE
+              SET @GEN_FIS_NO = @DEF_ONEK + CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + '00000001';
+          END
+          ELSE
+            SET @GEN_FIS_NO = @DEF_ONEK + CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + '00000001';
+        END;
+
+        -- Çakışma kontrolü (numaratör geri kalmışsa çakışmayan ilk numaraya ilerle)
+        DECLARE @SF_RETRY INT = 0;
+        WHILE @SF_RETRY < 200 AND @GEN_FIS_NO IS NOT NULL
+          AND EXISTS (SELECT 1 FROM TODVZ_SARRAF_FISI WHERE RTRIM(FIS_NO) = LTRIM(RTRIM(@GEN_FIS_NO)) AND (@OUT_SARRAF_FISI_ID IS NULL OR SARRAF_FISI_ID <> @OUT_SARRAF_FISI_ID))
+        BEGIN
+          SET @SF_RETRY = @SF_RETRY + 1;
+          DECLARE @PREV_SF VARCHAR(20) = LTRIM(RTRIM(@GEN_FIS_NO));
+          DECLARE @NEXT_SF VARCHAR(20) = NULL;
+          IF OBJECT_ID('SODVZ_NUMERATOR_URET') IS NOT NULL
+          BEGIN
+            BEGIN TRY
+              EXEC @GEN_RET = SODVZ_NUMERATOR_URET @SARRAF_NUM_TUR, @NEXT_SF OUTPUT, @NUM_YAZICI_ID, 1, @GEN_ONEK OUTPUT, @GEN_SIFIR OUTPUT;
+            END TRY
+            BEGIN CATCH
+            END CATCH;
+          END;
+          IF @NEXT_SF IS NOT NULL AND LEN(LTRIM(RTRIM(@NEXT_SF))) > 0 AND LTRIM(RTRIM(@NEXT_SF)) <> @PREV_SF
+          BEGIN
+            SET @GEN_FIS_NO = LTRIM(RTRIM(@NEXT_SF));
+            IF @GEN_SIFIR = 1
+            BEGIN
+              DECLARE @SFR_ONEK VARCHAR(50) = LTRIM(RTRIM(ISNULL(@GEN_ONEK, '')));
+              DECLARE @SFR_NUM VARCHAR(50) = CASE
+                WHEN LEN(@SFR_ONEK) > 0 AND LEFT(@GEN_FIS_NO, LEN(@SFR_ONEK)) = @SFR_ONEK
+                  THEN SUBSTRING(@GEN_FIS_NO, LEN(@SFR_ONEK) + 1, 50)
+                ELSE @GEN_FIS_NO
+              END;
+              IF LEN(@SFR_NUM) > 1 AND LEFT(@SFR_NUM, 1) = '0'
+              BEGIN
+                SET @SFR_NUM = CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@SFR_NUM, 2, 50);
+                SET @GEN_FIS_NO = LEFT(@SFR_ONEK + @SFR_NUM, 20);
+              END;
+            END;
+          END
+          ELSE
+          BEGIN
+            DECLARE @R_DIGITS VARCHAR(30) = '';
+            DECLARE @R_PREFIX VARCHAR(30) = '';
+            DECLARE @R_I INT = 1;
+            WHILE @R_I <= LEN(@PREV_SF)
+            BEGIN
+              DECLARE @R_CH CHAR(1) = SUBSTRING(@PREV_SF, @R_I, 1);
+              IF @R_CH LIKE '[0-9]' SET @R_DIGITS = @R_DIGITS + @R_CH;
+              ELSE IF LEN(@R_DIGITS) = 0 SET @R_PREFIX = @R_PREFIX + @R_CH;
+              SET @R_I = @R_I + 1;
+            END;
+            IF LEN(@R_DIGITS) > 0
+            BEGIN
+              DECLARE @R_NEXT VARCHAR(30) = CAST((ISNULL(TRY_CAST(@R_DIGITS AS BIGINT), 0) + 1) AS VARCHAR(30));
+              IF LEN(@R_NEXT) < LEN(@R_DIGITS)
+                SET @R_NEXT = REPLICATE('0', LEN(@R_DIGITS) - LEN(@R_NEXT)) + @R_NEXT;
+              SET @GEN_FIS_NO = LEFT(@R_PREFIX + @R_NEXT, 20);
+            END
+            ELSE BREAK;
+          END;
+        END;
+
+        SET @OUT_FIS_NO = LTRIM(RTRIM(@GEN_FIS_NO));
+      END;
+
+      -- 2. BELGE NO (IRSALIYE_NO) Otomatik Atama
+      -- Alışta (TIP = 0): e-Gider pusulası belge no (TUR 28)
+      -- Satışta (TIP = 1): İstatistik Kodu Fiş Dizayn Tipi'ne göre: 0 -> e-Fatura (TUR 27), 1 -> e-Arşiv (TUR 26), 2 -> e-Gider Pusulası (TUR 28), 3 -> e-İrsaliye (TUR 22)
+      IF (@OUT_IRSALIYE_NO IS NULL OR LEN(LTRIM(RTRIM(@OUT_IRSALIYE_NO))) = 0)
+      BEGIN
+        DECLARE @TARGET_BELGE_TUR INT = CASE
+          WHEN @IN_TIP = 0 THEN 28  -- Alışta e-Gider pusulası belge no
+          ELSE
+            CASE ISNULL(@CALC_FIS_DIZAYN_TIPI, 0)
+              WHEN 0 THEN 27  -- 1- e-Fatura belge no
+              WHEN 1 THEN 26  -- 2- e-Arşiv fatura belge no
+              WHEN 2 THEN 28  -- 3- e-Gider pusulası belge no
+              WHEN 3 THEN 22  -- 4- e-İrsaliye belge no
+              ELSE 27
+            END
+        END;
+
+        IF OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @TARGET_BELGE_TUR)
+        BEGIN
+          IF @IN_TIP = 1
+          BEGIN
+            IF EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = 26)
+              SET @TARGET_BELGE_TUR = 26;
+            ELSE IF EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = 27)
+              SET @TARGET_BELGE_TUR = 27;
+            ELSE IF EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = 9)
+              SET @TARGET_BELGE_TUR = 9;
+          END
+          ELSE
+          BEGIN
+            DECLARE @ALIS_EBELGE_TUR INT = 14 + ISNULL(@CALC_FIS_DIZAYN_TIPI, 0);
+            IF EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = 8)
+              SET @TARGET_BELGE_TUR = 8;
+            ELSE IF EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @ALIS_EBELGE_TUR)
+              SET @TARGET_BELGE_TUR = @ALIS_EBELGE_TUR;
+          END;
+        END;
+
+        DECLARE @BELGE_YAZICI_ID INT = NULL;
+        IF OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL
+        BEGIN
+          SELECT TOP 1 @BELGE_YAZICI_ID = YAZICI_ID
+          FROM TODVZ_NUMERATOR
+          WHERE TUR = @TARGET_BELGE_TUR
+          ORDER BY CASE WHEN YAZICI_ID IS NOT NULL AND YAZICI_ID > 0 THEN 0 ELSE 1 END, YAZICI_ID DESC;
+        END;
+
+        DECLARE @GEN_BELGE_NO VARCHAR(20) = NULL;
+        DECLARE @GEN_B_ONEK VARCHAR(50) = NULL;
+        DECLARE @GEN_B_SIFIR BIT = 1;
+        DECLARE @GEN_B_RET INT = 0;
+
+        IF OBJECT_ID('SODVZ_NUMERATOR_URET') IS NOT NULL
+        BEGIN
+          BEGIN TRY
+            EXEC @GEN_B_RET = SODVZ_NUMERATOR_URET @TARGET_BELGE_TUR, @GEN_BELGE_NO OUTPUT, @BELGE_YAZICI_ID, 1, @GEN_B_ONEK OUTPUT, @GEN_B_SIFIR OUTPUT;
+          END TRY
+          BEGIN CATCH
+          END CATCH;
+
+          IF (@GEN_BELGE_NO IS NULL OR LEN(LTRIM(RTRIM(@GEN_BELGE_NO))) = 0) AND @BELGE_YAZICI_ID IS NOT NULL
+          BEGIN
+            BEGIN TRY
+              EXEC @GEN_B_RET = SODVZ_NUMERATOR_URET @TARGET_BELGE_TUR, @GEN_BELGE_NO OUTPUT, NULL, 1, @GEN_B_ONEK OUTPUT, @GEN_B_SIFIR OUTPUT;
+            END TRY
+            BEGIN CATCH
+            END CATCH;
+          END;
+        END;
+
+        IF (@GEN_BELGE_NO IS NULL OR LEN(LTRIM(RTRIM(@GEN_BELGE_NO))) = 0) AND OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL
+        BEGIN
+          DECLARE @BN_ONEK VARCHAR(50) = NULL;
+          DECLARE @BN_BASLANGIC BIGINT = NULL;
+          DECLARE @BN_UZUNLUK INT = 16;
+          DECLARE @BN_SIFIR BIT = 1;
+          DECLARE @BN_YAZICI_ID INT = NULL;
+
+          SELECT TOP 1
+            @BN_ONEK = ONEK,
+            @BN_BASLANGIC = BASLANGIC,
+            @BN_UZUNLUK = ISNULL(UZUNLUK, 16),
+            @BN_SIFIR = ISNULL(ONUNE_SIFIR_KOY, 1),
+            @BN_YAZICI_ID = YAZICI_ID
+          FROM TODVZ_NUMERATOR
+          WHERE TUR = @TARGET_BELGE_TUR
+          ORDER BY CASE WHEN YAZICI_ID IS NOT NULL THEN 0 ELSE 1 END, YAZICI_ID DESC;
+
+          IF @BN_BASLANGIC IS NOT NULL
+          BEGIN
+            UPDATE TODVZ_NUMERATOR
+            SET BASLANGIC = @BN_BASLANGIC + 1
+            WHERE TUR = @TARGET_BELGE_TUR AND ((@BN_YAZICI_ID IS NULL AND YAZICI_ID IS NULL) OR YAZICI_ID = @BN_YAZICI_ID);
+
+            DECLARE @BN_PAD_LEN INT = @BN_UZUNLUK - LEN(LTRIM(RTRIM(ISNULL(@BN_ONEK, ''))));
+            IF @BN_PAD_LEN < 1 SET @BN_PAD_LEN = 1;
+
+            DECLARE @BN_NUM_STR VARCHAR(20) = ISNULL(TRY_CAST(@BN_BASLANGIC AS VARCHAR(20)), '');
+            IF @BN_SIFIR = 1 AND LEN(@BN_NUM_STR) < @BN_PAD_LEN
+              SET @BN_NUM_STR = REPLICATE('0', @BN_PAD_LEN - LEN(@BN_NUM_STR)) + @BN_NUM_STR;
+
+            SET @GEN_B_ONEK = LTRIM(RTRIM(ISNULL(@BN_ONEK, '')));
+            SET @GEN_B_SIFIR = @BN_SIFIR;
+            SET @GEN_BELGE_NO = LEFT(@GEN_B_ONEK + @BN_NUM_STR, 20);
+          END;
+        END;
+
+        -- Önde 0 koyma aktifse ve rakam kısmı 0 ile başlıyorsa ilk haneyi Fiş Dizayn Tipi yap
+        IF @GEN_BELGE_NO IS NOT NULL AND LEN(LTRIM(RTRIM(@GEN_BELGE_NO))) > 0
+        BEGIN
+          SET @GEN_BELGE_NO = LTRIM(RTRIM(@GEN_BELGE_NO));
+          IF @GEN_B_SIFIR = 1
+          BEGIN
+            DECLARE @SB_ONEK VARCHAR(50) = LTRIM(RTRIM(ISNULL(@GEN_B_ONEK, '')));
+            DECLARE @SB_NUM VARCHAR(50) = CASE
+              WHEN LEN(@SB_ONEK) > 0 AND LEFT(@GEN_BELGE_NO, LEN(@SB_ONEK)) = @SB_ONEK
+                THEN SUBSTRING(@GEN_BELGE_NO, LEN(@SB_ONEK) + 1, 50)
+              ELSE @GEN_BELGE_NO
+            END;
+            IF LEN(@SB_NUM) > 1 AND LEFT(@SB_NUM, 1) = '0'
+            BEGIN
+              SET @SB_NUM = CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@SB_NUM, 2, 50);
+              SET @GEN_BELGE_NO = LEFT(@SB_ONEK + @SB_NUM, 20);
+            END;
+          END;
+        END
+        ELSE
+        BEGIN
+          DECLARE @SON_IRSALIYE VARCHAR(20) = NULL;
+          SELECT TOP 1 @SON_IRSALIYE = RTRIM(IRSALIYE_NO)
+          FROM TODVZ_SARRAF_FISI
+          WHERE TIP = @IN_TIP AND IRSALIYE_NO IS NOT NULL AND LEN(RTRIM(IRSALIYE_NO)) > 0
+          ORDER BY SARRAF_FISI_ID DESC;
+
+          DECLARE @DEF_B_ONEK VARCHAR(10) = CASE
+            WHEN @IN_TIP = 0 THEN 'EGD' + CAST(YEAR(GETDATE()) AS VARCHAR(4))
+            ELSE
+              CASE ISNULL(@CALC_FIS_DIZAYN_TIPI, 0)
+                WHEN 0 THEN 'EFT' + CAST(YEAR(GETDATE()) AS VARCHAR(4))
+                WHEN 1 THEN 'EAR' + CAST(YEAR(GETDATE()) AS VARCHAR(4))
+                WHEN 2 THEN 'EGD' + CAST(YEAR(GETDATE()) AS VARCHAR(4))
+                WHEN 3 THEN 'EIR' + CAST(YEAR(GETDATE()) AS VARCHAR(4))
+                ELSE 'EFT' + CAST(YEAR(GETDATE()) AS VARCHAR(4))
+              END
+          END;
+
+          IF @SON_IRSALIYE IS NOT NULL
+          BEGIN
+            DECLARE @B_DIGITS VARCHAR(30) = '';
+            DECLARE @B_PREFIX VARCHAR(30) = '';
+            DECLARE @BP_IDX INT = 1;
+            WHILE @BP_IDX <= LEN(@SON_IRSALIYE)
+            BEGIN
+              DECLARE @BCH CHAR(1) = SUBSTRING(@SON_IRSALIYE, @BP_IDX, 1);
+              IF @BCH LIKE '[0-9]'
+                SET @B_DIGITS = @B_DIGITS + @BCH;
+              ELSE IF LEN(@B_DIGITS) = 0
+                SET @B_PREFIX = @B_PREFIX + @BCH;
+              SET @BP_IDX = @BP_IDX + 1;
+            END;
+            IF LEN(@B_DIGITS) > 0
+            BEGIN
+              DECLARE @NEXT_BVAL BIGINT = ISNULL(TRY_CAST(@B_DIGITS AS BIGINT), 0) + 1;
+              DECLARE @NEXT_BSTR VARCHAR(30) = ISNULL(TRY_CAST(@NEXT_BVAL AS VARCHAR(30)), '');
+              IF LEN(@NEXT_BSTR) < LEN(@B_DIGITS)
+                SET @NEXT_BSTR = REPLICATE('0', LEN(@B_DIGITS) - LEN(@NEXT_BSTR)) + @NEXT_BSTR;
+              IF LEN(@NEXT_BSTR) > 1 AND LEFT(@NEXT_BSTR, 1) = '0'
+                SET @NEXT_BSTR = CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@NEXT_BSTR, 2, 30);
+              SET @GEN_BELGE_NO = LEFT((CASE WHEN LEN(@B_PREFIX) > 0 THEN @B_PREFIX ELSE @DEF_B_ONEK END) + @NEXT_BSTR, 20);
+            END
+            ELSE
+              SET @GEN_BELGE_NO = LEFT(@DEF_B_ONEK + CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + '00000001', 20);
+          END
+          ELSE
+            SET @GEN_BELGE_NO = LEFT(@DEF_B_ONEK + CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + '00000001', 20);
+        END;
+
+        -- Çakışma kontrolü (belge no)
+        DECLARE @SB_RETRY INT = 0;
+        WHILE @SB_RETRY < 200 AND @GEN_BELGE_NO IS NOT NULL
+          AND EXISTS (SELECT 1 FROM TODVZ_SARRAF_FISI WHERE RTRIM(IRSALIYE_NO) = LTRIM(RTRIM(@GEN_BELGE_NO)) AND (@OUT_SARRAF_FISI_ID IS NULL OR SARRAF_FISI_ID <> @OUT_SARRAF_FISI_ID))
+        BEGIN
+          SET @SB_RETRY = @SB_RETRY + 1;
+          DECLARE @PREV_SB VARCHAR(20) = LTRIM(RTRIM(@GEN_BELGE_NO));
+          DECLARE @NEXT_SB VARCHAR(20) = NULL;
+          IF OBJECT_ID('SODVZ_NUMERATOR_URET') IS NOT NULL
+          BEGIN
+            BEGIN TRY
+              EXEC @GEN_B_RET = SODVZ_NUMERATOR_URET @TARGET_BELGE_TUR, @NEXT_SB OUTPUT, @BELGE_YAZICI_ID, 1, @GEN_B_ONEK OUTPUT, @GEN_B_SIFIR OUTPUT;
+            END TRY
+            BEGIN CATCH
+            END CATCH;
+          END;
+          IF @NEXT_SB IS NOT NULL AND LEN(LTRIM(RTRIM(@NEXT_SB))) > 0 AND LTRIM(RTRIM(@NEXT_SB)) <> @PREV_SB
+          BEGIN
+            SET @GEN_BELGE_NO = LTRIM(RTRIM(@NEXT_SB));
+            IF @GEN_B_SIFIR = 1
+            BEGIN
+              DECLARE @SBR_ONEK VARCHAR(50) = LTRIM(RTRIM(ISNULL(@GEN_B_ONEK, '')));
+              DECLARE @SBR_NUM VARCHAR(50) = CASE
+                WHEN LEN(@SBR_ONEK) > 0 AND LEFT(@GEN_BELGE_NO, LEN(@SBR_ONEK)) = @SBR_ONEK
+                  THEN SUBSTRING(@GEN_BELGE_NO, LEN(@SBR_ONEK) + 1, 50)
+                ELSE @GEN_BELGE_NO
+              END;
+              IF LEN(@SBR_NUM) > 1 AND LEFT(@SBR_NUM, 1) = '0'
+              BEGIN
+                SET @SBR_NUM = CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@SBR_NUM, 2, 50);
+                SET @GEN_BELGE_NO = LEFT(@SBR_ONEK + @SBR_NUM, 20);
+              END;
+            END;
+          END
+          ELSE
+          BEGIN
+            DECLARE @RB_DIGITS VARCHAR(30) = '';
+            DECLARE @RB_PREFIX VARCHAR(30) = '';
+            DECLARE @RB_I INT = 1;
+            WHILE @RB_I <= LEN(@PREV_SB)
+            BEGIN
+              DECLARE @RB_CH CHAR(1) = SUBSTRING(@PREV_SB, @RB_I, 1);
+              IF @RB_CH LIKE '[0-9]' SET @RB_DIGITS = @RB_DIGITS + @RB_CH;
+              ELSE IF LEN(@RB_DIGITS) = 0 SET @RB_PREFIX = @RB_PREFIX + @RB_CH;
+              SET @RB_I = @RB_I + 1;
+            END;
+            IF LEN(@RB_DIGITS) > 0
+            BEGIN
+              DECLARE @RB_NEXT VARCHAR(30) = CAST((ISNULL(TRY_CAST(@RB_DIGITS AS BIGINT), 0) + 1) AS VARCHAR(30));
+              IF LEN(@RB_NEXT) < LEN(@RB_DIGITS)
+                SET @RB_NEXT = REPLICATE('0', LEN(@RB_DIGITS) - LEN(@RB_NEXT)) + @RB_NEXT;
+              SET @GEN_BELGE_NO = LEFT(@RB_PREFIX + @RB_NEXT, 20);
+            END
+            ELSE BREAK;
+          END;
+        END;
+
+        SET @OUT_IRSALIYE_NO = LTRIM(RTRIM(@GEN_BELGE_NO));
+      END;
+
       EXEC SODVZ_SARRAF_FISI_KAYDET
         @SARRAF_FISI_ID = @OUT_SARRAF_FISI_ID OUTPUT,
         @VEZNE_ID = @IN_VEZNE_ID,
@@ -965,268 +1457,21 @@ export class SarrafFisSqlRepository {
       IF OBJECT_ID('tempdb..#TODVZ_ISKELE_ODEME_SATIRI') IS NOT NULL DROP TABLE #TODVZ_ISKELE_ODEME_SATIRI;
       IF OBJECT_ID('tempdb..#TODVZ_ISKELE_URUN_OGESI_ISLEMI') IS NOT NULL DROP TABLE #TODVZ_ISKELE_URUN_OGESI_ISLEMI;
 
-      IF (@OUT_FIS_NO IS NULL OR LEN(LTRIM(RTRIM(@OUT_FIS_NO))) = 0)
+      -- Üretilen Seri No ve Belge No değerlerinin kayda yazıldığından emin ol
+      IF (@OUT_SARRAF_FISI_ID IS NOT NULL AND @OUT_SARRAF_FISI_ID > 0)
       BEGIN
-        DECLARE @SARRAF_NUM_TUR INT = CASE @IN_TIP WHEN 0 THEN 0 ELSE 4 END;
-
-        DECLARE @NUM_YAZICI_ID INT = NULL;
-        IF OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL
-        BEGIN
-          SELECT TOP 1 @NUM_YAZICI_ID = YAZICI_ID
-          FROM TODVZ_NUMERATOR
-          WHERE TUR = @SARRAF_NUM_TUR
-          ORDER BY CASE WHEN YAZICI_ID IS NOT NULL THEN 0 ELSE 1 END;
-        END;
-
-        DECLARE @GEN_FIS_NO VARCHAR(20) = NULL;
-        DECLARE @GEN_ONEK VARCHAR(10) = NULL;
-        DECLARE @GEN_SIFIR BIT = 1;
-        DECLARE @GEN_RET INT = 0;
-
-        IF OBJECT_ID('SODVZ_NUMERATOR_URET') IS NOT NULL
-        BEGIN
-          -- 1. Hedef yazıcı ID ile çağır
-          BEGIN TRY
-            EXEC @GEN_RET = SODVZ_NUMERATOR_URET @SARRAF_NUM_TUR, @GEN_FIS_NO OUTPUT, @NUM_YAZICI_ID, 1, @GEN_ONEK OUTPUT, @GEN_SIFIR OUTPUT;
-          END TRY
-          BEGIN CATCH
-          END CATCH;
-
-          -- 2. Eğer üretilemediyse ve @NUM_YAZICI_ID NULL değildiyse, NULL yazıcı ile dene
-          IF (@GEN_FIS_NO IS NULL OR LEN(LTRIM(RTRIM(@GEN_FIS_NO))) = 0) AND @NUM_YAZICI_ID IS NOT NULL
-          BEGIN
-            BEGIN TRY
-              EXEC @GEN_RET = SODVZ_NUMERATOR_URET @SARRAF_NUM_TUR, @GEN_FIS_NO OUTPUT, NULL, 1, @GEN_ONEK OUTPUT, @GEN_SIFIR OUTPUT;
-            END TRY
-            BEGIN CATCH
-            END CATCH;
-          END;
-
-          -- 3. Temel TUR ile dene (0 veya 4)
-          IF (@GEN_FIS_NO IS NULL OR LEN(LTRIM(RTRIM(@GEN_FIS_NO))) = 0)
-          BEGIN
-            DECLARE @BASE_TUR INT = CASE @IN_TIP WHEN 0 THEN 0 ELSE 4 END;
-            BEGIN TRY
-              EXEC @GEN_RET = SODVZ_NUMERATOR_URET @BASE_TUR, @GEN_FIS_NO OUTPUT, NULL, 1, @GEN_ONEK OUTPUT, @GEN_SIFIR OUTPUT;
-            END TRY
-            BEGIN CATCH
-            END CATCH;
-          END;
-        END;
-
-        -- 4. Eğer prosedürden üretilemediyse TODVZ_NUMERATOR tablosundan doğrudan üret ve sayacı artır
-        IF (@GEN_FIS_NO IS NULL OR LEN(LTRIM(RTRIM(@GEN_FIS_NO))) = 0) AND OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL
-        BEGIN
-          DECLARE @N_ONEK VARCHAR(10) = NULL;
-          DECLARE @N_BASLANGIC BIGINT = NULL;
-          DECLARE @N_BITIS BIGINT = 0;
-          DECLARE @N_UZUNLUK INT = 10;
-          DECLARE @N_SIFIR BIT = 1;
-          DECLARE @N_TUR INT = @SARRAF_NUM_TUR;
-
-          SELECT TOP 1
-            @N_ONEK = ONEK,
-            @N_BASLANGIC = BASLANGIC,
-            @N_BITIS = ISNULL(BITIS, 0),
-            @N_UZUNLUK = ISNULL(UZUNLUK, 10),
-            @N_SIFIR = ISNULL(ONUNE_SIFIR_KOY, 1)
-          FROM TODVZ_NUMERATOR
-          WHERE TUR = @SARRAF_NUM_TUR
-          ORDER BY CASE WHEN YAZICI_ID IS NULL THEN 0 ELSE 1 END;
-
-          IF @N_BASLANGIC IS NULL
-          BEGIN
-            SET @N_TUR = CASE @IN_TIP WHEN 0 THEN 0 ELSE 4 END;
-            SELECT TOP 1
-              @N_ONEK = ONEK,
-              @N_BASLANGIC = BASLANGIC,
-              @N_BITIS = ISNULL(BITIS, 0),
-              @N_UZUNLUK = ISNULL(UZUNLUK, 10),
-              @N_SIFIR = ISNULL(ONUNE_SIFIR_KOY, 1)
-            FROM TODVZ_NUMERATOR
-            WHERE TUR = @N_TUR
-            ORDER BY CASE WHEN YAZICI_ID IS NULL THEN 0 ELSE 1 END;
-          END;
-
-          IF @N_BASLANGIC IS NOT NULL
-          BEGIN
-            UPDATE TODVZ_NUMERATOR
-            SET BASLANGIC = @N_BASLANGIC + 1
-            WHERE TUR = @N_TUR AND ((@NUM_YAZICI_ID IS NULL AND YAZICI_ID IS NULL) OR YAZICI_ID = @NUM_YAZICI_ID);
-
-            DECLARE @N_PAD_LEN INT = @N_UZUNLUK;
-            IF @N_ONEK IS NOT NULL
-              SET @N_PAD_LEN = @N_PAD_LEN - LEN(RTRIM(@N_ONEK));
-            IF @N_PAD_LEN < 1 SET @N_PAD_LEN = 1;
-
-            DECLARE @N_NUM_STR VARCHAR(20) = ISNULL(TRY_CAST(@N_BASLANGIC AS VARCHAR(20)), '');
-            IF @N_SIFIR = 1 AND LEN(@N_NUM_STR) < @N_PAD_LEN
-              SET @N_NUM_STR = REPLICATE('0', @N_PAD_LEN - LEN(@N_NUM_STR)) + @N_NUM_STR;
-
-            IF @N_ONEK IS NOT NULL
-              SET @GEN_FIS_NO = RTRIM(@N_ONEK) + @N_NUM_STR;
-            ELSE
-              SET @GEN_FIS_NO = @N_NUM_STR;
-          END;
-        END;
-
-        -- 5. Numaratörde hiç yoksa son kayıttan türet
-        IF (@GEN_FIS_NO IS NULL OR LEN(LTRIM(RTRIM(@GEN_FIS_NO))) = 0)
-        BEGIN
-          DECLARE @SON_FIS_NO VARCHAR(20) = NULL;
-          SELECT TOP 1 @SON_FIS_NO = RTRIM(FIS_NO)
-          FROM TODVZ_SARRAF_FISI
-          WHERE TIP = @IN_TIP AND FIS_NO IS NOT NULL AND LEN(RTRIM(FIS_NO)) > 0
-          ORDER BY SARRAF_FISI_ID DESC;
-
-          DECLARE @DEF_ONEK VARCHAR(5) = CASE WHEN @IN_TIP = 0 THEN 'A' ELSE 'S' END;
-          IF @SON_FIS_NO IS NOT NULL
-          BEGIN
-            DECLARE @DIGITS VARCHAR(30) = '';
-            DECLARE @PREFIX VARCHAR(30) = '';
-            DECLARE @P_IDX INT = 1;
-            WHILE @P_IDX <= LEN(@SON_FIS_NO)
-            BEGIN
-              DECLARE @CH CHAR(1) = SUBSTRING(@SON_FIS_NO, @P_IDX, 1);
-              IF @CH LIKE '[0-9]'
-                SET @DIGITS = @DIGITS + @CH;
-              ELSE IF LEN(@DIGITS) = 0
-                SET @PREFIX = @PREFIX + @CH;
-              SET @P_IDX = @P_IDX + 1;
-            END;
-            IF LEN(@DIGITS) > 0
-            BEGIN
-              DECLARE @NEXT_VAL BIGINT = ISNULL(TRY_CAST(@DIGITS AS BIGINT), 0) + 1;
-              DECLARE @NEXT_STR VARCHAR(30) = ISNULL(TRY_CAST(@NEXT_VAL AS VARCHAR(30)), '');
-              IF LEN(@NEXT_STR) < LEN(@DIGITS)
-                SET @NEXT_STR = REPLICATE('0', LEN(@DIGITS) - LEN(@NEXT_STR)) + @NEXT_STR;
-              SET @GEN_FIS_NO = (CASE WHEN LEN(@PREFIX) > 0 THEN @PREFIX ELSE @DEF_ONEK END) + @NEXT_STR;
-            END
-            ELSE
-            BEGIN
-              SET @GEN_FIS_NO = @DEF_ONEK + '0000000001';
-            END;
-          END
-          ELSE
-          BEGIN
-            SET @GEN_FIS_NO = @DEF_ONEK + '0000000001';
-          END;
-        END;
-
-        SET @OUT_FIS_NO = LTRIM(RTRIM(@GEN_FIS_NO));
-        IF (@OUT_FIS_NO IS NOT NULL AND LEN(@OUT_FIS_NO) > 0 AND @OUT_SARRAF_FISI_ID IS NOT NULL)
-        BEGIN
-          UPDATE [dbo].[TODVZ_SARRAF_FISI] SET FIS_NO = @OUT_FIS_NO WHERE SARRAF_FISI_ID = @OUT_SARRAF_FISI_ID;
-        END;
-      END;
-
-      -- Belge No / İrsaliye No Kontrolü & Üretimi
-      IF (@OUT_IRSALIYE_NO IS NULL OR LEN(LTRIM(RTRIM(@OUT_IRSALIYE_NO))) = 0)
-      BEGIN
-        DECLARE @TARGET_BELGE_TUR INT = CASE WHEN @IN_TIP = 0 THEN 8 ELSE 9 END;
-        DECLARE @GEN_BELGE_NO VARCHAR(20) = NULL;
-        DECLARE @GEN_B_ONEK VARCHAR(10) = NULL;
-        DECLARE @GEN_B_SIFIR BIT = 1;
-        DECLARE @GEN_B_RET INT = 0;
-
-        IF OBJECT_ID('SODVZ_NUMERATOR_URET') IS NOT NULL
-        BEGIN
-          BEGIN TRY
-            EXEC @GEN_B_RET = SODVZ_NUMERATOR_URET @TARGET_BELGE_TUR, @GEN_BELGE_NO OUTPUT, NULL, 1, @GEN_B_ONEK OUTPUT, @GEN_B_SIFIR OUTPUT;
-          END TRY
-          BEGIN CATCH
-          END CATCH;
-        END;
-
-        IF (@GEN_BELGE_NO IS NULL OR LEN(LTRIM(RTRIM(@GEN_BELGE_NO))) = 0) AND OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL
-        BEGIN
-          DECLARE @BN_ONEK VARCHAR(10) = NULL;
-          DECLARE @BN_BASLANGIC BIGINT = NULL;
-          DECLARE @BN_UZUNLUK INT = 10;
-          DECLARE @BN_SIFIR BIT = 1;
-
-          SELECT TOP 1
-            @BN_ONEK = ONEK,
-            @BN_BASLANGIC = BASLANGIC,
-            @BN_UZUNLUK = ISNULL(UZUNLUK, 10),
-            @BN_SIFIR = ISNULL(ONUNE_SIFIR_KOY, 1)
-          FROM TODVZ_NUMERATOR
-          WHERE TUR = @TARGET_BELGE_TUR
-          ORDER BY CASE WHEN YAZICI_ID IS NULL THEN 0 ELSE 1 END;
-
-          IF @BN_BASLANGIC IS NOT NULL
-          BEGIN
-            UPDATE TODVZ_NUMERATOR
-            SET BASLANGIC = @BN_BASLANGIC + 1
-            WHERE TUR = @TARGET_BELGE_TUR AND YAZICI_ID IS NULL;
-
-            DECLARE @BN_PAD_LEN INT = @BN_UZUNLUK;
-            IF @BN_ONEK IS NOT NULL
-              SET @BN_PAD_LEN = @BN_PAD_LEN - LEN(RTRIM(@BN_ONEK));
-            IF @BN_PAD_LEN < 1 SET @BN_PAD_LEN = 1;
-
-            DECLARE @BN_NUM_STR VARCHAR(20) = ISNULL(TRY_CAST(@BN_BASLANGIC AS VARCHAR(20)), '');
-            IF @BN_SIFIR = 1 AND LEN(@BN_NUM_STR) < @BN_PAD_LEN
-              SET @BN_NUM_STR = REPLICATE('0', @BN_PAD_LEN - LEN(@BN_NUM_STR)) + @BN_NUM_STR;
-
-            IF @BN_ONEK IS NOT NULL
-              SET @GEN_BELGE_NO = RTRIM(@BN_ONEK) + @BN_NUM_STR;
-            ELSE
-              SET @GEN_BELGE_NO = @BN_NUM_STR;
-          END;
-        END;
-
-        IF (@GEN_BELGE_NO IS NULL OR LEN(LTRIM(RTRIM(@GEN_BELGE_NO))) = 0)
-        BEGIN
-          DECLARE @SON_IRSALIYE VARCHAR(20) = NULL;
-          SELECT TOP 1 @SON_IRSALIYE = RTRIM(IRSALIYE_NO)
-          FROM TODVZ_SARRAF_FISI
-          WHERE TIP = @IN_TIP AND IRSALIYE_NO IS NOT NULL AND LEN(RTRIM(IRSALIYE_NO)) > 0
-          ORDER BY SARRAF_FISI_ID DESC;
-
-          DECLARE @DEF_B_ONEK VARCHAR(5) = 'B';
-          IF @SON_IRSALIYE IS NOT NULL
-          BEGIN
-            DECLARE @B_DIGITS VARCHAR(30) = '';
-            DECLARE @B_PREFIX VARCHAR(30) = '';
-            DECLARE @BP_IDX INT = 1;
-            WHILE @BP_IDX <= LEN(@SON_IRSALIYE)
-            BEGIN
-              DECLARE @BCH CHAR(1) = SUBSTRING(@SON_IRSALIYE, @BP_IDX, 1);
-              IF @BCH LIKE '[0-9]'
-                SET @B_DIGITS = @B_DIGITS + @BCH;
-              ELSE IF LEN(@B_DIGITS) = 0
-                SET @B_PREFIX = @B_PREFIX + @BCH;
-              SET @BP_IDX = @BP_IDX + 1;
-            END;
-            IF LEN(@B_DIGITS) > 0
-            BEGIN
-              DECLARE @NEXT_BVAL BIGINT = ISNULL(TRY_CAST(@B_DIGITS AS BIGINT), 0) + 1;
-              DECLARE @NEXT_BSTR VARCHAR(30) = ISNULL(TRY_CAST(@NEXT_BVAL AS VARCHAR(30)), '');
-              IF LEN(@NEXT_BSTR) < LEN(@B_DIGITS)
-                SET @NEXT_BSTR = REPLICATE('0', LEN(@B_DIGITS) - LEN(@NEXT_BSTR)) + @NEXT_BSTR;
-              SET @GEN_BELGE_NO = (CASE WHEN LEN(@B_PREFIX) > 0 THEN @B_PREFIX ELSE @DEF_B_ONEK END) + @NEXT_BSTR;
-            END
-            ELSE
-            BEGIN
-              SET @GEN_BELGE_NO = @DEF_B_ONEK + '0000000001';
-            END;
-          END
-          ELSE
-          BEGIN
-            SET @GEN_BELGE_NO = @DEF_B_ONEK + '0000000001';
-          END;
-        END;
-
-        SET @OUT_IRSALIYE_NO = LTRIM(RTRIM(@GEN_BELGE_NO));
-        IF (@OUT_IRSALIYE_NO IS NOT NULL AND LEN(@OUT_IRSALIYE_NO) > 0 AND @OUT_SARRAF_FISI_ID IS NOT NULL)
-        BEGIN
-          UPDATE [dbo].[TODVZ_SARRAF_FISI] SET IRSALIYE_NO = @OUT_IRSALIYE_NO WHERE SARRAF_FISI_ID = @OUT_SARRAF_FISI_ID;
-        END;
-      END
-      ELSE IF (@OUT_IRSALIYE_NO IS NOT NULL AND LEN(LTRIM(RTRIM(@OUT_IRSALIYE_NO))) > 0 AND @OUT_SARRAF_FISI_ID IS NOT NULL)
-      BEGIN
-        UPDATE [dbo].[TODVZ_SARRAF_FISI] SET IRSALIYE_NO = @OUT_IRSALIYE_NO WHERE SARRAF_FISI_ID = @OUT_SARRAF_FISI_ID;
+        IF (@OUT_FIS_NO IS NOT NULL AND LEN(LTRIM(RTRIM(@OUT_FIS_NO))) > 0)
+          UPDATE [dbo].[TODVZ_SARRAF_FISI] SET FIS_NO = LTRIM(RTRIM(@OUT_FIS_NO)) WHERE SARRAF_FISI_ID = @OUT_SARRAF_FISI_ID;
+        IF (@OUT_IRSALIYE_NO IS NOT NULL AND LEN(LTRIM(RTRIM(@OUT_IRSALIYE_NO))) > 0)
+          UPDATE [dbo].[TODVZ_SARRAF_FISI] SET IRSALIYE_NO = LTRIM(RTRIM(@OUT_IRSALIYE_NO)) WHERE SARRAF_FISI_ID = @OUT_SARRAF_FISI_ID;
+        ${isResetNumbers ? `
+        IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'GUID') IS NOT NULL
+          EXEC sp_executesql N'UPDATE [dbo].[TODVZ_SARRAF_FISI] SET GUID = NEWID() WHERE SARRAF_FISI_ID = @I', N'@I INT', @I = @OUT_SARRAF_FISI_ID;
+        IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'E_BELGE_DURUMU') IS NOT NULL
+          EXEC sp_executesql N'UPDATE [dbo].[TODVZ_SARRAF_FISI] SET E_BELGE_DURUMU = 0 WHERE SARRAF_FISI_ID = @I', N'@I INT', @I = @OUT_SARRAF_FISI_ID;
+        IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'E_BELGE_HATA_ACIKLAMASI') IS NOT NULL
+          EXEC sp_executesql N'UPDATE [dbo].[TODVZ_SARRAF_FISI] SET E_BELGE_HATA_ACIKLAMASI = NULL WHERE SARRAF_FISI_ID = @I', N'@I INT', @I = @OUT_SARRAF_FISI_ID;
+        ` : ""}
       END;
 
       IF (@OUT_SARRAF_FISI_ID IS NOT NULL AND @OUT_SARRAF_FISI_ID > 0)

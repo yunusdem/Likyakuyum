@@ -8,6 +8,7 @@ import { env } from "../config/env.config.js";
 import { HttpStatus } from "../constants/httpStatusCodes.js";
 import { kurulumBaglantisiniKaydet, kurulumDbContext } from "../services/kurulum/kurulumDb.js";
 import { kurulumKarti } from "../services/kurulum/kurulumKart.js";
+import { SilmeDuraklama } from "../services/servis/silmeDuraklama.js";
 /**
  * Middleware to authenticate requests via JWT Bearer token in Authorization header or cookie.
  */
@@ -80,7 +81,8 @@ export const authenticate = (req, res, next) => {
                 }
                 return OturumService.dogrula(decoded, req.originalUrl);
             })
-                .then(() => next(), next);
+                // Seçerek silme sürerken o veritabanına kayıt yapılmaz (docs/VERI_SILME_SERVIS_YOL_HARITASI.md V24)
+                .then(() => next(SilmeDuraklama.engel(req.method, req.originalUrl, req.user?.dbServer, req.user?.dbName)), next);
             return;
         }
         // Eski token (firmaId'siz): header ve token üzerinden veritabanı bilgilerini havuza kaydet
@@ -96,11 +98,12 @@ export const authenticate = (req, res, next) => {
             }
         }
         // Merkez açıksa oturum (sid) her istekte doğrulanır: dondurma / pasife alma / oturum kapatma anında etkili olur
+        const duraklama = SilmeDuraklama.engel(req.method, req.originalUrl, srv, db);
         if (OturumService.aktifMi()) {
-            OturumService.dogrula(decoded, req.originalUrl).then(() => next(), next);
+            OturumService.dogrula(decoded, req.originalUrl).then(() => next(duraklama), next);
             return;
         }
-        next();
+        next(duraklama);
     }
     catch (error) {
         if (error.name === "TokenExpiredError") {

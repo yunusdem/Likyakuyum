@@ -1366,6 +1366,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
   const [fisId, setFisId] = useState<number | null>(null);
   const [fisNo, setFisNo] = useState("");
+  const resetNumbersFlagRef = useRef<boolean>(false);
   const [seriNo, setSeriNo] = useState("");
   const [cariKod, setCariKod] = useState("");
   const [tarih, setTarih] = useState(() => yerelGun());
@@ -2729,6 +2730,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       const rawBelgeNo = ((data as any).belgeNo || (data as any).irsaliyeNo || "").trim();
       setSeriNo(rawSeriNo || rawFisNo);
       setFisNo(rawBelgeNo !== rawFisNo ? rawBelgeNo : "");
+      resetNumbersFlagRef.current = false;
       setTarih(data.tarih || yerelGun());
       if (data.saat) setSaat(new Date(data.saat).toTimeString().slice(0, 5));
       const loadedTip = (data.tip as 0 | 1) || 0;
@@ -3065,6 +3067,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     setFisId(null);
     setFisNo("");
     setSeriNo("");
+    resetNumbersFlagRef.current = false;
     setCariKod("");
     setTarih(yerelGun());
     const d = new Date();
@@ -3842,10 +3845,11 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         cariKartId,
         tarih: finalTarih,
         saat: finalSaatStr,
-        fisNo: fisNo.trim() || null,
-        seriNo: seriNo.trim() || null,
-        belgeNo: fisNo.trim() || null,
-        irsaliyeNo: fisNo.trim() || null,
+        fisNo: resetNumbersFlagRef.current ? null : (fisNo.trim() || null),
+        seriNo: resetNumbersFlagRef.current ? null : (seriNo.trim() || null),
+        belgeNo: resetNumbersFlagRef.current ? null : (fisNo.trim() || null),
+        irsaliyeNo: resetNumbersFlagRef.current ? null : (fisNo.trim() || null),
+        ...(resetNumbersFlagRef.current ? { resetNumbers: true } : {}),
         tip,
         altinHasKuru: parseDecimal(altinHasKuru) || 0,
         istatistikId: istatistikId || null,
@@ -3916,13 +3920,24 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         odemeSatirlari: odemeSatirlariniHazirla({}),
       };
       const result = await SarrafFisService.saveFis(payload);
-      const kayitliNo: string | null = result.fisNo || fisNo.trim() || null;
+      resetNumbersFlagRef.current = false;
+      const kayitliSeriNo: string | null = result.seriNo || result.fisNo || seriNo.trim() || null;
+      const kayitliBelgeNo: string | null = result.belgeNo || fisNo.trim() || null;
+      const kayitliNo: string | null = kayitliBelgeNo || kayitliSeriNo;
 
       // Kart, fiş kaydedildikten sonra çekilir (K28)
       const posSonuc = tip === 1 ? await pos.tahsilEt(posIstegi(result.sarrafFisiId, kayitliNo)) : { tamam: true, kartlar: {} as Record<string, PosKarti> };
       if (Object.keys(posSonuc.kartlar).length > 0) {
         // Cihazdan dönen banka başka bir muhasebe POS kartına eşliyse fiş o kartla güncellenir (K15)
-        await SarrafFisService.saveFis({ ...payload, sarrafFisiId: result.sarrafFisiId, fisNo: kayitliNo, belgeNo: kayitliNo, odemeSatirlari: odemeSatirlariniHazirla(posSonuc.kartlar) });
+        await SarrafFisService.saveFis({
+          ...payload,
+          sarrafFisiId: result.sarrafFisiId,
+          seriNo: kayitliSeriNo,
+          fisNo: kayitliSeriNo,
+          belgeNo: kayitliBelgeNo,
+          irsaliyeNo: kayitliBelgeNo,
+          odemeSatirlari: odemeSatirlariniHazirla(posSonuc.kartlar),
+        });
       }
       await pos.kaydedildi("sarraf", result.sarrafFisiId, kayitliNo);
       if (!posSonuc.tamam) {
@@ -3941,9 +3956,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           // Fiş dizaynı istatistikten (docs/FIS_DIZAYN_MASA_OTURUM_ALAN_YOL_HARITASI.md FD3)
           istatistikId: istatistikId || null,
           istatistikKodu: istatistikKodu || "",
-          fisNo: result.fisNo || fisNo,
-          seriNo: seriNo,
-          belgeNo: fisNo,
+          fisNo: kayitliSeriNo || "",
+          seriNo: kayitliSeriNo || "",
+          belgeNo: kayitliBelgeNo || "",
           tip: tip,
           tarih: tarih,
           saat: saat,
@@ -4147,8 +4162,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         if (savedId) {
           setFisId(savedId);
           await loadFisById(savedId);
-        } else if (result.fisNo) {
-          setFisNo(result.fisNo);
+        } else {
+          if (kayitliSeriNo) setSeriNo(kayitliSeriNo);
+          if (kayitliBelgeNo) setFisNo(kayitliBelgeNo);
         }
       } else {
         // Kayıt sayfasında sayfa sıfırlansın / temizlensin
@@ -6834,15 +6850,29 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       }
     };
 
+    const handleResetNumbers = () => {
+      if (!isDuzeltmeMode) return;
+      if (fisKilidiRef.current || ebelgeKilidi || fisIptal || isRecordLockedByUser) {
+        showNotif("warning", "Kilitli / GİB'e gönderilmiş veya iptal edilmiş fişte numaralar sıfırlanamaz.");
+        return;
+      }
+      resetNumbersFlagRef.current = true;
+      setSeriNo("");
+      setFisNo("");
+      showNotif("info", "Seri No, Belge No ve GUID sıfırlandı. Kaydettiğinizde yeni numaralar ve yeni GUID atanacaktır.");
+    };
+
     window.addEventListener("erp-grid-row-kapat", handleGridKapat);
     window.addEventListener("erp-grid-row-delete", handleGridDelete);
     window.addEventListener("erp-grid-row-add", handleGridAdd);
+    window.addEventListener("erp-sarraf-reset-numbers", handleResetNumbers);
     return () => {
       window.removeEventListener("erp-grid-row-kapat", handleGridKapat);
       window.removeEventListener("erp-grid-row-delete", handleGridDelete);
       window.removeEventListener("erp-grid-row-add", handleGridAdd);
+      window.removeEventListener("erp-sarraf-reset-numbers", handleResetNumbers);
     };
-  }, [handleDeleteLine, handleDeleteOdemeRow, handleKapatRow, odemeRows, handleAddSarrafRow, handleAddOdemeRow, activeOdemeRowIndex]);
+  }, [handleDeleteLine, handleDeleteOdemeRow, handleKapatRow, odemeRows, handleAddSarrafRow, handleAddOdemeRow, activeOdemeRowIndex, isDuzeltmeMode, ebelgeKilidi, fisIptal, isRecordLockedByUser, showNotif]);
 
   // Bildirimlerin belli süre sonra otomatik kaybolması
   useEffect(() => {

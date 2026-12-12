@@ -6,6 +6,7 @@ import { AdisyonMutfakSqlRepository as M } from "../models/adisyonMutfakSql.repo
 import { olaylaraAbone, saglikSatiri } from "../services/adisyon/adisyonOlay.service.js";
 import { ApiError } from "../utils/ApiError.js";
 import { manifestMusteriNo, uygulamaManifesti } from "../services/adisyon/uygulamaManifest.js";
+import { SilmeDuraklama } from "../services/servis/silmeDuraklama.js";
 /**
  * Mutfak ekranı (KDS) uçları (docs/TICARI_ADISYON_YOL_HARITASI.md, TA30, D5): bağlantı anahtarıyla giriş, kendi jetonu;
  * yalnız bağlantının hazırlık yerindeki kalemler görülür ve hazır yapılır.
@@ -27,7 +28,7 @@ router.use((req, _res, next) => {
     const h = String(req.headers.authorization || "");
     if (!h.startsWith("Bearer "))
         return next(ApiError.unauthorized("Mutfak ekranı girişi gerekli."));
-    MutfakAuthService.baglam(h.slice(7)).then((b) => { req.mutfak = b; next(); }).catch(next);
+    MutfakAuthService.baglam(h.slice(7)).then((b) => { req.mutfak = b; next(SilmeDuraklama.cihazEngeli(req.method, req.originalUrl, req.path, b.ctx)); }).catch(next);
 });
 router.get("/ben", sar(async (req) => ({ yer: mb(req).yer, yerId: mb(req).yerId, kisaAd: mb(req).kisaAd })));
 // §17 İ7 M4: kayan 30 gün — tablet açılışta ve 12 saatte bir yeniler

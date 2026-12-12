@@ -5,6 +5,7 @@ import { env } from "../../config/env.config.js";
 import { getAdminPool } from "../../config/adminDb.config.js";
 import { veritabaniHavuzlariniKapat } from "../../config/mssql.config.js";
 import { BulutSqlRepository } from "../../models/admin/bulutSql.repository.js";
+import { SilmeGecmisiSqlRepository } from "../../models/admin/silmeGecmisiSql.repository.js";
 import { AdminLogSqlRepository } from "../../models/admin/adminLogSql.repository.js";
 import { IzlemeSqlRepository } from "../../models/admin/izlemeSql.repository.js";
 import { ApiError } from "../../utils/ApiError.js";
@@ -102,6 +103,13 @@ export const sifirlamaYedekAdi = (firmaKodu, an = new Date()) => {
     const iki = (x) => String(x).padStart(2, "0");
     return `${firmaKodu}_${z.gun.replace(/-/g, "")}_${iki(z.saat)}${iki(z.dakika)}${iki(an.getSeconds())}_sifirlama.bak`;
 };
+/** Seçerek veri silme öncesi yedek: {KOD}_{yyyymmdd}_{ssddss}_secmeli_silme.bak (Silinen klasöründe, 30 gün; kaydı ADM_SILME_GECMISI'nde). */
+export const SECMELI_SILME_YEDEK_GUN = 30;
+export const secmeliSilmeYedekAdi = (firmaKodu, an = new Date()) => {
+    const z = trZaman(an);
+    const iki = (x) => String(x).padStart(2, "0");
+    return `${firmaKodu}_${z.gun.replace(/-/g, "")}_${iki(z.saat)}${iki(z.dakika)}${iki(an.getSeconds())}_secmeli_silme.bak`;
+};
 const SIFIRLAMA_YEDEGI = /_(\d{4})(\d{2})(\d{2})_\d{6}_sifirlama\.bak$/i;
 /** Silinen klasöründe saklama süresi dolan sıfırlama yedeklerini siler (ad içindeki tarihe göre); silinen dosya adlarını döner. */
 export function sifirlamaYedekleriniTemizle(klasor, simdi = new Date(), gun = SILINEN_YEDEK_SAKLAMA_GUN) {
@@ -123,6 +131,29 @@ export function sifirlamaYedekleriniTemizle(klasor, simdi = new Date(), gun = SI
         }
         catch (err) {
             logger.error(`[SILME] Sıfırlama yedeği silinemedi (${ad}): ${err?.message}`);
+        }
+    }
+    return silinenler;
+}
+/** Seçerek silme yedeğinden geri yüklemeden önce alınan güvenlik yedeği: {KOD}_{yyyymmdd}_{ssddss}_geri_yukleme_oncesi.bak (30 gün) */
+export const geriYuklemeOncesiYedekAdi = (firmaKodu, an = new Date()) => secmeliSilmeYedekAdi(firmaKodu, an).replace(/_secmeli_silme\.bak$/, "_geri_yukleme_oncesi.bak");
+const GERI_YUKLEME_ONCESI = /_(\d{4})(\d{2})(\d{2})_\d{6}_geri_yukleme_oncesi\.bak$/i;
+/** Silinen klasöründe süresi dolan geri yükleme öncesi yedeklerini siler (ad içindeki tarihe göre). */
+export function geriYuklemeOncesiYedekleriniTemizle(klasor, simdi = new Date(), gun = SECMELI_SILME_YEDEK_GUN) {
+    if (!klasor || !path.isAbsolute(klasor) || !fs.existsSync(klasor))
+        return [];
+    const sinir = simdi.getTime() - gun * 86_400_000;
+    const silinenler = [];
+    for (const ad of fs.readdirSync(klasor)) {
+        const m = GERI_YUKLEME_ONCESI.exec(ad);
+        if (!m || new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() > sinir)
+            continue;
+        try {
+            fs.unlinkSync(path.join(klasor, ad));
+            silinenler.push(ad);
+        }
+        catch (err) {
+            logger.error(`[SILME] Geri yükleme öncesi yedeği silinemedi (${ad}): ${err?.message}`);
         }
     }
     return silinenler;
@@ -296,6 +327,27 @@ export class SilmeService {
         for (const ad of sifirlamaYedekleriniTemizle(silinen)) {
             await AdminLogSqlRepository.islemLogu({ adminId: null, islem: "SIFIRLAMA_YEDEGI_TEMIZLENDI", hedefTur: "DOSYA", hedefId: ad, yeni: { dosya: ad } });
             adet++;
+        }
+        for (const ad of geriYuklemeOncesiYedekleriniTemizle(silinen)) {
+            await AdminLogSqlRepository.islemLogu({ adminId: null, islem: "SILME_YEDEGI_TEMIZLENDI", hedefTur: "DOSYA", hedefId: ad, yeni: { dosya: ad } });
+            adet++;
+        }
+        // Seçerek veri silme yedekleri: 30 gün (docs/VERI_SILME_SERVIS_YOL_HARITASI.md V8)
+        if (await SilmeGecmisiSqlRepository.tabloVarMi().catch(() => false)) {
+            for (const y of await SilmeGecmisiSqlRepository.suresiDolanYedekler(SECMELI_SILME_YEDEK_GUN)) {
+                try {
+                    fs.unlinkSync(y.yedekDosyasi);
+                }
+                catch (err) {
+                    if (err?.code !== "ENOENT") {
+                        logger.error(`[SILME] Seçerek silme yedeği silinemedi (${y.yedekDosyasi}): ${err?.message}`);
+                        continue;
+                    }
+                }
+                await SilmeGecmisiSqlRepository.yedekSilindi(y.silmeId);
+                await AdminLogSqlRepository.islemLogu({ adminId: null, islem: "SILME_YEDEGI_TEMIZLENDI", hedefTur: "SILME", hedefId: y.silmeId, yeni: { dosya: y.yedekDosyasi } });
+                adet++;
+            }
         }
         return adet;
     }

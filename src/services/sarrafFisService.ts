@@ -193,6 +193,7 @@ export interface SaveSarrafFisPayload {
   satisKuru?: number;
   gumusHasKuru?: number;
   kullaniciId?: number;
+  resetNumbers?: boolean;
   yazdirilanBelgeTipi?: number | null;
   satirlar: {
     satirId?: number | null;
@@ -327,8 +328,8 @@ export class SarrafFisService {
     return res.data || null;
   }
 
-  static async saveFis(payload: SaveSarrafFisPayload): Promise<{ sarrafFisiId: number; fisNo: string; yeniKayit: boolean }> {
-    const res = await apiClient.post<{ sarrafFisiId: number; fisNo: string; yeniKayit: boolean }>("/sarraf-fis", payload);
+  static async saveFis(payload: SaveSarrafFisPayload): Promise<{ sarrafFisiId: number; fisNo: string; seriNo?: string; belgeNo?: string; yeniKayit: boolean }> {
+    const res = await apiClient.post<{ sarrafFisiId: number; fisNo: string; seriNo?: string; belgeNo?: string; yeniKayit: boolean }>("/sarraf-fis", payload);
     notifyVezneBakiyeChanged({ type: "sarraf", id: res.data?.sarrafFisiId });
     return res.data!;
   }

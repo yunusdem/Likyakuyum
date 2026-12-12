@@ -29,6 +29,8 @@ interface ContextMenuState {
   tabloda?: boolean;
   /** Döviz Fişi Düzeltme sayfasında mı */
   isDovizDuzeltme?: boolean;
+  /** Sarraf Fişi Düzeltme sayfasında mı */
+  isSarrafDuzeltme?: boolean;
   tableActionHandler?: {
     onDeleteRow?: (rowId: string) => void;
     onAddRow?: () => void;
@@ -114,6 +116,7 @@ export const ERPContextMenu: React.FC = () => {
         ekran: ekranAdi(target),
         tabloda: !!target.closest("td"),
         isDovizDuzeltme: window.location.pathname.includes("/vezne/doviz-fisi-duzeltme"),
+        isSarrafDuzeltme: window.location.pathname.includes("/vezne/sarraf-fisi-duzeltme"),
       });
     };
 
@@ -160,6 +163,8 @@ export const ERPContextMenu: React.FC = () => {
       );
     } else if (actionKey === "doviz-reset-numbers") {
       window.dispatchEvent(new CustomEvent("erp-doviz-reset-numbers"));
+    } else if (actionKey === "sarraf-reset-numbers") {
+      window.dispatchEvent(new CustomEvent("erp-sarraf-reset-numbers"));
     } else if (actionKey === "refresh") {
       window.location.reload();
     } else if (actionKey === "new-record") {
@@ -262,11 +267,11 @@ export const ERPContextMenu: React.FC = () => {
         <IconDeviceFloppy size={16} className="text-primary" />
         <span>Kaydet (F1)</span>
       </button>
-      {menu.isDovizDuzeltme && (
+      {(menu.isDovizDuzeltme || menu.isSarrafDuzeltme) && (
         <button
           type="button"
           className="erp-context-menu-item text-warning-emphasis fw-semibold"
-          onClick={() => handleAction("doviz-reset-numbers")}
+          onClick={() => handleAction(menu.isSarrafDuzeltme ? "sarraf-reset-numbers" : "doviz-reset-numbers")}
         >
           <IconRefresh size={16} className="text-warning" />
           <span>Numaraları Sıfırla</span>
