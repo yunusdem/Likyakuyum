@@ -1714,6 +1714,18 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const vknRef = useRef(detayVergiKimlikNo);
   vknRef.current = detayVergiKimlikNo;
   const gibSonrasiRef = useRef<(ad: string, no: string) => void>(() => { });
+  // TC / VKN yazılıp Enter'a basılınca sırayla: kayıtlı cari → kayıtsız müşteri → e-Fatura listesi → GİB → MASAK (yalnız Sarraf fişi;
+  // docs/GIB_BUTON_IL_ILCE_YOL_HARITASI.md K7). Müşteri seçilince, yeni fişte ve fiş açılınca süren zincir bırakılır.
+  const [gibSorgulaniyor, setGibSorgulaniyor] = useState(false);
+  const masakSiraRef = useRef(0);
+  const gibHataRef = useRef("");
+  const tcZinciriBirak = () => {
+    ++uzakSorguSiraRef.current;
+    ++masakSiraRef.current;
+    setIsSearchingMasak(false);
+    setGibSorgulaniyor(false);
+  };
+  useEffect(() => () => { ++uzakSorguSiraRef.current; }, []);
   const lastFocusedIstatistikKodRef = useRef<string>("");
   const lastModalCallerRef = useRef<"cariKod" | "unvan" | "vkn" | "istatistik" | "gridKalem" | "gridOdeme" | null>(null);
   const lastKalemModalRowIdRef = useRef<string | null>(null);
@@ -2642,6 +2654,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       return;
     }
 
+    const masakSira = ++masakSiraRef.current;
     try {
       setIsSearchingMasak(true);
       const res = await MasakService.sorgula({
@@ -2649,6 +2662,8 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         kimlikNo: cleanId || undefined,
         limit: 30,
       });
+      // Bu arada numara / müşteri değiştiyse eski sorgunun yanıtı yok sayılır
+      if (masakSira !== masakSiraRef.current) return;
 
       const matches = res?.kayitlar || [];
       setMasakResult({
@@ -2665,13 +2680,15 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         setMasakModalOpen(false);
       }
     } catch (err: any) {
+      if (masakSira !== masakSiraRef.current) return;
       showNotif("danger", `MASAK sorgusu yapılamadı: ${err?.message || "Sunucu bağlantı hatası"}`);
     } finally {
-      setIsSearchingMasak(false);
+      if (masakSira === masakSiraRef.current) setIsSearchingMasak(false);
     }
   };
 
-  // T.C. Kimlik / VKN elle girildiğinde (10-11 hane) otomatik MASAK yaptırım / dondurulanlar sorgusu
+  // T.C. Kimlik / VKN dolunca (fiş açılınca, F8 Detay'da yazılınca) otomatik MASAK yaptırım / dondurulanlar sorgusu.
+  // Üstteki TC / VKN kutusuna yazılan numarada MASAK'ı zincir kendisi, cari ve GİB'den sonra yapar (tcZinciriBaslat).
   const lastAutoMasakVknRef = useRef<string>("");
   useEffect(() => {
     const cleanVkn = (detayVergiKimlikNo || "").replace(/\D/g, "");
@@ -2802,9 +2819,12 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       }
       setDetayUnvan(data.unvan || DEFAULT_CUSTOMER_NAME);
       setDetayKisilikTipi((data as any).kisilikTipi || 0);
+      tcZinciriBirak();
       setMasakResult({ matches: [], searched: false });
       setMasakModalOpen(false);
       setDetayVergiKimlikNo((data as any).vergiKimlikNo || "");
+      // Kayıtlı fişte numara değişmeden Enter'a basılırsa müşteri yeniden sorulmaz
+      lastFocusedVknRef.current = (data as any).vergiKimlikNo || "";
       setDetayBabaAdi((data as any).babaAdi || "");
       setDetayAnneAdi((data as any).anneAdi || "");
       setDetayAdres((data as any).adres || "");
@@ -3060,6 +3080,10 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
   // Reset form (keeps cashier's vezne intact, clears all inputs)
   const resetForm = useCallback(() => {
+    tcZinciriBirak();
+    lastFocusedVknRef.current = "";
+    lastFocusedCariKodRef.current = "";
+    lastFocusedUnvanRef.current = "";
     setIsRecordLockedByUser(false);
     setFisIptal(false);
     setEbelgeKilidi(null);
@@ -4582,6 +4606,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     const resolvedKod = result.type === "registered" ? (result.kod || ((result.raw as any)?.kod) || "") : "";
     setCariKod(resolvedKod);
 
+    tcZinciriBirak();
     lastFocusedCariKodRef.current = resolvedKod;
     lastFocusedUnvanRef.current = selectedName;
     if (result.vergiKimlikNo) {
@@ -4678,7 +4703,10 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     // Eğer VKN girildiyse ve adres/posta kutusu eksikse arka planda e-Belge ve GİB kontrolü yap
     const cleanVknForCheck = (result.vergiKimlikNo || (raw && raw.vergiKimlikNo) || "").replace(/\D/g, "");
     if (cleanVknForCheck.length === 10 || cleanVknForCheck.length === 11) {
+      // Yanıt gelmeden numara / müşteri değiştiyse eskinin belge türü ve adresi yeni müşteriye yazılmaz
+      const secimSira = uzakSorguSiraRef.current;
       ebelgeService.mukellefSorgula(cleanVknForCheck).then((mRes) => {
+        if (secimSira !== uzakSorguSiraRef.current) return;
         if (mRes && mRes.mukellefMi) {
           setBelgeTuru(1);
           const firstUser = mRes.kullanicilar?.[0];
@@ -4690,6 +4718,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
       if (!result.adres && (!raw || !raw.adres)) {
         ebelgeService.aliciAdresleri(cleanVknForCheck).then((adrRes) => {
+          if (secimSira !== uzakSorguSiraRef.current) return;
           if (Array.isArray(adrRes) && adrRes.length > 0) {
             const first = adrRes[0];
             const comb = [first.adres, first.ilce, first.il].filter(Boolean).join(" ");
@@ -4736,46 +4765,80 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   /**
    * e-Fatura listesinde ad yoksa GİB'den (e-Belge'deki sorgu, musteriGibAd.ts). Ad yalnız boşken ya da
    * önceki seçimden / sorgudan kalmışken yazılır; kasiyerin elle yazdığı ada dokunulmaz.
+   * Yazılan adı döndürür; ad yazılmadıysa null.
    */
-  const gibdenAdDoldur = async (no: string, sira: number) => {
+  const gibdenAdDoldur = async (no: string, sira: number, elle: boolean): Promise<string | null> => {
     const guncelMi = () => sira === uzakSorguSiraRef.current && vknRef.current.replace(/\D/g, "") === no;
     try {
       const sonuc = await gibService.vknSorgu(no);
-      if (!guncelMi()) return;
+      if (!guncelMi()) return null;
+      gibHataRef.current = "";
       const ad = gibAdi(sonuc);
       if (sonuc.sonuc !== "BULUNDU" || !ad) {
         showNotif("warning", `${no} numarası GİB'de kayıtlı değil. Numarayı kontrol edin.`);
-        return;
+        return null;
       }
       // Kasiyer ad yazdıysa ona dokunulmaz
       if (!adYazilabilir(unvanRef.current, lastFocusedUnvanRef.current, isAnonymousCustomerName)) {
         showNotif("success", `GİB kaydı bulundu: ${ad} (yazdığınız ad korundu)`);
-        return;
+        return null;
       }
       setUnvan(ad);
       setDetayUnvan(ad);
       lastFocusedUnvanRef.current = ad;
       showNotif("success", `Müşteri adı GİB'den alındı: ${ad}`);
-      gibSonrasiRef.current(ad, no);
+      return ad;
     } catch (err: any) {
-      if (!guncelMi()) return;
-      showNotif("warning", err?.message || "GİB sorgusu yapılamadı.");
+      if (!guncelMi()) return null;
+      // Enter'daki sorguda aynı hata (ör. GİB hesabı tanımlı değil) her numarada yeniden gösterilmez; düğmede gösterilir
+      const mesaj = err?.message || "GİB sorgusu yapılamadı.";
+      if (elle || gibHataRef.current !== mesaj) showNotif("warning", mesaj);
+      gibHataRef.current = mesaj;
+      return null;
     }
   };
 
-  // GİB düğmesi (TC kutusunda MASAK'ın yanında): sorgu yalnız buna basınca yapılır (docs/GIB_BUTON_IL_ILCE_YOL_HARITASI.md K2)
-  const [gibSorgulaniyor, setGibSorgulaniyor] = useState(false);
-  const gibDugmesineBasildi = async () => {
+  /** TC / VKN değişince önceki müşteriden kalan F8 Detay bilgileri yeni müşterinin fişine geçmesin. */
+  const musteriDetayiniTemizle = () => {
+    setBelgeTuru((t) => (t === 1 ? 0 : t)); // e-Fatura'ya önceki mükellef yüzünden geçilmişti; Enter'da yeniden belirlenir
+    setDetayKisilikTipi(0);
+    setDetayBabaAdi("");
+    setDetayAnneAdi("");
+    setDetayAdres("");
+    setDetayEposta("");
+    setDetayTelefonNo("");
+    setDetayDogumTarihi("");
+    setDetayDogumYeri("");
+    setDetayKimlikSeriNo("");
+    setDetayPasaportNo("");
+    setDetayKimlikDegistirmeNedeni("");
+    setDetayKimlikBelgeData(null);
+    setDetayKimlikBelgeMime(null);
+    setDetayKimlikBelgeDosyaAdi(null);
+    setDetayKimlikGecerlilikTarihi("");
+    setDetayVekilAdi("");
+    setDetayVekilKimlikNo("");
+  };
+
+  /**
+   * TC / VKN zinciri: numara yazılınca sorgu yapılmaz; Enter'da (ve GİB düğmesinde) sırayla çalışır.
+   */
+  const tcZinciriBaslat = async (no: string, elle = false) => {
+    tcZinciriBirak();
+    const sira = uzakSorguSiraRef.current;
+    vknRef.current = no;
+    // MASAK'ı zincir en sonda yapar; numara değişimindeki ayrı otomatik sorgu araya girmez
+    lastAutoMasakVknRef.current = no;
     setGibSorgulaniyor(true);
     try {
-      await handleVknLookup(vknRef.current, true);
+      await handleVknLookup(no, true, elle);
     } finally {
-      setGibSorgulaniyor(false);
+      if (sira === uzakSorguSiraRef.current) setGibSorgulaniyor(false);
     }
   };
 
   // TC / VKN Girişi / Değişiminde Otomatik Cari, Kayıtsız Müşteri veya GİP Sorgulama
-  const handleVknLookup = useCallback(async (inputVal: string, isEnterOrBlur = false) => {
+  const handleVknLookup = useCallback(async (inputVal: string, isEnterOrBlur = false, elle = false) => {
     const cleanVal = (inputVal || "").replace(/\D/g, "").slice(0, 11);
     if (!cleanVal) {
       setDetayVergiKimlikNo("");
@@ -4791,7 +4854,35 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
     // 1. 10 veya 11 hane ise Birebir Eşleşme Kontrolü
     if (cleanVal.length === 10 || cleanVal.length === 11) {
-      const exactCari = cariList.find((c) => (c.vergiKimlikNo || "").replace(/\D/g, "") === cleanVal);
+      // Bu arada numara değiştiyse, müşteri seçildiyse ya da fiş değiştiyse zincir durur
+      const sira = uzakSorguSiraRef.current;
+      const guncelMi = () => sira === uzakSorguSiraRef.current && vknRef.current.replace(/\D/g, "") === cleanVal;
+
+      // Ekran yeni açıldıysa cari listesi henüz gelmemiş olabilir: kayıtlı müşteri GİB'e sorulmasın
+      let cariler = cariList;
+      let kayitsizlar = kayitsizMusteriList;
+      if (cariler.length === 0) {
+        const [c, k] = await Promise.all([
+          CariService.getCariKartlar().catch(() => [] as CariKartItem[]),
+          DovizFisService.getKayitsizMusteriler().catch(() => [] as KayitsizMusteriItem[]),
+        ]);
+        if (!guncelMi()) return;
+        cariler = (c || []) as CariKartItem[];
+        kayitsizlar = (k || []) as KayitsizMusteriItem[];
+        if (cariler.length > 0) setCariList(cariler);
+        if (kayitsizlar.length > 0) setKayitsizMusteriList(kayitsizlar);
+      }
+
+      const exactCariler = cariler.filter((c) => (c.vergiKimlikNo || "").replace(/\D/g, "") === cleanVal);
+      // Aynı numarayla birden çok cari kart varsa hangisi olduğunu kasiyer seçer; MASAK seçimden sonra yapılır
+      if (exactCariler.length > 1) {
+        lastModalCallerRef.current = "vkn";
+        setCariSearchTerm(cleanVal);
+        setCariSearchField("vkn");
+        setShowCariModal(true);
+        return;
+      }
+      const exactCari = exactCariler[0];
       if (exactCari) {
         handleSelectCustomer({
           type: "registered",
@@ -4808,7 +4899,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         return;
       }
 
-      const exactKayitsiz = kayitsizMusteriList.find((k) => (k.vergiKimlikNo || "").replace(/\D/g, "") === cleanVal);
+      const exactKayitsiz = kayitsizlar.find((k) => (k.vergiKimlikNo || "").replace(/\D/g, "") === cleanVal);
       if (exactKayitsiz) {
         handleSelectCustomer({
           type: "unregistered",
@@ -4824,12 +4915,18 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         return;
       }
 
-      // Uzak sorgu (GİB düğmesiyle) yalnız kontrol hanesi tutan numarayla yapılır;
-      // bu arada numara değiştiyse eski sorgunun yanıtı yok sayılır
-      const sira = ++uzakSorguSiraRef.current;
-      const guncelMi = () => sira === uzakSorguSiraRef.current && vknRef.current.replace(/\D/g, "") === cleanVal;
+      // Kayıtlı müşteri değil. Cari bağı uzak sorgudan ÖNCE kalkar: yanıt beklenirken yazılan cari kodu silinmesin
+      setCariKod("");
+      setCariKartId(null);
+      lastFocusedCariKodRef.current = "";
+
+      // Uzak sorgu yalnız kontrol hanesi tutan numarayla yapılır. 10 hane tutmuyorsa çoğunlukla TCKN yazılıyordur: düğmeye basılmadıkça uyarılmaz
       const uzak = uzakSorguYapilir(cleanVal);
-      if (!uzak) showNotif("warning", `${cleanVal} numarasının kontrol hanesi tutmuyor; GİB'e sorulmadı. Numarayı kontrol edin.`);
+      if (uzak || cleanVal.length === 11) lastFocusedVknRef.current = cleanVal;
+      if (!uzak && (elle || cleanVal.length === 11)) {
+        showNotif("warning", `${cleanVal} numarasının kontrol hanesi tutmuyor; GİB'e sorulmadı. Numarayı kontrol edin.`);
+      }
+      let gelenAd: string | null = null;
       if (uzak) {
         // GİB / GİP Mukellef Sorgulama (10 veya 11 hane ise)
         try {
@@ -4838,14 +4935,15 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           if (res && res.mukellefMi && res.kullanicilar && res.kullanicilar.length > 0) {
             const title = (res.kullanicilar[0].Title || "").trim();
             if (title) {
-              setUnvan(title);
-              setDetayUnvan(title);
-              setDetayVergiKimlikNo(cleanVal);
-              setCariKod("");
-              setCariKartId(null);
-              lastFocusedCariKodRef.current = "";
-              lastFocusedUnvanRef.current = title;
-              lastFocusedVknRef.current = cleanVal;
+              // Sorgu sürerken kasiyer ad yazdıysa ona dokunulmaz
+              if (adYazilabilir(unvanRef.current, lastFocusedUnvanRef.current, isAnonymousCustomerName)) {
+                setUnvan(title);
+                setDetayUnvan(title);
+                lastFocusedUnvanRef.current = title;
+                gelenAd = title;
+              } else {
+                gelenAd = unvanRef.current;
+              }
               setBelgeTuru(1); // GİP'te kayıtlı e-Fatura mükellefi ise otomatik e-Fatura'ya geçir
               if (res.kullanicilar[0].Alias) {
                 setDetayEposta(res.kullanicilar[0].Alias);
@@ -4859,21 +4957,18 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                   if (first.telefon) setDetayTelefonNo(first.telefon);
                 }
               } catch { }
-              return;
             }
           }
         } catch { }
         if (!guncelMi()) return;
 
-        // e-Fatura listesinde ad yoksa GİB'den (şahıs TCKN'leri dahil); düğme dönerken beklenir
-        await gibdenAdDoldur(cleanVal, sira);
+        // e-Fatura listesinde ad yoksa GİB'den (şahıs TCKN'leri dahil)
+        if (!gelenAd) gelenAd = await gibdenAdDoldur(cleanVal, sira, elle);
+        if (!guncelMi()) return;
       }
 
-      // Hem DB'de hem GİP'te yoksa (kayıtsız perakende müşteri)
-      setCariKod("");
-      setCariKartId(null);
-      lastFocusedCariKodRef.current = "";
-      lastFocusedVknRef.current = cleanVal;
+      // En son MASAK: GİB'de bulunamasa ya da sorulamasa da numarayla (ve varsa yazılmış adla) yapılır
+      gibSonrasiRef.current(gelenAd || unvanRef.current, cleanVal);
       return;
     }
 
@@ -7256,6 +7351,20 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           return;
         }
 
+        // Tam numarada Enter zinciri başlatır (cari → GİB → MASAK) ve sonraki alana geçer; eksik numara aramaya gider
+        if (detayKimlikBelgeTuru !== 1) {
+          const no = val.replace(/\D/g, "");
+          const kartlar = no.length >= 10 ? cariList.filter((c) => (c.vergiKimlikNo || "").replace(/\D/g, "") === no) : [];
+          if (no.length === 11 || (no.length === 10 && (kartlar.length > 0 || uzakSorguYapilir(no)))) {
+            void tcZinciriBaslat(no);
+            if (kartlar.length > 1) return;
+            const sonraki = kartlar.length === 1 ? istatistikRef : cariKodRef;
+            sonraki.current?.focus();
+            sonraki.current?.select();
+            return;
+          }
+        }
+
         const { cariler, kayitsizlar, totalCount } = findMatchingCustomers("vkn", val);
         if (totalCount === 1) {
           let matchedKod = "";
@@ -9601,26 +9710,20 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                           } else {
                             const val = onlyDigits(e.target.value).slice(0, 11);
                             setDetayVergiKimlikNo(val);
-                            // Yazınca sorgu yapılmaz; GİB düğmesine basınca yapılır (docs/GIB_BUTON_IL_ILCE_YOL_HARITASI.md K2).
-                            // Seçilmiş carinin numarası değişince cari bağı kalkar (bugünkü davranış).
-                            if (!val) {
-                              setUnvan(DEFAULT_CUSTOMER_NAME);
-                              setDetayUnvan(DEFAULT_CUSTOMER_NAME);
-                              setCariKod("");
-                              setCariKartId(null);
-                              lastFocusedCariKodRef.current = "";
-                              lastFocusedVknRef.current = "";
-                              lastFocusedUnvanRef.current = "";
-                              void handleVknLookup("", false);
-                            } else if (val !== lastFocusedVknRef.current) {
-                              ++uzakSorguSiraRef.current;
-                              setCariKod("");
-                              setCariKartId(null);
-                              lastFocusedCariKodRef.current = "";
-                              setUnvan(DEFAULT_CUSTOMER_NAME);
-                              setDetayUnvan(DEFAULT_CUSTOMER_NAME);
-                              lastFocusedUnvanRef.current = "";
-                            }
+                            // Yazınca sorgu yapılmaz; Enter'da sırayla cari → GİB → MASAK (tcZinciriBaslat). Numara değişince süren
+                            // sorgular bırakılır, önceki müşteriden gelen her şey silinir ve Enter'da baştan sorulur.
+                            tcZinciriBirak();
+                            setMasakResult({ matches: [], searched: false });
+                            lastAutoMasakVknRef.current = val;
+                            if (lastFocusedVknRef.current || lastFocusedUnvanRef.current || cariKartId) musteriDetayiniTemizle();
+                            setUnvan(DEFAULT_CUSTOMER_NAME);
+                            setDetayUnvan(DEFAULT_CUSTOMER_NAME);
+                            unvanRef.current = DEFAULT_CUSTOMER_NAME;
+                            setCariKod("");
+                            setCariKartId(null);
+                            lastFocusedCariKodRef.current = "";
+                            lastFocusedVknRef.current = "";
+                            lastFocusedUnvanRef.current = "";
                           }
                         }}
                         onKeyDown={(e) => {
@@ -9676,7 +9779,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                         {isSearchingMasak ? <Spinner animation="border" size="sm" /> : <IconShieldExclamation size={14} color="#dc2626" />}
                       </Button>
                       {detayKimlikBelgeTuru !== 1 && (
-                        <GibFisDugmesi no={detayVergiKimlikNo} bekliyor={gibSorgulaniyor} onClick={() => void gibDugmesineBasildi()} />
+                        <GibFisDugmesi no={detayVergiKimlikNo} bekliyor={gibSorgulaniyor} onClick={() => void tcZinciriBaslat(detayVergiKimlikNo.replace(/\D/g, ""), true)} />
                       )}
                     </InputGroup>
                   </div>
