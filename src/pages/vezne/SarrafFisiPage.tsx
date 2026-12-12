@@ -51,6 +51,8 @@ import SarrafFisiPrintModal from "./SarrafFisiPrintModal";
 import { DovizTeklifTaniModal } from "./DovizTeklifTaniModal";
 import { MusteriTaniYaziciModal, MusteriTaniYaziciSecimSonucu } from "../../components/vezne/MusteriTaniYaziciModal";
 import { CerceveSozlesmeModal } from "../../components/vezne/CerceveSozlesmeModal";
+import NumaratorEksikUyarisi from "../../components/vezne/NumaratorEksikUyarisi";
+import { useNumaratorEksikleri } from "../../components/vezne/useNumaratorEksikleri";
 import { printMusteriTaniFormu } from "../../utils/musteriTaniFormu";
 import { PrinterService, YaziciItem } from "../../services/printerService";
 import { resolveEffectivePrinter } from "../../utils/printerResolver";
@@ -4291,18 +4293,25 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   // Çift kayıt engeli: F1 / F10 / Kaydet art arda basılınca ikinci çağrı, ilki (POS tahsilatı ve yazdırma dahil) bitene kadar
   // yok sayılır; kilit her durumda finally'de bırakılır (PerakendeFisiPage isSubmittingRef gibi; ortak alan denetimi 19.11.2026, #35)
   const kayitKilidiRef = useRef(false);
+  // Numaratörler'de girilmemiş satır varken fiş kaydedilmez (docs/NUMARATOR_YOL_HARITASI.md §5c)
+  const { eksikler: numaratorEksik, denetle: numaratorDenetle } = useNumaratorEksikleri(!isPerakende);
   const handleSave = useCallback(async (...args: Parameters<typeof handleSaveIc>) => {
     if (kayitKilidiRef.current) return;
     if (fisKilidiRef.current) { showNotif("warning", fisKilidiRef.current); return; }
     kayitKilidiRef.current = true;
     setIsSaving(true);
     try {
+      const eksik = await numaratorDenetle();
+      if (eksik.length) {
+        showNotif("danger", `Fiş kaydedilmedi. Ayarlar › Numaratörler ekranından girilmesi gereken satırlar: ${eksik.join(", ")}.`, 8000);
+        return;
+      }
       await handleSaveIc(...args);
     } finally {
       kayitKilidiRef.current = false;
       setIsSaving(false);
     }
-  }, [handleSaveIc]);
+  }, [handleSaveIc, numaratorDenetle]);
 
 
   // Cari ve Tahsilat satırları için hem Para/Döviz hem İskonto seçimi
@@ -9307,6 +9316,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           </div>
         </Alert>
       )}
+      <NumaratorEksikUyarisi eksikler={numaratorEksik} />
       {pos.pencere}
       <ERPToolbar
         disableShortcuts
