@@ -91,6 +91,7 @@ import { triggerSilentPrint, checkAndAutoUpdatePrinterAgent } from "../../servic
 import { dovizFisHtml, dovizFisleriHtml, incrementDocNo } from "../../utils/belgeSablon/fisCikti";
 import { extractPlainTextFromFis, fisiYazdir } from "../../utils/belgeSablon/yazdir";
 import { onlyDecimal, blockNonNumericKeys, parseDecimal, parseKur, formatMiktar, formatTutar, formatTutarInput, hesaplaKurTutardan, hesaplaMiktarVeKurTutardan, findFormattedCursorPos } from "../../utils/numericInput";
+import { useFisKolonAyarlari, FisKolonDropdown } from "../../components/vezne/FisKolonSecici";
 import { useEBankaFisKesimi } from "../ebanka/useEBankaFisKesimi";
 import { ebelgeService } from "../../services/ebelgeService";
 import { gibService } from "../../services/gibService";
@@ -479,10 +480,10 @@ export const DovizFisiPage: React.FC = () => {
   const [isLoadingLookups, setIsLoadingLookups] = useState<boolean>(() => !(FastLookupCache.getSync<ParaItem[]>("paralar")?.length));
 
   // ─── Grid Kolon Görünürlük ────────────────────────────────────────────────
-  // Kullanıcı bazında localStorage'a kaydedilir
+  // Kullanıcı bazında localStorage'a kaydedilir (Otomatik / Manuel)
   const GRID_COL_STORAGE_KEY = `doviz_fis_grid_cols_${user?.id || "default"}`;
 
-  const defaultColVisibility = {
+  const defaultColVisibility = useMemo(() => ({
     ad: true,
     adet: true,
     miktar: true,
@@ -494,30 +495,7 @@ export const DovizFisiPage: React.FC = () => {
     kmvOrani: true,
     kmv: true,
     tutar: true,
-  };
-
-  const [colVisibility, setColVisibility] = useState<typeof defaultColVisibility>(() => {
-    try {
-      const stored = localStorage.getItem(GRID_COL_STORAGE_KEY);
-      if (stored) return { ...defaultColVisibility, ...JSON.parse(stored) };
-    } catch { }
-    return defaultColVisibility;
-  });
-  const [manualColOverrides, setManualColOverrides] = useState<Partial<Record<keyof typeof defaultColVisibility, boolean>>>({});
-
-  const toggleCol = (col: keyof typeof defaultColVisibility) => {
-    const currentlyVisible =
-      manualColOverrides[col] !== undefined
-        ? Boolean(manualColOverrides[col])
-        : Boolean(colVisibility[col] && activeGridCols[col]);
-    const nextVal = !currentlyVisible;
-    setManualColOverrides((prev) => ({ ...prev, [col]: nextVal }));
-    setColVisibility((prev) => {
-      const next = { ...prev, [col]: nextVal };
-      try { localStorage.setItem(GRID_COL_STORAGE_KEY, JSON.stringify(next)); } catch { }
-      return next;
-    });
-  };
+  }), []);
 
   // Modals
   const [showSearchModal, setShowSearchModal] = useState<boolean>(false);
@@ -967,23 +945,12 @@ export const DovizFisiPage: React.FC = () => {
     };
   }, [lines, userDovizZiynetGirisSekli, kYetki.komisyonAlma]);
 
-  const effectiveColVisibility = useMemo<Record<keyof typeof defaultColVisibility, boolean>>(() => {
-    const resolve = (k: keyof typeof defaultColVisibility) =>
-      manualColOverrides[k] !== undefined ? Boolean(manualColOverrides[k]) : Boolean(colVisibility[k] && activeGridCols[k]);
-    return {
-      ad: resolve("ad"),
-      adet: resolve("adet"),
-      miktar: resolve("miktar"),
-      kur: resolve("kur"),
-      komisyonOrani: resolve("komisyonOrani"),
-      komisyon: resolve("komisyon"),
-      bmvOrani: resolve("bmvOrani"),
-      bmv: resolve("bmv"),
-      kmvOrani: resolve("kmvOrani"),
-      kmv: resolve("kmv"),
-      tutar: resolve("tutar"),
-    };
-  }, [colVisibility, activeGridCols, manualColOverrides]);
+  const {
+    autoMode: gridColAutoMode,
+    effectiveCols: effectiveColVisibility,
+    toggleAutoMode: toggleGridColAutoMode,
+    toggleCol,
+  } = useFisKolonAyarlari(GRID_COL_STORAGE_KEY, defaultColVisibility, activeGridCols);
 
   const hasSayfaVerisi = useMemo(() => {
     if (fisId !== null && fisId > 0) return true;
@@ -8806,58 +8773,26 @@ export const DovizFisiPage: React.FC = () => {
         <Card.Body className="px-2 pt-1 pb-2 fis-theme-card-body" data-fis-theme="active" style={{ backgroundColor: activeFisThemeBg }}>
           {/* Kolon Görünürlük Kontrol Şeridi */}
           <div className="d-flex align-items-center justify-content-end gap-1" style={{ marginBottom: "2px", lineHeight: 1 }}>
-            <Dropdown autoClose="outside" align="end">
-              <Dropdown.Toggle
-                variant="outline-secondary"
-                size="sm"
-                className="d-flex align-items-center gap-1 py-0 px-1.5"
-                style={{ fontSize: "11px", height: "20px", lineHeight: 1 }}
-                id="grid-col-toggle"
-              >
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /></svg>
-                Kolonlar
-              </Dropdown.Toggle>
-              <Dropdown.Menu
-                popperConfig={{ strategy: "fixed" }}
-                style={{ minWidth: "185px", fontSize: "13px", padding: "6px 4px", zIndex: 2050, maxHeight: "360px", overflowY: "auto" }}
-              >
-                <div className="px-2 pb-1 text-muted" style={{ fontSize: "11px", fontWeight: 600, letterSpacing: "0.5px" }}>GÖRÜNÜR KOLONLAR</div>
-                {([
-                  { key: "ad", label: "Ad" },
-                  { key: "adet", label: "Adet" },
-                  { key: "miktar", label: "Miktar" },
-                  { key: "kur", label: tip === 1 ? "Satış Kuru" : "Alış Kuru" },
-                  { key: "komisyonOrani", label: "Komisyon %" },
-                  { key: "komisyon", label: "Komisyon" },
-                  { key: "bmvOrani", label: "BMV %" },
-                  { key: "bmv", label: "BMV" },
-                  { key: "kmvOrani", label: "KMV %" },
-                  { key: "kmv", label: "KMV" },
-                  { key: "tutar", label: "Tutar" },
-                ] as { key: keyof typeof defaultColVisibility; label: string }[]).map(({ key, label }) => (
-                  <Dropdown.Item
-                    key={key}
-                    as="button"
-                    className="d-flex align-items-center gap-2 py-1"
-                    onClick={() => toggleCol(key)}
-                  >
-                    <span
-                      style={{
-                        width: "14px", height: "14px", border: "1.5px solid #6c757d",
-                        borderRadius: "3px", display: "inline-flex", alignItems: "center",
-                        justifyContent: "center", flexShrink: 0,
-                        backgroundColor: effectiveColVisibility[key] ? "#0d6efd" : "transparent",
-                      }}
-                    >
-                      {effectiveColVisibility[key] && (
-                        <svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="#fff" strokeWidth="2.5"><polyline points="1,6 4,9 11,2" /></svg>
-                      )}
-                    </span>
-                    <span style={{ color: effectiveColVisibility[key] ? "#212529" : "#adb5bd" }}>{label}</span>
-                  </Dropdown.Item>
-                ))}
-              </Dropdown.Menu>
-            </Dropdown>
+            <FisKolonDropdown
+              id="grid-col-toggle"
+              autoMode={gridColAutoMode}
+              onToggleAuto={toggleGridColAutoMode}
+              onToggleCol={toggleCol}
+              effectiveCols={effectiveColVisibility}
+              columns={[
+                { key: "ad", label: "Ad" },
+                { key: "adet", label: "Adet" },
+                { key: "miktar", label: "Miktar" },
+                { key: "kur", label: tip === 1 ? "Satış Kuru" : "Alış Kuru" },
+                { key: "komisyonOrani", label: "Komisyon %" },
+                { key: "komisyon", label: "Komisyon" },
+                { key: "bmvOrani", label: "BMV %" },
+                { key: "bmv", label: "BMV" },
+                { key: "kmvOrani", label: "KMV %" },
+                { key: "kmv", label: "KMV" },
+                { key: "tutar", label: "Tutar" },
+              ]}
+            />
           </div>
 
           <div

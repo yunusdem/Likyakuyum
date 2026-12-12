@@ -44,6 +44,7 @@ import {
   IconBan,
 } from "@tabler/icons-react";
 import { BankaTlHesabiModal, BankaTlHesabiApplyPayload } from "./BankaTlHesabiModal";
+import { useFisKolonAyarlari, FisKolonDropdown } from "../../components/vezne/FisKolonSecici";
 import { ERPToolbar } from "../../components/common/ERPToolbar";
 import { SayfaCikisUyarisiModal, useSayfaCikisUyarisi } from "../../components/common/SayfaCikisUyarisiModal";
 import { isCtrlNEvent, isCtrlKEvent } from "../../utils/keyboardShortcuts";
@@ -3160,6 +3161,135 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
     }
     return Math.max(75, Math.ceil(maxLen * 9.5 + 24));
   }, [items]);
+
+  // ─── Kalemler & Ödeme Tablosu Kolon Görünürlükleri (Kullanıcı Bazlı, Otomatik / Manuel) ───
+  const PERAKENDE_KALEM_COL_KEY = `perakende_fis_grid_cols_${user?.id || "default"}`;
+  const PERAKENDE_ODEME_COL_KEY = `perakende_fis_odeme_cols_${user?.id || "default"}`;
+
+  const defaultKalemColVisibility = useMemo(() => ({
+    urunAdi: true,
+    ayar: true,
+    adet: true,
+    miktar: true,
+    hasGram: true,
+    fiyat: true,
+    para: true,
+    kur: true,
+    tutar: true,
+  }), []);
+
+  const activeKalemGridCols = useMemo<Record<keyof typeof defaultKalemColVisibility, boolean>>(() => {
+    let hasAyar = false;
+    let hasAdet = userDovizZiynetGirisSekli === 0;
+    let hasMiktar = userDovizZiynetGirisSekli === 1;
+    let hasHas = false;
+    let hasPara = false;
+    let hasKur = false;
+
+    for (const item of items) {
+      if (!item) continue;
+      const isBarkodlu = Boolean(
+        item.isBarkodlu ||
+        item.altinUrunId ||
+        (item.barkod && String(item.barkod).trim() && item.urunTipi === undefined)
+      );
+      const isZD = !isBarkodlu && isKalemZiynetOrDoviz(item);
+      const pk = (item.paraKodu || "").trim().toUpperCase();
+      const isNonTlPara = Boolean(pk && pk !== "TL" && pk !== "TRY" && pk !== "TRL");
+
+      if (isBarkodlu || !isZD || (item.ayar && String(item.ayar).trim() !== "")) hasAyar = true;
+      if (isBarkodlu || parseDecimal(item.adet) > 0) hasAdet = true;
+      if (!isZD || parseDecimal(item.miktar) > 0) hasMiktar = true;
+      if (isBarkodlu || !isZD || parseDecimal(item.hasGram) > 0) hasHas = true;
+      if (isBarkodlu || isNonTlPara) {
+        hasPara = true;
+        hasKur = true;
+      }
+      if (parseDecimal(item.kur) > 0 && parseDecimal(item.kur) !== 1) hasKur = true;
+    }
+
+    return {
+      urunAdi: true,
+      ayar: hasAyar,
+      adet: hasAdet,
+      miktar: hasMiktar,
+      hasGram: hasHas,
+      fiyat: true,
+      para: hasPara,
+      kur: hasKur,
+      tutar: true,
+    };
+  }, [items, userDovizZiynetGirisSekli]);
+
+  const {
+    autoMode: kalemColAutoMode,
+    effectiveCols: effectiveKalemColVisibility,
+    toggleAutoMode: toggleKalemColAutoMode,
+    toggleCol: toggleKalemCol,
+  } = useFisKolonAyarlari(PERAKENDE_KALEM_COL_KEY, defaultKalemColVisibility, activeKalemGridCols);
+
+  const defaultOdemeColVisibility = useMemo(() => ({
+    kod: true,
+    aciklama: true,
+    para: true,
+    adet: true,
+    miktar: true,
+    milyem: true,
+    hasGram: true,
+    kur: true,
+    tutar: true,
+  }), []);
+
+  const activeOdemeGridCols = useMemo<Record<keyof typeof defaultOdemeColVisibility, boolean>>(() => {
+    let hasKod = false;
+    let hasAciklama = false;
+    let hasAdet = userDovizZiynetGirisSekli === 0;
+    let hasMiktar = userDovizZiynetGirisSekli === 1;
+    let hasMilyem = false;
+    let hasHas = false;
+    let hasKur = false;
+
+    for (const oRow of odemeRows || []) {
+      if (!oRow) continue;
+      const pk = (oRow.paraKodu || "").trim().toUpperCase();
+      const isTL = pk === "TL" || pk === "TRY" || pk === "TRL" || (!pk && (oRow.odemeAraciTuru === 0 || oRow.odemeAraciTuru === 2 || oRow.odemeAraciTuru === 3));
+      const isIskonto = Boolean(oRow.iskontoId || pk.startsWith("ISK") || pk.startsWith("İSK"));
+      const isZiynet = isZiynetRowOrProduct(oRow);
+      const isForeignDoviz = !isTL && isDovizRowOrProduct(oRow);
+      const isMetal = !isIskonto && !isZiynet && !isForeignDoviz && !isTL && (oRow.urunTipi === 1 || oRow.urunTipi === 2 || isAltinOrGumusRow(oRow, odemeUrunList));
+
+      if (oRow.odemeAraciTuru === 1 || oRow.odemeAraciTuru === 2 || oRow.odemeAraciTuru === 3 || isIskonto || (oRow.cariKod && oRow.cariKod.trim() !== "")) {
+        hasKod = true;
+        hasAciklama = true;
+      }
+      if (oRow.cariUnvan && oRow.cariUnvan.trim() !== "") hasAciklama = true;
+      if (parseDecimal(oRow.adet) > 0) hasAdet = true;
+      if (isMetal || parseDecimal(oRow.miktar) > 0) hasMiktar = true;
+      if (isMetal || parseDecimal(oRow.milyem) > 0) hasMilyem = true;
+      if (isMetal || parseDecimal(oRow.hasGram) > 0) hasHas = true;
+      if (!isTL && !isIskonto && pk !== "") hasKur = true;
+      if (parseDecimal(oRow.kur) > 0 && !isTL) hasKur = true;
+    }
+
+    return {
+      kod: hasKod,
+      aciklama: hasAciklama,
+      para: true,
+      adet: hasAdet,
+      miktar: hasMiktar,
+      milyem: hasMilyem,
+      hasGram: hasHas,
+      kur: hasKur,
+      tutar: true,
+    };
+  }, [odemeRows, odemeUrunList, userDovizZiynetGirisSekli]);
+
+  const {
+    autoMode: odemeColAutoMode,
+    effectiveCols: effectiveOdemeColVisibility,
+    toggleAutoMode: toggleOdemeColAutoMode,
+    toggleCol: toggleOdemeCol,
+  } = useFisKolonAyarlari(PERAKENDE_ODEME_COL_KEY, defaultOdemeColVisibility, activeOdemeGridCols);
 
   const iskontoLookupColumns: LookupColumn<IskontoItem>[] = [
     {
@@ -8522,6 +8652,27 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
       {/* ─── 4. Satış Kalemleri Grid Tablosu (Ayrı Dış Dikdörtgen Kutu) ─── */}
       <Card className="shadow-sm mb-2 border rounded-2 fis-theme-card" data-fis-theme="active" style={{ backgroundColor: activeFisThemeBg }}>
         <Card.Body className="p-2 fis-theme-card-body" data-fis-theme="active" style={{ backgroundColor: activeFisThemeBg }}>
+          {/* Kolon Görünürlük Kontrol Şeridi */}
+          <div className="d-flex align-items-center justify-content-end gap-1" style={{ marginBottom: "2px", lineHeight: 1 }}>
+            <FisKolonDropdown
+              id="perakende-grid-col-toggle"
+              autoMode={kalemColAutoMode}
+              onToggleAuto={toggleKalemColAutoMode}
+              onToggleCol={toggleKalemCol}
+              effectiveCols={effectiveKalemColVisibility}
+              columns={[
+                { key: "urunAdi", label: "Ürün Açıklaması / Model" },
+                { key: "ayar", label: "Ayar" },
+                { key: "adet", label: "Adet" },
+                { key: "miktar", label: "Miktar" },
+                { key: "hasGram", label: "Has" },
+                { key: "fiyat", label: "Fiyat" },
+                { key: "para", label: "Para" },
+                { key: "kur", label: "Kur" },
+                { key: "tutar", label: "Tutar" },
+              ]}
+            />
+          </div>
           <div
             className="table-responsive w-100"
             style={{ minHeight: "160px", overflowX: "auto" }}
@@ -8531,21 +8682,21 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
               size="sm"
               hover
               className="mb-0 align-middle text-nowrap w-100"
-              style={{ fontSize: "11.5px", minWidth: "820px" }}
+              style={{ fontSize: "11.5px" }}
             >
               <thead style={{ background: "#d9e8fb", color: "#000" }}>
                 <tr className="text-center align-middle">
                   <th style={{ width: "3%", minWidth: "28px" }} className="text-center">#</th>
                   <th style={{ width: "14%", minWidth: "120px" }} className="text-center">Barkod</th>
-                  <th style={{ width: "28%", minWidth: "180px" }} className="text-center">Ürün Açıklaması / Model</th>
-                  <th style={{ width: "7%", minWidth: "60px" }} className="text-center">Ayar</th>
-                  <th style={{ width: "6%", minWidth: "55px" }} className="text-center">Adet</th>
-                  <th style={{ width: linesMiktarColWidth, minWidth: linesMiktarColWidth }} className="text-center">Miktar</th>
-                  <th style={{ width: "9%", minWidth: "75px" }} className="text-center">Has</th>
-                  <th style={{ width: "10%", minWidth: "85px" }} className="text-center">Fiyat</th>
-                  <th style={{ width: "6%", minWidth: "55px" }} className="text-center">Para</th>
-                  <th style={{ width: "9%", minWidth: "75px" }} className="text-center">Kur</th>
-                  <th style={{ width: "10%", minWidth: "85px" }} className="text-center">Tutar</th>
+                  {effectiveKalemColVisibility.urunAdi && <th style={{ width: "28%", minWidth: "180px" }} className="text-center">Ürün Açıklaması / Model</th>}
+                  {effectiveKalemColVisibility.ayar && <th style={{ width: "7%", minWidth: "60px" }} className="text-center">Ayar</th>}
+                  {effectiveKalemColVisibility.adet && <th style={{ width: "6%", minWidth: "55px" }} className="text-center">Adet</th>}
+                  {effectiveKalemColVisibility.miktar && <th style={{ width: linesMiktarColWidth, minWidth: linesMiktarColWidth }} className="text-center">Miktar</th>}
+                  {effectiveKalemColVisibility.hasGram && <th style={{ width: "9%", minWidth: "75px" }} className="text-center">Has</th>}
+                  {effectiveKalemColVisibility.fiyat && <th style={{ width: "10%", minWidth: "85px" }} className="text-center">Fiyat</th>}
+                  {effectiveKalemColVisibility.para && <th style={{ width: "6%", minWidth: "55px" }} className="text-center">Para</th>}
+                  {effectiveKalemColVisibility.kur && <th style={{ width: "9%", minWidth: "75px" }} className="text-center">Kur</th>}
+                  {effectiveKalemColVisibility.tutar && <th style={{ width: "10%", minWidth: "85px" }} className="text-center">Tutar</th>}
                 </tr>
               </thead>
               <tbody>
@@ -8625,6 +8776,7 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                       </td>
 
                       {/* Ürün Adı */}
+                      {effectiveKalemColVisibility.urunAdi && (
                       <td style={{ padding: "2px 4px" }}>
                         <input
                           ref={(el) => {
@@ -8651,8 +8803,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                           placeholder="Ürün adı..."
                         />
                       </td>
+                      )}
 
                       {/* Ayar */}
+                      {effectiveKalemColVisibility.ayar && (
                       <td style={{ padding: "2px 4px" }}>
                         <div className="input-group input-group-sm">
                           <input
@@ -8703,8 +8857,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                           </Button>
                         </div>
                       </td>
+                      )}
 
                       {/* Adet */}
+                      {effectiveKalemColVisibility.adet && (
                       <td style={{ padding: "2px 4px" }}>
                         <input
                           ref={(el) => {
@@ -8746,8 +8902,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                           title={((!isBarkodlu && !isZD) || (isZD && userDovizZiynetGirisSekli === 1)) ? "Adet pasiftir" : (isAdetMissing ? "Lütfen adet giriniz" : undefined)}
                         />
                       </td>
+                      )}
 
                       {/* Miktar */}
+                      {effectiveKalemColVisibility.miktar && (
                       <td style={{ padding: "2px 4px" }}>
                         <input
                           ref={(el) => {
@@ -8786,8 +8944,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                           title={(isZD && userDovizZiynetGirisSekli === 0) ? "Ziynet/Döviz ürünlerinde adet kullanılır" : isMiktarMissing ? "Lütfen miktar giriniz" : isBarkodlu ? "Barkodlu üründe tanımlı miktar" : undefined}
                         />
                       </td>
+                      )}
 
                       {/* Has (Satıştaki Has) */}
+                      {effectiveKalemColVisibility.hasGram && (
                       <td style={{ padding: "2px 4px" }}>
                         <input
                           ref={(el) => {
@@ -8816,8 +8976,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                           title={parseDecimal(item.hasGram) > 0 ? `Satıştaki Has: ${item.hasGram}` : undefined}
                         />
                       </td>
+                      )}
 
                       {/* Fiyat */}
+                      {effectiveKalemColVisibility.fiyat && (
                       <td style={{ padding: "2px 4px" }}>
                         <input
                           ref={(el) => {
@@ -8843,8 +9005,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                           placeholder="0.00"
                         />
                       </td>
+                      )}
 
                       {/* Para (Ürünün Fiyat Döviz Kodu: USD, TL vb.) */}
+                      {effectiveKalemColVisibility.para && (
                       <td style={{ padding: "2px 4px" }}>
                         <input
                           ref={(el) => {
@@ -8868,8 +9032,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                           }}
                         />
                       </td>
+                      )}
 
                       {/* Kur */}
+                      {effectiveKalemColVisibility.kur && (
                       <td style={{ padding: "2px 4px" }}>
                         <input
                           ref={(el) => {
@@ -8898,8 +9064,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                           title={isBarkodlu ? "Barkodlu üründe kur sabittir" : undefined}
                         />
                       </td>
+                      )}
 
                       {/* Satır Toplamı */}
+                      {effectiveKalemColVisibility.tutar && (
                       <td className="text-end font-monospace fw-bold text-dark px-2" style={{ fontSize: "12px" }}>
                         {parseDecimal(item.toplamTutar || item.tutar) > 0
                           ? `${parseDecimal(item.toplamTutar || item.tutar).toLocaleString("tr-TR", {
@@ -8908,6 +9076,7 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                           })} ₺`
                           : "-"}
                       </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -8928,22 +9097,40 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                   <span className="fw-bold text-secondary" style={{ fontSize: "12px" }}>
                     ÖDEME / TAHSİLAT TABLOSU
                   </span>
+                  <FisKolonDropdown
+                    id="perakende-odeme-col-toggle"
+                    autoMode={odemeColAutoMode}
+                    onToggleAuto={toggleOdemeColAutoMode}
+                    onToggleCol={toggleOdemeCol}
+                    effectiveCols={effectiveOdemeColVisibility}
+                    columns={[
+                      { key: "kod", label: "Kod" },
+                      { key: "aciklama", label: "Açıklama" },
+                      { key: "para", label: "Para / İskonto" },
+                      { key: "adet", label: "Adet" },
+                      { key: "miktar", label: "Miktar" },
+                      { key: "milyem", label: "Milyem" },
+                      { key: "hasGram", label: "Has Gr" },
+                      { key: "kur", label: "Kur / Oran" },
+                      { key: "tutar", label: "Tutar (TL)" },
+                    ]}
+                  />
                 </div>
                 <div style={{ overflowX: "auto" }}>
-                  <Table bordered size="sm" hover className="mb-0 align-middle text-nowrap" style={{ fontSize: "11.5px", minWidth: 780 }}>
+                  <Table bordered size="sm" hover className="mb-0 align-middle text-nowrap" style={{ fontSize: "11.5px" }}>
                     <thead style={{ background: "#d9e8fb", color: "#000" }}>
                       <tr className="text-center align-middle">
                         <th style={{ width: 25 }} className="text-center">#</th>
                         <th style={{ width: 85 }} className="text-center">Tür</th>
-                        <th style={{ width: 110 }} className="text-center">Kod</th>
-                        <th style={{ width: 140 }} className="text-center">Açıklama</th>
-                        <th style={{ width: 110 }} className="text-center">Para / İskonto</th>
-                        <th style={{ width: odemeAdetColWidth, minWidth: odemeAdetColWidth }} className="text-center">Adet</th>
-                        <th style={{ width: odemeMiktarColWidth, minWidth: odemeMiktarColWidth }} className="text-center">Miktar</th>
-                        <th style={{ width: 70 }} className="text-center">Milyem</th>
-                        <th style={{ width: 85 }} className="text-center">Has Gr</th>
-                        <th style={{ width: 95 }} className="text-center">Kur / Oran</th>
-                        <th style={{ width: 110 }} className="text-center">Tutar (TL)</th>
+                        {effectiveOdemeColVisibility.kod && <th style={{ width: 110 }} className="text-center">Kod</th>}
+                        {effectiveOdemeColVisibility.aciklama && <th style={{ width: 140 }} className="text-center">Açıklama</th>}
+                        {effectiveOdemeColVisibility.para && <th style={{ width: 110 }} className="text-center">Para / İskonto</th>}
+                        {effectiveOdemeColVisibility.adet && <th style={{ width: odemeAdetColWidth, minWidth: odemeAdetColWidth }} className="text-center">Adet</th>}
+                        {effectiveOdemeColVisibility.miktar && <th style={{ width: odemeMiktarColWidth, minWidth: odemeMiktarColWidth }} className="text-center">Miktar</th>}
+                        {effectiveOdemeColVisibility.milyem && <th style={{ width: 70 }} className="text-center">Milyem</th>}
+                        {effectiveOdemeColVisibility.hasGram && <th style={{ width: 85 }} className="text-center">Has Gr</th>}
+                        {effectiveOdemeColVisibility.kur && <th style={{ width: 95 }} className="text-center">Kur / Oran</th>}
+                        {effectiveOdemeColVisibility.tutar && <th style={{ width: 110 }} className="text-center">Tutar (TL)</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -9161,6 +9348,7 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                             </td>
 
                             {/* Kod (+ Dürbün / Seç) */}
+                            {effectiveOdemeColVisibility.kod && (
                             <td style={{ padding: "2px 4px", backgroundColor: rowBg, borderColor: rowBorderColor, verticalAlign: "middle" }}>
                               {isVeresiyeRow ? (
                                 <InputGroup size="sm">
@@ -9476,8 +9664,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                                 />
                               )}
                             </td>
+                            )}
 
                             {/* Para Adı / Cari Hesap Adı */}
+                            {effectiveOdemeColVisibility.aciklama && (
                             <td style={{ padding: "2px 4px", backgroundColor: rowBg, borderColor: rowBorderColor, verticalAlign: "middle" }}>
                               <Form.Control
                                 ref={(el) => { odemeInputRefs.current[`${oRow.id}_paraAdi`] = el; }}
@@ -9500,8 +9690,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                                 }}
                               />
                             </td>
+                            )}
 
                             {/* Para Kodu (+ Dürbün) */}
+                            {effectiveOdemeColVisibility.para && (
                             <td style={{ padding: "2px 4px", backgroundColor: rowBg, borderColor: rowBorderColor, verticalAlign: "middle" }}>
                               <InputGroup size="sm">
                                 <Form.Control
@@ -9594,8 +9786,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                                 </Button>
                               </InputGroup>
                             </td>
+                            )}
 
                             {/* Adet */}
+                            {effectiveOdemeColVisibility.adet && (
                             <td style={{ width: odemeAdetColWidth, minWidth: odemeAdetColWidth, padding: "2px 4px", backgroundColor: isAltinOrGumus ? "#e9ecef" : (isOdemeAdetMissing ? "#fee2e2" : rowBg), borderColor: isOdemeAdetMissing ? "#dc2626" : rowBorderColor, verticalAlign: "middle" }}>
                               <Form.Control
                                 ref={(el) => { odemeInputRefs.current[`${oRow.id}_adet`] = el; }}
@@ -9626,8 +9820,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                                 title={isAltinOrGumus ? "Altın ve gümüş ödemelerinde miktar (gram) kullanılır, adet pasiftir" : isOdemeAdetMissing ? "Lütfen adet giriniz" : undefined}
                               />
                             </td>
+                            )}
 
                             {/* Miktar */}
+                            {effectiveOdemeColVisibility.miktar && (
                             <td style={{ padding: "2px 4px", backgroundColor: !isMiktarOpen ? "#e9ecef" : (isOdemeMiktarMissing ? "#fee2e2" : rowBg), borderColor: isOdemeMiktarMissing ? "#dc2626" : rowBorderColor, verticalAlign: "middle" }}>
                               <Form.Control
                                 ref={(el) => { odemeInputRefs.current[`${oRow.id}_miktar`] = el; }}
@@ -9659,8 +9855,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                                 title={!isMiktarOpen ? "Para, döviz, ziynet ve POS işlemlerinde adet kullanılır" : isOdemeMiktarMissing ? "Lütfen miktar giriniz" : undefined}
                               />
                             </td>
+                            )}
 
                             {/* Milyem */}
+                            {effectiveOdemeColVisibility.milyem && (
                             <td style={{ padding: "2px 4px", backgroundColor: rowBg, borderColor: rowBorderColor, verticalAlign: "middle" }}>
                               <Form.Control
                                 ref={(el) => { odemeInputRefs.current[`${oRow.id}_milyem`] = el; }}
@@ -9687,8 +9885,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                                 }}
                               />
                             </td>
+                            )}
 
                             {/* Has Gr */}
+                            {effectiveOdemeColVisibility.hasGram && (
                             <td style={{ padding: "2px 4px", backgroundColor: rowBg, borderColor: rowBorderColor, verticalAlign: "middle" }}>
                               <Form.Control
                                 ref={(el) => { odemeInputRefs.current[`${oRow.id}_hasGram`] = el; }}
@@ -9715,8 +9915,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                                 }}
                               />
                             </td>
+                            )}
 
                             {/* Kur */}
+                            {effectiveOdemeColVisibility.kur && (
                             <td style={{ padding: "2px 4px", backgroundColor: isOdemeRowTL || !kurDegistirilebilir(kYetki) ? "#e9ecef" : "#ffffff", borderColor: rowBorderColor, verticalAlign: "middle" }}>
                               <Form.Control
                                 ref={(el) => { odemeInputRefs.current[`${oRow.id}_kur`] = el; }}
@@ -9762,8 +9964,10 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                                 title={isOdemeRowTL ? "TL için kur girilmez" : (!kurDegistirilebilir(kYetki) ? "Kur değiştirme yetkiniz yok" : undefined)}
                               />
                             </td>
+                            )}
 
                             {/* Tutar (TL) - Pasif / Salt Okunur */}
+                            {effectiveOdemeColVisibility.tutar && (
                             <td style={{ padding: "2px 4px", backgroundColor: rowBg, borderColor: rowBorderColor, verticalAlign: "middle" }}>
                               <Form.Control
                                 ref={(el) => { odemeInputRefs.current[`${oRow.id}_tutar`] = el; }}
@@ -9787,21 +9991,34 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                                 }}
                               />
                             </td>
+                            )}
                           </tr>
                         );
                       })}
                     </tbody>
                     <tfoot style={{ background: "#f2f4f7", fontWeight: 600, fontSize: "11px" }}>
                       <tr>
-                        <td colSpan={5} className="text-end small">Toplam</td>
-                        <td style={{ width: odemeAdetColWidth, minWidth: odemeAdetColWidth, textAlign: "right" }}>{totalOdemeAdet > 0 ? totalOdemeAdet : ""}</td>
-                        <td style={{ width: odemeMiktarColWidth, minWidth: odemeMiktarColWidth, textAlign: "right" }}>{totalOdemeMiktar > 0.0001 ? Number(totalOdemeMiktar).toLocaleString("tr-TR", { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : ""}</td>
-                        <td></td>
-                        <td style={{ textAlign: "right" }}>{totalOdemeHas > 0.00001 ? Number(totalOdemeHas).toFixed(4) : ""}</td>
-                        <td></td>
-                        <td style={{ textAlign: "right" }}>
-                          {totalOdemeTutar > 0.001 ? totalOdemeTutar.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " TL" : ""}
+                        <td
+                          colSpan={
+                            2 +
+                            (effectiveOdemeColVisibility.kod ? 1 : 0) +
+                            (effectiveOdemeColVisibility.aciklama ? 1 : 0) +
+                            (effectiveOdemeColVisibility.para ? 1 : 0)
+                          }
+                          className="text-end small"
+                        >
+                          Toplam
                         </td>
+                        {effectiveOdemeColVisibility.adet && <td style={{ width: odemeAdetColWidth, minWidth: odemeAdetColWidth, textAlign: "right" }}>{totalOdemeAdet > 0 ? totalOdemeAdet : ""}</td>}
+                        {effectiveOdemeColVisibility.miktar && <td style={{ width: odemeMiktarColWidth, minWidth: odemeMiktarColWidth, textAlign: "right" }}>{totalOdemeMiktar > 0.0001 ? Number(totalOdemeMiktar).toLocaleString("tr-TR", { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : ""}</td>}
+                        {effectiveOdemeColVisibility.milyem && <td></td>}
+                        {effectiveOdemeColVisibility.hasGram && <td style={{ textAlign: "right" }}>{totalOdemeHas > 0.00001 ? Number(totalOdemeHas).toFixed(4) : ""}</td>}
+                        {effectiveOdemeColVisibility.kur && <td></td>}
+                        {effectiveOdemeColVisibility.tutar && (
+                          <td style={{ textAlign: "right" }}>
+                            {totalOdemeTutar > 0.001 ? totalOdemeTutar.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " TL" : ""}
+                          </td>
+                        )}
                       </tr>
                     </tfoot>
                   </Table>
