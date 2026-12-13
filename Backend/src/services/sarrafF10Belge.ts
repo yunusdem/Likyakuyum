@@ -31,7 +31,7 @@ const BELGE_TURU_EIRSALIYE = 2;
 const SORGU_SURESI_MS = 15_000;
 const SON_NO_SURESI_MS = 10_000;
 
-const sureli = async <T>(is: Promise<T>, ms: number): Promise<T> => {
+export const sureli = async <T>(is: Promise<T>, ms: number): Promise<T> => {
   let z: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([is, new Promise<never>((_, ret) => { z = setTimeout(() => ret(new Error("zaman aşımı")), ms); })]);
@@ -40,9 +40,12 @@ const sureli = async <T>(is: Promise<T>, ms: number): Promise<T> => {
   }
 };
 
-/** Numaratör tanımlı değilken ayrılan numara ancak fiş kaydedilince görünür: aynı firmada F10 kayıtları sıraya girer */
+/**
+ * Numaratör tanımlı değilken ayrılan numara ancak fiş kaydedilince görünür: aynı firmada F10 kayıtları sıraya girer. Shift+F2
+ * silmesinin numara kaydırması da bu sırada çalışır (docs/NUMARATOR_YOL_HARITASI.md §5d): ayrılıp henüz yazılmamış numara kaçmasın.
+ */
 const siralar = new Map<string, Promise<unknown>>();
-async function sirayla<T>(ctx: Baglam | undefined, is: () => Promise<T>): Promise<T> {
+export async function sirayla<T>(ctx: Baglam | undefined, is: () => Promise<T>): Promise<T> {
   const anahtar = `${ctx?.dbServer || ""}|${ctx?.dbName || ""}`.toLowerCase();
   const onceki = siralar.get(anahtar) ?? Promise.resolve();
   const bu = onceki.then(is, is);
@@ -85,6 +88,14 @@ const fisYili = (tarih: unknown): number => {
   return m ? Number(m[1]) : Number(new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Istanbul" }).slice(0, 4));
 };
 
+/**
+ * F1 kaydı (e-Belge sorgusuz): belge no'yu eski numaratör yordamından alır ve fişi ayrı adımda yazar; arada Shift+F2 silmesi numaraları
+ * kaydırırsa aynı numara iki fişe düşebilir. F10 ve silmeyle aynı sırada çalışır (docs/NUMARATOR_YOL_HARITASI.md §5d).
+ */
+export function sarrafF1Kaydet(dto: SaveSarrafFisDto, ctx?: Baglam) {
+  return sirayla(ctx, () => SarrafFisSqlRepository.saveFis(dto, ctx));
+}
+
 export async function sarrafF10Kaydet(dto: SaveSarrafFisDto, kullanici: string, ctx?: Baglam) {
   const alis = Number(dto.tip) === 0;
   const verilen = dto.resetNumbers ? "" : String(dto.belgeNo || dto.irsaliyeNo || "").trim().toUpperCase();
@@ -101,7 +112,7 @@ export async function sarrafF10Kaydet(dto: SaveSarrafFisDto, kullanici: string, 
 
   // e-Belge bağlantısı olmayan firma: mükellef sorulamaz, kayıt F1 ile aynı
   const baglanti = await EbelgeSqlRepository.getConnectionConfig(ctx).catch(() => null);
-  if (!baglanti) return kaydet({}, { tur: null });
+  if (!baglanti) return sirayla(ctx, () => kaydet({}, { tur: null })); // F1 ile aynı numara (sarrafF1Kaydet)
 
   const vkn = sarrafAliciVkn({ VERGI_KIMLIK_NO: dto.vergiKimlikNo ?? null });
   let mukellef = false;

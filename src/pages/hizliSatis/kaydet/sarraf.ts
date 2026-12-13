@@ -115,7 +115,7 @@ export async function sarrafKaydet(b: KaydetBaglami): Promise<KaydetSonucu> {
   if (b.tip === 0 && odemeler.some((o) => o.tur === 2)) throw new Error("Alışta POS ile ödeme yapılamaz.");
   if (odemeler.some((o) => o.tur === 1) && !(urunKuru(b.veri.kurlar, { kod: "HAS", urunTipi: 1 }, b.tip) > 0)) throw new Error("Has altın kuru yok; cari ödemesi has olarak yazılamaz.");
   const yuk = sarrafYuku(b);
-  const r = await SarrafFisService.saveFis(yuk);
+  const r = await SarrafFisService.saveFis(yuk, { hizliSatis: true });
   const id = Number(r?.sarrafFisiId) || 0;
   const no = String(r?.fisNo || "");
   if (!id) throw new Error("Fiş kaydedildi ancak numarası alınamadı; Sarraf fiş listesinden kontrol edin.");
@@ -136,7 +136,7 @@ export async function sarrafKaydet(b: KaydetBaglami): Promise<KaydetSonucu> {
       satirlar: posSatirlari(odemeler),
       kalemler: b.sepet.map((s, i) => ({ ad: s.ad, miktar: adetliMi(s.urunTipi) ? s.miktar : 1, tutar: Number(yuk.satirlar[i].tutar) || 0, kdvOrani: 0 })),
     });
-    if (Object.keys(pos.kartlar).length) await SarrafFisService.saveFis({ ...sarrafYuku(b, pos.kartlar), sarrafFisiId: id, fisNo: no, belgeNo: no, tarih: yuk.tarih, saat: yuk.saat });
+    if (Object.keys(pos.kartlar).length) await SarrafFisService.saveFis({ ...sarrafYuku(b, pos.kartlar), sarrafFisiId: id, fisNo: no, belgeNo: no, tarih: yuk.tarih, saat: yuk.saat }, { hizliSatis: true });
     await b.pos.kaydedildi("sarraf", id, no);
     if (!pos.tamam) uyarilar.push(`Fiş ${no} kaydedildi ancak POS tahsilatı alınmadı. Sarraf Fişi Düzeltme'den ödemeyi düzeltin.`);
   }

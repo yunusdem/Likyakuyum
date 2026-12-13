@@ -2,7 +2,7 @@ import { Request } from "express";
 import sql from "mssql";
 import { getDbPool } from "../../config/mssql.config.js";
 import { ApiError } from "../../utils/ApiError.js";
-import { KullaniciYetkisi, yetkiSatirdan } from "./kullaniciYetkiKural.js";
+import { AYRI_MADDE_KODLARI, KullaniciYetkisi, ozelMaddelerKodlardan, yetkiSatirdan } from "./kullaniciYetkiKural.js";
 
 /**
  * Oturumdaki kullanıcının kart yetkileri (docs/YETKI_VE_VEZNE_YOL_HARITASI.md §4). Jeton yalnız kimliği taşır; yetkiler
@@ -105,6 +105,22 @@ export async function kullaniciYetkisi(req: Request): Promise<KullaniciYetkisi> 
   }
   // Yöneticilik yalnız karttaki Sistem Yöneticisi işaretidir; merkezdeki Firma Yöneticisi tam yetki vermez (26.11.2026)
   const y = yetkiSatirdan(satir);
+  // Kendi kutusuyla açılıp kapanan maddeler (AYRI_MADDELER; docs/SARRAF_GERI_BILDIRIM_1312.md K4) kullanıcı görünümü
+  // tablosunda. Tablo yoksa / okunamazsa madde bağlı olduğu maddeye uyar (eski davranış). Yönetici her maddeyi görür.
+  if (!y.yonetici) {
+    try {
+      const istek = pool.request().input("K", sql.Int, Number(satir.KULLANICI_ID) || id);
+      AYRI_MADDE_KODLARI.forEach((kod, i) => istek.input(`M${i}`, sql.VarChar(160), kod));
+      const g = await istek.query(`
+        IF OBJECT_ID('dbo.TODVZ_KULLANICI_GORUNUM', 'U') IS NOT NULL
+          SELECT MODUL_KODU FROM dbo.TODVZ_KULLANICI_GORUNUM WITH (NOLOCK)
+          WHERE KULLANICI_ID = @K AND MODUL_KODU IN (${AYRI_MADDE_KODLARI.map((_, i) => `@M${i}`).join(", ")})
+      `);
+      y.ozelMaddeler = ozelMaddelerKodlardan((g.recordset || []).map((s: any) => String(s.MODUL_KODU)));
+    } catch {
+      y.ozelMaddeler = {};
+    }
+  }
   r[ONBELLEK] = y;
   return y;
 }

@@ -67,7 +67,7 @@ const temiz = (v: unknown) => String(v ?? "").trim();
 
 /** Fiş başına tek işlem (iki İptal Et ya da İptal Et + kuyruk sonucu aynı anda fişi iki kez iptal etmeye çalışmasın) */
 const kilitler = new Map<string, Promise<unknown>>();
-async function fisKilidiyle<T>(ctx: DbContext | undefined, tur: KuyumTur, fisId: number, is: () => Promise<T>): Promise<T> {
+export async function fisKilidiyle<T>(ctx: DbContext | undefined, tur: KuyumTur, fisId: number, is: () => Promise<T>): Promise<T> {
   const anahtar = `${temiz(ctx?.dbServer).toLowerCase()}|${temiz(ctx?.dbName).toLowerCase()}|${tur}|${fisId}`;
   const onceki = kilitler.get(anahtar) ?? Promise.resolve();
   const bu = onceki.catch(() => undefined).then(is);

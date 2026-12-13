@@ -57,6 +57,11 @@ export interface KullaniciYetkisi {
   sapmaUyarisiYok: boolean;
   masakUyarisi: boolean;
   calismaAlani: boolean;
+  /**
+   * Harf kolonuna sığmayan, kendi kutusuyla açılıp kapanan menü maddeleri ("vezne:R" → açık mı). Anahtar yoksa madde
+   * BAGLI_MADDELER'deki maddeye uyar. Kullanıcı görünümü tablosundan okunur (AYRI_MADDELER).
+   */
+  ozelMaddeler?: Partial<Record<string, boolean>>;
 }
 
 /** Sistem yöneticisi ya da kısıtsız kullanıcı */
@@ -164,6 +169,7 @@ export const yetkiProfilden = (u: any): KullaniciYetkisi => {
     sapmaUyarisiYok: evet(u.noDeviationWarning),
     masakUyarisi: evet(u.hasMasakWarning),
     calismaAlani: evet(u.hasWorkspacePerm),
+    ozelMaddeler: ozelMaddelerKodlardan(Array.isArray(u.gorunumKapali) ? u.gorunumKapali : []),
   };
 };
 
@@ -297,6 +303,32 @@ export const BAGLI_MADDELER: Record<string, Record<string, string>> = {
   },
 };
 
+/**
+ * Kendi kutusuyla açılıp kapanan maddeler (docs/SARRAF_GERI_BILDIRIM_1312.md K4). Eski programla ortak harf kolonu 16 harfle
+ * dolu olduğundan seçim kullanıcı görünümü tablosunda (TODVZ_KULLANICI_GORUNUM) saklanır: kapalı = maddenin modül kodu (sayfa
+ * ve üst çubuk kısayolu da kapanır), açık = "izin:" kodu. İkisi de yoksa madde BAGLI_MADDELER'deki maddeye uyar (eski davranış;
+ * mevcut kullanıcılarda yetki kendiliğinden genişlemez). Açıkken bağlı madde kapalı olsa da açıktır (bağımsız).
+ */
+export const AYRI_MADDELER: { anahtar: string; kapaliKod: string; acikKod: string }[] = [
+  { anahtar: "vezne:R", kapaliKod: "vezne:hizli-satis/sarraf", acikKod: "izin:vezne/hizli-satis/sarraf" },
+];
+export const AYRI_MADDE_KODLARI: string[] = AYRI_MADDELER.flatMap((m) => [m.kapaliKod, m.acikKod]);
+
+/** Görünüm kodlarından ayrı maddelerin durumu (yalnız kaydı olanlar) */
+export const ozelMaddelerKodlardan = (kodlar: Iterable<string>): Partial<Record<string, boolean>> => {
+  const k = new Set(kodlar);
+  const sonuc: Partial<Record<string, boolean>> = {};
+  for (const m of AYRI_MADDELER) {
+    if (k.has(m.acikKod)) sonuc[m.anahtar] = true;
+    else if (k.has(m.kapaliKod)) sonuc[m.anahtar] = false;
+  }
+  return sonuc;
+};
+
+/** Ayrı maddelerin durumundan görünüm kodları (undefined: kayıt yok, bağlı maddeye uyar) */
+export const ozelMaddeKodlari = (durum: Partial<Record<string, boolean>>): string[] =>
+  AYRI_MADDELER.flatMap((m) => (durum[m.anahtar] === true ? [m.acikKod] : durum[m.anahtar] === false ? [m.kapaliKod] : []));
+
 /** Yalnız yöneticiye açık ana menüler (eski programda harfi yok): Y7 */
 export const YALNIZ_YONETICI_MENULERI = ["mobil"];
 
@@ -320,6 +352,8 @@ export const menuMaddesiAcik = (y: KullaniciYetkisi, anaKey: string, harf: strin
   if (!anaMenuAcik(y, anaKey)) return false;
   const a = ANA_MENULER[anaKey];
   if (!a?.alan || !harf) return true;
+  const ozel = y.ozelMaddeler?.[`${anaKey}:${harf}`];
+  if (ozel !== undefined) return ozel;
   const bag = BAGLI_MADDELER[anaKey]?.[harf];
   if (bag?.includes(":")) {
     const [digerAna, digerHarf] = bag.split(":");

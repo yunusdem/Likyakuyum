@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { ApiError } from "../../utils/ApiError.js";
+import { posAkisiYenidenKayit } from "./fisYetkileri.js";
 import { kullaniciYetkisi } from "./kullaniciYetkisi.js";
 import { KullaniciYetkisi, RAPOR_YETKI_KUTULARI, YETKI_KUTUSU_ADI, anaMenuAcik, menuMaddesiAcik } from "./kullaniciYetkiKural.js";
 
@@ -111,6 +112,27 @@ export const kayitYetkisi = (tur: keyof typeof KAYIT_MADDELERI, duzeltmeMi: (req
       })
       .catch(next);
   };
+
+/** Hızlı Satış ekranından gelen sarraf kaydı (`POST /sarraf-fis?hizli=sarraf`) */
+export const hizliSarrafIstegiMi = (req: Request): boolean => String((req.query as any)?.hizli || "") === "sarraf";
+
+/**
+ * Sarraf fişi kayıt kapısı: kayitYetkisi("sarraf") ile aynı; ayrıca Hızlı Satış (Sarraf) maddesi (vezne R) açık kullanıcı Hızlı
+ * Satış'tan sarraf fişi keser — Sarraf Fişi Kayıt kapalı olsa da (docs/SARRAF_GERI_BILDIRIM_1312.md K4). Düzeltme yalnız POS
+ * tahsilatından sonra kendi az önce kestiği POS ödemeli fişin yeniden yazılmasıdır (posAkisiYenidenKayit, 30 dk).
+ */
+export const sarrafKayitYetkisi = (req: Request, _res: Response, next: NextFunction) => {
+  kullaniciYetkisi(req)
+    .then(async (y) => {
+      const m = KAYIT_MADDELERI.sarraf;
+      const fisId = Number((req.body || {}).sarrafFisiId) || 0;
+      const duzeltme = fisId > 0;
+      if (y.yonetici || birAcik(y, duzeltme ? m.duzeltme : m.kayit)) return next();
+      if (hizliSarrafIstegiMi(req) && menuMaddesiAcik(y, "vezne", "R") && (!duzeltme || (await posAkisiYenidenKayit(req, "sarraf", fisId)))) return next();
+      next(ApiError.forbidden(duzeltme ? "Bu fişi düzeltme / silme yetkiniz yok." : "Bu fişi kaydetme yetkiniz yok."));
+    })
+    .catch(next);
+};
 
 /** `kayitYetkisi` ara katmanının işlev hâli: fiş türü istek işlenirken belli olan uç noktalar için (e-Belge › Kaynak'tan silme) */
 export async function kayitDuzeltmeYetkisi(req: Request, tur: keyof typeof KAYIT_MADDELERI): Promise<void> {

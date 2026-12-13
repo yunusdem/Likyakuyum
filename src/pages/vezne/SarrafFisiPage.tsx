@@ -59,6 +59,8 @@ import { resolveEffectivePrinter } from "../../utils/printerResolver";
 import { sarrafFisHtml } from "../../utils/belgeSablon/fisCikti";
 import { gibService } from "../../services/gibService";
 import { adYazilabilir, gibAdi, uzakSorguYapilir } from "./musteriGibAd";
+import { masakGirdisi, masakOku, masakYaz, tcMusteriOku, tcMusteriYaz } from "./tcGunBellegi";
+import { AdresListeleri, BOS_VD_IL_ILCE, VdIlIlce, adlariTamamla, bosaDoldur, idlerden, ilIdBul, ilceIdBul, kisaYazi, listedeOlmayanlar, vdIdBul } from "./sarrafVdIlIlce";
 import { GibFisDugmesi } from "../../components/common/GibSorguButonu";
 import { extractPlainTextFromFis, fisiYazdir } from "../../utils/belgeSablon/yazdir";
 import { checkAndAutoUpdatePrinterAgent } from "../../services/silentPrintService";
@@ -960,6 +962,42 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
 export const recomputeRow = (r: GridRow, defaultKur: number = 0, changedField?: keyof GridRow, iscilikGirisSekli: number = 0, isKdvDisabled: boolean = false, dovizZiynetGirisSekli: number = 0, altinHesaplamaSekli?: number): GridRow =>
   ebankaSatiriDengele(r, recomputeRowHam(r, defaultKur, changedField, iscilikGirisSekli, isKdvDisabled, dovizZiynetGirisSekli, altinHesaplamaSekli), defaultKur, changedField, iscilikGirisSekli, isKdvDisabled);
 
+/**
+ * Kur ve tutar yazılıp miktar boşken miktarı tutardan bulur (docs/SARRAF_GERI_BILDIRIM_1312.md K3): gramlı altın / gümüş
+ * satırında 3 hane, miktarla girilen döviz satırında 2 hane. Gram başı işçilik (KDV'siyle) hesaba katılır; adet / toplam işçilik
+ * tutardan düşülür. Dönen satırda miktar yazılmış, işçilik yeni miktarla hesaplanmış, tutar yazılan değerdir; çağıran satırı
+ * "tutar" alanıyla yeniden hesaplar, kur yuvarlanan miktara göre tutardan türer (yazılan tutar kalır). Ziynet, adetle girilen
+ * döviz, ürünsüz ve e-Banka'dan sabitlenen satırda null (bugünkü hesap sürer).
+ * tutardanMiktarHanesi: satır bu hesaba uygun mu (miktar boş, kur var, ürün türü uygun) — uygunsa miktarın ondalık hanesi.
+ */
+export const tutardanMiktarHanesi = (r: GridRow, dovizZiynetGirisSekli: number = 0): number | null => {
+  if (r.ebSabit) return null;
+  if (!String(r.urunKodu || "").trim() && !r.urunId) return null;
+  if (parseDecimal(r.miktar) > 0 || !(parseDecimal(r.kur) > 0)) return null;
+  const effTipi = resolveEffectiveUrunTipi({ urunTipi: r.urunTipi, kod: r.urunKodu, ad: r.urunAdi });
+  if (effTipi === 3 || isZiynetProduct({ urunTipi: r.urunTipi, kod: r.urunKodu, ad: r.urunAdi })) return null;
+  const isDoviz = effTipi === 0 || isCurrencyItem({ kod: r.urunKodu, ad: r.urunAdi, urunTipi: effTipi });
+  if (isDoviz) return dovizZiynetGirisSekli === 1 && !(parseDecimal(r.adet) > 0) ? 2 : null;
+  return effTipi === 1 || effTipi === 2 ? 3 : null;
+};
+
+export const tutardanMiktarHesapla = (r: GridRow, defaultKur: number = 0, iscilikGirisSekli: number = 0, isKdvDisabled: boolean = false, dovizZiynetGirisSekli: number = 0, altinHesaplamaSekli?: number): GridRow | null => {
+  const hane = tutardanMiktarHanesi(r, dovizZiynetGirisSekli);
+  const tutar = parseDecimal(r.tutar);
+  if (hane === null || !(tutar > 0)) return null;
+  // Tutar miktarın doğrusal işlevidir (sabit işçilik + gram başı fiyat): satır hesabının kendisiyle iki noktadan çözülür
+  const hesapla = (m: number) => recomputeRowHam({ ...r, miktar: m }, defaultKur, "miktar", iscilikGirisSekli, isKdvDisabled, dovizZiynetGirisSekli, altinHesaplamaSekli);
+  const t1 = parseDecimal(hesapla(1).tutar);
+  const t2 = parseDecimal(hesapla(1001).tutar);
+  const egim = (t2 - t1) / 1000;
+  if (!(egim > 0)) return null;
+  const carpan = 10 ** hane;
+  const miktar = Math.round(((tutar - (t1 - egim)) / egim) * carpan) / carpan;
+  if (!(miktar > 0)) return null;
+  const miktarYazi = miktar.toLocaleString("tr-TR", { minimumFractionDigits: 0, maximumFractionDigits: hane });
+  return { ...hesapla(miktar), miktar: miktarYazi, tutar: r.tutar };
+};
+
 /** e-Banka satırında para / ziynet mi (işçilik yok, dengelenmez) */
 const ebParaZiynetMi = (r: GridRow): boolean => {
   const effTipi = resolveEffectiveUrunTipi({ urunTipi: r.urunTipi, kod: r.urunKodu, ad: r.urunAdi });
@@ -1458,6 +1496,32 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const [detayKimlikGecerlilikTarihi, setDetayKimlikGecerlilikTarihi] = useState("");
   const [detayVekilAdi, setDetayVekilAdi] = useState("");
   const [detayVekilKimlikNo, setDetayVekilKimlikNo] = useState("");
+  // Vergi dairesi / il / ilçe (docs/GIB_BUTON_IL_ILCE_YOL_HARITASI.md K8): GİB, e-Fatura listesi ya da cari karttan; ID'leriyle kaydedilir
+  const [vdIlIlce, setVdIlIlce] = useState<VdIlIlce>(BOS_VD_IL_ILCE);
+  // Zincirdeki bekleyen sorgular güncel değeri buradan okur (yanıt gelene kadar ekran yenilenmiş olabilir)
+  const vdIlIlceRef = useRef(vdIlIlce);
+  vdIlIlceRef.current = vdIlIlce;
+  const vdIlIlceYaz = (m: VdIlIlce) => {
+    vdIlIlceRef.current = m;
+    setVdIlIlce(m);
+  };
+  const [adresListe, setAdresListe] = useState<AdresListeleri>({ vd: [], il: [], ilce: [] });
+  const adresListeRef = useRef(adresListe);
+  adresListeRef.current = adresListe;
+  useEffect(() => {
+    let iptal = false;
+    CariService.getLookups()
+      .then((lk) => { if (!iptal) setAdresListe({ vd: lk?.vergiDairesiList || [], il: lk?.ilList || [], ilce: lk?.ilceList || [] }); })
+      .catch(() => { });
+    return () => { iptal = true; };
+  }, []);
+  // F8'deki öneri listeleri: aynı adlı satırlar (ör. birçok ildeki MERKEZ) bir kez
+  const adresAdlari = useMemo(() => {
+    const adlar = (l: { ad: string }[]) => Array.from(new Set(l.map((x) => String(x.ad ?? "").trim()).filter(Boolean)));
+    return { vd: adlar(adresListe.vd), il: adlar(adresListe.il), ilce: adlar(adresListe.ilce) };
+  }, [adresListe]);
+  // Fiş / cari liste gelmeden yüklendiyse adlar liste gelince yazılır
+  useEffect(() => { setVdIlIlce((m) => adlariTamamla(m, adresListe)); }, [adresListe]);
 
   // Cari Bakiye Summary State
   const [cariBakiyeSummary, setCariBakiyeSummary] = useState<CariBakiyeSummary | null>(null);
@@ -1692,7 +1756,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const DETAY_FIELDS = [
     "unvan", "kisilikTipi", "kimlikBelgeTuru", "vergiKimlikNo", "kimlikSeriNo",
     "pasaportNo", "babaAdi", "anneAdi", "dogumTarihi", "dogumYeri",
-    "kimlikGecerlilikTarihi", "telefonNo", "adres", "eposta", "vekilAdi", "vekilKimlikNo",
+    "kimlikGecerlilikTarihi", "telefonNo", "adres", "vergiDairesi", "il", "ilce", "eposta", "vekilAdi", "vekilKimlikNo",
   ] as const;
 
   const lastFocusedCariKodRef = useRef<string>("");
@@ -1745,6 +1809,11 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const activeOdemeRowIdForUrunRef = useRef<string | null>(null);
   const [isUrunLoading, setIsUrunLoading] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  // Shift+F2 kalıcı silme (docs/NUMARATOR_YOL_HARITASI.md §5d): yalnız GİB'e gitmemiş fiş; sonraki fişlerin GİB numarası kayar
+  const [showKaliciSilConfirm, setShowKaliciSilConfirm] = useState(false);
+  const [isSiliniyor, setIsSiliniyor] = useState(false);
+  // Fiş açıldığında kayıtta okunan belge no: silme başka fişin numarasını kaydırdıysa sunucu kayıtlı numarayı korur (§5d)
+  const kayitliBelgeNoRef = useRef("");
   // Fiş iptali (docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K13): iptal edilmiş, e-Belge iptali süren ya da GİB'e gönderilmiş fiş değiştirilemez
   const [fisIptal, setFisIptal] = useState(false);
   const [ebelgeKilidi, setEbelgeKilidi] = useState<string | null>(null);
@@ -2667,13 +2736,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const handleSearchMasak = async (explicitName?: string, explicitId?: string) => {
     const rawName = explicitName !== undefined ? explicitName : unvan;
     const rawId = explicitId !== undefined ? explicitId : detayVergiKimlikNo;
-
-    const isAnon = !rawName || !rawName.trim() ||
-      rawName.trim().toUpperCase() === "İSİM BEYAN EDİLMEMİŞTİR" ||
-      rawName.trim().toUpperCase() === "ISIM BEYAN EDILMEMISTIR";
-
-    const cleanName = isAnon ? "" : rawName.trim();
-    const cleanId = (rawId || "").trim();
+    const { ad: cleanName, no: cleanId } = masakGirdisi(rawName, rawId);
 
     if (!cleanName && !cleanId) {
       showNotif("warning", "MASAK sorgusu yapabilmek için lütfen Müşteri Adı / Ünvan veya T.C. Kimlik / VKN giriniz.");
@@ -2698,6 +2761,8 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         matches,
         searched: true,
       });
+      // Günün belleği (docs/SARRAF_GERI_BILDIRIM_1312.md K1): aynı ad + numara bugün yeniden sorulmaz; elle sorgu tazeler
+      masakYaz(cleanName, cleanId, matches);
 
       if (matches.length > 0) {
         setMasakModalOpen(true);
@@ -2713,8 +2778,31 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     }
   };
 
-  // T.C. Kimlik / VKN dolunca (fiş açılınca, F8 Detay'da yazılınca) otomatik MASAK yaptırım / dondurulanlar sorgusu.
-  // Üstteki TC / VKN kutusuna yazılan numarada MASAK'ı zincir kendisi, cari ve GİB'den sonra yapar (tcZinciriBaslat).
+  /**
+   * Kendiliğinden yapılan MASAK sorgusu (TC zinciri sonu, müşteri seçimi, F8'de numara): aynı ad + numara bugün sorulduysa
+   * o günün sonucu kullanılır, sunucuya gidilmez; eşleşme varsa uyarı yine çıkar (K1). Düğmeler handleSearchMasak'ı çağırır.
+   */
+  const otomatikMasak = (explicitName?: string, explicitId?: string) => {
+    const { ad, no } = masakGirdisi(explicitName !== undefined ? explicitName : unvan, explicitId !== undefined ? explicitId : detayVergiKimlikNo);
+    const bugunku = masakOku(ad, no);
+    if (!bugunku) {
+      void handleSearchMasak(explicitName, explicitId);
+      return;
+    }
+    ++masakSiraRef.current; // süren bir sorgunun yanıtı bu sonucu ezmesin
+    setIsSearchingMasak(false);
+    setMasakResult({ queriedName: ad || no, queriedId: no, matches: bugunku as any[], searched: true });
+    if (bugunku.length > 0) {
+      setMasakModalOpen(true);
+      showNotif("danger", `🚨 DİKKAT: "${ad || no}" için MASAK listelerinde ${bugunku.length} eşleşme bulundu!`);
+    } else {
+      setMasakModalOpen(false);
+    }
+  };
+
+  // T.C. Kimlik / VKN F8 Detay'da yazılınca otomatik MASAK yaptırım / dondurulanlar sorgusu. Kayıtlı fiş açılınca sorulmaz
+  // (loadFisById numarayı sorulmuş sayar; docs/SARRAF_GERI_BILDIRIM_1312.md K1/K2). Üstteki TC / VKN kutusuna yazılan numarada
+  // MASAK'ı zincir kendisi, cari ve GİB'den sonra yapar (tcZinciriBaslat).
   const lastAutoMasakVknRef = useRef<string>("");
   useEffect(() => {
     const cleanVkn = (detayVergiKimlikNo || "").replace(/\D/g, "");
@@ -2729,7 +2817,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     if (lastAutoMasakVknRef.current === cleanVkn) return;
     const timer = setTimeout(() => {
       lastAutoMasakVknRef.current = cleanVkn;
-      void handleSearchMasak(unvan || detayUnvan, cleanVkn);
+      otomatikMasak(unvan || detayUnvan, cleanVkn);
     }, 350);
     return () => clearTimeout(timer);
   }, [detayVergiKimlikNo]);
@@ -2773,6 +2861,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       const rawBelgeNo = ((data as any).belgeNo || (data as any).irsaliyeNo || "").trim();
       setSeriNo(rawSeriNo || rawFisNo);
       setFisNo(rawBelgeNo !== rawFisNo ? rawBelgeNo : "");
+      kayitliBelgeNoRef.current = rawBelgeNo !== rawFisNo ? rawBelgeNo : "";
       resetNumbersFlagRef.current = false;
       setTarih(data.tarih || yerelGun());
       if (data.saat) setSaat(new Date(data.saat).toTimeString().slice(0, 5));
@@ -2848,12 +2937,15 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       tcZinciriBirak();
       setMasakResult({ matches: [], searched: false });
       setMasakModalOpen(false);
+      // Kayıtlı fiş açılınca / fişler arasında gezilince MASAK kendiliğinden sorulmaz (K1/K2); numara değişirse sorulur
+      lastAutoMasakVknRef.current = String((data as any).vergiKimlikNo || "").replace(/\D/g, "");
       setDetayVergiKimlikNo((data as any).vergiKimlikNo || "");
       // Kayıtlı fişte numara değişmeden Enter'a basılırsa müşteri yeniden sorulmaz
       lastFocusedVknRef.current = (data as any).vergiKimlikNo || "";
       setDetayBabaAdi((data as any).babaAdi || "");
       setDetayAnneAdi((data as any).anneAdi || "");
       setDetayAdres((data as any).adres || "");
+      setVdIlIlce(idlerden(data as any, adresListeRef.current));
       setDetayEposta((data as any).eposta || "");
       setDetayTelefonNo((data as any).telefonNo || "");
       setDetayDogumTarihi((data as any).dogumTarihi || "");
@@ -3117,6 +3209,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     setFisId(null);
     setFisNo("");
     setSeriNo("");
+    kayitliBelgeNoRef.current = "";
     resetNumbersFlagRef.current = false;
     setCariKod("");
     setTarih(yerelGun());
@@ -3157,6 +3250,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     setDetayBabaAdi("");
     setDetayAnneAdi("");
     setDetayAdres("");
+    setVdIlIlce(BOS_VD_IL_ILCE);
     setDetayEposta("");
     setDetayTelefonNo("");
     setDetayDogumTarihi("");
@@ -3936,6 +4030,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         seriNo: resetNumbersFlagRef.current ? null : (seriNo.trim() || null),
         belgeNo: resetNumbersFlagRef.current ? null : (fisNo.trim() || null),
         irsaliyeNo: resetNumbersFlagRef.current ? null : (fisNo.trim() || null),
+        kayitliBelgeNo: fisId ? (kayitliBelgeNoRef.current || null) : null,
         ...(resetNumbersFlagRef.current ? { resetNumbers: true } : {}),
         tip,
         altinHasKuru: parseDecimal(altinHasKuru) || 0,
@@ -3954,6 +4049,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         babaAdi: detayBabaAdi || null,
         anneAdi: detayAnneAdi || null,
         adres: detayAdres || null,
+        vergiDairesiId: vdIlIlce.vdId,
+        ilId: vdIlIlce.ilId,
+        ilceId: vdIlIlce.ilceId,
         eposta: detayEposta || null,
         telefonNo: detayTelefonNo || null,
         dogumTarihi: detayDogumTarihi || null,
@@ -4260,6 +4358,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         } else {
           if (kayitliSeriNo) setSeriNo(kayitliSeriNo);
           if (kayitliBelgeNo) setFisNo(kayitliBelgeNo);
+          kayitliBelgeNoRef.current = kayitliBelgeNo || "";
         }
       } else {
         // Kayıt sayfasında sayfa sıfırlansın / temizlensin
@@ -4308,7 +4407,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     }
   }, [vezneId, fisId, fisNo, seriNo, tarih, saat, tip, belgeTuru, altinHasKuru, alisKuru, satisKuru,
     gumusHasKuru, kdvOrani, istisnaKodu, unvan, detayUnvan, detayKisilikTipi, detayVergiKimlikNo,
-    detayBabaAdi, detayAnneAdi, detayAdres, detayEposta, detayTelefonNo, detayDogumTarihi,
+    detayBabaAdi, detayAnneAdi, detayAdres, vdIlIlce, detayEposta, detayTelefonNo, detayDogumTarihi,
     detayDogumYeri, detayKimlikSeriNo, detayPasaportNo, detayKimlikBelgeTuru,
     detayKimlikGecerlilikTarihi, detayVekilAdi, detayVekilKimlikNo,
     cariKartId, lines, odemeRows, totalTutar, farkHas, user?.id, bakiyeler, fisList, resetForm, isDuzeltmeMode, loadFisById,
@@ -4614,6 +4713,47 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     }
   }, [fisId, fisIptal, isIptalEdiliyor, isRecordLockedByUser, loadFisById]);
 
+  // Shift+F2: kalıcı silme (docs/NUMARATOR_YOL_HARITASI.md §5d). GİB'e gitmemiş fiş silinir; fişin GİB numarasından sonraki
+  // gönderilmemiş Sarraf / Perakende / Ticari fişlerin numarası birer geri kayar. Gönderilmiş fiş için Fişi İptal Et kalır.
+  const kaliciSilmeyiAc = useCallback(() => {
+    if (isSaving || isSiliniyor) return;
+    if (!isDuzeltmeMode || !fisId) {
+      showNotif("warning", "Silmek için kayıtlı bir sarraf fişi açın (Fiş Düzeltme).");
+      return;
+    }
+    if (isRecordLockedByUser) {
+      showNotif("danger", "Bu kayıt başka bir kullanıcıya aittir; silinemez.");
+      return;
+    }
+    if (ebelgeKilidi) {
+      showNotif("warning", "GİB'e gönderilmiş fiş silinemez; Fişi İptal Et ile iptal edin.");
+      return;
+    }
+    setShowKaliciSilConfirm(true);
+  }, [isSaving, isSiliniyor, isDuzeltmeMode, fisId, isRecordLockedByUser, ebelgeKilidi, showNotif]);
+
+  const handleKaliciSil = useCallback(async () => {
+    if (!fisId || isSiliniyor) return;
+    setIsSiliniyor(true);
+    try {
+      const sonuc = await SarrafFisService.silFis(fisId);
+      setShowKaliciSilConfirm(false);
+      if (location.search) navigate(location.pathname, { replace: true });
+      resetForm();
+      const posUyarisi = sonuc.iadeBekleyenAdet
+        ? ` ${sonuc.iadeBekleyenAdet} POS çekimi (${sonuc.iadeBekleyenTutar.toLocaleString("tr-TR", { minimumFractionDigits: 2 })} TL) iade bekliyor; cihazdan iade edin.`
+        : "";
+      showNotif(sonuc.numaraKaydirilamadi || sonuc.iadeBekleyenAdet ? "warning" : "success", sonuc.mesaj + posUyarisi, 9000);
+      const fl = await SarrafFisService.getFisList({ limit: 200 }).catch(() => null);
+      if (fl) setFisList(fl);
+    } catch (e: any) {
+      setShowKaliciSilConfirm(false);
+      showNotif("danger", e?.message || "Fiş silinemedi.");
+    } finally {
+      setIsSiliniyor(false);
+    }
+  }, [fisId, isSiliniyor, location.search, location.pathname, navigate, resetForm, showNotif]);
+
   // Customer selection from MusteriSecimModal
   const handleSelectCustomer = useCallback((result: SelectedCustomerResult) => {
     if (lastOdemeModalRowIdRef.current) {
@@ -4677,6 +4817,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     if (result.telefon) {
       setDetayTelefonNo(result.telefon);
     }
+    // Vergi dairesi / il / ilçe kayıtlı carinin kartından (K8); kayıtsız müşteride ve kartta yoksa önceki müşteriden kalan silinir
+    const secilenKart = result.type === "registered" ? ((result.raw as any) || cariList.find((c) => c.id === result.id) || null) : null;
+    vdIlIlceYaz(secilenKart ? idlerden(secilenKart, adresListeRef.current) : BOS_VD_IL_ILCE);
     if (result.eposta || result.eFaturaPostaKutusu) {
       setDetayEposta(result.eFaturaPostaKutusu || result.eposta || "");
     }
@@ -4775,11 +4918,11 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     const hasValidVkn = cleanSelectedVkn.length >= 10;
     // "MASAK uyarısı versin" işaretsizse müşteri seçilirken otomatik sorgu / uyarı açılmaz; kayıttaki kontrol sürer
     if ((isMasakKontroluVar || hasValidVkn) && kYetkiRef.current.masakUyarisi && !isGayriResmi && (hasValidName || hasValidVkn)) {
-      handleSearchMasak(hasValidName ? selectedCustomerName : "", selectedCustomerVkn || undefined);
+      otomatikMasak(hasValidName ? selectedCustomerName : "", selectedCustomerVkn || undefined);
     } else {
       setMasakResult({ matches: [], searched: false });
     }
-  }, [isMasakKontroluVar, handleSearchMasak, tip, statisticList, selectedStatistic, istatistikFisDizaynTipi, istatistikId, istatistikKodu]);
+  }, [isMasakKontroluVar, otomatikMasak, tip, statisticList, selectedStatistic, istatistikFisDizaynTipi, istatistikId, istatistikKodu]);
 
   // GİB'den ad gelince müşteri seçilmiş gibi otomatik MASAK kontrolü (handleSelectCustomer ile aynı koşullar)
   gibSonrasiRef.current = (ad: string, no: string) => {
@@ -4789,7 +4932,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     const hasValidNo = cleanNo.length >= 10;
     const hasValidAd = Boolean(ad && !ad.toLocaleUpperCase("tr-TR").includes("BEYAN"));
     if ((isMasakKontroluVar || hasValidNo) && kYetkiRef.current.masakUyarisi && !isGayriResmi && (hasValidAd || hasValidNo)) {
-      handleSearchMasak(hasValidAd ? ad : "", no);
+      otomatikMasak(hasValidAd ? ad : "", no);
     } else {
       setMasakResult({ matches: [], searched: false });
     }
@@ -4798,9 +4941,10 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   /**
    * e-Fatura listesinde ad yoksa GİB'den (e-Belge'deki sorgu, musteriGibAd.ts). Ad yalnız boşken ya da
    * önceki seçimden / sorgudan kalmışken yazılır; kasiyerin elle yazdığı ada dokunulmaz.
+   * Vergi dairesi / il / ilçe (K8) boş olanlara yazılır. `yalnizVd`: ad e-Fatura listesinden geldi, GİB'e yalnız vergi dairesi için gidilir.
    * Yazılan adı döndürür; ad yazılmadıysa null.
    */
-  const gibdenAdDoldur = async (no: string, sira: number, elle: boolean): Promise<string | null> => {
+  const gibdenAdDoldur = async (no: string, sira: number, elle: boolean, yalnizVd = false): Promise<string | null> => {
     const guncelMi = () => sira === uzakSorguSiraRef.current && vknRef.current.replace(/\D/g, "") === no;
     try {
       const sonuc = await gibService.vknSorgu(no);
@@ -4808,18 +4952,33 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       gibHataRef.current = "";
       const ad = gibAdi(sonuc);
       if (sonuc.sonuc !== "BULUNDU" || !ad) {
-        showNotif("warning", `${no} numarası GİB'de kayıtlı değil. Numarayı kontrol edin.`);
+        showNotif("warning", yalnizVd
+          ? `${no} numarasının vergi dairesi GİB'de bulunamadı; F8 Detay'dan girebilirsiniz.`
+          : `${no} numarası GİB'de kayıtlı değil. Numarayı kontrol edin.`);
         return null;
       }
-      // Kasiyer ad yazdıysa ona dokunulmaz
+      const yeni = bosaDoldur(vdIlIlceRef.current, { vd: sonuc.vergiDairesi, il: sonuc.il, ilce: sonuc.ilce }, adresListeRef.current);
+      vdIlIlceYaz(yeni);
+      const yerYazi = kisaYazi(yeni) ? ` · ${kisaYazi(yeni)}` : "";
+      const eksik = listedeOlmayanlar(yeni);
+      const uyarilar = [
+        ...(sonuc.ilIlceUyari ? [sonuc.ilIlceUyari] : []),
+        ...(eksik.length ? [`listede yok, kayda gitmez: ${eksik.join(", ")}`] : []),
+      ];
+      const ek = uyarilar.length ? ` · ${uyarilar.join(" · ")}` : "";
+      if (yalnizVd) {
+        if (yerYazi || ek) showNotif(ek ? "warning" : "success", `GİB'den alındı${yerYazi}${ek}`);
+        return null;
+      }
+      // Kasiyer ad yazdıysa ona dokunulmaz; vergi dairesi / il / ilçe yine dolar
       if (!adYazilabilir(unvanRef.current, lastFocusedUnvanRef.current, isAnonymousCustomerName)) {
-        showNotif("success", `GİB kaydı bulundu: ${ad} (yazdığınız ad korundu)`);
+        showNotif(ek ? "warning" : "success", `GİB kaydı bulundu: ${ad} (yazdığınız ad korundu)${yerYazi}${ek}`);
         return null;
       }
       setUnvan(ad);
       setDetayUnvan(ad);
       lastFocusedUnvanRef.current = ad;
-      showNotif("success", `Müşteri adı GİB'den alındı: ${ad}`);
+      showNotif(ek ? "warning" : "success", `Müşteri adı GİB'den alındı: ${ad}${yerYazi}${ek}`);
       return ad;
     } catch (err: any) {
       if (!guncelMi()) return null;
@@ -4834,6 +4993,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   /** TC / VKN değişince önceki müşteriden kalan F8 Detay bilgileri yeni müşterinin fişine geçmesin. */
   const musteriDetayiniTemizle = () => {
     setBelgeTuru((t) => (t === 1 ? 0 : t)); // e-Fatura'ya önceki mükellef yüzünden geçilmişti; Enter'da yeniden belirlenir
+    vdIlIlceYaz(BOS_VD_IL_ILCE);
     setDetayKisilikTipi(0);
     setDetayBabaAdi("");
     setDetayAnneAdi("");
@@ -4960,7 +5120,31 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         showNotif("warning", `${cleanVal} numarasının kontrol hanesi tutmuyor; GİB'e sorulmadı. Numarayı kontrol edin.`);
       }
       let gelenAd: string | null = null;
-      if (uzak) {
+      // Aynı numara bugün sorulduysa GİB'e / e-Fatura listesine yeniden gidilmez, o günün bilgileri yazılır
+      // (docs/SARRAF_GERI_BILDIRIM_1312.md K1). GİB düğmesi (elle) belleğe bakmaz, sorup belleği tazeler.
+      const bugunku = uzak && !elle ? tcMusteriOku(cleanVal) : null;
+      if (bugunku) {
+        if (bugunku.ad) {
+          if (adYazilabilir(unvanRef.current, lastFocusedUnvanRef.current, isAnonymousCustomerName)) {
+            setUnvan(bugunku.ad);
+            setDetayUnvan(bugunku.ad);
+            unvanRef.current = bugunku.ad;
+            lastFocusedUnvanRef.current = bugunku.ad;
+            gelenAd = bugunku.ad;
+          } else {
+            gelenAd = unvanRef.current;
+          }
+        }
+        if (bugunku.mukellef) setBelgeTuru(1);
+        if (bugunku.eposta) setDetayEposta(bugunku.eposta);
+        if (bugunku.adres) setDetayAdres(bugunku.adres);
+        if (bugunku.telefon) setDetayTelefonNo(bugunku.telefon);
+        if (bugunku.vd || bugunku.il || bugunku.ilce) {
+          vdIlIlceYaz(bosaDoldur(vdIlIlceRef.current, { vd: bugunku.vd, il: bugunku.il, ilce: bugunku.ilce }, adresListeRef.current));
+        }
+      } else if (uzak) {
+        // Belleğe yazılacaklar: yalnız GİB'den / e-Fatura listesinden gelenler (kasiyerin yazdığı ad değil)
+        const bulunan: { ad: string; mukellef: boolean; eposta: string; adres: string; telefon: string } = { ad: "", mukellef: false, eposta: "", adres: "", telefon: "" };
         // GİB / GİP Mukellef Sorgulama (10 veya 11 hane ise)
         try {
           const res = await ebelgeService.mukellefSorgula(cleanVal);
@@ -4968,6 +5152,8 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           if (res && res.mukellefMi && res.kullanicilar && res.kullanicilar.length > 0) {
             const title = (res.kullanicilar[0].Title || "").trim();
             if (title) {
+              bulunan.ad = title;
+              bulunan.mukellef = true;
               // Sorgu sürerken kasiyer ad yazdıysa ona dokunulmaz
               if (adYazilabilir(unvanRef.current, lastFocusedUnvanRef.current, isAnonymousCustomerName)) {
                 setUnvan(title);
@@ -4980,6 +5166,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
               setBelgeTuru(1); // GİP'te kayıtlı e-Fatura mükellefi ise otomatik e-Fatura'ya geçir
               if (res.kullanicilar[0].Alias) {
                 setDetayEposta(res.kullanicilar[0].Alias);
+                bulunan.eposta = res.kullanicilar[0].Alias;
               }
               try {
                 const adrRes = await ebelgeService.aliciAdresleri(cleanVal);
@@ -4988,6 +5175,10 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                   const comb = [first.adres, first.ilce, first.il].filter(Boolean).join(" ");
                   if (comb) setDetayAdres(comb);
                   if (first.telefon) setDetayTelefonNo(first.telefon);
+                  bulunan.adres = comb || "";
+                  bulunan.telefon = first.telefon || "";
+                  // Vergi dairesi / il / ilçe e-Fatura listesinden (K8), boş olanlara
+                  vdIlIlceYaz(bosaDoldur(vdIlIlceRef.current, { vd: first.vergiDairesi, il: first.il, ilce: first.ilce }, adresListeRef.current));
                 }
               } catch { }
             }
@@ -4995,9 +5186,25 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         } catch { }
         if (!guncelMi()) return;
 
-        // e-Fatura listesinde ad yoksa GİB'den (şahıs TCKN'leri dahil)
-        if (!gelenAd) gelenAd = await gibdenAdDoldur(cleanVal, sira, elle);
-        if (!guncelMi()) return;
+        // e-Fatura listesinde ad yoksa GİB'den (şahıs TCKN'leri dahil); ad listeden geldiyse ve vergi dairesi yoksa yalnız onun için (K8)
+        let gibYanitladi = false;
+        if (!gelenAd) {
+          gelenAd = await gibdenAdDoldur(cleanVal, sira, elle);
+          if (!guncelMi()) return;
+          // GİB yanıtladı (bulundu ya da "kayıtlı değil"; hata değil). Ad yazılmadığı hâlde kutuda bir ad varsa kasiyerin yazdığı
+          // korunmuştur: GİB'in adı bilinmediği için numara belleğe yazılmaz, sonraki fişte yine sorulur
+          gibYanitladi = gibHataRef.current === "" && (gelenAd !== null || isAnonymousCustomerName(unvanRef.current));
+          if (gibYanitladi) bulunan.ad = gelenAd || "";
+        } else if (!vdIlIlceRef.current.vd.trim()) {
+          await gibdenAdDoldur(cleanVal, sira, elle, true);
+          if (!guncelMi()) return;
+          gibYanitladi = gibHataRef.current === "";
+        }
+        // Yanıt eksiksiz geldiyse (GİB yanıtladı ya da ad ve vergi dairesi e-Fatura listesinden) gün içinde yeniden sorulmaz
+        const v = vdIlIlceRef.current;
+        if (gibYanitladi || (bulunan.ad && v.vd.trim())) {
+          tcMusteriYaz(cleanVal, { ...bulunan, vd: v.vd, il: v.il, ilce: v.ilce });
+        }
       }
 
       // En son MASAK: GİB'de bulunamasa ya da sorulamasa da numarayla (ve varsa yazılmış adla) yapılır
@@ -5080,6 +5287,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         babaAdi: detayBabaAdi || null,
         anneAdi: detayAnneAdi || null,
         adres: detayAdres || null,
+        vergiDairesiId: vdIlIlce.vdId,
+        ilId: vdIlIlce.ilId,
+        ilceId: vdIlIlce.ilceId,
         eposta: detayEposta || null,
         telefonNo: detayTelefonNo || null,
         dogumTarihi: detayDogumTarihi || null,
@@ -5103,7 +5313,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       showNotif("danger", e?.message || "Detay kayıt hatası");
     }
   }, [fisId, detayUnvan, detayKisilikTipi, detayVergiKimlikNo, detayBabaAdi, detayAnneAdi,
-    detayAdres, detayEposta, detayTelefonNo, detayDogumTarihi, detayDogumYeri,
+    detayAdres, vdIlIlce, detayEposta, detayTelefonNo, detayDogumTarihi, detayDogumYeri,
     detayKimlikSeriNo, detayPasaportNo, detayKimlikBelgeTuru, detayKimlikGecerlilikTarihi,
     detayVekilAdi, detayVekilKimlikNo, user?.id, showNotif]);
 
@@ -6404,10 +6614,17 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       const isPara = effTipi === 0 || isCurrencyItem({ kod: r.urunKodu, ad: r.urunAdi, urunTipi: r.urunTipi });
       const isGumus = effTipi === 2 || (r.urunKodu && (r.urunKodu.toUpperCase().includes("GUMUS") || r.urunKodu.toUpperCase().includes("GÜMÜŞ")));
       const curRowDefaultKur = (isPara || (isZiynet && userAltinHesaplamaSekli === 1)) ? 0 : (Number(altinHasKuru) || 0);
-      const hesap = recomputeRow({ ...r, refMilyem: nextRefMilyem, [field]: val }, curRowDefaultKur, field, userIscilikGirisSekli, isKdvDisabledRef.current, userDovizZiynetGirisSekli, userAltinHesaplamaSekli);
+      const girdi: GridRow = { ...r, refMilyem: nextRefMilyem, [field]: val };
+      // Kur ve tutar yazılıp miktar boşsa miktar tutardan bulunur; kur o tutardan türer, yazılan tutar kalır (docs/SARRAF_GERI_BILDIRIM_1312.md K3)
+      // Kur kutusundan çıkışta yalnız adet boşken: adet doluyken boş miktarlı satırın tutarı adetten hesaplanmıştır, yazılmamıştır
+      const miktarli = field === "tutar" || (field === "kur" && !(parseDecimal(girdi.adet) > 0))
+        ? tutardanMiktarHesapla(girdi, curRowDefaultKur, userIscilikGirisSekli, isKdvDisabledRef.current, userDovizZiynetGirisSekli, userAltinHesaplamaSekli)
+        : null;
+      const hesapAlani: keyof GridRow = miktarli ? "tutar" : field;
+      const hesap = recomputeRow(miktarli || girdi, curRowDefaultKur, hesapAlani, userIscilikGirisSekli, isKdvDisabledRef.current, userDovizZiynetGirisSekli, userAltinHesaplamaSekli);
       // Tutar elle girilince kur ondan türetilir: türetilen kur da yetki sınırından geçer; sınır dışındaysa kur sınıra çekilir ve
       // tutar sınırlanmış kurdan yeniden hesaplanır (kullanıcı kararı "sınıra çek, tutarı yeniden hesapla"; ortak alan denetimi 19.11.2026, #7)
-      if (field === "tutar") {
+      if (hesapAlani === "tutar") {
         const turetilenKur = parseDecimal(hesap.kur);
         if (turetilenKur > 0) {
           const matchedUrun = urunList.find((item) => (r.urunId && item.id === r.urunId) || (r.urunKodu && item.kod.trim().toLowerCase() === r.urunKodu.trim().toLowerCase()));
@@ -6530,6 +6747,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         miktar,
         [field]: finalFieldVal
       };
+      // Miktar boşken yazılan tutar her tuşta kuru değiştirmez: miktar kutudan çıkınca tutardan bulunur, kur ondan türer
+      // (normalizeRowOnBlur; docs/SARRAF_GERI_BILDIRIM_1312.md K3). Yoksa adetle hesaplanan satırda kur tuş tuş bozuluyordu.
+      if (field === "tutar" && tutardanMiktarHanesi(updated, userDovizZiynetGirisSekli) !== null) return updated;
       return recomputeRow(updated, curRowDefaultKur, field, userIscilikGirisSekli, isKdvDisabledRef.current, userDovizZiynetGirisSekli, userAltinHesaplamaSekli);
     }));
 
@@ -9012,6 +9232,14 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         }
       }
 
+      // Shift+F2: fişi kalıcı sil (yalnız GİB'e gitmemiş fiş; docs/NUMARATOR_YOL_HARITASI.md §5d) — imleç bir kutudayken de çalışır
+      if (e.shiftKey && (e.key === "F2" || e.code === "F2" || e.keyCode === 113)) {
+        e.preventDefault();
+        e.stopPropagation();
+        kaliciSilmeyiAc();
+        return;
+      }
+
       if (["INPUT", "TEXTAREA", "SELECT"].includes(activeEl?.tagName || "") &&
         !["F1", "F3", "F4", "F5", "F7", "F8", "F9", "F10", "F12"].includes(e.key)) {
         return;
@@ -9051,7 +9279,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     };
     window.addEventListener("keydown", h, true);
     return () => window.removeEventListener("keydown", h, true);
-  }, [handleSave, handleNew, openDetayModal, openPrintPreview, closeAllModals, handleTriggerF10, setShowTeklifTaniModal, triggerKalaniKapat, showBankaTlHesabiModal]);
+  }, [handleSave, handleNew, openDetayModal, openPrintPreview, closeAllModals, handleTriggerF10, setShowTeklifTaniModal, triggerKalaniKapat, showBankaTlHesabiModal, kaliciSilmeyiAc]);
 
   // LookupModal columns
   const fisColumns: LookupColumn<SarrafFisListItem>[] = [
@@ -9355,7 +9583,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         onDelete={isDuzeltmeMode && fisId && !isRecordLockedByUser && !fisIptal ? () => setShowDeleteConfirm(true) : undefined}
         hideSearch={!isDuzeltmeMode}
         hideDelete={!isDuzeltmeMode || !fisId || isRecordLockedByUser || fisIptal}
-        deleteTitle="Fişi İptal Et"
+        deleteTitle="Fişi İptal Et (GİB'e gitmemiş fişi kalıcı silmek: Shift+F2)"
         deleteIcon={<IconBan size={20} color="#dc2626" stroke={2} />}
         hideNavigation={!isDuzeltmeMode}
         onFirst={isDuzeltmeMode ? handleFirst : undefined}
@@ -9937,6 +10165,18 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                   </div>
                 </div>
 
+                {/* Vergi dairesi / il / ilçe (docs/GIB_BUTON_IL_ILCE_YOL_HARITASI.md K8): GİB, e-Fatura listesi ya da cari karttan; F8 Detay'dan değişir */}
+                {kisaYazi(vdIlIlce) && (
+                  <div
+                    className="text-secondary mb-1 text-truncate"
+                    style={{ fontSize: "11px", lineHeight: "14px", marginTop: -2 }}
+                    title={`${kisaYazi(vdIlIlce)} — F8 Detay'dan değiştirilebilir${listedeOlmayanlar(vdIlIlce).length ? ` · listede yok, kayda gitmez: ${listedeOlmayanlar(vdIlIlce).join(", ")}` : ""}`}
+                  >
+                    {kisaYazi(vdIlIlce)}
+                    {listedeOlmayanlar(vdIlIlce).length > 0 && <span className="text-danger ms-1">(listede yok)</span>}
+                  </div>
+                )}
+
                 {/* 2. Satır: Seri No | Belge No | İstatistik Kodu | Has Kuru */}
                 <div className="d-flex align-items-center gap-3 mb-1 flex-wrap">
                   {/* Seri No */}
@@ -9969,7 +10209,8 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                         handleHeaderKeyDown(e, "seriNo");
                       }}
                       className="font-monospace"
-                      style={{ width: "120px" }}
+                      // 18 karaktere kadar seri no tamamı görünür; 1366 ekranda sol menü açıkken satır taşmaz (K8)
+                      style={{ width: "calc(18ch + 20px)" }}
                     />
                   </div>
 
@@ -10003,7 +10244,8 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                         handleHeaderKeyDown(e, "belgeNo");
                       }}
                       className="font-monospace"
-                      style={{ width: "120px" }}
+                      // 16 haneli e-Belge numarası (ABC2026000000001) rahat sığar; 1366 ekranda sol menü açıkken satır taşmaz (K8)
+                      style={{ width: "calc(18ch + 20px)" }}
                     />
                   </div>
 
@@ -12976,6 +13218,34 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       </Modal>
       )}
 
+      {/* Shift+F2 Kalıcı Silme Onayı (docs/NUMARATOR_YOL_HARITASI.md §5d) */}
+      {showKaliciSilConfirm && (
+      <Modal show={showKaliciSilConfirm} onHide={() => !isSiliniyor && setShowKaliciSilConfirm(false)} centered size="sm">
+        <Modal.Header closeButton className="py-2.5 bg-light">
+          <Modal.Title className="fs-6 fw-bold text-danger d-flex align-items-center gap-2">
+            <IconAlertTriangle size={18} />
+            Fişi Sil (Shift+F2)
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body className="py-3 text-center">
+          <p className="mb-2">
+            <strong>#{fisNo || seriNo || fisId}</strong> numaralı sarraf fişi <strong>kalıcı olarak silinecek</strong>
+            {fisIptal ? "; fiş iptal edildiği için vezne ve cari etkisi zaten geri alınmış." : "; vezne, cari ve ürün etkileri geri alınır."}
+          </p>
+          <p className="mb-2 small text-muted">
+            GİB'e gitmemiş, numarası bu fişten büyük Sarraf, Perakende ve Ticari fişlerin belge no'su birer geri kayar.
+          </p>
+          <p className="mb-0 fw-semibold text-danger">Fiş silinsin mi? Bu işlem geri alınamaz.</p>
+        </Modal.Body>
+        <Modal.Footer className="py-2 bg-light d-flex justify-content-between">
+          <Button size="sm" variant="secondary" onClick={() => setShowKaliciSilConfirm(false)} disabled={isSiliniyor}>Vazgeç</Button>
+          <Button size="sm" variant="danger" onClick={handleKaliciSil} disabled={isSiliniyor}>
+            {isSiliniyor ? <Spinner animation="border" size="sm" /> : "Evet, Sil"}
+          </Button>
+        </Modal.Footer>
+      </Modal>
+      )}
+
       {/* ─── F8 Detay Modalı: Label solda, Input sağda, Enter/Yön Tuşları ile Geçiş ─ */}
       {showDetayModal && (
       <Modal show={showDetayModal} onHide={() => setShowDetayModal(false)} centered size="lg">
@@ -13183,6 +13453,78 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                   onKeyDown={(e) => handleDetayKeyDown(e, "adres")}
                   style={{ flex: 1 }}
                 />
+              </div>
+
+              {/* Vergi dairesi / il / ilçe (docs/GIB_BUTON_IL_ILCE_YOL_HARITASI.md K8): listeden seçilir ya da GİB / cari karttan gelir */}
+              <div className="d-flex align-items-center mb-2">
+                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>Vergi Dairesi</label>
+                <Form.Control
+                  ref={(el) => { detayRefs.current["vergiDairesi"] = el; }}
+                  size="sm"
+                  list="sarraf-vd-listesi"
+                  autoComplete="off"
+                  value={vdIlIlce.vd}
+                  isInvalid={!!vdIlIlce.vd.trim() && !vdIlIlce.vdId}
+                  title={vdIlIlce.vd.trim() && !vdIlIlce.vdId ? "Listede yok, fişe kaydedilmez" : "Vergi dairesi"}
+                  onChange={(e) => { const v = e.target.value.toLocaleUpperCase("tr-TR"); vdIlIlceYaz({ ...vdIlIlceRef.current, vd: v, vdId: vdIdBul(v, adresListe.vd, false) }); }}
+                  onBlur={() => {
+                    const m = vdIlIlceRef.current;
+                    if (!m.vd.trim() || m.vdId) return;
+                    const id = vdIdBul(m.vd, adresListe.vd);
+                    if (id) vdIlIlceYaz({ ...m, vd: (adresListe.vd.find((x) => x.id === id)?.ad || m.vd).trim(), vdId: id });
+                  }}
+                  onKeyDown={(e) => handleDetayKeyDown(e, "vergiDairesi")}
+                  style={{ flex: 1 }}
+                />
+                <datalist id="sarraf-vd-listesi">
+                  {adresAdlari.vd.map((ad) => <option key={ad} value={ad} />)}
+                </datalist>
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>İl / İlçe</label>
+                <Form.Control
+                  ref={(el) => { detayRefs.current["il"] = el; }}
+                  size="sm"
+                  list="sarraf-il-listesi"
+                  autoComplete="off"
+                  placeholder="İl"
+                  value={vdIlIlce.il}
+                  isInvalid={!!vdIlIlce.il.trim() && !vdIlIlce.ilId}
+                  title={vdIlIlce.il.trim() && !vdIlIlce.ilId ? "Listede yok, fişe kaydedilmez" : "İl"}
+                  onChange={(e) => {
+                    const v = e.target.value.toLocaleUpperCase("tr-TR");
+                    const m = vdIlIlceRef.current;
+                    const ilId = ilIdBul(v, adresListe.il);
+                    vdIlIlceYaz({ ...m, il: v, ilId, ilceId: ilceIdBul(m.ilce, ilId, adresListe.ilce) });
+                  }}
+                  onKeyDown={(e) => handleDetayKeyDown(e, "il")}
+                  style={{ flex: 1 }}
+                />
+                <Form.Control
+                  ref={(el) => { detayRefs.current["ilce"] = el; }}
+                  size="sm"
+                  list="sarraf-ilce-listesi"
+                  autoComplete="off"
+                  placeholder="İlçe"
+                  className="ms-1"
+                  value={vdIlIlce.ilce}
+                  isInvalid={!!vdIlIlce.ilce.trim() && !vdIlIlce.ilceId}
+                  title={vdIlIlce.ilce.trim() && !vdIlIlce.ilceId ? "Listede yok, fişe kaydedilmez" : "İlçe"}
+                  onChange={(e) => {
+                    const v = e.target.value.toLocaleUpperCase("tr-TR");
+                    const m = vdIlIlceRef.current;
+                    vdIlIlceYaz({ ...m, ilce: v, ilceId: ilceIdBul(v, m.ilId, adresListe.ilce) });
+                  }}
+                  onKeyDown={(e) => handleDetayKeyDown(e, "ilce")}
+                  style={{ flex: 1 }}
+                />
+                <datalist id="sarraf-il-listesi">
+                  {adresAdlari.il.map((ad) => <option key={ad} value={ad} />)}
+                </datalist>
+                <datalist id="sarraf-ilce-listesi">
+                  {adresAdlari.ilce.map((ad) => <option key={ad} value={ad} />)}
+                </datalist>
               </div>
 
               <div className="d-flex align-items-center mb-2">
@@ -13403,12 +13745,12 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         detayAnneAdi={detayAnneAdi}
         detayMeslek={""}
         detayTelefon={detayTelefonNo}
-        detayIlce={""}
-        detayIl={""}
+        detayIlce={vdIlIlce.ilce.trim()}
+        detayIl={vdIlIlce.il.trim()}
         detayAdres={detayAdres}
         detayPasaportNo={detayPasaportNo}
         detayCariTipi={detayKisilikTipi === 1 ? "Firma" : "Şahıs"}
-        detayVergiDairesi={""}
+        detayVergiDairesi={vdIlIlce.vd.trim()}
         satirlar={lines.filter((l) => parseDecimal(l.miktar) > 0 || parseDecimal(l.tutar) > 0 || parseDecimal(l.adet) > 0 || (l.urunAdi && l.urunAdi.trim() !== ""))}
         odemeSatirlari={odemeRows.filter((o) => parseDecimal(o.miktar) > 0 || parseDecimal(o.tutar) > 0 || parseDecimal(o.adet) > 0 || (o.paraKodu && o.paraKodu.trim() !== ""))}
         toplamHas={alisHas}

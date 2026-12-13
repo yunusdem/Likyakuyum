@@ -3,11 +3,11 @@ import { BankaSqlRepository } from "../../models/bankaSql.repository.js";
 import { MobilEmirSqlRepository, MobilEmir } from "../../models/mobilEmirSql.repository.js";
 import { MobilFirmaSqlRepository } from "../../models/mobilFirmaSql.repository.js";
 import { MobilOnaySqlRepository } from "../../models/mobilOnaySql.repository.js";
-import { SarrafFisSqlRepository } from "../../models/sarrafFisSql.repository.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { logger } from "../../utils/logger.js";
 import { trZaman } from "../../utils/zaman.utils.js";
 import { DovizFisService } from "../dovizFis.service.js";
+import { sarrafF1Kaydet } from "../sarrafF10Belge.js";
 import { MobilBildirimService } from "./mobilBildirim.service.js";
 import { mobilFirmaDurumu } from "./mobilFirma.js";
 import { MobilFiyatService } from "./mobilFiyat.service.js";
@@ -177,7 +177,7 @@ export class MobilOnayService {
           fis = { fisId: Number(r?.fisId) || 0, fisNo: String(r?.belgeNo || r?.seriNo || "").trim() || null };
         } else {
           await MobilOnaySqlRepository.sarrafOnHazirlik(b.ctx);
-          const r = await SarrafFisSqlRepository.saveFis(kayit, b.ctx);
+          const r = await sarrafF1Kaydet(kayit, b.ctx); // Shift+F2 numara kaydırmasıyla aynı sırada
           fis = { fisId: Number(r?.sarrafFisiId) || 0, fisNo: String(r?.fisNo || "").trim() || null };
         }
         if (!fis.fisId) throw new Error("Fiş kaydedildi ancak numarası alınamadı.");

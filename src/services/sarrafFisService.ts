@@ -69,6 +69,18 @@ export interface KuyumIptalSonucu {
   iadeBekleyenTutar: number;
 }
 
+/** Shift+F2 kalıcı silmenin sonucu (sunucu SarrafFisSilService; docs/NUMARATOR_YOL_HARITASI.md §5d) */
+export interface SarrafSilmeSonucu {
+  /** Silme ve numara kaydırma sonucunu anlatan tek satır */
+  mesaj: string;
+  /** Numarası birer geri kayan gönderilmemiş fiş sayısı */
+  kayanAdet: number;
+  /** Fiş GİB numaralıydı ama sonraki numaralar kaydırılamadı (seride boşluk kalır) */
+  numaraKaydirilamadi: boolean;
+  iadeBekleyenAdet: number;
+  iadeBekleyenTutar: number;
+}
+
 export interface SarrafFisModel {
   sarrafFisiId: number;
   fisNo?: string;
@@ -151,6 +163,8 @@ export interface SaveSarrafFisPayload {
   seriNo?: string | null;
   belgeNo?: string | null;
   irsaliyeNo?: string | null;
+  /** Fiş açıldığında kayıtta okunan belge no: Shift+F2 silmesi numarayı kaydırdıysa sunucu kayıtlı numarayı korur (docs/NUMARATOR_YOL_HARITASI.md §5d) */
+  kayitliBelgeNo?: string | null;
   bankaAciklama?: string | null;
   tip: number;
   altinHasKuru: number;
@@ -336,8 +350,13 @@ export class SarrafFisService {
     return res.data || null;
   }
 
-  static async saveFis(payload: SaveSarrafFisPayload): Promise<{ sarrafFisiId: number; fisNo: string; seriNo?: string; belgeNo?: string; yeniKayit: boolean; belgeTuru?: number; eBelge?: SarrafF10Sonucu }> {
-    const res = await apiClient.post<{ sarrafFisiId: number; fisNo: string; seriNo?: string; belgeNo?: string; yeniKayit: boolean; belgeTuru?: number; eBelge?: SarrafF10Sonucu }>("/sarraf-fis", payload);
+  /** hizliSatis: Hızlı Satış ekranından (Hızlı Satış (Sarraf) yetkisiyle kesilir; docs/SARRAF_GERI_BILDIRIM_1312.md K4) */
+  static async saveFis(payload: SaveSarrafFisPayload, secenek?: { hizliSatis?: boolean }): Promise<{ sarrafFisiId: number; fisNo: string; seriNo?: string; belgeNo?: string; yeniKayit: boolean; belgeTuru?: number; eBelge?: SarrafF10Sonucu }> {
+    const res = await apiClient.post<{ sarrafFisiId: number; fisNo: string; seriNo?: string; belgeNo?: string; yeniKayit: boolean; belgeTuru?: number; eBelge?: SarrafF10Sonucu }>(
+      "/sarraf-fis",
+      payload,
+      secenek?.hizliSatis ? { params: { hizli: "sarraf" } } : undefined
+    );
     notifyVezneBakiyeChanged({ type: "sarraf", id: res.data?.sarrafFisiId });
     return res.data!;
   }
@@ -354,6 +373,23 @@ export class SarrafFisService {
     return {
       iptal: Boolean(d.iptal),
       ebelgeIptal: d.ebelgeIptal || { durum: "YOK", mesaj: res?.message || "", belgeSayisi: 0 },
+      iadeBekleyenAdet: Number(d.iadeBekleyenAdet) || 0,
+      iadeBekleyenTutar: Number(d.iadeBekleyenTutar) || 0,
+    };
+  }
+
+  /**
+   * Shift+F2 (docs/NUMARATOR_YOL_HARITASI.md §5d): GİB'e gitmemiş fişi kalıcı siler; fişin GİB numarasından sonraki gönderilmemiş
+   * fişlerin numarası birer geri kayar. Gönderilmiş fiş sunucuda reddedilir (Fişi İptal Et kullanılır).
+   */
+  static async silFis(id: number): Promise<SarrafSilmeSonucu> {
+    const res = await apiClient.post<SarrafSilmeSonucu>(`/sarraf-fis/${id}/sil`);
+    notifyVezneBakiyeChanged({ type: "sarraf", id });
+    const d: any = res?.data || {};
+    return {
+      mesaj: String(d.mesaj || res?.message || "Fiş silindi."),
+      kayanAdet: Array.isArray(d.numara?.kayanlar) ? d.numara.kayanlar.length : 0,
+      numaraKaydirilamadi: ["HATA", "GIB_SIRASI", "NUMARA_KULLANIMDA", "GONDERILMIS_FIS"].includes(String(d.numara?.durum || "")),
       iadeBekleyenAdet: Number(d.iadeBekleyenAdet) || 0,
       iadeBekleyenTutar: Number(d.iadeBekleyenTutar) || 0,
     };

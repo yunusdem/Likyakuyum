@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useCallback, useRef } from "react";
 import MenuYetkileriAlani from "./MenuYetkileriAlani";
 import KisayolYetkileriAlani, { digerKodlar, kisayolKodlari } from "./KisayolYetkileriAlani";
+import { AYRI_MADDE_KODLARI, ozelMaddeKodlari, ozelMaddelerKodlardan } from "../../../Backend/src/services/yetki/kullaniciYetkiKural";
 import { KullaniciGorunumService } from "../../services/kullaniciGorunumService";
 import { DIZAYN_AYAR_SECENEKLERI, kartAyariOku } from "../../../Backend/src/services/belge/fisDizayn";
 
@@ -449,6 +450,8 @@ const UserDefinitionsPage: React.FC = () => {
   // (docs/KULLANICI_GORUNUM_YOL_HARITASI.md, G10). Yalnız yönetici okur/yazar; kart kaydıyla birlikte kaydedilir.
   const [kisayolKapali, setKisayolKapali] = useState<string[]>([]);
   const kisayolYuklenen = useRef<{ id: string; kapali: string[] } | null>(null);
+  // Kendi kutusuyla açılıp kapanan menü maddeleri (Hızlı Satış (Sarraf); docs/SARRAF_GERI_BILDIRIM_1312.md K4): aynı tabloda
+  const [ozelSecim, setOzelSecim] = useState<Partial<Record<string, boolean>>>({});
   // Kullanıcı adı yazılırken adı tutan kart kendiliğinden açılır; o kartın kimliği ve yazmaya başlamadan önceki durum (yeni kayıt
   // ya da açık kart) burada tutulur. Kart açıkça seçilince / kaydedilince / "Yeni" ile sıfırlanır (bkz. kullaniciAdiniUygula)
   const adEslesmesiRef = useRef<{ id: string; onceki: { yeni: boolean; kart: UserProfile } } | null>(null);
@@ -654,6 +657,7 @@ const UserDefinitionsPage: React.FC = () => {
   React.useEffect(() => {
     kisayolYuklenen.current = null;
     setKisayolKapali([]);
+    setOzelSecim({});
     if (!kartYoneticisi || !seciliKullaniciId) return;
     let iptal = false;
     KullaniciGorunumService.oku(seciliKullaniciId)
@@ -661,6 +665,7 @@ const UserDefinitionsPage: React.FC = () => {
         if (iptal) return;
         kisayolYuklenen.current = { id: seciliKullaniciId, kapali: d.kapali };
         setKisayolKapali(kisayolKodlari(d.kapali));
+        setOzelSecim(ozelMaddelerKodlardan(d.kapali));
       })
       .catch(() => undefined);
     return () => {
@@ -672,7 +677,7 @@ const UserDefinitionsPage: React.FC = () => {
   const kisayollariKaydet = async (id: string) => {
     if (!kartYoneticisi) return;
     const eski = kisayolYuklenen.current?.id === id ? kisayolYuklenen.current.kapali : [];
-    const yeni = [...digerKodlar(eski), ...kisayolKapali];
+    const yeni = [...digerKodlar(eski).filter((k) => !AYRI_MADDE_KODLARI.includes(k)), ...kisayolKapali, ...ozelMaddeKodlari(ozelSecim)];
     const ayni = yeni.length === eski.length && yeni.every((k) => eski.includes(k));
     if (ayni) return;
     const d = await KullaniciGorunumService.kaydet(id, yeni);
@@ -1165,7 +1170,7 @@ const UserDefinitionsPage: React.FC = () => {
         };
 
         const created = await UserService.createUser(toCreateUser);
-        if (created?.id && kisayolKapali.length) await kisayollariKaydet(String(created.id));
+        if (created?.id && (kisayolKapali.length || ozelMaddeKodlari(ozelSecim).length)) await kisayollariKaydet(String(created.id));
 
         // 2 saniyelik bildirim
         setAlertSuccess("Kullanıcı başarıyla kaydedildi.");
@@ -2421,6 +2426,8 @@ const UserDefinitionsPage: React.FC = () => {
                         deger={currentUser.menuPerms as any}
                         degistir={(alan, yeni) => updateMenuPerm(alan as keyof UserProfile["menuPerms"], yeni)}
                         kilitli={!kartYoneticisi || !!currentUser.isSysAdmin}
+                        ozel={ozelSecim}
+                        ozelDegistir={kartYoneticisi ? (anahtar, acik) => setOzelSecim((o) => ({ ...o, [anahtar]: acik })) : undefined}
                       />
                       {/* Hızlı menü (üst kısayol çubuğu) ve üst çubuk düğmeleri: aynı mantık, kullanıcı görünümü tablosunda */}
                       {kartYoneticisi && <KisayolYetkileriAlani kapali={kisayolKapali} degistir={setKisayolKapali} kilitli={!kartYoneticisi || !!currentUser.isSysAdmin} />}

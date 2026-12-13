@@ -1868,6 +1868,40 @@ export class SarrafFisSqlRepository {
     return SarrafFisSqlRepository.posIadeBekliyor(pool, sarrafFisiId, kullaniciId, "iptal edildi");
   }
 
+  /**
+   * İptal edilmiş fişin kalıcı silinmesi (docs/NUMARATOR_YOL_HARITASI.md §5d S3): vezne, barkod ve kasa etkileri iptalde geri alındığı
+   * için ikinci kez geri alınmaz; yalnız fiş, satırları ve ödeme satırları silinir (Servis › Veri Silme ile aynı). Fiş iptal değilse
+   * silinmez (silme yordamı vezneyi geri alır, ayrı yol: deleteFis).
+   */
+  public static async iptalFisiniSil(sarrafFisiId: number, dbContext?: { dbServer?: string; dbName?: string }): Promise<void> {
+    const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+    await SarrafFisSqlRepository.ensureSchema(pool);
+    await gibeGonderildiyseEngelle(pool, EVRAK_TURU_SARRAF, sarrafFisiId, "sarraf fişi");
+    try {
+      await pool.request().input("ID", sql.Int, sarrafFisiId).query(`
+        SET XACT_ABORT ON;
+        BEGIN TRAN;
+        DECLARE @IPTAL BIT;
+        SELECT @IPTAL = ISNULL(IPTAL, 0) FROM dbo.TODVZ_SARRAF_FISI WITH (UPDLOCK, HOLDLOCK) WHERE SARRAF_FISI_ID = @ID;
+        IF @IPTAL IS NULL BEGIN ROLLBACK; THROW 50404, 'Sarraf fişi bulunamadı.', 1; END;
+        IF @IPTAL = 0 BEGIN ROLLBACK; THROW 50409, 'Fiş iptal edilmemiş.', 1; END;
+        IF OBJECT_ID('dbo.TODVZ_URUN_OGESI_ISLEMI', 'U') IS NOT NULL
+          DELETE OG FROM dbo.TODVZ_SARRAF_FISI_SATIRI S
+            INNER JOIN dbo.TODVZ_URUN_OGESI_ISLEMI OG ON OG.SARRAF_FISI_SATIRI_ID = S.SARRAF_FISI_SATIRI_ID
+          WHERE S.SARRAF_FISI_ID = @ID;
+        DELETE FROM dbo.TODVZ_ODEME_SATIRI WHERE SARRAF_FISI_ID = @ID;
+        DELETE FROM dbo.TODVZ_SARRAF_FISI_SATIRI WHERE SARRAF_FISI_ID = @ID;
+        DELETE FROM dbo.TODVZ_SARRAF_FISI WHERE SARRAF_FISI_ID = @ID;
+        COMMIT;`);
+    } catch (err: any) {
+      const no = Number(err?.number ?? err?.originalError?.info?.number);
+      if (no === 50404) throw ApiError.notFound("Sarraf fişi bulunamadı.");
+      if (no === 50409) throw ApiError.conflict("Fiş iptal edilmemiş; yeniden açıp deneyin.");
+      logger.error("iptalFisiniSil error:", err);
+      throw ApiError.internal("Sarraf fişi silinemedi: " + (err?.message || ""));
+    }
+  }
+
   /** Fişin tahsil edilmiş, iade işareti olmayan POS çekimleri "iade bekliyor" olur (POS K14); hata fişi geri almaz, yalnız uyarı */
   private static async posIadeBekliyor(pool: sql.ConnectionPool, sarrafFisiId: number, kullaniciId: number, olay: string) {
     const iade = { iadeBekleyenAdet: 0, iadeBekleyenTutar: 0 };
@@ -1959,9 +1993,19 @@ export class SarrafFisSqlRepository {
         .input("kimlikGecerlilikTarihi", sql.DateTime, dto.kimlikGecerlilikTarihi ? new Date(dto.kimlikGecerlilikTarihi) : null)
         .input("vekilAdi", sql.VarChar(200), dto.vekilAdi ?? null)
         .input("vekilKimlikNo", sql.Char(20), dto.vekilKimlikNo ?? null)
+        // Vergi dairesi / il / ilçe (docs/GIB_BUTON_IL_ILCE_YOL_HARITASI.md K8): yordam hata verse de yazılır; istekte yoksa dokunulmaz
+        .input("vdVar", sql.Bit, dto.vergiDairesiId !== undefined ? 1 : 0)
+        .input("vergiDairesiId", sql.Int, Number(dto.vergiDairesiId) > 0 ? Number(dto.vergiDairesiId) : null)
+        .input("ilVar", sql.Bit, dto.ilId !== undefined ? 1 : 0)
+        .input("ilId", sql.Int, Number(dto.ilId) > 0 ? Number(dto.ilId) : null)
+        .input("ilceVar", sql.Bit, dto.ilceId !== undefined ? 1 : 0)
+        .input("ilceId", sql.Int, Number(dto.ilceId) > 0 ? Number(dto.ilceId) : null)
         .query(`
           UPDATE [dbo].[TODVZ_SARRAF_FISI]
-          SET UNVAN = COALESCE(@unvan, UNVAN),
+          SET VERGI_DAIRESI_ID = CASE WHEN @vdVar = 1 THEN @vergiDairesiId ELSE VERGI_DAIRESI_ID END,
+              IL_ID = CASE WHEN @ilVar = 1 THEN @ilId ELSE IL_ID END,
+              ILCE_ID = CASE WHEN @ilceVar = 1 THEN @ilceId ELSE ILCE_ID END,
+              UNVAN = COALESCE(@unvan, UNVAN),
               KISILIK_TIPI = @kisilikTipi,
               VERGI_KIMLIK_NO = @vergiKimlikNo,
               PASAPORT_NO = @pasaportNo,
