@@ -137,7 +137,32 @@ export class VknSorguService {
     throw new ApiError(HttpStatus.SERVICE_UNAVAILABLE, `${neden} Bilgileri elle girin.`);
   }
 
-  /* ---------------------------------------------------------------- firmanın GİB hesabı (şifre hiçbir zaman dönmez) */
+  /* ------------------------------------------ firmanın GİB hesabı (şifre yalnız hesapSifresi'nden, Sistem Yöneticisine döner) */
+
+  /**
+   * Kayıtlı şifre, Ayarlar'daki göz düğmesi için. Yönetici denetimi ve jeton denetimi denetleyicide (gib.controller.ts).
+   * Her açılış önce kayda yazılır (TODVZ_GIB_VKN_SORGU_LOG, SONUC = 'SIFRE_GOR'); kayıt yazılamazsa şifre dönmez.
+   * Şifre hiçbir loga yazılmaz.
+   */
+  public static async hesapSifresi(ctx: DbContext, kullanici: string): Promise<{ sifre: string }> {
+    sifrelemeKontrol();
+    let hesap: { kullaniciKodu: string; sifre: string } | null;
+    try {
+      hesap = await GibSqlRepository.hesap(ctx);
+    } catch (err: any) {
+      // Çözme hatasının iletisinde şifre yok; yine de yalnız hata türü yazılır
+      logger.error(`[GIB] Kayıtlı şifre okunamadı: ${err?.name || "hata"}`);
+      throw ApiError.badRequest("Kayıtlı şifre okunamadı (şifreleme anahtarı değişmiş olabilir). Şifreyi yeniden yazıp kaydedin.");
+    }
+    if (!hesap) throw ApiError.notFound("GİB hesabı tanımlı değil.");
+    try {
+      await GibSqlRepository.sifreGormeKaydi(ctx, kullanici);
+    } catch (err: any) {
+      logger.error(`[GIB] Şifre görme kaydı yazılamadı: ${err?.message}`);
+      throw new ApiError(HttpStatus.SERVICE_UNAVAILABLE, "Şifreyi görme kaydı yazılamadığı için şifre gösterilmedi. Daha sonra yeniden deneyin.");
+    }
+    return { sifre: hesap.sifre };
+  }
 
   public static hesapDurumu(ctx: DbContext): Promise<GibHesapDurumu> {
     return GibSqlRepository.durum(ctx);

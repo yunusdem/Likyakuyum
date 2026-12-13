@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Alert, Badge, Button, Card, Col, Form, Row, Spinner, Table } from "react-bootstrap";
-import { IconBuildingBank } from "@tabler/icons-react";
+import { Alert, Badge, Button, Card, Col, Form, InputGroup, Row, Spinner, Table } from "react-bootstrap";
+import { IconBuildingBank, IconEye, IconEyeOff } from "@tabler/icons-react";
 
 import ERPToolbar from "../../components/common/ERPToolbar";
 import { gibService, GibHesapDurumu, VknSorguSonucu } from "../../services/gibService";
+import { useKullaniciYetkisi } from "../../hooks/useKullaniciYetkisi";
 
 const KAYNAK_ETIKETI: Record<VknSorguSonucu["kaynak"], string> = { GIB: "GİB", ONBELLEK: "Önbellek", ICE: "ICE" };
 
@@ -14,7 +15,8 @@ type Uyari = { type: "success" | "danger" | "warning"; message: string } | null;
 
 /**
  * Firmanın kendi GİB (Dijital Vergi Dairesi) hesabı: VKN / TCKN sorgusu bu hesapla yapılır.
- * Şifre sunucuda şifreli saklanır, ekrana hiç gelmez. docs/GIB_VKN_SORGU_YOL_HARITASI.md
+ * Şifre sunucuda şifreli saklanır; sayfayla gelmez. Yalnız Sistem Yöneticisi göz düğmesiyle kayıtlı şifreyi açabilir
+ * (sunucu da denetler, her açılışı kayda yazar). docs/GIB_VKN_SORGU_YOL_HARITASI.md
  */
 const GibHesapSettingsPage: React.FC = () => {
   const [durum, setDurum] = useState<GibHesapDurumu | null>(null);
@@ -23,6 +25,17 @@ const GibHesapSettingsPage: React.FC = () => {
   const [sifre, setSifre] = useState("");
   const [islem, setIslem] = useState<"kaydet" | "dene" | "sil" | null>(null);
   const [uyari, setUyari] = useState<Uyari>(null);
+  // Göz düğmesi yalnız kartında Sistem Yöneticisi işaretli kullanıcıda (useKullaniciYetkisi; sunucu ayrıca denetler)
+  const { yonetici } = useKullaniciYetkisi();
+  const [sifreGorunur, setSifreGorunur] = useState(false);
+  // Sunucudan açılan kayıtlı şifre: yalnız gösterim içindir, "sifre"ye yazılmaz (Kaydet onu değişiklik saymaz)
+  const [kayitliSifre, setKayitliSifre] = useState<string | null>(null);
+  const [sifreGetiriliyor, setSifreGetiriliyor] = useState(false);
+
+  const sifreyiGizle = () => {
+    setSifreGorunur(false);
+    setKayitliSifre(null);
+  };
 
   const [no, setNo] = useState("");
   const [sorguluyor, setSorguluyor] = useState(false);
@@ -31,6 +44,8 @@ const GibHesapSettingsPage: React.FC = () => {
 
   const yukle = useCallback(async () => {
     setYukleniyor(true);
+    setSifreGorunur(false);
+    setKayitliSifre(null);
     try {
       const d = await gibService.hesap();
       setDurum(d);
@@ -58,6 +73,7 @@ const GibHesapSettingsPage: React.FC = () => {
         setKod("");
         setSifre("");
       }
+      if (tur === "kaydet" || tur === "sil") sifreyiGizle();
     } catch (e: any) {
       setUyari({ type: "danger", message: e?.message || "İşlem yapılamadı." });
       // Deneme başarısızsa son hata hesaba yazıldı; ekranda da görünsün
@@ -68,8 +84,28 @@ const GibHesapSettingsPage: React.FC = () => {
   };
 
   const kaydet = () => {
-    if (!kod.trim() || !sifre) return setUyari({ type: "danger", message: "Kullanıcı kodu ve şifre zorunludur." });
-    void calistir("kaydet", () => gibService.hesapKaydet(kod.trim(), sifre), "Kaydedildi. Şimdi \"Bağlantıyı Dene\" ile kontrol edin.");
+    // Göz açıkken kutuda görünen kayıtlı şifre de geçerlidir (yalnız kullanıcı kodu değiştirilip kaydedilebilir)
+    const kaydedilecek = sifre || (sifreGorunur && kayitliSifre !== null ? kayitliSifre : "");
+    if (!kod.trim() || !kaydedilecek) return setUyari({ type: "danger", message: "Kullanıcı kodu ve şifre zorunludur." });
+    void calistir("kaydet", () => gibService.hesapKaydet(kod.trim(), kaydedilecek),"Kaydedildi. Şimdi \"Bağlantıyı Dene\" ile kontrol edin.");
+  };
+
+  /**
+   * Göz: açıkken gizler (açılan şifre bellekten de atılır, yeniden açmak yeniden kayda yazılır). Kapalıyken kutuya yeni şifre
+   * yazılmışsa yalnız onu gösterir; boşsa kayıtlı şifreyi sunucudan ister.
+   */
+  const sifreGozu = async () => {
+    if (sifreGorunur) return sifreyiGizle();
+    if (sifre) return setSifreGorunur(true);
+    setSifreGetiriliyor(true);
+    try {
+      setKayitliSifre(await gibService.hesapSifresi());
+      setSifreGorunur(true);
+    } catch (e: any) {
+      setUyari({ type: "danger", message: e?.message || "Şifre getirilemedi." });
+    } finally {
+      setSifreGetiriliyor(false);
+    }
   };
 
   const sil = () => {
@@ -174,14 +210,32 @@ const GibHesapSettingsPage: React.FC = () => {
                     </Form.Group>
                     <Form.Group className="mb-3" controlId="gibSifre">
                       <Form.Label className="small fw-semibold">Şifre</Form.Label>
-                      <Form.Control
-                        type="password"
-                        value={sifre}
-                        onChange={(e) => setSifre(e.target.value)}
-                        maxLength={100}
-                        autoComplete="new-password"
-                        placeholder={durum?.tanimli ? "Değiştirmek için şifreyi yeniden yazın" : ""}
-                      />
+                      <InputGroup>
+                        <Form.Control
+                          type={sifreGorunur ? "text" : "password"}
+                          // Yeni şifre yazılmadıysa açılan kayıtlı şifre gösterilir; üzerinde değişiklik yapılınca yazılan esas olur
+                          value={sifre || (sifreGorunur && kayitliSifre !== null ? kayitliSifre : "")}
+                          onChange={(e) => {
+                            setSifre(e.target.value);
+                            if (kayitliSifre !== null) setKayitliSifre(null);
+                          }}
+                          maxLength={100}
+                          autoComplete="new-password"
+                          spellCheck={false}
+                          placeholder={durum?.tanimli ? "Değiştirmek için şifreyi yeniden yazın" : ""}
+                        />
+                        {yonetici && durum?.tanimli && (
+                          <Button
+                            variant="outline-secondary"
+                            onClick={() => void sifreGozu()}
+                            disabled={sifreGetiriliyor || !!islem}
+                            title={sifreGorunur ? "Şifreyi gizle" : "Şifreyi göster"}
+                            aria-label={sifreGorunur ? "Şifreyi gizle" : "Şifreyi göster"}
+                          >
+                            {sifreGetiriliyor ? <Spinner size="sm" animation="border" /> : sifreGorunur ? <IconEyeOff size={18} /> : <IconEye size={18} />}
+                          </Button>
+                        )}
+                      </InputGroup>
                     </Form.Group>
                     <div className="d-flex gap-2 flex-wrap">
                       <Button type="submit" disabled={!!islem}>

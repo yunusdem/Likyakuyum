@@ -20,7 +20,7 @@ export interface VknSorguSonucu {
   ilIlceUyari?: string | null;
 }
 
-/** Firmanın kendi GİB hesabı (şifre hiçbir zaman dönmez) */
+/** Firmanın kendi GİB hesabı (şifre bu yanıtta hiçbir zaman dönmez; yalnız hesapSifresi ile, Sistem Yöneticisine) */
 export interface GibHesapDurumu {
   tanimli: boolean;
   kullaniciKodu: string | null;
@@ -38,6 +38,10 @@ export const gibService = {
   },
   async hesap(): Promise<GibHesapDurumu> {
     return (await apiClient.get<GibHesapDurumu>("/gib/hesap")).data;
+  },
+  /** Kayıtlı şifre: yalnız Sistem Yöneticisi (sunucu değilse 403 verir); her istek sunucuda kayda yazılır */
+  async hesapSifresi(): Promise<string> {
+    return (await apiClient.get<{ sifre: string }>("/gib/hesap/sifre")).data.sifre;
   },
   async hesapKaydet(kullaniciKodu: string, sifre: string): Promise<GibHesapDurumu> {
     return (await apiClient.put<GibHesapDurumu>("/gib/hesap", { kullaniciKodu, sifre })).data;

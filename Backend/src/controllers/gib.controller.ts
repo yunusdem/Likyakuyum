@@ -1,5 +1,7 @@
 import { Request, Response } from "express";
 import { VknSorguService } from "../services/gib/vknSorgu.service.js";
+import { yetkiGerekli } from "../services/yetki/kullaniciYetkisi.js";
+import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 
@@ -22,6 +24,19 @@ export class GibController {
   /** GET /api/v1/gib/hesap — şifre dönmez */
   public static hesap = asyncHandler(async (req: Request, res: Response) => {
     return ApiResponse.ok(res, "GİB hesabı getirildi.", await VknSorguService.hesapDurumu(GibController.ctx(req)));
+  });
+
+  /**
+   * GET /api/v1/gib/hesap/sifre — kayıtlı şifre (Ayarlar › GİB Sorgu Ayarları, göz düğmesi). Yalnız kullanıcı kartında
+   * Sistem Yöneticisi işaretli olana (kart her istekte okunur, jetondaki role bakılmaz); değilse 403. Her açılış kayda yazılır.
+   */
+  public static hesapSifresi = asyncHandler(async (req: Request, res: Response) => {
+    // Jetonsuz geliştirme kullanıcısına (auth.middleware, NODE_ENV=development) şifre gösterilmez
+    if (!req.accessToken) throw ApiError.forbidden("Şifreyi görmek için giriş yapmış olmalısınız.");
+    await yetkiGerekli(req, (y) => y.yonetici, "GİB şifresini yalnız Sistem Yöneticisi görebilir.");
+    const sonuc = await VknSorguService.hesapSifresi(GibController.ctx(req), GibController.kullanici(req));
+    res.setHeader("Cache-Control", "no-store");
+    return ApiResponse.ok(res, "GİB şifresi getirildi.", sonuc);
   });
 
   /** PUT /api/v1/gib/hesap { kullaniciKodu, sifre } */

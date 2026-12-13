@@ -9,6 +9,8 @@ router.use(authenticate);
 
 router.get("/vkn-sorgu", GibController.vknSorgu);
 router.get("/hesap", GibController.hesap);
+// Kayıtlı şifre: yalnız Sistem Yöneticisi (denetim denetleyicide), her açılış kayda yazılır
+router.get("/hesap/sifre", GibController.hesapSifresi);
 router.put("/hesap", GibController.hesapKaydet);
 router.delete("/hesap", GibController.hesapSil);
 router.post("/hesap/dene", GibController.hesapDene);
