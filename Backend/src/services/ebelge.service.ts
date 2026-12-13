@@ -85,6 +85,7 @@ import { assertAllowedServiceUrl } from "./ice/ice.client.js";
 import { ASKIDAKI_DURUMLAR, EbelgeKuyrukService, type ArdindanIptal, type BelgeTuru, type FisIptali } from "./ebelgeKuyruk.service.js";
 import { goruntuCoz } from "./ice/ice.earsiv.js";
 import { edovizIptalTarihi, iceYerelZaman } from "./ice/ice.edoviz.js";
+import { ebelgeGorselleri } from "./belge/ebelgeGorsel.service.js";
 import {
   callWithSession,
   clearSession,
@@ -568,6 +569,8 @@ export class EbelgeService {
       telefon: verilen?.telefon || firma.telefon || undefined,
       eposta: verilen?.eposta,
       webAdresi: verilen?.webAdresi,
+      // Logo / imza / kaşe: yalnız firma veritabanından; istemcinin gönderdiği alınmaz (docs/EBELGE_LOGO_KASE_YOL_HARITASI.md K9)
+      gorseller: await ebelgeGorselleri(dbContext),
     };
   }
 

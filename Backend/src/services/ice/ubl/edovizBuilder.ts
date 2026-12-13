@@ -5,6 +5,7 @@ import { escapeXml } from "../ice.client.js";
 import { ApiError } from "../../../utils/ApiError.js";
 import { tutarYaziyla } from "../../ebelgeKaynakPdf.js";
 import type { EDovizGirdi, EDovizOdemeYontemi } from "../ice.edoviz.js";
+import { gorselVarMi, xsltGorselEkle, type EbelgeGorselleri } from "../../belge/ebelgeGorselXslt.js";
 
 /**
  * e-Döviz ve Kıymetli Maden Alım Satım Belgesi UBL (CreditNote) üreticisi — GİB paket v1.3 (docs/ice/gib-edoviz-v13 örnekleri,
@@ -43,6 +44,12 @@ export const edovizXsltBase64 = (alim: boolean): string => {
   xsltOnbellek.set(ad, b64);
   return b64;
 };
+
+/** Şablon + firmanın logo / imza / kaşesi (docs/EBELGE_LOGO_KASE_YOL_HARITASI.md); görsel yoksa şablon aynen */
+export const edovizXsltGorselli = (alim: boolean, gorseller?: EbelgeGorselleri): string =>
+  gorselVarMi(gorseller)
+    ? Buffer.from(xsltGorselEkle(Buffer.from(edovizXsltBase64(alim), "base64").toString("utf8"), "EDOVIZ", gorseller), "utf8").toString("base64")
+    : edovizXsltBase64(alim);
 
 const e = escapeXml;
 const dolu = (v: unknown): boolean => v !== undefined && v !== null && String(v).trim() !== "";
@@ -194,7 +201,7 @@ export const edovizUblXml = (g: EDovizGirdi, s: EDovizUblSecenek): string => {
     `<cac:AdditionalDocumentReference><cbc:ID>${e(g.uuid)}</cbc:ID><cbc:IssueDate>${e(tarih)}</cbc:IssueDate>` +
     `<cbc:DocumentType>XSLT</cbc:DocumentType><cac:Attachment>` +
     `<cbc:EmbeddedDocumentBinaryObject mimeCode="application/xml" encodingCode="Base64" characterSetCode="UTF-8" filename="${e(belgeNo)}.xslt">` +
-    (s.xsltBase64 ?? edovizXsltBase64(s.alim)) +
+    (s.xsltBase64 ?? edovizXsltGorselli(s.alim, g.gorseller)) +
     `</cbc:EmbeddedDocumentBinaryObject></cac:Attachment></cac:AdditionalDocumentReference>`;
   const istatistik = dolu(g.istatistikNo) ? ekBelgeXml(String(g.istatistikNo).trim(), tarih, "ISTATISTIKNO") : "";
   const eb = g.ekBilgiler;

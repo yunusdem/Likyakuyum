@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { escapeXml } from "../ice.client.js";
 import { ApiError } from "../../../utils/ApiError.js";
 import { UblTaraf, kimlikSemasi } from "./invoiceBuilder.js";
+import { gorselVarMi, xsltGorselEkle, type EbelgeGorselleri } from "../../belge/ebelgeGorselXslt.js";
 
 /**
  * e-Gider Pusulası üreteci — Faz 8d.
@@ -228,14 +229,23 @@ export const giderPusulasiXsltBase64 = (): string => {
   return xsltBase64;
 };
 
+/**
+ * Şablon + firmanın logo / imza / kaşesi (docs/EBELGE_LOGO_KASE_YOL_HARITASI.md): görsel yoksa önbellekteki şablon aynen;
+ * varsa şablon metnine gömülüp yeniden kodlanır. GİB dosyası diskte değişmez.
+ */
+const giderXsltGorselli = (gorseller?: EbelgeGorselleri): string =>
+  gorselVarMi(gorseller)
+    ? Buffer.from(xsltGorselEkle(Buffer.from(giderPusulasiXsltBase64(), "base64").toString("utf8"), "GIDER", gorseller), "utf8").toString("base64")
+    : giderPusulasiXsltBase64();
+
 /** GİB örneğindeki biçim: ID = ETTN, dosya adı = belge no */
-const xsltEkiXml = (uuid: string, tarih: string, belgeNo: string): string =>
+const xsltEkiXml = (uuid: string, tarih: string, belgeNo: string, gorseller?: EbelgeGorselleri): string =>
   `<cac:AdditionalDocumentReference>` +
   `<cbc:ID>${escapeXml(uuid)}</cbc:ID>` +
   `<cbc:IssueDate>${escapeXml(tarih)}</cbc:IssueDate>` +
   `<cac:Attachment>` +
   `<cbc:EmbeddedDocumentBinaryObject characterSetCode="UTF-8" encodingCode="Base64" filename="${escapeXml(belgeNo)}.xslt" mimeCode="application/xml">` +
-  giderPusulasiXsltBase64() +
+  giderXsltGorselli(gorseller) +
   `</cbc:EmbeddedDocumentBinaryObject>` +
   `</cac:Attachment>` +
   `</cac:AdditionalDocumentReference>`;
@@ -560,7 +570,7 @@ export const buildGiderPusulasiXml = (girdi: GiderPusulasiGirdi): GiderPusulasiU
       ? billingReferenceXml(girdi.iadeDayanak)
       : "") +
     // GİB örneklerindeki sıra: BillingReference → AdditionalDocumentReference → (Signature, ICE) → AccountingSupplierParty
-    xsltEkiXml(uuid, tarih, belgeNo) +
+    xsltEkiXml(uuid, tarih, belgeNo, girdi.gonderici?.gorseller) +
     `<cac:AccountingSupplierParty>${partyXml(girdi.gonderici)}</cac:AccountingSupplierParty>` +
     `<cac:AccountingCustomerParty>${aliciPartyXml(girdi.alici, girdi.iadeKanali)}</cac:AccountingCustomerParty>` +
     (girdi.belgeTipi === "IADE" && girdi.kargo ? deliveryXml(girdi.kargo) : "") +

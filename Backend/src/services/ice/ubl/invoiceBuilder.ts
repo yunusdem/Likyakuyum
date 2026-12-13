@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { escapeXml } from "../ice.client.js";
 import { ApiError } from "../../../utils/ApiError.js";
 import { tutarYaziyla } from "../../ebelgeKaynakPdf.js";
+import { genelXsltUyarla, gorselVarMi, xsltGorselEkle, xsltMetni, type EbelgeGorselleri } from "../../belge/ebelgeGorselXslt.js";
 
 /* ==========================================================================
    Kuyum görünüm şablonu (docs/EBANKA_FATURALANDIRMA_YOL_HARITASI.md EF19, U7): Kütükçü düzeni.
@@ -28,14 +29,28 @@ export const kuyumXslt = (): string => {
   return kuyumXsltBase64;
 };
 
-const gorunumEkiXml = (uuid: string, tarih: string, belgeNo: string): string =>
+/**
+ * Görünüm şablonunun Base64'ü: firmanın logo / imza / kaşesi şablona gömülür (docs/EBELGE_LOGO_KASE_YOL_HARITASI.md).
+ * KUYUM: kuyumFatura.xslt; GENEL: GİB genel e-Fatura şablonu (genelFatura.xslt) — bulunamazsa boş (ek konmaz, ICE görünümü).
+ */
+const gorunumBase64 = (gorunum: "KUYUM" | "GENEL", gorseller?: EbelgeGorselleri): string => {
+  if (gorunum === "KUYUM") {
+    if (!gorselVarMi(gorseller)) return kuyumXslt();
+    return Buffer.from(xsltGorselEkle(Buffer.from(kuyumXslt(), "base64").toString("utf8"), "KUYUM", gorseller), "utf8").toString("base64");
+  }
+  const metin = xsltMetni("genelFatura.xslt");
+  return metin ? Buffer.from(xsltGorselEkle(genelXsltUyarla(metin), "GENEL", gorseller), "utf8").toString("base64") : "";
+};
+
+const gorunumEkiXml = (uuid: string, tarih: string, belgeNo: string, b64: string): string =>
+  !b64 ? "" :
   `<cac:AdditionalDocumentReference>` +
   `<cbc:ID>${escapeXml(uuid)}</cbc:ID>` +
   `<cbc:IssueDate>${escapeXml(tarih)}</cbc:IssueDate>` +
   `<cbc:DocumentType>XSLT</cbc:DocumentType>` +
   `<cac:Attachment>` +
   `<cbc:EmbeddedDocumentBinaryObject characterSetCode="UTF-8" encodingCode="Base64" filename="${escapeXml(belgeNo)}.xslt" mimeCode="application/xml">` +
-  kuyumXslt() +
+  b64 +
   `</cbc:EmbeddedDocumentBinaryObject>` +
   `</cac:Attachment>` +
   `</cac:AdditionalDocumentReference>`;
@@ -112,6 +127,11 @@ export interface UblTaraf {
   faks?: string;
   eposta?: string;
   webAdresi?: string;
+  /**
+   * Yalnız gönderici: firmanın e-Belge logo / imza / kaşesi (docs/EBELGE_LOGO_KASE_YOL_HARITASI.md). XML'e alan olarak
+   * yazılmaz, görünüm şablonuna gömülür. Sunucu firma veritabanından doldurur (EbelgeService.goncericiTamamla).
+   */
+  gorseller?: EbelgeGorselleri;
 }
 
 export interface UblFaturaSatiri {
@@ -240,9 +260,10 @@ export interface UblFaturaGirdi {
   earsiv?: { tip?: "NORMAL" | "INTERNET"; gonderimSekli?: "KAGIT" | "ELEKTRONIK" };
   /**
    * Görünüm şablonu: "KUYUM" → Kütükçü düzenindeki XSLT (Backend/belge/xslt/kuyumFatura.xslt) belgeye eklenir
-   * (docs/EBANKA_FATURALANDIRMA_YOL_HARITASI.md EF19, U7). Verilmezse ICE'nin varsayılan görünümü.
+   * (docs/EBANKA_FATURALANDIRMA_YOL_HARITASI.md EF19, U7). Verilmezse: göndericinin e-Belge görseli varsa "GENEL"
+   * (GİB genel şablonu + görseller, docs/EBELGE_LOGO_KASE_YOL_HARITASI.md K7), yoksa ICE'nin varsayılan görünümü.
    */
-  gorunum?: "KUYUM";
+  gorunum?: "KUYUM" | "GENEL";
 }
 
 /** Özel matrah kod aralığı (801–812) */
@@ -980,6 +1001,9 @@ export const buildInvoiceXml = (girdi: UblFaturaGirdi): UblUretimSonucu => {
   const tarih = girdi.tarih?.trim() || bugun();
   const saat = girdi.saat?.trim() || simdi();
 
+  // Görünüm şablonu: verilmemişse göndericinin e-Belge görseli varsa GİB genel şablonu (logo / imza / kaşe basılsın diye)
+  const gorunum = girdi.gorunum ?? (gorselVarMi(girdi.gonderici?.gorseller) ? "GENEL" : undefined);
+
   // Kuyum görünümünde yazıyla tutar notu yoksa eklenir (elle kesilen fatura; şablon "YALNIZ" ile başlayan notu basar)
   const notlar = [...(girdi.notlar || [])];
   if (girdi.gorunum === "KUYUM" && !notlar.some((n) => /^\s*YALNIZ/.test(n || ""))) {
@@ -1049,7 +1073,7 @@ export const buildInvoiceXml = (girdi: UblFaturaGirdi): UblUretimSonucu => {
     (girdi.senaryo === "EARSIVFATURA" && girdi.earsiv?.gonderimSekli
       ? belgeReferansXml("cac:AdditionalDocumentReference", { no: girdi.earsiv.gonderimSekli, tarih, tur: "GONDERIMSEKLI" })
       : "") +
-    (girdi.gorunum === "KUYUM" ? gorunumEkiXml(uuid, tarih, girdi.belgeNo.trim()) : "") +
+    (gorunum ? gorunumEkiXml(uuid, tarih, girdi.belgeNo.trim(), gorunumBase64(gorunum, girdi.gonderici.gorseller)) : "") +
     `<cac:AccountingSupplierParty>${partyXml(girdi.gonderici)}</cac:AccountingSupplierParty>` +
     `<cac:AccountingCustomerParty>${partyXml(girdi.alici)}</cac:AccountingCustomerParty>` +
     // UBL-TR sequence: AccountingCustomerParty → BuyerCustomerParty → ... → TaxRepresentativeParty → Delivery

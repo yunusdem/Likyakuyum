@@ -53,6 +53,7 @@ import KurKomisyonTablosu, { type KurKomisyonTablosuRef } from "../../components
 import KurKaynakSecici, { type KurKaynakSeciciRef } from "../../components/kur/KurKaynakSecici";
 import FaturaSiniriAlani, { type FaturaSiniriAlaniRef } from "../hizliSatis/FaturaSiniriAlani";
 import FisAktarmaModal from "../vezne/FisAktarmaModal";
+import EbelgeGorselAlani from "../../components/belge/EbelgeGorselAlani";
 import { alanliBaslik } from "../../components/alan/AlanDegistir";
 
 interface ThousandsInputProps {
@@ -3058,6 +3059,10 @@ export const CompanyDefinitionsPage: React.FC = () => {
                           </Col>
                         </Row>
                       </div>
+                    </Col>
+                    {/* e-Belge logo / imza / kaşe (docs/EBELGE_LOGO_KASE_YOL_HARITASI.md) */}
+                    <Col xs={12}>
+                      <EbelgeGorselAlani bildir={(tur, mesaj) => (tur === "success" ? setAlertSuccess(mesaj) : setAlertError(mesaj))} />
                     </Col>
                   </Row>
                 </Tab.Pane>

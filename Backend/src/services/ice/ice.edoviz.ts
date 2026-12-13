@@ -58,6 +58,11 @@ export interface EDovizTaraf {
 export type EDovizOdemeYontemi = "NAKIT" | "EFTHAVALE" | "KREDIKARTIBANKAKARTI" | "ODEMESISTEMLERI";
 
 export interface EDovizGirdi {
+  /**
+   * Firmanın e-Belge logo / imza / kaşesi (docs/EBELGE_LOGO_KASE_YOL_HARITASI.md): yalnız gönderim anında sunucu
+   * doldurur (kuyruk), kuyruğa yazılmaz; 2.0 UBL'inin görünüm şablonuna gömülür.
+   */
+  gorseller?: import("../belge/ebelgeGorselXslt.js").EbelgeGorselleri;
   belgeNo: string;
   uuid: string;
   profileId: string;

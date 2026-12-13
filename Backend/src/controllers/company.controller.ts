@@ -9,6 +9,7 @@ import { altKlasorAdiDenetle, firmaDosyasi, firmaKlasoruOnbellekTemizle, firmaKo
 import { getDbPool } from "../config/mssql.config.js";
 import { getAdminPool, adminYapilandirildiMi } from "../config/adminDb.config.js";
 import sql from "mssql";
+import { EbelgeGorselService, ebelgeGorselTuru } from "../services/belge/ebelgeGorsel.service.js";
 
 export class CompanyController {
   /**
@@ -224,5 +225,29 @@ export class CompanyController {
     const akis = fs.createReadStream(yol);
     akis.on("error", () => res.destroy());
     akis.pipe(res);
+  });
+
+  /**
+   * e-Belge görselleri (logo / imza / kaşe) — Firma Tanımları › e-Belge (docs/EBELGE_LOGO_KASE_YOL_HARITASI.md).
+   * GET /api/v1/company/ebelge-gorselleri — her tür için data URL + ölçü (yoksa null)
+   */
+  public static ebelgeGorselleri = asyncHandler(async (req: Request, res: Response) => {
+    const dbContext = { dbServer: req.user?.dbServer, dbName: req.user?.dbName };
+    return ApiResponse.ok(res, "e-Belge görselleri.", await EbelgeGorselService.listele(dbContext));
+  });
+
+  /** PUT /api/v1/company/ebelge-gorselleri/:tur — { dataUrl } (tarayıcıda küçültülmüş PNG / JPG); eskisinin yerine geçer */
+  public static ebelgeGorselKaydet = asyncHandler(async (req: Request, res: Response) => {
+    const dbContext = { dbServer: req.user?.dbServer, dbName: req.user?.dbName };
+    const tur = ebelgeGorselTuru(req.params.tur);
+    const sonuc = await EbelgeGorselService.kaydet(tur, req.body?.dataUrl, Number(req.user?.userId) || null, dbContext);
+    return ApiResponse.ok(res, "Görsel kaydedildi; bundan sonra kesilen e-Belgelere basılır.", sonuc);
+  });
+
+  /** DELETE /api/v1/company/ebelge-gorselleri/:tur */
+  public static ebelgeGorselSil = asyncHandler(async (req: Request, res: Response) => {
+    const dbContext = { dbServer: req.user?.dbServer, dbName: req.user?.dbName };
+    const tur = ebelgeGorselTuru(req.params.tur);
+    return ApiResponse.ok(res, "Görsel silindi.", await EbelgeGorselService.sil(tur, dbContext));
   });
 }

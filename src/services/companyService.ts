@@ -354,6 +354,22 @@ export class CompanyService {
     return response.data;
   }
 
+  /** e-Belge logo / imza / kaşe (docs/EBELGE_LOGO_KASE_YOL_HARITASI.md): her tür için data URL + ölçü, yoksa null */
+  public static async getEbelgeGorselleri(): Promise<Record<EbelgeGorselTuru, EbelgeGorselBilgisi | null>> {
+    const response = await apiClient.get<Record<EbelgeGorselTuru, EbelgeGorselBilgisi | null>>("/company/ebelge-gorselleri");
+    return response.data;
+  }
+
+  /** Tarayıcıda küçültülmüş PNG / JPG (data URL); eskisinin yerine geçer */
+  public static async kaydetEbelgeGorseli(tur: EbelgeGorselTuru, dataUrl: string): Promise<{ boyut: number; en: number; boy: number }> {
+    const response = await apiClient.put<{ boyut: number; en: number; boy: number }>(`/company/ebelge-gorselleri/${tur}`, { dataUrl });
+    return response.data;
+  }
+
+  public static async silEbelgeGorseli(tur: EbelgeGorselTuru): Promise<void> {
+    await apiClient.delete(`/company/ebelge-gorselleri/${tur}`);
+  }
+
   /** Firma klasöründeki bir klasörün içeriği; yol "Belgeler/2026" gibi göreli */
   public static async klasorListe(yol: string): Promise<FirmaKlasorOgesi[]> {
     const response = await apiClient.get<FirmaKlasorOgesi[]>("/company/klasor/liste", { yol });
@@ -431,4 +447,14 @@ export interface FirmaKlasorOgesi {
   klasor: boolean;
   boyut: number;
   tarih: string;
+}
+
+export type EbelgeGorselTuru = "logo" | "imza" | "kase";
+
+export interface EbelgeGorselBilgisi {
+  dataUrl: string;
+  boyut: number;
+  en: number;
+  boy: number;
+  tarih: string | null;
 }
