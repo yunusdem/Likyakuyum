@@ -2809,25 +2809,16 @@ export const DovizFisiPage: React.FC = () => {
       if (targetRow) {
         const tutarNumCheck = parseDecimal(value);
         const mValCheck = parseMiktar(targetRow.miktar) > 0 ? parseMiktar(targetRow.miktar) : parseMiktar(targetRow.adet);
-        const baseKurCheck =
-          tutarEditBaseKurRef.current?.rowId === id && tutarEditBaseKurRef.current.kur > 0
-            ? tutarEditBaseKurRef.current.kur
-            : parseKur(targetRow.kur);
-        const miktarDecCheck = targetRow.urunTipi === 1 || targetRow.urunTipi === 2 ? 3 : dovizKurusSayisi;
-        if (tutarNumCheck > 0) {
-          const resCheck = hesaplaMiktarVeKurTutardan(
-            tutarNumCheck,
-            mValCheck,
-            baseKurCheck,
-            miktarDecCheck,
-            kurKurusSayisi
-          );
-          if (resCheck.clamped === "min") {
-            const snappedStr = formatTutar(parseFloat((resCheck.miktar * resCheck.kur).toFixed(tlKurusSayisi)), tlKurusSayisi);
-            roundingNotice = `Girilen tutar çok küçük olduğu için hesaplanabilecek en düşük kura (${resCheck.kur.toFixed(kurKurusSayisi)}) ve tutara (${snappedStr}) yuvarlama yapıldı.`;
-          } else if (resCheck.clamped === "max") {
-            const snappedStr = formatTutar(parseFloat((resCheck.miktar * resCheck.kur).toFixed(tlKurusSayisi)), tlKurusSayisi);
-            roundingNotice = `Girilen tutar çok büyük olduğu için hesaplanabilecek en yüksek değere (${snappedStr}) yuvarlama yapıldı.`;
+        if (tutarNumCheck > 0 && mValCheck > 0) {
+          const { kur: checkedKur, clamped } = hesaplaKurTutardan(tutarNumCheck, mValCheck, kurKurusSayisi);
+          const snappedNum = parseFloat((mValCheck * checkedKur).toFixed(tlKurusSayisi));
+          const snappedStr = formatTutar(snappedNum, tlKurusSayisi);
+          if (clamped === "min") {
+            roundingNotice = `Girilen tutar çok küçük olduğu için hesaplanabilecek en düşük kura (${checkedKur.toFixed(kurKurusSayisi)}) ve tutara (${snappedStr}) yuvarlama yapıldı.`;
+          } else if (clamped === "max") {
+            roundingNotice = `Girilen tutar çok büyük olduğu için hesaplanabilecek en yüksek kura (${checkedKur.toFixed(kurKurusSayisi)}) ve tutara (${snappedStr}) yuvarlama yapıldı.`;
+          } else if (Math.abs(snappedNum - tutarNumCheck) >= 0.005) {
+            roundingNotice = `Kur basamağına göre en yakın tutara (${snappedStr}) yuvarlama yapıldı.`;
           }
         }
       }
@@ -2886,28 +2877,18 @@ export const DovizFisiPage: React.FC = () => {
         if (field === "tutar") {
           const tutarNum = parseDecimal(value);
           const mVal = parseMiktar(updated.miktar) > 0 ? parseMiktar(updated.miktar) : parseMiktar(updated.adet);
-          const baseKur =
-            tutarEditBaseKurRef.current?.rowId === id && tutarEditBaseKurRef.current.kur > 0
-              ? tutarEditBaseKurRef.current.kur
-              : parseKur(updated.kur);
-          const miktarDec = updated.urunTipi === 1 || updated.urunTipi === 2 ? 3 : dovizKurusSayisi;
           let snappedTutarStr = value;
-          if (tutarNum > 0) {
-            const res = hesaplaMiktarVeKurTutardan(tutarNum, mVal, baseKur, miktarDec, kurKurusSayisi);
-            const formattedMiktar = formatMiktar(res.miktar);
-            updated.miktar = formattedMiktar;
-            updated.adet = formattedMiktar;
-            updated.kur = res.kur > 0 ? res.kur.toFixed(kurKurusSayisi) : updated.kur;
-            if (snapTutarOnCommit && res.clamped !== null) {
-              const snappedNum = parseFloat((res.miktar * res.kur).toFixed(tlKurusSayisi));
-              snappedTutarStr = formatTutar(snappedNum, tlKurusSayisi);
+          if (tutarNum > 0 && mVal > 0) {
+            const { kur: newRate, clamped } = hesaplaKurTutardan(tutarNum, mVal, kurKurusSayisi);
+            updated.kur = newRate.toFixed(kurKurusSayisi);
+            if (snapTutarOnCommit) {
+              const snappedNum = parseFloat((mVal * newRate).toFixed(tlKurusSayisi));
+              if (clamped !== null || Math.abs(snappedNum - tutarNum) >= 0.005) {
+                snappedTutarStr = formatTutar(snappedNum, tlKurusSayisi);
+              }
             }
           } else if (tutarNum === 0 || value === "") {
-            updated.miktar = "";
-            updated.adet = "";
-            if (baseKur > 0) {
-              updated.kur = baseKur.toFixed(kurKurusSayisi);
-            }
+            updated.kur = "";
           }
           updated.tutar = snappedTutarStr;
 

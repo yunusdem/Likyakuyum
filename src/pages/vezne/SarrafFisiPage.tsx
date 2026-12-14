@@ -64,7 +64,7 @@ import { AdresListeleri, BOS_VD_IL_ILCE, VdIlIlce, adlariTamamla, bosaDoldur, id
 import { GibFisDugmesi } from "../../components/common/GibSorguButonu";
 import { extractPlainTextFromFis, fisiYazdir } from "../../utils/belgeSablon/yazdir";
 import { checkAndAutoUpdatePrinterAgent } from "../../services/silentPrintService";
-import { onlyDecimal, onlyDigits, blockNonNumericKeys, formatMiktar, parseDecimal, formatTutar, formatTutarInput, hesaplaKurTutardan } from "../../utils/numericInput";
+import { onlyDecimal, onlyDigits, blockNonNumericKeys, formatMiktar, parseDecimal, formatTutar, formatTutarInput, hesaplaKurTutardan, findFormattedCursorPos } from "../../utils/numericInput";
 import { useFisKolonAyarlari, FisKolonDropdown } from "../../components/vezne/FisKolonSecici";
 import { ebelgeService } from "../../services/ebelgeService";
 import { triggerAdjacentBinoculars } from "../../utils/shortcutUtils";
@@ -471,17 +471,30 @@ const recomputeOdemeRow = (r: OdemeRow, defaultHasKuru: number = 0, changedField
 
   // Döviz ve Ürün Kuru seçili Ziynette milyem / has çalışmaz, doğrudan adet (veya miktar) * kur hesaplanır
   if (isPara || (isZiynet && userAltinSekli === 1)) {
-    const base = dovizZiynetGirisSekli === 1 ? (miktar > 0 ? miktar : adet) : (adet > 0 ? adet : miktar);
+    let base = dovizZiynetGirisSekli === 1 ? (miktar > 0 ? miktar : adet) : (adet > 0 ? adet : miktar);
+    let adetOut: number | string = dovizZiynetGirisSekli === 1 ? "" : (r.adet !== "" && r.adet !== undefined ? r.adet : (miktar > 0 ? miktar : ""));
+    let miktarOut: number | string = dovizZiynetGirisSekli === 1 ? (r.miktar !== "" && r.miktar !== undefined ? r.miktar : (adet > 0 ? adet : "")) : "";
     let kurVal = isKurFixed ? "" : (changedField === "kur" ? r.kur : (r.kur !== "" && r.kur !== null && r.kur !== undefined ? r.kur : kur));
     if (changedField === "tutar") {
       const tutarNum = parseDecimal(r.tutar);
-      if (tutarNum > 0 && base > 0 && !isKurFixed) {
-        const { kur: nextKur } = hesaplaKurTutardan(tutarNum, base, 4);
-        kurVal = nextKur;
+      const calcKur = isKurFixed ? 1 : (effectiveKur > 0 ? effectiveKur : parseDecimal(kurVal));
+      if (tutarNum > 0 && calcKur > 0) {
+        const nextQty = parseFloat((tutarNum / calcKur).toFixed(2));
+        base = nextQty;
+        const formattedQty = formatMiktar(nextQty);
+        if (dovizZiynetGirisSekli === 1) {
+          miktarOut = formattedQty;
+          adetOut = "";
+        } else {
+          adetOut = formattedQty;
+          miktarOut = "";
+        }
         tutar = r.tutar;
       } else if (tutarNum === 0 || r.tutar === "") {
-        tutar = "";
-        if (!isKurFixed) kurVal = "";
+        base = 0;
+        adetOut = "";
+        miktarOut = "";
+        tutar = r.tutar === "" ? "" : r.tutar;
       }
     } else {
       if (base > 0 && effectiveKur > 0) {
@@ -498,8 +511,8 @@ const recomputeOdemeRow = (r: OdemeRow, defaultHasKuru: number = 0, changedField
         : "";
     return {
       ...r,
-      adet: dovizZiynetGirisSekli === 1 ? "" : (r.adet !== "" && r.adet !== undefined ? r.adet : (miktar > 0 ? miktar : "")),
-      miktar: dovizZiynetGirisSekli === 1 ? (r.miktar !== "" && r.miktar !== undefined ? r.miktar : (adet > 0 ? adet : "")) : "",
+      adet: adetOut,
+      miktar: miktarOut,
       milyem: isZiynet ? (r.milyem ?? "") : "",
       hasGram: isZiynet ? zHasGram : "",
       tutar,
@@ -509,35 +522,58 @@ const recomputeOdemeRow = (r: OdemeRow, defaultHasKuru: number = 0, changedField
 
   // Maden / Hurda Altın / Gümüş veya Has Kuru seçili Ziynet (Has Gramaj & Milyem/Katsayı bazlı)
   const base = isZiynet ? (adet > 0 ? adet : miktar) : (miktar > 0 ? miktar : adet);
-  if (changedField !== "hasGram") {
+  let adetOutB: number | string = r.adet;
+  let miktarOutB: number | string = r.miktar;
+  if (changedField !== "hasGram" && changedField !== "tutar") {
     if (base > 0 && effectiveMilyem > 0) {
       hasGram = parseFloat((base * effectiveMilyem).toFixed(4));
     } else if (base > 0) {
       hasGram = base;
     }
   }
-  let kurOut = isKurFixed ? "" : (changedField === "kur" ? r.kur : (kur !== "" ? kur : (defaultHasKuru > 0 ? defaultHasKuru : "")));
+  const kurOut = isKurFixed ? "" : (changedField === "kur" ? r.kur : (kur !== "" ? kur : (defaultHasKuru > 0 ? defaultHasKuru : "")));
   const effHas = parseDecimal(hasGram) > 0 ? parseDecimal(hasGram) : base;
   const odemeMult = userAltinSekli === 1 ? (base > 0 ? base : effHas) : effHas;
+  const mKur = kurNum > 0 ? kurNum : (defaultHasKuru > 0 ? defaultHasKuru : 0);
   if (changedField === "tutar") {
     const tutarNum = parseDecimal(r.tutar);
-    if (tutarNum > 0 && odemeMult > 0 && !isKurFixed) {
-      const { kur: nextKur } = hesaplaKurTutardan(tutarNum, odemeMult, 4);
-      kurOut = nextKur;
+    const calcKur = isKurFixed ? 1 : mKur;
+    if (tutarNum > 0 && calcKur > 0) {
+      let nextBase = 0;
+      if (userAltinSekli === 1) {
+        nextBase = parseFloat((tutarNum / calcKur).toFixed(isZiynet ? 2 : 3));
+        hasGram = effectiveMilyem > 0 ? parseFloat((nextBase * effectiveMilyem).toFixed(4)) : nextBase;
+      } else {
+        const nextHas = parseFloat((tutarNum / calcKur).toFixed(4));
+        hasGram = nextHas;
+        nextBase = effectiveMilyem > 0
+          ? parseFloat((nextHas / effectiveMilyem).toFixed(isZiynet ? 2 : 3))
+          : parseFloat(nextHas.toFixed(3));
+      }
+      const formattedBase = formatMiktar(nextBase);
+      if (isZiynet) {
+        adetOutB = formattedBase;
+      } else {
+        miktarOutB = formattedBase;
+      }
       tutar = r.tutar;
     } else if (tutarNum === 0 || r.tutar === "") {
-      tutar = "";
-      if (!isKurFixed) kurOut = "";
+      tutar = r.tutar === "" ? "" : r.tutar;
+      hasGram = "";
+      if (isZiynet) adetOutB = "";
+      else miktarOutB = "";
     }
   } else {
-    const mKur = kurNum > 0 ? kurNum : (defaultHasKuru > 0 ? defaultHasKuru : 1);
-    if (odemeMult > 0 && mKur > 0) {
-      tutar = parseFloat((odemeMult * mKur).toFixed(2));
+    const fallbackKur = mKur > 0 ? mKur : 1;
+    if (odemeMult > 0 && fallbackKur > 0) {
+      tutar = parseFloat((odemeMult * fallbackKur).toFixed(2));
     }
   }
 
   return {
     ...r,
+    adet: adetOutB,
+    miktar: miktarOutB,
     hasGram,
     tutar,
     kur: isKurFixed ? "" : kurOut,
@@ -653,18 +689,31 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
   if (isDoviz || (isZiynet && userAltinSekli === 1)) {
     const adet = parseDecimal(r.adet);
     const miktar = parseDecimal(r.miktar);
-    const base = dovizZiynetGirisSekli === 1 ? (miktar > 0 ? miktar : adet) : (adet > 0 ? adet : miktar);
-    let kur = changedField === "kur" ? r.kur : (r.kur !== "" && r.kur !== null && r.kur !== undefined ? r.kur : "");
+    let base = dovizZiynetGirisSekli === 1 ? (miktar > 0 ? miktar : adet) : (adet > 0 ? adet : miktar);
+    let adetOut: number | string = dovizZiynetGirisSekli === 1 ? "" : (r.adet !== "" && r.adet !== undefined ? r.adet : (miktar > 0 ? miktar : ""));
+    let miktarOut: number | string = dovizZiynetGirisSekli === 1 ? (r.miktar !== "" && r.miktar !== undefined ? r.miktar : (adet > 0 ? adet : "")) : "";
+    const kur = changedField === "kur" ? r.kur : (r.kur !== "" && r.kur !== null && r.kur !== undefined ? r.kur : "");
     let tutar: number | string = r.tutar;
     if (changedField === "tutar") {
       const tutarNum = parseDecimal(r.tutar);
-      if (tutarNum > 0 && base > 0) {
-        const { kur: nextKur } = hesaplaKurTutardan(tutarNum, base, 4);
-        kur = nextKur;
+      const effectiveKur = parseDecimal(kur);
+      if (tutarNum > 0 && effectiveKur > 0) {
+        const nextQty = parseFloat((tutarNum / effectiveKur).toFixed(2));
+        base = nextQty;
+        const formattedQty = formatMiktar(nextQty);
+        if (dovizZiynetGirisSekli === 1) {
+          miktarOut = formattedQty;
+          adetOut = "";
+        } else {
+          adetOut = formattedQty;
+          miktarOut = "";
+        }
         tutar = r.tutar;
       } else if (tutarNum === 0 || r.tutar === "") {
-        kur = "";
-        tutar = "";
+        base = 0;
+        adetOut = "";
+        miktarOut = "";
+        tutar = r.tutar === "" ? "" : r.tutar;
       }
     } else {
       const effectiveKur = parseDecimal(kur);
@@ -683,8 +732,8 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
         : "";
     return {
       ...r,
-      adet: dovizZiynetGirisSekli === 1 ? "" : (r.adet !== "" && r.adet !== undefined ? r.adet : (miktar > 0 ? miktar : "")),
-      miktar: dovizZiynetGirisSekli === 1 ? (r.miktar !== "" && r.miktar !== undefined ? r.miktar : (adet > 0 ? adet : "")) : "",
+      adet: adetOut,
+      miktar: miktarOut,
       milyem: isZiynet ? (r.milyem ?? "") : "",
       hasGram: isZiynet ? zHasGram : "",
       iscilikToplam: "",
@@ -913,19 +962,86 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
 
   if (changedField === "tutar") {
     const tutarNum = parseDecimal(r.tutar);
-    if (tutarNum > 0) {
+    const effectiveKur = parseDecimal(kur) > 0 ? parseDecimal(kur) : (defaultKur > 0 ? defaultKur : 0);
+    if (tutarNum > 0 && effectiveKur > 0) {
+      if (isZiynet) {
+        const calcWithA = (aVal: number) =>
+          recomputeRowHam(
+            {
+              ...r,
+              adet: dovizZiynetGirisSekli === 1 ? "" : aVal,
+              miktar: dovizZiynetGirisSekli === 1 ? aVal : "",
+              kur,
+            },
+            defaultKur,
+            dovizZiynetGirisSekli === 1 ? "miktar" : "adet",
+            iscilikGirisSekli,
+            isKdvDisabled,
+            dovizZiynetGirisSekli,
+            userAltinSekli
+          );
+        const t1 = parseDecimal(calcWithA(1).tutar);
+        const t2 = parseDecimal(calcWithA(1001).tutar);
+        const egim = (t2 - t1) / 1000;
+        if (egim > 0) {
+          const nextQty = parseFloat(Math.max(0, (tutarNum - (t1 - egim)) / egim).toFixed(2));
+          if (nextQty > 0) {
+            const solved = calcWithA(nextQty);
+            const fmtQty = formatMiktar(nextQty);
+            return {
+              ...solved,
+              adet: dovizZiynetGirisSekli === 1 ? "" : fmtQty,
+              miktar: dovizZiynetGirisSekli === 1 ? fmtQty : "",
+              kur,
+              tutar: r.tutar,
+            };
+          }
+        }
+      } else {
+        const calcWithM = (mVal: number) =>
+          recomputeRowHam(
+            { ...r, miktar: mVal, kur },
+            defaultKur,
+            "miktar",
+            iscilikGirisSekli,
+            isKdvDisabled,
+            dovizZiynetGirisSekli,
+            userAltinSekli
+          );
+        const t1 = parseDecimal(calcWithM(1).tutar);
+        const t2 = parseDecimal(calcWithM(1001).tutar);
+        const egim = (t2 - t1) / 1000;
+        if (egim > 0) {
+          const nextM = parseFloat(Math.max(0, (tutarNum - (t1 - egim)) / egim).toFixed(3));
+          if (nextM > 0) {
+            const solved = calcWithM(nextM);
+            return {
+              ...solved,
+              miktar: formatMiktar(nextM),
+              kur,
+              tutar: r.tutar,
+            };
+          }
+        }
+      }
       const netTl = tutarNum > iscTopVal ? parseFloat((tutarNum - iscTopVal).toFixed(2)) : tutarNum;
       tlTutar = netTl;
-      if (calcMultiplier > 0) {
-        const { kur: nextKur } = hesaplaKurTutardan(netTl, calcMultiplier, 4);
-        kur = nextKur;
-      }
       tutar = r.tutar;
-    } else if (tutarNum === 0 || r.tutar === "") {
-      tlTutar = "";
-      tutar = "";
-      kur = "";
-    }
+      } else if (tutarNum === 0 || r.tutar === "") {
+        return {
+          ...r,
+          adet: isZiynet && dovizZiynetGirisSekli === 0 ? "" : r.adet,
+          miktar: isZiynet && dovizZiynetGirisSekli === 0 ? r.miktar : "",
+          hasGram: "",
+          tlTutar: "",
+          iscilikHasGram: "",
+          iscilikTutari: "",
+          iscilikKdvTutari: "",
+          iscilikToplam: "",
+          kur,
+          tutar: r.tutar === "" ? "" : r.tutar,
+        };
+      }
   } else {
     const effectiveKur = parseDecimal(kur);
     if (calcMultiplier > 0 && effectiveKur > 0) {
@@ -6615,31 +6731,12 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       const isGumus = effTipi === 2 || (r.urunKodu && (r.urunKodu.toUpperCase().includes("GUMUS") || r.urunKodu.toUpperCase().includes("GÜMÜŞ")));
       const curRowDefaultKur = (isPara || (isZiynet && userAltinHesaplamaSekli === 1)) ? 0 : (Number(altinHasKuru) || 0);
       const girdi: GridRow = { ...r, refMilyem: nextRefMilyem, [field]: val };
-      // Kur ve tutar yazılıp miktar boşsa miktar tutardan bulunur; kur o tutardan türer, yazılan tutar kalır (docs/SARRAF_GERI_BILDIRIM_1312.md K3)
-      // Kur kutusundan çıkışta yalnız adet boşken: adet doluyken boş miktarlı satırın tutarı adetten hesaplanmıştır, yazılmamıştır
-      const miktarli = field === "tutar" || (field === "kur" && !(parseDecimal(girdi.adet) > 0))
+      // Kur kutusundan çıkışta yalnız adet ve miktar boşken tutardan miktar hesapla
+      const miktarli = field === "kur" && !(parseDecimal(girdi.adet) > 0)
         ? tutardanMiktarHesapla(girdi, curRowDefaultKur, userIscilikGirisSekli, isKdvDisabledRef.current, userDovizZiynetGirisSekli, userAltinHesaplamaSekli)
         : null;
       const hesapAlani: keyof GridRow = miktarli ? "tutar" : field;
       const hesap = recomputeRow(miktarli || girdi, curRowDefaultKur, hesapAlani, userIscilikGirisSekli, isKdvDisabledRef.current, userDovizZiynetGirisSekli, userAltinHesaplamaSekli);
-      // Tutar elle girilince kur ondan türetilir: türetilen kur da yetki sınırından geçer; sınır dışındaysa kur sınıra çekilir ve
-      // tutar sınırlanmış kurdan yeniden hesaplanır (kullanıcı kararı "sınıra çek, tutarı yeniden hesapla"; ortak alan denetimi 19.11.2026, #7)
-      if (hesapAlani === "tutar") {
-        const turetilenKur = parseDecimal(hesap.kur);
-        if (turetilenKur > 0) {
-          const matchedUrun = urunList.find((item) => (r.urunId && item.id === r.urunId) || (r.urunKodu && item.kod.trim().toLowerCase() === r.urunKodu.trim().toLowerCase()));
-          const u = matchedUrun || { paraId: r.urunId, id: r.urunId, kod: r.urunKodu, ad: r.urunAdi, urunTipi: r.urunTipi };
-          const { alis, satis, ref } = getKurAlisSatisForProduct(u);
-          const gise = (ref > 0 || alis > 0 || satis > 0) ? { kur: ref || alis || satis, alis: alis || null, satis: satis || null } : null;
-          if (gise) {
-            const res = kurDegeriniSinirla(kYetkiRef.current, gise, turetilenKur, 4);
-            if (res.degisti) {
-              pendingWarnMsg = `${res.mesaj ? res.mesaj + " " : ""}Tutarın verdiği kur sınıra çekildi, tutar yeniden hesaplandı.`;
-              return recomputeRow({ ...hesap, kur: res.kur }, curRowDefaultKur, "kur", userIscilikGirisSekli, isKdvDisabledRef.current, userDovizZiynetGirisSekli, userAltinHesaplamaSekli);
-            }
-          }
-        }
-      }
       return hesap;
     }));
     if (pendingWarnMsg) {
@@ -9240,6 +9337,25 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         return;
       }
 
+      // F2 (Shift'siz): B- Sarraf Fişi Düzeltme'de fişi iptal et
+      if (!e.shiftKey && (e.key === "F2" || e.code === "F2" || e.keyCode === 113)) {
+        if (isDuzeltmeMode) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!fisId) {
+            showNotif("warning", "İptal etmek için kayıtlı bir sarraf fişi açın.");
+          } else if (isRecordLockedByUser) {
+            showNotif("danger", "Bu kayıt başka bir kullanıcıya aittir; iptal edilemez.");
+          } else if (fisIptal) {
+            showNotif("warning", "Bu fiş zaten iptal edilmiş.");
+          } else {
+            closeAllModals();
+            setShowDeleteConfirm(true);
+          }
+          return;
+        }
+      }
+
       if (["INPUT", "TEXTAREA", "SELECT"].includes(activeEl?.tagName || "") &&
         !["F1", "F3", "F4", "F5", "F7", "F8", "F9", "F10", "F12"].includes(e.key)) {
         return;
@@ -9279,7 +9395,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     };
     window.addEventListener("keydown", h, true);
     return () => window.removeEventListener("keydown", h, true);
-  }, [handleSave, handleNew, openDetayModal, openPrintPreview, closeAllModals, handleTriggerF10, setShowTeklifTaniModal, triggerKalaniKapat, showBankaTlHesabiModal, kaliciSilmeyiAc]);
+  }, [handleSave, handleNew, openDetayModal, openPrintPreview, closeAllModals, handleTriggerF10, setShowTeklifTaniModal, triggerKalaniKapat, showBankaTlHesabiModal, kaliciSilmeyiAc, isDuzeltmeMode, fisId, isRecordLockedByUser, fisIptal, showNotif]);
 
   // LookupModal columns
   const fisColumns: LookupColumn<SarrafFisListItem>[] = [
@@ -10586,31 +10702,6 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                     const isAdetMissing = hasProduct && isPZAdetActive && !isMiktarFilled;
                     const isMiktarMissing = hasProduct && (!isParaOrZiynet || isPZMiktarActive) && (!isParaOrZiynet ? (!row.miktar || String(row.miktar).trim() === "" || parseDecimal(row.miktar) <= 0) : !isMiktarFilled);
                     const isKurMissing = !row.kur || parseDecimal(row.kur) <= 0;
-                    const isGumusRow = effTipi === 2 || Boolean(row.urunKodu && (row.urunKodu.toUpperCase().includes("GUMUS") || row.urunKodu.toUpperCase().includes("GÜMÜŞ")));
-                    const rawHasKur = !hasProduct || isPara
-                      ? 0
-                      : (isGumusRow
-                        ? (parseDecimal(gumusHasKuru) || getGumusKurForTip(tip) || parseDecimal(altinHasKuru) || getHasKurForTip(tip))
-                        : (parseDecimal(altinHasKuru) || getHasKurForTip(tip)));
-                    const rowHasKuruVal = rawHasKur > 0
-                      ? rawHasKur.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 4 })
-                      : "";
-                    const rowUrunKuruVal = (() => {
-                      if (!hasProduct || isPara) return "";
-                      const rowCode = (row.urunKodu || "").trim().toLowerCase();
-                      const rowName = (row.urunAdi || "").trim().toLowerCase();
-                      const rowUrun = urunList.find((u) => (rowCode && u.kod.trim().toLowerCase() === rowCode) || (rowName && u.ad.trim().toLowerCase() === rowName)) || {
-                        paraId: row.urunId,
-                        kod: row.urunKodu,
-                        ad: row.urunAdi,
-                        urunTipi: row.urunTipi,
-                      };
-                      const ownRate = getProductOwnRate(rowUrun, tip);
-                      const rawUrunKur = ownRate > 0 ? ownRate : parseDecimal(row.kur);
-                      return rawUrunKur > 0
-                        ? rawUrunKur.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 4 })
-                        : "";
-                    })();
 
                     const handleKalemRowFocus = () => {
                       cleanupEmptyRows(rowIndex);
@@ -11184,25 +11275,62 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                                 // Tutar kuru türettiği için kur yetkisi yoksa değişmez (Döviz'deki kilit; ortak alan denetimi 19.11.2026, #7)
                                 if (!kurAcik) return;
                                 const input = e.target;
+                                const selStart = input.selectionStart ?? input.value.length;
                                 let rawVal = input.value;
+                                let rawBeforeCursor = rawVal.slice(0, selStart);
                                 if (rawVal.length > 1 && rawVal.startsWith("0") && !rawVal.startsWith("0,") && !rawVal.startsWith("0.")) {
-                                  rawVal = rawVal.replace(/^0+/, "") || "0";
+                                  const stripped = rawVal.replace(/^0+/, "") || "0";
+                                  const removedCount = rawVal.length - stripped.length;
+                                  rawVal = stripped;
+                                  rawBeforeCursor = rawVal.slice(0, Math.max(0, selStart - removedCount));
                                 }
-                                const isAtEnd = (input.selectionStart ?? rawVal.length) >= rawVal.length - 1;
+                                const normalizedBefore = rawVal.endsWith(".") && selStart === rawVal.length
+                                  ? rawBeforeCursor.slice(0, -1) + ","
+                                  : rawBeforeCursor;
                                 const formatted = formatTutarInput(rawVal);
+                                const nextCursor = findFormattedCursorPos(normalizedBefore, formatted);
                                 updateRow(row.id, "tutar", formatted);
-                                if (isAtEnd) {
-                                  requestAnimationFrame(() => {
-                                    input.setSelectionRange(formatted.length, formatted.length);
-                                  });
-                                }
+                                requestAnimationFrame(() => {
+                                  input.setSelectionRange(nextCursor, nextCursor);
+                                });
                               }}
                               disabled={!kurAcik}
                               readOnly={!kurAcik}
                               tabIndex={!kurAcik ? -1 : undefined}
                               onBlur={() => { if (kurAcik) normalizeRowOnBlur(row.id, "tutar"); }}
                               onFocus={handleKalemRowFocus}
-                              onKeyDown={(e) => handleGridKeyDown(e, rowIndex, "tutar", row.id)}
+                              onKeyDown={(e) => {
+                                if (kurAcik && (e.key === "Backspace" || e.key === "Delete")) {
+                                  const input = e.currentTarget;
+                                  const start = input.selectionStart;
+                                  const end = input.selectionEnd;
+                                  const val = input.value;
+                                  if (start !== null && end !== null && start === end) {
+                                    if (e.key === "Backspace" && start > 0 && val[start - 1] === ".") {
+                                      e.preventDefault();
+                                      const delPos = start - 2;
+                                      if (delPos >= 0) {
+                                        const nextRaw = val.slice(0, delPos) + val.slice(start);
+                                        const formatted = formatTutarInput(nextRaw);
+                                        const nextCursor = findFormattedCursorPos(val.slice(0, delPos), formatted);
+                                        updateRow(row.id, "tutar", formatted);
+                                        requestAnimationFrame(() => input.setSelectionRange(nextCursor, nextCursor));
+                                      }
+                                      return;
+                                    }
+                                    if (e.key === "Delete" && start < val.length && val[start] === ".") {
+                                      e.preventDefault();
+                                      const nextRaw = val.slice(0, start) + val.slice(start + 2);
+                                      const formatted = formatTutarInput(nextRaw);
+                                      const nextCursor = findFormattedCursorPos(val.slice(0, start), formatted);
+                                      updateRow(row.id, "tutar", formatted);
+                                      requestAnimationFrame(() => input.setSelectionRange(nextCursor, nextCursor));
+                                      return;
+                                    }
+                                  }
+                                }
+                                handleGridKeyDown(e, rowIndex, "tutar", row.id);
+                              }}
                               style={{
                                 fontSize: "11px",
                                 padding: "1px 4px",
@@ -12271,6 +12399,42 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                   <Badge bg="primary" className="px-1.5 py-0.5" style={{ fontSize: "10.5px" }}>F1</Badge>
                   <span className="fw-bold text-dark">{isSaving ? "Kaydediliyor…" : "Kaydet"}</span>
                 </span>
+                {isDuzeltmeMode && (
+                  <>
+                    <span
+                      className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
+                      style={{
+                        fontSize: "11.5px",
+                        cursor: !fisId || isRecordLockedByUser || fisIptal || isIptalEdiliyor ? "not-allowed" : "pointer",
+                        opacity: !fisId || isRecordLockedByUser || fisIptal || isIptalEdiliyor ? 0.55 : 1,
+                      }}
+                      onClick={() => {
+                        if (!fisId || isRecordLockedByUser || fisIptal || isIptalEdiliyor) return;
+                        setShowDeleteConfirm(true);
+                      }}
+                      title="Fişi İptal Et (F2)"
+                    >
+                      <Badge bg="warning" text="dark" className="px-1.5 py-0.5" style={{ fontSize: "10.5px" }}>F2</Badge>
+                      <span className="fw-bold text-dark">İptal Et</span>
+                    </span>
+                    <span
+                      className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
+                      style={{
+                        fontSize: "11.5px",
+                        cursor: !fisId || isRecordLockedByUser || isSiliniyor || Boolean(ebelgeKilidi) ? "not-allowed" : "pointer",
+                        opacity: !fisId || isRecordLockedByUser || isSiliniyor || Boolean(ebelgeKilidi) ? 0.55 : 1,
+                      }}
+                      onClick={() => {
+                        if (!fisId || isRecordLockedByUser || isSiliniyor || Boolean(ebelgeKilidi)) return;
+                        kaliciSilmeyiAc();
+                      }}
+                      title="GİB'e gitmemiş fişi kalıcı sil (Shift+F2)"
+                    >
+                      <Badge bg="danger" className="px-1.5 py-0.5" style={{ fontSize: "10.5px" }}>Shift+F2</Badge>
+                      <span className="fw-bold text-danger">Fişi Sil</span>
+                    </span>
+                  </>
+                )}
                 <span
                   className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
                   style={{ fontSize: "11.5px", cursor: "pointer" }}

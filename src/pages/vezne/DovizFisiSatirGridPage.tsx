@@ -32,7 +32,7 @@ import {
   SaveDovizFisPayload,
   IstatistikSecimItem,
 } from "../../services/dovizFisService";
-import { parseDecimal, parseKur, formatMiktar, formatTutar, formatTutarInput, hesaplaMiktarVeKurTutardan, findFormattedCursorPos } from "../../utils/numericInput";
+import { parseDecimal, parseKur, formatMiktar, formatTutar, formatTutarInput, hesaplaKurTutardan, findFormattedCursorPos } from "../../utils/numericInput";
 import { yerelGun } from "../../utils/fisTarihi";
 import { dovizFisleriHtml } from "../../utils/belgeSablon/fisCikti";
 import { fisiYazdir } from "../../utils/belgeSablon/yazdir";
@@ -763,31 +763,11 @@ export const DovizFisiSatirGridPage: React.FC = () => {
             const tNum = parseDecimal(value);
             const isPZ = isDovizOrZiynetItem(r.paraKodu, r.paraAdi, r.urunTipi);
             const curQty = parseDecimal(isPZ && userDovizZiynetGirisSekli === 0 ? r.adet : r.miktar);
-            const baseKur =
-              tutarEditBaseKurRef.current?.rowId === rowId && tutarEditBaseKurRef.current.kur > 0
-                ? tutarEditBaseKurRef.current.kur
-                : parseKur(r.kur);
-            const miktarDec = r.urunTipi === 1 || r.urunTipi === 2 ? 3 : dovizKurusSayisi;
-            if (tNum > 0) {
-              const res = hesaplaMiktarVeKurTutardan(tNum, curQty, baseKur, miktarDec, kurKurusSayisi);
-              const formattedQty = formatMiktar(res.miktar);
-              if (isPZ && userDovizZiynetGirisSekli === 0) {
-                next.adet = formattedQty;
-              } else {
-                next.miktar = formattedQty;
-              }
-              if (res.kur > 0) {
-                next.kur = formatTutar(res.kur, kurKurusSayisi);
-              }
+            if (tNum > 0 && curQty > 0) {
+              const { kur: newRate } = hesaplaKurTutardan(tNum, curQty, kurKurusSayisi);
+              next.kur = formatTutar(newRate, kurKurusSayisi);
             } else if (tNum === 0 || value === "") {
-              if (isPZ && userDovizZiynetGirisSekli === 0) {
-                next.adet = "";
-              } else {
-                next.miktar = "";
-              }
-              if (baseKur > 0) {
-                next.kur = formatTutar(baseKur, kurKurusSayisi);
-              }
+              next.kur = "";
             }
             return next;
           }
@@ -2454,7 +2434,13 @@ export const DovizFisiSatirGridPage: React.FC = () => {
                           const val = e.target.value.trim();
                           if (val !== "") {
                             const num = parseDecimal(val);
-                            if (!isNaN(num) && num > 0) {
+                            const isPZ = isDovizOrZiynetItem(row.paraKodu, row.paraAdi, row.urunTipi);
+                            const curQty = parseDecimal(isPZ && userDovizZiynetGirisSekli === 0 ? row.adet : row.miktar);
+                            if (!isNaN(num) && num > 0 && curQty > 0) {
+                              const { kur: newRate } = hesaplaKurTutardan(num, curQty, kurKurusSayisi);
+                              const snapped = parseFloat((curQty * newRate).toFixed(tlKurusSayisi));
+                              updateRowField(row.id, "tutar", formatTutar(snapped, tlKurusSayisi));
+                            } else if (!isNaN(num) && num > 0) {
                               updateRowField(row.id, "tutar", formatTutar(num, tlKurusSayisi));
                             }
                           }
