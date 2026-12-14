@@ -25,7 +25,8 @@ const xsltOnbellek = new Map<string, string>();
 /**
  * GİB paketindeki alim.xslt / satim.xslt'nin kopyaları (Backend/belge/xslt), Base64. Değişiklik yalnız kıymetli maden satırları:
  * miktar CreditNoteLine/CreditedQuantity'den küsuratıyla ve birimiyle ("2,5 gr (24 Ayar Gram Altın)"), birim fiyat
- * CreditNoteLine/Price'tan TL (satır yoksa GİB'in eski hesabı); "(ADET)" etiketten kalktı. Döviz belgesinin görünümü aynen GİB'in.
+ * CreditNoteLine/Price'tan TL (satır yoksa GİB'in eski hesabı); "(ADET)" etiketten kalktı; ICE'de boşluk kaybı ve tek ad için küçük değişiklikler dosyanın başındaki notta.
+ * Döviz belgesinin görünümü aynen GİB'in.
  */
 export const edovizXsltBase64 = (alim: boolean): string => {
   const ad = alim ? "edovizAlim.xslt" : "edovizSatim.xslt";

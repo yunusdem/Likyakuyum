@@ -180,8 +180,8 @@ const etiket = (ad: string, deger: unknown): string => {
 
    GİB kılavuzu §3.1.13: AdditionalDocumentReference içinde Base64 XSLT eki ZORUNLU (1…n).
    Ek yokken ICE belgeyi açamıyor: "Invoice Serializer Error … geçerli bir Base-64 dizesi değil"
-   (ilk gerçek gönderim, 27.10.2026). Dosya GİB paketindeki giderPusulasi.xslt'nin değişmemiş
-   kopyasıdır: Backend/belge/xslt/ (src ve dist aynı derinlikte, yol ikisinde de tutar;
+   (ilk gerçek gönderim, 27.10.2026). Dosya GİB paketindeki giderPusulasi.xslt'nin kopyasıdır; ICE'de
+   boşluk kaybı, tek ad ve saat biçimi için küçük değişiklikler dosyanın başındaki notta: Backend/belge/xslt/ (src ve dist aynı derinlikte, yol ikisinde de tutar;
    belge klasörü exe paketine de kopyalanır).
    ========================================================================== */
 

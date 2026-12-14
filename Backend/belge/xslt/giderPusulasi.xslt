@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- LİKYA ERP değişiklikleri (docs/EBELGE_LOGO_KASE_YOL_HARITASI.md D3–D6): boşluk-yalnız xsl:text, ICE'de kaybolmasın diye aynı çıktıyı veren xsl:value-of oldu; şahısta unvan ile ad-soyad aynıysa ad-soyad ikinci kez basılmaz (LKY_TEK_AD); Düzenlenme Zamanı SS:DD:ss (ICE saati "02:05:58.0000000+03:00" biçimine çeviriyor) -->
 <!-- PROD tarihi 14.06.2022 -->
 <xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
 	xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
@@ -694,7 +695,7 @@
 												<br/>
 												</xsl:if>
 												<xsl:for-each select="cac:Person">
-												<xsl:for-each select="cbc:Title">
+												<xsl:if test="not(normalize-space(../cac:PartyName/cbc:Name)) or normalize-space(concat(cbc:Title, ' ', cbc:FirstName, ' ', cbc:MiddleName, ' ', cbc:FamilyName, ' ', cbc:NameSuffix)) != normalize-space(../cac:PartyName/cbc:Name)"><!-- LKY_TEK_AD --><xsl:for-each select="cbc:Title">
 												<xsl:apply-templates/>
 												<xsl:text>&#160;</xsl:text>
 												</xsl:for-each>
@@ -712,7 +713,7 @@
 												</xsl:for-each>
 												<xsl:for-each select="cbc:NameSuffix">
 												<xsl:apply-templates/>
-												</xsl:for-each>
+												</xsl:for-each></xsl:if>
 												</xsl:for-each>
 												</td>
 												</xsl:for-each>
@@ -1068,9 +1069,7 @@
 													<span style="font-weight:bold;"><xsl:text>Düzenlenme Zamanı:</xsl:text></span>
 												</td>
 												<td align="left">
-													<xsl:for-each select="n1:CreditNote/cbc:IssueTime">
-														<xsl:apply-templates/>
-													</xsl:for-each>
+													<xsl:value-of select="substring(n1:CreditNote/cbc:IssueTime, 1, 8)"/>
 												</td>
 											</tr>
 										</tbody>
@@ -1268,11 +1267,11 @@
 							</td>
 							<td class="lineTableBudgetTd" style="width:82px; " align="right">
 								<xsl:for-each select="cac:TaxCategory/cac:TaxScheme">
-									<xsl:text> </xsl:text>
+									<xsl:value-of select="' '"/>
 									<xsl:value-of
 										select="format-number(../../cbc:TaxAmount, '###.##0,00', 'european')"/>
 									<xsl:if test="../../cbc:TaxAmount/@currencyID">
-										<xsl:text> </xsl:text>
+										<xsl:value-of select="' '"/>
 										<xsl:if
 											test="../../cbc:TaxAmount/@currencyID = 'TRL' or ../../cbc:TaxAmount/@currencyID = 'TRY'">
 											<xsl:text>TL</xsl:text>
@@ -1291,11 +1290,11 @@
 							<td/>
 							<td class="lineTableBudgetTd" style="width:82px; " align="right">
 								<xsl:for-each select="cac:TaxCategory/cac:TaxScheme">
-									<xsl:text> </xsl:text>
+									<xsl:value-of select="' '"/>
 									<xsl:value-of
 										select="format-number(../../cbc:TaxAmount, '###.##0,00', 'european')"/>
 									<xsl:if test="../../cbc:TaxAmount/@currencyID">
-										<xsl:text> </xsl:text>
+										<xsl:value-of select="' '"/>
 										<xsl:if
 											test="../../cbc:TaxAmount/@currencyID = 'TRL' or ../../cbc:TaxAmount/@currencyID = 'TRY'">
 											<xsl:text>TL</xsl:text>
@@ -1453,7 +1452,7 @@
 					select="format-number(./cbc:CreditedQuantity, '###.###,####', 'european')"/>
 				<xsl:if test="./cbc:CreditedQuantity/@unitCode">
 					<xsl:for-each select="./cbc:CreditedQuantity">
-						<xsl:text> </xsl:text>
+						<xsl:value-of select="' '"/>
 						<xsl:choose>
 							<xsl:when test="@unitCode = 'TNE'">
 								<xsl:text>ton</xsl:text>
@@ -1611,7 +1610,7 @@
 				<xsl:value-of
 					select="format-number(./cac:Price/cbc:PriceAmount, '###.##0,########', 'european')"/>
 				<xsl:if test="./cac:Price/cbc:PriceAmount/@currencyID">
-					<xsl:text> </xsl:text>
+					<xsl:value-of select="' '"/>
 					<xsl:if
 						test="./cac:Price/cbc:PriceAmount/@currencyID = &quot;TRL&quot; or ./cac:Price/cbc:PriceAmount/@currencyID = &quot;TRY&quot;">
 						<xsl:text>TL</xsl:text>
@@ -1721,7 +1720,7 @@
 				<br/>
 			</xsl:if>
 			<xsl:for-each select="cac:Person">
-				<xsl:for-each select="cbc:Title">
+				<xsl:if test="not(normalize-space(../cac:PartyName/cbc:Name)) or normalize-space(concat(cbc:Title, ' ', cbc:FirstName, ' ', cbc:MiddleName, ' ', cbc:FamilyName, ' ', cbc:NameSuffix)) != normalize-space(../cac:PartyName/cbc:Name)"><!-- LKY_TEK_AD --><xsl:for-each select="cbc:Title">
 					<xsl:apply-templates/>
 					<xsl:text>&#160;</xsl:text>
 				</xsl:for-each>
@@ -1739,7 +1738,7 @@
 				</xsl:for-each>
 				<xsl:for-each select="cbc:NameSuffix">
 					<xsl:apply-templates/>
-				</xsl:for-each>
+				</xsl:for-each></xsl:if>
 				<xsl:if test="$PartyType = 'TAXFREE'">
 					<br/>
 					<xsl:text>Pasaport No: </xsl:text>
@@ -1772,7 +1771,7 @@
 				<br/>
 			</xsl:if>
 			<xsl:for-each select="cac:Person">
-				<xsl:for-each select="cbc:Title">
+				<xsl:if test="not(normalize-space(../cac:PartyName/cbc:Name)) or normalize-space(concat(cbc:Title, ' ', cbc:FirstName, ' ', cbc:MiddleName, ' ', cbc:FamilyName, ' ', cbc:NameSuffix)) != normalize-space(../cac:PartyName/cbc:Name)"><!-- LKY_TEK_AD --><xsl:for-each select="cbc:Title">
 					<xsl:apply-templates/>
 					<xsl:text>&#160;</xsl:text>
 				</xsl:for-each>
@@ -1790,7 +1789,7 @@
 				</xsl:for-each>
 				<xsl:for-each select="cbc:NameSuffix">
 					<xsl:apply-templates/>
-				</xsl:for-each>
+				</xsl:for-each></xsl:if>
 				<xsl:if test="$PartyType = 'TAXFREE'">
 					<br/>
 					<xsl:text>Pasaport No: </xsl:text>
@@ -2158,7 +2157,7 @@
 	<xsl:template name="Curr_Type">
 		<xsl:value-of select="format-number(., '###.##0,00', 'european')"/>
 		<xsl:if test="@currencyID">
-			<xsl:text> </xsl:text>
+			<xsl:value-of select="' '"/>
 			<xsl:choose>
 				<xsl:when test="@currencyID = 'TRL' or @currencyID = 'TRY'">
 					<xsl:text>TL</xsl:text>

@@ -559,7 +559,9 @@ export class EbelgeService {
       unvan,
       ad,
       soyad,
-      vergiDairesi: verilen?.vergiDairesi,
+      // Düzenleyenin vergi dairesi: verilmemişse firma tanımından (VUK 230 / 234 zorunlu içerik; kuyum ve Ticari faturada
+      // PDF'te "Vergi Dairesi:" boş çıkıyordu — docs/EBELGE_LOGO_KASE_YOL_HARITASI.md D2)
+      vergiDairesi: verilen?.vergiDairesi?.trim() || (await EbelgeSqlRepository.getFirmaVergiDairesi(dbContext)) || undefined,
       adres: verilen?.adres || firma.adres || undefined,
       // UBL-TR adreste il/ilçe zorunlu; firma tablosunda bu kolonlar yok, bu yüzden
       // e-Belge ayarlarından alınır (§16.17).

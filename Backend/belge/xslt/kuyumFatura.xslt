@@ -26,7 +26,7 @@
 	<xsl:template name="para">
 		<xsl:param name="d"/>
 		<xsl:value-of select="format-number($d, '#.##0,00', 'tr')"/>
-		<xsl:text> </xsl:text>
+		<xsl:value-of select="' '"/>
 		<xsl:value-of select="$pb"/>
 	</xsl:template>
 
@@ -63,7 +63,7 @@
 			<xsl:if test="normalize-space($a/cbc:BuildingName)"><xsl:value-of select="concat(' ', $a/cbc:BuildingName)"/></xsl:if>
 			<xsl:if test="normalize-space($a/cbc:BuildingNumber)"><xsl:value-of select="concat(' No:', $a/cbc:BuildingNumber)"/></xsl:if>
 			<xsl:if test="normalize-space($a/cbc:Room)"><xsl:value-of select="concat(' D:', $a/cbc:Room)"/></xsl:if>
-			<xsl:text>   </xsl:text>
+			<xsl:value-of select="'   '"/>
 			<xsl:value-of select="$a/cbc:CitySubdivisionName"/>
 			<xsl:text>/ </xsl:text>
 			<xsl:value-of select="$a/cbc:CityName"/>
