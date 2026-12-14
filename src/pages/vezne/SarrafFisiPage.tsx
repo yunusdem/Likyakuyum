@@ -1519,11 +1519,13 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     const d = new Date();
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   });
+  const manualTimeEditedRef = useRef<boolean>(false);
 
-  // Kayıt modunda anlık saati canlı güncelle
+  // Kayıt modunda anlık saati canlı güncelle (kullanıcı elle tarih/saat değiştirmediyse)
   useEffect(() => {
     if (isDuzeltmeMode) return;
     const updateTime = () => {
+      if (manualTimeEditedRef.current) return;
       const now = new Date();
       const pad = (n: number) => String(n).padStart(2, "0");
       setTarih((g) => (!g || g === yerelGun(new Date(now.getTime() - 15000)) ? yerelGun(now) : g)); // T1: elle seçilen gün korunur, bugünse gece yarısında ilerler
@@ -2979,6 +2981,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       setFisNo(rawBelgeNo !== rawFisNo ? rawBelgeNo : "");
       kayitliBelgeNoRef.current = rawBelgeNo !== rawFisNo ? rawBelgeNo : "";
       resetNumbersFlagRef.current = false;
+      manualTimeEditedRef.current = false;
       setTarih(data.tarih || yerelGun());
       if (data.saat) setSaat(new Date(data.saat).toTimeString().slice(0, 5));
       const loadedTip = (data.tip as 0 | 1) || 0;
@@ -3327,6 +3330,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     setSeriNo("");
     kayitliBelgeNoRef.current = "";
     resetNumbersFlagRef.current = false;
+    manualTimeEditedRef.current = false;
     setCariKod("");
     setTarih(yerelGun());
     const d = new Date();
@@ -4080,8 +4084,8 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       const pad = (n: number) => String(n).padStart(2, "0");
       const liveTarih = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
       const liveSaat = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
-      const finalTarih = isDuzeltmeMode ? tarih : liveTarih;
-      const finalSaatStr = isDuzeltmeMode ? `${tarih}T${saat}:00` : `${liveTarih}T${liveSaat}:00`;
+      const finalTarih = isDuzeltmeMode || manualTimeEditedRef.current ? (tarih || liveTarih) : liveTarih;
+      const finalSaatStr = isDuzeltmeMode || manualTimeEditedRef.current ? `${finalTarih}T${saat || liveSaat}:00` : `${liveTarih}T${liveSaat}:00`;
 
       // kartlar: cihazdan dönen bankaya göre belirlenen muhasebe POS kartı (yalnızca seçili olandan farklıysa dolu gelir)
       const odemeSatirlariniHazirla = (kartlar: Record<string, PosKarti>) =>
@@ -9771,45 +9775,6 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
               <span className="opacity-40">|</span>
               <span>EUR: <strong className="text-dark">{fmtBakiye("EUR")}</strong></span>
             </div>
-
-            {/* Zaman: Fiş Düzeltme modunda düzenlenebilir, Kayıt modunda sadece gösterilir ve değiştirilemez */}
-            {isDuzeltmeMode ? (
-              <div className="d-flex align-items-center gap-1 bg-white px-2 py-0.5 border rounded shadow-2xs font-monospace" style={{ height: "28px" }}>
-                <span className="text-secondary fw-bold" style={{ fontSize: "11px" }}>TARİH</span>
-                <input
-                  type="date"
-                  className="form-control form-control-sm border-0 p-0 text-center fw-semibold text-dark bg-transparent"
-                  style={{ width: "110px", fontSize: "11.5px", height: "22px" }}
-                  value={tarih}
-                  onChange={(e) => setTarih(e.target.value)}
-                  disabled={!kYetki.tarihDegistirme}
-                  title={kYetki.tarihDegistirme ? "Kayıtlı Fiş Tarihi (Düzenlenebilir)" : "Tarih değiştirme yetkiniz yok"}
-                />
-                <input
-                  type="time"
-                  className="form-control form-control-sm border-0 p-0 text-center text-secondary bg-transparent"
-                  style={{ width: "55px", fontSize: "11px", height: "22px" }}
-                  value={saat}
-                  onChange={(e) => setSaat(e.target.value)}
-                  disabled={!kYetki.tarihDegistirme}
-                  title="Kayıtlı Fiş Saati (Düzenlenebilir)"
-                />
-              </div>
-            ) : (
-              <div
-                className="d-flex align-items-center gap-1 px-2 py-0.5 rounded border bg-white shadow-2xs font-monospace text-dark"
-                style={{ height: "28px", fontSize: "11px", cursor: "default", color: "#000000" }}
-                title="Fiş Kayıt Tarihi ve Saati (Otomatik / Değiştirilemez)"
-              >
-                <IconClock size={13} className="text-dark" style={{ color: "#000000" }} />
-                <span className="fw-semibold text-dark" style={{ color: "#000000" }}>
-                  {tarih ? tarih.split("-").reverse().join(".") : ""}
-                </span>
-                <strong className="text-dark" style={{ color: "#000000" }}>
-                  {saat}
-                </strong>
-              </div>
-            )}
           </div>
         }
       />
@@ -10278,6 +10243,37 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                         {isSearchingMasak ? <Spinner animation="border" size="sm" /> : <IconShieldExclamation size={14} color="#dc2626" />}
                       </Button>
                     </InputGroup>
+                  </div>
+
+                  {/* Tarih & Saat (Adı bölümünün yanında — Kayıt ve Düzeltme'de düzenlenebilir) */}
+                  <div className="d-flex align-items-center gap-1">
+                    <label style={{ fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap" }} className="mb-0 text-secondary">Tarih</label>
+                    <div className="d-flex align-items-center gap-1 bg-white px-2 py-0.5 border rounded shadow-2xs font-monospace" style={{ height: "28px" }}>
+                      <input
+                        type="date"
+                        className="form-control form-control-sm border-0 p-0 text-center fw-semibold text-dark bg-transparent"
+                        style={{ width: "110px", fontSize: "11.5px", height: "22px" }}
+                        value={tarih}
+                        onChange={(e) => {
+                          manualTimeEditedRef.current = true;
+                          setTarih(e.target.value);
+                        }}
+                        disabled={!kYetki.tarihDegistirme}
+                        title={kYetki.tarihDegistirme ? "Fiş Tarihi (Düzenlenebilir)" : "Tarih değiştirme yetkiniz yok"}
+                      />
+                      <input
+                        type="time"
+                        className="form-control form-control-sm border-0 p-0 text-center text-secondary bg-transparent"
+                        style={{ width: "56px", fontSize: "11px", height: "22px" }}
+                        value={saat}
+                        onChange={(e) => {
+                          manualTimeEditedRef.current = true;
+                          setSaat(e.target.value);
+                        }}
+                        disabled={!kYetki.tarihDegistirme}
+                        title={kYetki.tarihDegistirme ? "Fiş Saati (Düzenlenebilir)" : "Saat değiştirme yetkiniz yok"}
+                      />
+                    </div>
                   </div>
                 </div>
 
