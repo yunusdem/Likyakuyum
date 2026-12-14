@@ -9,7 +9,7 @@ import { PosKarti, usePosTahsilat } from "../../components/pos/PosTahsilat";
 import { Card, Row, Col, Form, Button, Table, Badge, Alert, InputGroup, Modal, Spinner, Dropdown } from "react-bootstrap";
 import {
   IconCheck, IconBinoculars, IconAlertTriangle, IconPlus, IconShieldExclamation, IconShieldCheck, IconPrinter, IconClock, IconCoins, IconUsers, IconBuildingBank, IconBuildingStore,
-  IconRefresh, IconFileText, IconBan, IconTrash,
+  IconRefresh, IconFileText, IconBan, IconTrash, IconUser, IconWorld, IconPaperclip,
 } from "@tabler/icons-react";
 import ERPToolbar from "../../components/common/ERPToolbar";
 import { SayfaCikisUyarisiModal, useSayfaCikisUyarisi } from "../../components/common/SayfaCikisUyarisiModal";
@@ -28,7 +28,7 @@ import {
 import { CashDeskService } from "../../services/cashDeskService";
 import { CashDeskDefinitionsPage } from "../settings/CashDeskDefinitionsPage";
 import { MusteriSecimModal, SelectedCustomerResult, CustomerSearchField } from "./MusteriSecimModal";
-import { CariService, CariKartItem } from "../../services/cariService";
+import { CariService, CariKartItem, CariLookups, DEFAULT_POSTA_KODLARI } from "../../services/cariService";
 import { yerelGun } from "../../utils/fisTarihi";
 import { CariHareketService, CariBakiyeSummary } from "../../services/cariHareketService";
 import { CariCardRegistrationPage } from "../cari/CariCardRegistrationPage";
@@ -712,15 +712,16 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
   if (isDoviz || (isZiynet && userAltinSekli === 1)) {
     const adet = parseDecimal(r.adet);
     const miktar = parseDecimal(r.miktar);
-    let base = dovizZiynetGirisSekli === 1 ? (miktar > 0 ? miktar : adet) : (adet > 0 ? adet : miktar);
-    let adetOut: number | string = dovizZiynetGirisSekli === 1 ? "" : (r.adet !== "" && r.adet !== undefined ? r.adet : (miktar > 0 ? miktar : ""));
-    let miktarOut: number | string = dovizZiynetGirisSekli === 1 ? (r.miktar !== "" && r.miktar !== undefined ? r.miktar : (adet > 0 ? adet : "")) : "";
+    const activeQty = dovizZiynetGirisSekli === 1 ? miktar : adet;
+    let base = activeQty;
+    let adetOut: number | string = dovizZiynetGirisSekli === 1 ? "" : (r.adet !== "" && r.adet !== undefined ? r.adet : "");
+    let miktarOut: number | string = dovizZiynetGirisSekli === 1 ? (r.miktar !== "" && r.miktar !== undefined ? r.miktar : "") : "";
     let kur = changedField === "kur" ? r.kur : (r.kur !== "" && r.kur !== null && r.kur !== undefined ? r.kur : "");
     let tutar: number | string = r.tutar;
     if (changedField === "tutar") {
       const tutarNum = parseDecimal(r.tutar);
       const effectiveKur = parseDecimal(kur);
-      const solveMiktar = tutarSolvesMiktar || (base <= 0 && effectiveKur > 0);
+      const solveMiktar = tutarSolvesMiktar || (activeQty <= 0 && effectiveKur > 0);
       if (tutarNum > 0) {
         if (!solveMiktar && base > 0) {
           // Miktar/Adet yazılı ise Kur değişir
@@ -730,13 +731,19 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
         } else if (effectiveKur > 0) {
           // Miktar/Adet boş ve Kur yazılı ise Miktar/Adet hesaplanır
           const nextQty = parseFloat((tutarNum / effectiveKur).toFixed(2));
-          base = nextQty;
-          const formattedQty = formatMiktar(nextQty);
-          if (dovizZiynetGirisSekli === 1) {
-            miktarOut = formattedQty;
-            adetOut = "";
+          if (nextQty > 0) {
+            base = nextQty;
+            const formattedQty = formatMiktar(nextQty);
+            if (dovizZiynetGirisSekli === 1) {
+              miktarOut = formattedQty;
+              adetOut = "";
+            } else {
+              adetOut = formattedQty;
+              miktarOut = "";
+            }
           } else {
-            adetOut = formattedQty;
+            base = 0;
+            adetOut = "";
             miktarOut = "";
           }
           tutar = r.tutar;
@@ -793,20 +800,18 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
     : (rawMilyem > 1 ? (rawMilyem <= 100 ? rawMilyem / 100 : rawMilyem / 1000) : rawMilyem);
 
   // Has hesabı: kullanıcı doğrudan hasGram yazıyorsa ezme
-  const base = isZiynet ? (adet > 0 ? adet : miktar) : (miktar > 0 ? miktar : adet);
+  const base = isZiynet ? (dovizZiynetGirisSekli === 1 ? miktar : adet) : miktar;
   let hasGram: number | string = r.hasGram;
   if (changedField !== "hasGram") {
     if (isZiynet && userAltinSekli === 0 && effectiveMilyem > 0) {
-      hasGram = parseFloat((base * effectiveMilyem).toFixed(4));
+      hasGram = base > 0 ? parseFloat((base * effectiveMilyem).toFixed(4)) : "";
     } else if (r.urunTipi === 1 || r.urunTipi === 2 || effectiveMilyem > 0) {
       if (miktar > 0 && effectiveMilyem > 0) {
         hasGram = parseFloat((miktar * effectiveMilyem).toFixed(4));
       } else if (miktar > 0) {
         hasGram = miktar;
-      } else if (adet > 0 && effectiveMilyem > 0) {
-        hasGram = parseFloat((adet * effectiveMilyem).toFixed(4));
-      } else if (r.hasGram !== "" && parseDecimal(r.hasGram) > 0) {
-        hasGram = parseDecimal(r.hasGram);
+      } else {
+        hasGram = "";
       }
     } else if (r.hasGram !== "" && parseDecimal(r.hasGram) > 0) {
       hasGram = parseDecimal(r.hasGram);
@@ -1013,6 +1018,7 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
         tutar = r.tutar;
       } else if (effectiveKur > 0) {
         // Miktar yazılı değilse Kur'a göre Miktar hesaplanır
+        const kurForSolve = parseDecimal(kur) > 0 ? kur : effectiveKur;
         if (isZiynet) {
           const calcWithA = (aVal: number) =>
             recomputeRowHam(
@@ -1020,7 +1026,7 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
                 ...r,
                 adet: dovizZiynetGirisSekli === 1 ? "" : aVal,
                 miktar: dovizZiynetGirisSekli === 1 ? aVal : "",
-                kur,
+                kur: kurForSolve,
               },
               defaultKur,
               dovizZiynetGirisSekli === 1 ? "miktar" : "adet",
@@ -1041,7 +1047,7 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
                 ...solved,
                 adet: dovizZiynetGirisSekli === 1 ? "" : fmtQty,
                 miktar: dovizZiynetGirisSekli === 1 ? fmtQty : "",
-                kur,
+                kur: kurForSolve,
                 tutar: r.tutar,
               };
             }
@@ -1049,7 +1055,7 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
         } else {
           const calcWithM = (mVal: number) =>
             recomputeRowHam(
-              { ...r, miktar: mVal, kur },
+              { ...r, miktar: mVal, kur: kurForSolve },
               defaultKur,
               "miktar",
               iscilikGirisSekli,
@@ -1067,7 +1073,7 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
               return {
                 ...solved,
                 miktar: formatMiktar(nextM),
-                kur,
+                kur: kurForSolve,
                 tutar: r.tutar,
               };
             }
@@ -1568,6 +1574,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const [fisNo, setFisNo] = useState("");
   const resetNumbersFlagRef = useRef<boolean>(false);
   const tutarEditMiktarEmptyRowRef = useRef<string | null>(null);
+  const tutarEnterCommittedRowRef = useRef<string | null>(null);
   const [seriNo, setSeriNo] = useState("");
   const [cariKod, setCariKod] = useState("");
   const [tarih, setTarih] = useState(() => yerelGun());
@@ -1649,17 +1656,30 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const [vezneKod, setVezneKod] = useState("");
   const [vezneAd, setVezneAd] = useState("");
 
-  // Detay Modal State
+  // Detay Modal State (Döviz Fişi F8 Detay Modalı ile birebir uyumlu tüm alanlar)
   const [detayUnvan, setDetayUnvan] = useState(DEFAULT_CUSTOMER_NAME);
   const [detayKisilikTipi, setDetayKisilikTipi] = useState(0);
+  const [detayYetkiliKisi, setDetayYetkiliKisi] = useState("");
+  const [detayYetkiliKisiId, setDetayYetkiliKisiId] = useState<number | null>(null);
+  const [detayUlke, setDetayUlke] = useState("TÜRKİYE");
+  const [detayUlkeId, setDetayUlkeId] = useState<number | null>(1);
+  const [detayUyruk, setDetayUyruk] = useState("TÜRKİYE");
+  const [detayUyrukId, setDetayUyrukId] = useState<number | null>(1);
+  const [detayHukukiYapi, setDetayHukukiYapi] = useState("01 - Gerçek Kişi");
+  const [detayHukukiYapiId, setDetayHukukiYapiId] = useState<number | null>(1);
+  const [detayCinsiyet, setDetayCinsiyet] = useState("");
   const [detayVergiKimlikNo, setDetayVergiKimlikNo] = useState("");
+  const [tcknDogrulandi, setTcknDogrulandi] = useState<boolean | null>(null);
   const [detayBabaAdi, setDetayBabaAdi] = useState("");
   const [detayAnneAdi, setDetayAnneAdi] = useState("");
   const [detayAdres, setDetayAdres] = useState("");
+  const [detayPostaKodu, setDetayPostaKodu] = useState("");
+  const [detayPostaKoduId, setDetayPostaKoduId] = useState<number | null>(null);
   const [detayEposta, setDetayEposta] = useState("");
   const [detayTelefonNo, setDetayTelefonNo] = useState("");
   const [detayDogumTarihi, setDetayDogumTarihi] = useState("");
   const [detayDogumYeri, setDetayDogumYeri] = useState("");
+  const [detayKimlikKaynagi, setDetayKimlikKaynagi] = useState("");
   const [detayKimlikSeriNo, setDetayKimlikSeriNo] = useState("");
   const [detayPasaportNo, setDetayPasaportNo] = useState("");
   const [detayKimlikBelgeTuru, setDetayKimlikBelgeTuru] = useState(0);
@@ -1668,8 +1688,21 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const [detayKimlikBelgeMime, setDetayKimlikBelgeMime] = useState<string | null>(null);
   const [detayKimlikBelgeDosyaAdi, setDetayKimlikBelgeDosyaAdi] = useState<string | null>(null);
   const [detayKimlikGecerlilikTarihi, setDetayKimlikGecerlilikTarihi] = useState("");
+  const [detayVekilTuru, setDetayVekilTuru] = useState(0);
+  const [detayVekilTipi, setDetayVekilTipi] = useState("");
   const [detayVekilAdi, setDetayVekilAdi] = useState("");
   const [detayVekilKimlikNo, setDetayVekilKimlikNo] = useState("");
+  const [detayMeslek, setDetayMeslek] = useState("");
+  const [detayMeslekId, setDetayMeslekId] = useState<number | null>(null);
+  const [detayMeslekUnvani, setDetayMeslekUnvani] = useState("");
+  const [detayCalistigiKurum, setDetayCalistigiKurum] = useState("");
+  const [detayDernekAmaci, setDetayDernekAmaci] = useState("");
+  const [detayBankaHesabi, setDetayBankaHesabi] = useState("");
+  const [detayBankaHesabiId, setDetayBankaHesabiId] = useState<number | null>(null);
+  const [detayEBelgeNot, setDetayEBelgeNot] = useState("");
+  const [activeDetayLookupType, setActiveDetayLookupType] = useState<
+    "ulke" | "uyruk" | "hukukiYapi" | "yetkiliKisi" | "il" | "ilce" | "postaKodu" | "vergiDairesi" | "meslek" | "bankaHesabi" | null
+  >(null);
   // Vergi dairesi / il / ilçe (docs/GIB_BUTON_IL_ILCE_YOL_HARITASI.md K8): GİB, e-Fatura listesi ya da cari karttan; ID'leriyle kaydedilir
   const [vdIlIlce, setVdIlIlce] = useState<VdIlIlce>(BOS_VD_IL_ILCE);
   // Zincirdeki bekleyen sorgular güncel değeri buradan okur (yanıt gelene kadar ekran yenilenmiş olabilir)
@@ -1679,16 +1712,84 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     vdIlIlceRef.current = m;
     setVdIlIlce(m);
   };
+  const detayAdresRef = useRef(detayAdres);
+  detayAdresRef.current = detayAdres;
+  /** F8 Detay: İl, İlçe, Adres alanlarından yalnızca 1'i dolu diğer 2'si boşsa üçünü de o bilgiyle doldurur. */
+  const syncTekIlIlceAdres = (vOverride?: VdIlIlce, adresOverride?: string) => {
+    const v = vOverride ?? vdIlIlceRef.current;
+    const adr = adresOverride !== undefined ? adresOverride : detayAdresRef.current;
+    const ilT = (v.il || "").trim();
+    const ilceT = (v.ilce || "").trim();
+    const adrT = (adr || "").trim();
+    const doluSayisi = (ilT ? 1 : 0) + (ilceT ? 1 : 0) + (adrT ? 1 : 0);
+    if (doluSayisi !== 1) return { vd: v, adres: adr };
+    const tek = ilT || ilceT || adrT;
+    const tekUpper = tek.toLocaleUpperCase("tr-TR");
+    const nextIlId = v.ilId ?? ilIdBul(tekUpper, adresListeRef.current.il);
+    const nextIlceId = v.ilceId ?? ilceIdBul(tekUpper, nextIlId, adresListeRef.current.ilce);
+    const nextVd: VdIlIlce = {
+      ...v,
+      il: ilT ? v.il : tekUpper,
+      ilId: nextIlId,
+      ilce: ilceT ? v.ilce : tekUpper,
+      ilceId: nextIlceId,
+    };
+    const nextAdr = adrT ? adr : tek;
+    vdIlIlceYaz(nextVd);
+    detayAdresRef.current = nextAdr;
+    setDetayAdres(nextAdr);
+    return { vd: nextVd, adres: nextAdr };
+  };
+  const [detayLookups, setDetayLookups] = useState<CariLookups>({
+    vergiDairesiList: [],
+    ilList: [],
+    ilceList: [],
+    postaKoduList: DEFAULT_POSTA_KODLARI,
+    hukukiYapiList: [],
+    sektorList: [],
+    meslekList: [],
+    bankaList: [],
+    ulkeList: [],
+    paraList: [],
+    istatistikList: [],
+  });
+  const detayLookupsRef = useRef(detayLookups);
+  detayLookupsRef.current = detayLookups;
   const [adresListe, setAdresListe] = useState<AdresListeleri>({ vd: [], il: [], ilce: [] });
   const adresListeRef = useRef(adresListe);
   adresListeRef.current = adresListe;
+  const findTurkiyeLookup = useCallback((list?: { id: number; ad: string; kod?: string | null }[]) => {
+    if (!list || list.length === 0) return null;
+    return list.find((u) => {
+      const a = (u.ad || "").toLocaleUpperCase("tr-TR").trim();
+      const k = (u.kod || "").toUpperCase().trim();
+      return a === "TÜRKİYE" || a === "TURKIYE" || a === "TURKEY" || k === "TR" || k === "TUR";
+    }) || null;
+  }, []);
   useEffect(() => {
     let iptal = false;
     CariService.getLookups()
-      .then((lk) => { if (!iptal) setAdresListe({ vd: lk?.vergiDairesiList || [], il: lk?.ilList || [], ilce: lk?.ilceList || [] }); })
+      .then((lk) => {
+        if (iptal || !lk) return;
+        setDetayLookups(lk);
+        detayLookupsRef.current = lk;
+        setAdresListe({ vd: lk.vergiDairesiList || [], il: lk.ilList || [], ilce: lk.ilceList || [] });
+        const tr = findTurkiyeLookup(lk.ulkeList);
+        if (tr) {
+          setDetayUlke((prev) => (!prev || prev.toLocaleUpperCase("tr-TR") === "TÜRKİYE" ? tr.ad : prev));
+          setDetayUlkeId((prev) => (prev === null || prev === 1 ? tr.id : prev));
+          setDetayUyruk((prev) => (!prev || prev.toLocaleUpperCase("tr-TR") === "TÜRKİYE" ? tr.ad : prev));
+          setDetayUyrukId((prev) => (prev === null || prev === 1 ? tr.id : prev));
+        }
+        const gercekHukuki = (lk.hukukiYapiList || []).find((h) => h.ad.toLocaleLowerCase("tr-TR").includes("gerçek"));
+        if (gercekHukuki) {
+          setDetayHukukiYapi((prev) => (!prev || prev === "01 - Gerçek Kişi" ? gercekHukuki.ad : prev));
+          setDetayHukukiYapiId((prev) => (prev === null || prev === 1 ? gercekHukuki.id : prev));
+        }
+      })
       .catch(() => { });
     return () => { iptal = true; };
-  }, []);
+  }, [findTurkiyeLookup]);
   // F8'deki öneri listeleri: aynı adlı satırlar (ör. birçok ildeki MERKEZ) bir kez
   const adresAdlari = useMemo(() => {
     const adlar = (l: { ad: string }[]) => Array.from(new Set(l.map((x) => String(x.ad ?? "").trim()).filter(Boolean)));
@@ -1928,9 +2029,12 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   // Detay Modal Element Refs for Keyboard Navigation
   const detayRefs = useRef<Record<string, HTMLInputElement | HTMLSelectElement | null>>({});
   const DETAY_FIELDS = [
-    "unvan", "kisilikTipi", "kimlikBelgeTuru", "vergiKimlikNo", "kimlikSeriNo",
-    "pasaportNo", "babaAdi", "anneAdi", "dogumTarihi", "dogumYeri",
-    "kimlikGecerlilikTarihi", "telefonNo", "adres", "vergiDairesi", "il", "ilce", "eposta", "vekilAdi", "vekilKimlikNo",
+    "unvan", "kisilikTipi", "yetkiliKisi", "ulke", "uyruk", "pasaportNo", "hukukiYapi", "cinsiyet",
+    "vergiKimlikNo", "kimlikGecerlilikTarihi", "dogumTarihi", "dogumYeri", "kimlikBelgeTuru",
+    "kimlikKaynagi", "kimlikSeriNo", "babaAdi", "anneAdi", "vergiDairesi",
+    "adres", "postaKodu", "ilce", "il", "eposta", "telefonNo",
+    "vekilTuru", "vekilTipi", "vekilAdi", "vekilKimlikNo",
+    "meslek", "meslekUnvani", "calistigiKurum", "dernekAmaci", "bankaHesabi", "eBelgeNot",
   ] as const;
 
   const lastFocusedCariKodRef = useRef<string>("");
@@ -1990,9 +2094,12 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const kayitliBelgeNoRef = useRef("");
   // Fiş iptali (docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K13): iptal edilmiş, e-Belge iptali süren ya da GİB'e gönderilmiş fiş değiştirilemez
   const [fisIptal, setFisIptal] = useState(false);
+  const [fisGibeGonderildi, setFisGibeGonderildi] = useState(false);
   const [ebelgeKilidi, setEbelgeKilidi] = useState<string | null>(null);
   const fisKilidiRef = useRef<string | null>(null);
   const [isIptalEdiliyor, setIsIptalEdiliyor] = useState(false);
+  const [showIptalGeriAlConfirm, setShowIptalGeriAlConfirm] = useState(false);
+  const [isIptalGeriAliniyor, setIsIptalGeriAliniyor] = useState(false);
   const [showDetayModal, setShowDetayModal] = useState(false);
   const [showBankaTlHesabiModal, setShowBankaTlHesabiModal] = useState(false);
   const [bankaAciklama, setBankaAciklama] = useState<string>("");
@@ -2437,6 +2544,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     showNewVezneModal ||
     showBankaTlHesabiModal ||
     showDetayModal ||
+    activeDetayLookupType ||
     showPrintModal ||
     showTeklifTaniModal ||
     showIstatistikModal ||
@@ -3022,11 +3130,13 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       setFisId(data.sarrafFisiId);
       // İptal işareti ve e-Belge kilidi (sunucu getById: iptal, ebelgeKilidi)
       const iptalMi = Boolean((data as any).iptal);
+      const gibGitti = Boolean((data as any).gibeGonderildi);
       const kilit: string | null = iptalMi ? "Bu sarraf fişi iptal edilmiş; değiştirilemez." : ((data as any).ebelgeKilidi || null);
       setFisIptal(iptalMi);
+      setFisGibeGonderildi(gibGitti);
       setEbelgeKilidi(kilit);
       fisKilidiRef.current = kilit;
-      if (kilit) showNotif("warning", kilit);
+      if (kilit && !/GİB'e gönderilmiş/i.test(kilit)) showNotif("warning", kilit);
       // e-Banka hareketine eşli fiş (M32): listeden açılsa da e-Banka'dan Düzenle ile açılmış gibi toplam banka tutarında
       const ebBagi = (data as any).ebanka && Number((data as any).ebanka.vomsisId) > 0 ? (data as any).ebanka : null;
       setEbBag(ebBagi ? { ...ebBagi, fisId: data.sarrafFisiId } : null);
@@ -3115,12 +3225,17 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       // Kayıtlı fiş açılınca / fişler arasında gezilince MASAK kendiliğinden sorulmaz (K1/K2); numara değişirse sorulur
       lastAutoMasakVknRef.current = String((data as any).vergiKimlikNo || "").replace(/\D/g, "");
       setDetayVergiKimlikNo((data as any).vergiKimlikNo || "");
+      setTcknDogrulandi(null);
       // Kayıtlı fişte numara değişmeden Enter'a basılırsa müşteri yeniden sorulmaz
       lastFocusedVknRef.current = (data as any).vergiKimlikNo || "";
       setDetayBabaAdi((data as any).babaAdi || "");
       setDetayAnneAdi((data as any).anneAdi || "");
-      setDetayAdres((data as any).adres || "");
-      setVdIlIlce(idlerden(data as any, adresListeRef.current));
+      const loadedAdres = (data as any).adres || "";
+      setDetayAdres(loadedAdres);
+      detayAdresRef.current = loadedAdres;
+      const loadedVd = idlerden(data as any, adresListeRef.current);
+      vdIlIlceYaz(loadedVd);
+      syncTekIlIlceAdres(loadedVd, loadedAdres);
       setDetayEposta((data as any).eposta || "");
       setDetayTelefonNo((data as any).telefonNo || "");
       setDetayDogumTarihi((data as any).dogumTarihi || "");
@@ -3133,8 +3248,55 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       setDetayKimlikBelgeMime((data as any).kimlikBelgeMime || null);
       setDetayKimlikBelgeDosyaAdi((data as any).kimlikBelgeDosyaAdi || null);
       setDetayKimlikGecerlilikTarihi((data as any).kimlikGecerlilikTarihi || "");
+      setDetayVekilTuru(Number((data as any).vekilTuru) || 0);
+      setDetayVekilTipi((data as any).vekilTipi || "");
       setDetayVekilAdi((data as any).vekilAdi || "");
       setDetayVekilKimlikNo((data as any).vekilKimlikNo || "");
+      setDetayCinsiyet((data as any).cinsiyet || "");
+      setDetayKimlikKaynagi((data as any).kimlikKaynagi || "");
+      setDetayMeslekUnvani((data as any).meslekUnvani || "");
+      setDetayCalistigiKurum((data as any).calistigiKurum || "");
+      setDetayDernekAmaci((data as any).dernekAmaci || "");
+      setDetayEBelgeNot((data as any).eBelgeNot || "");
+
+      const lkNow = detayLookupsRef.current;
+      const trDef = findTurkiyeLookup(lkNow.ulkeList);
+      const lUlkeId = (data as any).ulkeId ? Number((data as any).ulkeId) : null;
+      const mUlke = lUlkeId ? lkNow.ulkeList.find((u) => u.id === lUlkeId) : null;
+      setDetayUlkeId(lUlkeId ?? trDef?.id ?? null);
+      setDetayUlke(mUlke?.ad || (lUlkeId ? "" : (trDef?.ad || "TÜRKİYE")));
+
+      const lUyrukId = (data as any).uyrukId ? Number((data as any).uyrukId) : null;
+      const mUyruk = lUyrukId ? lkNow.ulkeList.find((u) => u.id === lUyrukId) : null;
+      setDetayUyrukId(lUyrukId ?? trDef?.id ?? null);
+      setDetayUyruk(mUyruk?.ad || (lUyrukId ? "" : (trDef?.ad || "TÜRKİYE")));
+
+      const lHukukiId = (data as any).hukukiYapiId ? Number((data as any).hukukiYapiId) : null;
+      const mHukuki = lHukukiId ? lkNow.hukukiYapiList.find((h) => h.id === lHukukiId) : null;
+      setDetayHukukiYapiId(lHukukiId);
+      setDetayHukukiYapi(mHukuki?.ad || "");
+
+      const lPkId = (data as any).postaKoduId ? Number((data as any).postaKoduId) : null;
+      const pkSrc = lkNow.postaKoduList?.length ? lkNow.postaKoduList : DEFAULT_POSTA_KODLARI;
+      const mPk = lPkId ? pkSrc.find((p) => p.id === lPkId) : null;
+      setDetayPostaKoduId(lPkId);
+      setDetayPostaKodu(mPk ? (mPk.kod || mPk.ad) : "");
+
+      const lMeslekId = (data as any).meslekId ? Number((data as any).meslekId) : null;
+      const mMeslek = lMeslekId ? lkNow.meslekList.find((m) => m.id === lMeslekId) : null;
+      setDetayMeslekId(lMeslekId);
+      setDetayMeslek(mMeslek?.ad || "");
+
+      const lYetkiliId = (data as any).yetkiliKisiId ? Number((data as any).yetkiliKisiId) : null;
+      const mYetkili = lYetkiliId ? cariList.find((c) => c.id === lYetkiliId) : null;
+      setDetayYetkiliKisiId(lYetkiliId);
+      setDetayYetkiliKisi((data as any).yetkiliKisi || mYetkili?.yetkiliKisi || mYetkili?.ad || "");
+
+      const lBankaId = (data as any).bankaHesabiId ? Number((data as any).bankaHesabiId) : null;
+      const mBanka = lBankaId ? (bankaList.find((b: any) => (b.bankaId ?? b.id) === lBankaId) || (lkNow.bankaList || []).find((b: any) => (b.bankaId ?? b.id) === lBankaId)) : null;
+      setDetayBankaHesabiId(lBankaId);
+      setDetayBankaHesabi(mBanka ? ((mBanka as any).hesapAdi || (mBanka as any).ad || (mBanka as any).bankaAdi || (mBanka as any).kod || "") : "");
+
       setBankaAciklama(data.bankaAciklama || "");
 
       const curAltinHasKuru = Number(data.altinHasKuru) || 0;
@@ -3379,6 +3541,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     lastFocusedUnvanRef.current = "";
     setIsRecordLockedByUser(false);
     setFisIptal(false);
+    setFisGibeGonderildi(false);
     setEbelgeKilidi(null);
     fisKilidiRef.current = null;
     setFisId(null);
@@ -3422,15 +3585,30 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     setIstisnaKodu(ALTIN_KODU);
     setDetayUnvan(DEFAULT_CUSTOMER_NAME);
     setDetayKisilikTipi(0);
+    setDetayYetkiliKisi("");
+    setDetayYetkiliKisiId(null);
+    const trDefReset = findTurkiyeLookup(detayLookupsRef.current.ulkeList);
+    setDetayUlke(trDefReset?.ad || "TÜRKİYE");
+    setDetayUlkeId(trDefReset?.id ?? null);
+    setDetayUyruk(trDefReset?.ad || "TÜRKİYE");
+    setDetayUyrukId(trDefReset?.id ?? null);
+    const gercekHukukiReset = (detayLookupsRef.current.hukukiYapiList || []).find((h) => h.ad.toLocaleLowerCase("tr-TR").includes("gerçek"));
+    setDetayHukukiYapi(gercekHukukiReset?.ad || "01 - Gerçek Kişi");
+    setDetayHukukiYapiId(gercekHukukiReset?.id ?? null);
+    setDetayCinsiyet("");
     setDetayVergiKimlikNo("");
+    setTcknDogrulandi(null);
     setDetayBabaAdi("");
     setDetayAnneAdi("");
     setDetayAdres("");
+    setDetayPostaKodu("");
+    setDetayPostaKoduId(null);
     setVdIlIlce(BOS_VD_IL_ILCE);
     setDetayEposta("");
     setDetayTelefonNo("");
     setDetayDogumTarihi("");
     setDetayDogumYeri("");
+    setDetayKimlikKaynagi("");
     setDetayKimlikSeriNo("");
     setDetayPasaportNo("");
     setDetayKimlikBelgeTuru(0);
@@ -3439,8 +3617,18 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     setDetayKimlikBelgeMime(null);
     setDetayKimlikBelgeDosyaAdi(null);
     setDetayKimlikGecerlilikTarihi("");
+    setDetayVekilTuru(0);
+    setDetayVekilTipi("");
     setDetayVekilAdi("");
     setDetayVekilKimlikNo("");
+    setDetayMeslek("");
+    setDetayMeslekId(null);
+    setDetayMeslekUnvani("");
+    setDetayCalistigiKurum("");
+    setDetayDernekAmaci("");
+    setDetayBankaHesabi("");
+    setDetayBankaHesabiId(null);
+    setDetayEBelgeNot("");
     const defStat = getDefaultStatistic(0);
     setIstatistikId(defStat ? defStat.id : null);
     setIstatistikKodu(defStat ? defStat.kod : "");
@@ -4220,7 +4408,23 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         istisnaKodu: kdvKapali ? null : ((istisnaKodu || "").trim() || null),
         belgeTuru,
         unvan: unvan || detayUnvan || null,
-        kisilikTipi: detayKisilikTipi || null,
+        kisilikTipi: detayKisilikTipi ?? 0,
+        uyrukId: detayUyrukId ?? null,
+        ulkeId: detayUlkeId ?? null,
+        hukukiYapiId: detayHukukiYapiId ?? null,
+        postaKoduId: detayPostaKoduId ?? null,
+        meslekId: detayMeslekId ?? null,
+        yetkiliKisiId: detayYetkiliKisiId ?? null,
+        yetkiliKisi: detayYetkiliKisi.trim() || null,
+        cinsiyet: detayCinsiyet.trim() || null,
+        kimlikKaynagi: detayKimlikKaynagi.trim() || null,
+        meslekUnvani: detayMeslekUnvani.trim() || null,
+        calistigiKurum: detayCalistigiKurum.trim() || null,
+        dernekAmaci: detayDernekAmaci.trim() || null,
+        vekilTuru: detayVekilTuru ?? 0,
+        vekilTipi: detayVekilTipi.trim() || null,
+        bankaHesabiId: detayBankaHesabiId ?? null,
+        eBelgeNot: detayEBelgeNot.trim() || null,
         vergiKimlikNo: detayVergiKimlikNo || null,
         babaAdi: detayBabaAdi || null,
         anneAdi: detayAnneAdi || null,
@@ -4596,7 +4800,12 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const { eksikler: numaratorEksik, denetle: numaratorDenetle } = useNumaratorEksikleri(!isPerakende);
   const handleSave = useCallback(async (...args: Parameters<typeof handleSaveIc>) => {
     if (kayitKilidiRef.current) return;
-    if (fisKilidiRef.current) { showNotif("warning", fisKilidiRef.current); return; }
+    if (fisKilidiRef.current) {
+      if (!/GİB'e gönderilmiş/i.test(fisKilidiRef.current)) {
+        showNotif("warning", fisKilidiRef.current);
+      }
+      return;
+    }
     kayitKilidiRef.current = true;
     setIsSaving(true);
     try {
@@ -4904,6 +5113,29 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     setShowKaliciSilConfirm(true);
   }, [isSaving, isSiliniyor, isDuzeltmeMode, fisId, isRecordLockedByUser, showNotif]);
 
+  const handleIptaliGeriAl = useCallback(async () => {
+    if (!fisId || isIptalGeriAliniyor) return;
+    if (fisGibeGonderildi) {
+      showNotif("warning", "GİB'e gönderilmiş iptal fişi normal fişe çevrilemez.");
+      setShowIptalGeriAlConfirm(false);
+      return;
+    }
+    setIsIptalGeriAliniyor(true);
+    try {
+      const res = await SarrafFisService.iptaliGeriAl(fisId);
+      setShowIptalGeriAlConfirm(false);
+      showNotif("success", res.message || "Fiş iptali geri alındı; fiş tekrar normal duruma çevrildi.");
+      await loadFisById(fisId);
+      const fl = await SarrafFisService.getFisList({ limit: 200 }).catch(() => null);
+      if (fl) setFisList(fl);
+    } catch (e: any) {
+      setShowIptalGeriAlConfirm(false);
+      showNotif("danger", e?.message || "Fiş iptali geri alınamadı.");
+    } finally {
+      setIsIptalGeriAliniyor(false);
+    }
+  }, [fisId, fisGibeGonderildi, isIptalGeriAliniyor, loadFisById, showNotif]);
+
   const handleKaliciSil = useCallback(async () => {
     if (!fisId || isSiliniyor) return;
     setIsSiliniyor(true);
@@ -4990,8 +5222,20 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       setDetayTelefonNo(result.telefon);
     }
     // Vergi dairesi / il / ilçe kayıtlı carinin kartından (K8); kayıtsız müşteride ve kartta yoksa önceki müşteriden kalan silinir
-    const secilenKart = result.type === "registered" ? ((result.raw as any) || cariList.find((c) => c.id === result.id) || null) : null;
-    vdIlIlceYaz(secilenKart ? idlerden(secilenKart, adresListeRef.current) : BOS_VD_IL_ILCE);
+    const secilenKart = result.type === "registered" ? ((result.raw as any) || cariList.find((c) => c.id === result.id) || null) : ((result.raw as any) || null);
+    let nextVdIlIlce = secilenKart ? idlerden(secilenKart, adresListeRef.current) : BOS_VD_IL_ILCE;
+    const rawVdText = result.vergiDairesi || (secilenKart?.vergiDairesi) || "";
+    const rawIlText = result.il || (secilenKart?.il) || "";
+    const rawIlceText = result.ilce || (secilenKart?.ilce) || "";
+    if (rawVdText || rawIlText || rawIlceText) {
+      nextVdIlIlce = bosaDoldur(nextVdIlIlce, { vd: rawVdText, il: rawIlText, ilce: rawIlceText }, adresListeRef.current);
+    }
+    vdIlIlceYaz(nextVdIlIlce);
+    const initialAdres = result.adres || (secilenKart?.adres) || "";
+    if (initialAdres) {
+      detayAdresRef.current = initialAdres;
+    }
+    syncTekIlIlceAdres(nextVdIlIlce, initialAdres);
     if (result.eposta || result.eFaturaPostaKutusu) {
       setDetayEposta(result.eFaturaPostaKutusu || result.eposta || "");
     }
@@ -5000,12 +5244,18 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       setBelgeTuru(1);
     }
 
+    const lkNow = detayLookupsRef.current;
+    const trDef = findTurkiyeLookup(lkNow.ulkeList);
     const raw = result.raw as any;
+    const cleanVknDigits = (result.vergiKimlikNo || (raw && raw.vergiKimlikNo) || "").replace(/\D/g, "");
     if (raw) {
       if (raw.kisilikTipi !== undefined && raw.kisilikTipi !== null) {
         setDetayKisilikTipi(Number(raw.kisilikTipi));
+      } else if (cleanVknDigits.length === 10 || cleanVknDigits.length === 11) {
+        setDetayKisilikTipi(cleanVknDigits.length === 10 ? 1 : 0);
       }
       if (raw.vergiKimlikNo) setDetayVergiKimlikNo(raw.vergiKimlikNo);
+      setTcknDogrulandi(null);
       if (raw.babaAdi) setDetayBabaAdi(raw.babaAdi);
       if (raw.anneAdi) setDetayAnneAdi(raw.anneAdi);
       if (raw.adres) setDetayAdres(raw.adres);
@@ -5025,6 +5275,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       if (raw.kimlikBelgeTuru !== undefined && raw.kimlikBelgeTuru !== null) {
         setDetayKimlikBelgeTuru(Number(raw.kimlikBelgeTuru));
       }
+      if (raw.kimlikKaynagi) setDetayKimlikKaynagi(String(raw.kimlikKaynagi));
       if (raw.kimlikDegistirmeNedeni) setDetayKimlikDegistirmeNedeni(raw.kimlikDegistirmeNedeni);
       if (raw.kimlikBelgeData) {
         setDetayKimlikBelgeData(raw.kimlikBelgeData);
@@ -5034,8 +5285,87 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       if (raw.kimlikGecerlilikTarihi) {
         setDetayKimlikGecerlilikTarihi(String(raw.kimlikGecerlilikTarihi).split("T")[0]);
       }
-      if (raw.vekilAdi) setDetayVekilAdi(raw.vekilAdi);
+      if (raw.cinsiyet) setDetayCinsiyet(String(raw.cinsiyet));
+      if (raw.meslekUnvani) setDetayMeslekUnvani(String(raw.meslekUnvani));
+      if (raw.calistigiKurum) setDetayCalistigiKurum(String(raw.calistigiKurum));
+      if (raw.dernekAmaci) setDetayDernekAmaci(String(raw.dernekAmaci));
+      if (raw.yetkiliKisi) setDetayYetkiliKisi(String(raw.yetkiliKisi));
+      if (raw.yetkiliKisiId) {
+        setDetayYetkiliKisiId(Number(raw.yetkiliKisiId));
+        if (!raw.yetkiliKisi) {
+          const ykCari = cariList.find((c) => c.id === Number(raw.yetkiliKisiId));
+          if (ykCari) setDetayYetkiliKisi(ykCari.yetkiliKisi || ykCari.ad || "");
+        }
+      } else if (raw.id && result.type === "registered") {
+        setDetayYetkiliKisiId(Number(raw.id));
+      }
+
+      if (raw.ulkeId) {
+        setDetayUlkeId(Number(raw.ulkeId));
+        const mUlke = lkNow.ulkeList.find((u) => u.id === Number(raw.ulkeId));
+        if (mUlke) setDetayUlke(mUlke.ad);
+      } else if (raw.ulke) {
+        setDetayUlke(String(raw.ulke));
+        const mUlke = lkNow.ulkeList.find((u) => u.ad.toLocaleLowerCase("tr-TR") === String(raw.ulke).toLocaleLowerCase("tr-TR"));
+        if (mUlke) setDetayUlkeId(mUlke.id);
+      } else if (trDef) {
+        setDetayUlke(trDef.ad);
+        setDetayUlkeId(trDef.id);
+      }
+
+      if (raw.uyrukId) {
+        setDetayUyrukId(Number(raw.uyrukId));
+        const mUyruk = lkNow.ulkeList.find((u) => u.id === Number(raw.uyrukId));
+        if (mUyruk) setDetayUyruk(mUyruk.ad);
+      } else if (raw.uyruk) {
+        setDetayUyruk(String(raw.uyruk));
+        const mUyruk = lkNow.ulkeList.find((u) => u.ad.toLocaleLowerCase("tr-TR") === String(raw.uyruk).toLocaleLowerCase("tr-TR"));
+        if (mUyruk) setDetayUyrukId(mUyruk.id);
+      } else if (trDef) {
+        setDetayUyruk(trDef.ad);
+        setDetayUyrukId(trDef.id);
+      }
+
+      if (raw.hukukiYapiId) {
+        setDetayHukukiYapiId(Number(raw.hukukiYapiId));
+        const mH = lkNow.hukukiYapiList.find((h) => h.id === Number(raw.hukukiYapiId));
+        if (mH) setDetayHukukiYapi(mH.ad);
+      } else if (raw.hukukiYapi) {
+        setDetayHukukiYapi(String(raw.hukukiYapi));
+        const mH = lkNow.hukukiYapiList.find((h) => h.ad.toLocaleLowerCase("tr-TR") === String(raw.hukukiYapi).toLocaleLowerCase("tr-TR"));
+        if (mH) setDetayHukukiYapiId(mH.id);
+      }
+
+      const pkSrc = lkNow.postaKoduList?.length ? lkNow.postaKoduList : DEFAULT_POSTA_KODLARI;
+      if (raw.postaKoduId) {
+        setDetayPostaKoduId(Number(raw.postaKoduId));
+        const mPk = pkSrc.find((p) => p.id === Number(raw.postaKoduId));
+        if (mPk) setDetayPostaKodu(mPk.kod || mPk.ad);
+      }
+      if (raw.postaKodu) setDetayPostaKodu(String(raw.postaKodu));
+
+      if (raw.meslekId) {
+        setDetayMeslekId(Number(raw.meslekId));
+        const mMes = lkNow.meslekList.find((m) => m.id === Number(raw.meslekId));
+        if (mMes) setDetayMeslek(mMes.ad);
+      } else if (raw.meslek) {
+        setDetayMeslek(String(raw.meslek));
+      }
+
+      if (raw.vekilTuru !== undefined && raw.vekilTuru !== null) setDetayVekilTuru(Number(raw.vekilTuru));
+      if (raw.vekilTipi) setDetayVekilTipi(String(raw.vekilTipi));
+      if (raw.vekilAdi) {
+        setDetayVekilAdi(raw.vekilAdi);
+        if (raw.vekilTuru === undefined || raw.vekilTuru === null) setDetayVekilTuru(1);
+      }
       if (raw.vekilKimlikNo) setDetayVekilKimlikNo(raw.vekilKimlikNo);
+
+      if (raw.bankaHesabiId) {
+        setDetayBankaHesabiId(Number(raw.bankaHesabiId));
+        const bList = bankaList.length > 0 ? bankaList : (lkNow.bankaList || []);
+        const mB = bList.find((b: any) => (b.bankaId ?? b.id) === Number(raw.bankaHesabiId));
+        if (mB) setDetayBankaHesabi((mB as any).hesapAdi || (mB as any).ad || (mB as any).bankaAdi || (mB as any).kod || "");
+      }
 
       // Cari kartta tanımlı istatistiği uygula
       const statId = tip === 0 ? raw.alisIstatistikId : raw.satisIstatistikId;
@@ -5072,6 +5402,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
             const comb = [first.adres, first.ilce, first.il].filter(Boolean).join(" ");
             if (comb) setDetayAdres((prev) => prev || comb);
             if (first.telefon) setDetayTelefonNo((prev) => prev || first.telefon);
+            if (first.vergiDairesi || first.il || first.ilce) {
+              vdIlIlceYaz(bosaDoldur(vdIlIlceRef.current, { vd: first.vergiDairesi, il: first.il, ilce: first.ilce }, adresListeRef.current));
+            }
           }
         }).catch(() => { });
       }
@@ -5131,6 +5464,28 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       }
       const yeni = bosaDoldur(vdIlIlceRef.current, { vd: sonuc.vergiDairesi, il: sonuc.il, ilce: sonuc.ilce }, adresListeRef.current);
       vdIlIlceYaz(yeni);
+      syncTekIlIlceAdres(yeni);
+      // GİB sonucuna göre F8 Detay alanlarını otomatik doldur (kişilik tipi, hukuki yapı, ülke/uyruk, belge türü)
+      const isFirma = sonuc.tur === "VKN" || no.length === 10;
+      setDetayKisilikTipi(isFirma ? 1 : 0);
+      setDetayKimlikBelgeTuru(isFirma ? 3 : 0);
+      const lkNow = detayLookupsRef.current;
+      const trDef = findTurkiyeLookup(lkNow.ulkeList);
+      if (trDef) {
+        setDetayUlke((prev) => prev || trDef.ad);
+        setDetayUlkeId((prev) => prev ?? trDef.id);
+        setDetayUyruk((prev) => prev || trDef.ad);
+        setDetayUyrukId((prev) => prev ?? trDef.id);
+      }
+      const matchHukuki = (lkNow.hukukiYapiList || []).find((h) =>
+        isFirma
+          ? h.ad.toLocaleLowerCase("tr-TR").includes("tüzel") || h.ad.toLocaleLowerCase("tr-TR").includes("şirket")
+          : h.ad.toLocaleLowerCase("tr-TR").includes("gerçek")
+      );
+      if (matchHukuki) {
+        setDetayHukukiYapi(matchHukuki.ad);
+        setDetayHukukiYapiId(matchHukuki.id);
+      }
       const yerYazi = kisaYazi(yeni) ? ` · ${kisaYazi(yeni)}` : "";
       const eksik = listedeOlmayanlar(yeni);
       const uyarilar = [
@@ -5167,13 +5522,28 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     setBelgeTuru((t) => (t === 1 ? 0 : t)); // e-Fatura'ya önceki mükellef yüzünden geçilmişti; Enter'da yeniden belirlenir
     vdIlIlceYaz(BOS_VD_IL_ILCE);
     setDetayKisilikTipi(0);
+    setDetayYetkiliKisi("");
+    setDetayYetkiliKisiId(null);
+    const trDef = findTurkiyeLookup(detayLookupsRef.current.ulkeList);
+    setDetayUlke(trDef?.ad || "TÜRKİYE");
+    setDetayUlkeId(trDef?.id ?? null);
+    setDetayUyruk(trDef?.ad || "TÜRKİYE");
+    setDetayUyrukId(trDef?.id ?? null);
+    const gercekHukuki = (detayLookupsRef.current.hukukiYapiList || []).find((h) => h.ad.toLocaleLowerCase("tr-TR").includes("gerçek"));
+    setDetayHukukiYapi(gercekHukuki?.ad || "01 - Gerçek Kişi");
+    setDetayHukukiYapiId(gercekHukuki?.id ?? null);
+    setDetayCinsiyet("");
+    setTcknDogrulandi(null);
     setDetayBabaAdi("");
     setDetayAnneAdi("");
     setDetayAdres("");
+    setDetayPostaKodu("");
+    setDetayPostaKoduId(null);
     setDetayEposta("");
     setDetayTelefonNo("");
     setDetayDogumTarihi("");
     setDetayDogumYeri("");
+    setDetayKimlikKaynagi("");
     setDetayKimlikSeriNo("");
     setDetayPasaportNo("");
     setDetayKimlikDegistirmeNedeni("");
@@ -5181,8 +5551,18 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     setDetayKimlikBelgeMime(null);
     setDetayKimlikBelgeDosyaAdi(null);
     setDetayKimlikGecerlilikTarihi("");
+    setDetayVekilTuru(0);
+    setDetayVekilTipi("");
     setDetayVekilAdi("");
     setDetayVekilKimlikNo("");
+    setDetayMeslek("");
+    setDetayMeslekId(null);
+    setDetayMeslekUnvani("");
+    setDetayCalistigiKurum("");
+    setDetayDernekAmaci("");
+    setDetayBankaHesabi("");
+    setDetayBankaHesabiId(null);
+    setDetayEBelgeNot("");
   };
 
   /**
@@ -5312,7 +5692,21 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         if (bugunku.adres) setDetayAdres(bugunku.adres);
         if (bugunku.telefon) setDetayTelefonNo(bugunku.telefon);
         if (bugunku.vd || bugunku.il || bugunku.ilce) {
-          vdIlIlceYaz(bosaDoldur(vdIlIlceRef.current, { vd: bugunku.vd, il: bugunku.il, ilce: bugunku.ilce }, adresListeRef.current));
+          const updatedVd = bosaDoldur(vdIlIlceRef.current, { vd: bugunku.vd, il: bugunku.il, ilce: bugunku.ilce }, adresListeRef.current);
+          vdIlIlceYaz(updatedVd);
+          syncTekIlIlceAdres(updatedVd, bugunku.adres || detayAdresRef.current);
+        } else if (bugunku.adres) {
+          syncTekIlIlceAdres(vdIlIlceRef.current, bugunku.adres);
+        }
+        const isFirmaCache = cleanVal.length === 10;
+        setDetayKisilikTipi(isFirmaCache ? 1 : 0);
+        setDetayKimlikBelgeTuru(isFirmaCache ? 3 : 0);
+        const trDefCache = findTurkiyeLookup(detayLookupsRef.current.ulkeList);
+        if (trDefCache) {
+          setDetayUlke((prev) => prev || trDefCache.ad);
+          setDetayUlkeId((prev) => prev ?? trDefCache.id);
+          setDetayUyruk((prev) => prev || trDefCache.ad);
+          setDetayUyrukId((prev) => prev ?? trDefCache.id);
         }
       } else if (uzak) {
         // Belleğe yazılacaklar: yalnız GİB'den / e-Fatura listesinden gelenler (kasiyerin yazdığı ad değil)
@@ -5442,6 +5836,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
   // Detay save
   const handleSaveDetay = useCallback(async () => {
+    const synced = syncTekIlIlceAdres();
+    const finalVd = synced.vd;
+    const finalAdres = synced.adres;
     if (detayUnvan && detayUnvan.trim()) {
       setUnvan(detayUnvan.trim());
     }
@@ -5454,14 +5851,30 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     try {
       await SarrafFisService.saveDetay(fisId, {
         unvan: detayUnvan || null,
-        kisilikTipi: detayKisilikTipi || null,
+        kisilikTipi: detayKisilikTipi ?? 0,
+        uyrukId: detayUyrukId ?? null,
+        ulkeId: detayUlkeId ?? null,
+        hukukiYapiId: detayHukukiYapiId ?? null,
+        postaKoduId: detayPostaKoduId ?? null,
+        meslekId: detayMeslekId ?? null,
+        yetkiliKisiId: detayYetkiliKisiId ?? null,
+        yetkiliKisi: detayYetkiliKisi.trim() || null,
+        cinsiyet: detayCinsiyet.trim() || null,
+        kimlikKaynagi: detayKimlikKaynagi.trim() || null,
+        meslekUnvani: detayMeslekUnvani.trim() || null,
+        calistigiKurum: detayCalistigiKurum.trim() || null,
+        dernekAmaci: detayDernekAmaci.trim() || null,
+        vekilTuru: detayVekilTuru ?? 0,
+        vekilTipi: detayVekilTipi.trim() || null,
+        bankaHesabiId: detayBankaHesabiId ?? null,
+        eBelgeNot: detayEBelgeNot.trim() || null,
         vergiKimlikNo: detayVergiKimlikNo || null,
         babaAdi: detayBabaAdi || null,
         anneAdi: detayAnneAdi || null,
-        adres: detayAdres || null,
-        vergiDairesiId: vdIlIlce.vdId,
-        ilId: vdIlIlce.ilId,
-        ilceId: vdIlIlce.ilceId,
+        adres: finalAdres || null,
+        vergiDairesiId: finalVd.vdId,
+        ilId: finalVd.ilId,
+        ilceId: finalVd.ilceId,
         eposta: detayEposta || null,
         telefonNo: detayTelefonNo || null,
         dogumTarihi: detayDogumTarihi || null,
@@ -5484,10 +5897,13 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     } catch (e: any) {
       showNotif("danger", e?.message || "Detay kayıt hatası");
     }
-  }, [fisId, detayUnvan, detayKisilikTipi, detayVergiKimlikNo, detayBabaAdi, detayAnneAdi,
-    detayAdres, vdIlIlce, detayEposta, detayTelefonNo, detayDogumTarihi, detayDogumYeri,
-    detayKimlikSeriNo, detayPasaportNo, detayKimlikBelgeTuru, detayKimlikGecerlilikTarihi,
-    detayVekilAdi, detayVekilKimlikNo, user?.id, showNotif]);
+  }, [fisId, detayUnvan, detayKisilikTipi, detayUyrukId, detayUlkeId, detayHukukiYapiId, detayPostaKoduId,
+    detayMeslekId, detayYetkiliKisiId, detayYetkiliKisi, detayCinsiyet, detayKimlikKaynagi, detayMeslekUnvani,
+    detayCalistigiKurum, detayDernekAmaci, detayVekilTuru, detayVekilTipi, detayBankaHesabiId, detayEBelgeNot,
+    detayVergiKimlikNo, detayBabaAdi, detayAnneAdi, detayAdres, vdIlIlce, detayEposta, detayTelefonNo,
+    detayDogumTarihi, detayDogumYeri, detayKimlikSeriNo, detayPasaportNo, detayKimlikBelgeTuru,
+    detayKimlikDegistirmeNedeni, detayKimlikBelgeData, detayKimlikBelgeMime, detayKimlikBelgeDosyaAdi,
+    detayKimlikGecerlilikTarihi, bankaAciklama, detayVekilAdi, detayVekilKimlikNo, user?.id, showNotif]);
 
   // Helper: İşlem tipine (Alış: 0, Satış: 1) göre HAS Altın Kurunu Al (Öncelik: Efektif Alış/Satış)
   const findHasKurItem = useCallback(() => {
@@ -6050,11 +6466,15 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     setLines((prev) => prev.map((r) => {
       if (r.id !== rowId) return r;
 
-      const adet = overrideAdet !== undefined ? (typeof overrideAdet === "number" ? formatMiktar(overrideAdet) : overrideAdet) : (parseDecimal(r.adet) > 0 ? r.adet : 1);
+      const adet = isParaOrZiynet && userDovizZiynetGirisSekli === 1
+        ? ""
+        : (overrideAdet !== undefined ? (typeof overrideAdet === "number" ? formatMiktar(overrideAdet) : overrideAdet) : (parseDecimal(r.adet) > 0 ? r.adet : (isParaOrZiynet ? "" : 1)));
       const numAdet = parseDecimal(adet) || 1;
       const isZiynetWithHas = isZiynet && userAltinHesaplamaSekli === 0;
       const miktar = isParaOrZiynet
-        ? ""
+        ? (userDovizZiynetGirisSekli === 1
+          ? (overrideAdet !== undefined ? (typeof overrideAdet === "number" ? formatMiktar(overrideAdet) : overrideAdet) : (parseDecimal(r.miktar) > 0 ? r.miktar : ""))
+          : "")
         : (Number(item.gramaj) > 0 ? formatMiktar(Number(item.gramaj) * numAdet) : (parseDecimal(r.miktar) > 0 ? r.miktar : ""));
       const iscilikiMiktari = isParaOrZiynet ? "" : (item.iscilik && Number(item.iscilik) > 0 ? Number(item.iscilik) : (r.iscilikiMiktari || ""));
       const milyem = isPara ? "" : (autoMilyem !== "" ? autoMilyem : (r.milyem || ""));
@@ -6786,7 +7206,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       const isZiynet = effTipi === 3 || isZiynetProduct({ urunTipi: r.urunTipi, kod: r.urunKodu, ad: r.urunAdi });
       const isPara = effTipi === 0 || isCurrencyItem({ kod: r.urunKodu, ad: r.urunAdi, urunTipi: r.urunTipi });
       const isGumus = effTipi === 2 || (r.urunKodu && (r.urunKodu.toUpperCase().includes("GUMUS") || r.urunKodu.toUpperCase().includes("GÜMÜŞ")));
-      const curRowDefaultKur = (isPara || (isZiynet && userAltinHesaplamaSekli === 1)) ? 0 : (Number(altinHasKuru) || 0);
+      const curRowDefaultKur = (isPara || (isZiynet && userAltinHesaplamaSekli === 1))
+        ? 0
+        : (isGumus ? (Number(gumusHasKuru) || Number(altinHasKuru) || 0) : (Number(altinHasKuru) || 0));
       const girdi: GridRow = { ...r, refMilyem: nextRefMilyem, [field]: val };
       // Kur kutusundan çıkışta yalnız adet ve miktar boşken tutardan miktar hesapla
       const miktarli = field === "kur" && !(parseDecimal(girdi.adet) > 0)
@@ -6876,7 +7298,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       const isZiynet = effTipi === 3 || isZiynetProduct({ urunTipi: r.urunTipi, kod: r.urunKodu, ad: r.urunAdi });
       const isPara = effTipi === 0 || isCurrencyItem({ kod: r.urunKodu, ad: r.urunAdi, urunTipi: r.urunTipi });
       const isGumus = effTipi === 2 || (r.urunKodu && (r.urunKodu.toUpperCase().includes("GUMUS") || r.urunKodu.toUpperCase().includes("GÜMÜŞ")));
-      const curRowDefaultKur = (isPara || (isZiynet && userAltinHesaplamaSekli === 1)) ? 0 : (Number(altinHasKuru) || 0);
+      const curRowDefaultKur = (isPara || (isZiynet && userAltinHesaplamaSekli === 1))
+        ? 0
+        : (isGumus ? (Number(gumusHasKuru) || Number(altinHasKuru) || 0) : (Number(altinHasKuru) || 0));
 
       let finalFieldVal: any = sanitizedValue;
       if (field === "milyem") {
@@ -8143,7 +8567,25 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         normalizeRowOnBlur(rowId, "kur");
       }
       if (colKey === "tutar") {
+        tutarEnterCommittedRowRef.current = rowId;
         normalizeRowOnBlur(rowId, "tutar");
+        if (tutarEditMiktarEmptyRowRef.current === rowId) {
+          tutarEditMiktarEmptyRowRef.current = null;
+        }
+        if (e.key === "Enter") {
+          requestAnimationFrame(() => {
+            const curLines = linesRef.current;
+            const curIdx = curLines.findIndex((r) => r.id === rowId);
+            if (curIdx >= 0 && curIdx < curLines.length - 1) {
+              const nr = curLines[curIdx + 1];
+              setActiveRowIndex(curIdx + 1);
+              focusGridCell(nr.id, "urunKodu", "select");
+            } else {
+              handleAddSarrafRow();
+            }
+          });
+          return;
+        }
       }
       // On urunKodu, try to resolve product or open lookup with typed text
       if (colKey === "urunKodu") {
@@ -8297,7 +8739,11 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         normalizeRowOnBlur(rowId, "kur");
       }
       if (colKey === "tutar") {
+        tutarEnterCommittedRowRef.current = rowId;
         normalizeRowOnBlur(rowId, "tutar");
+        if (tutarEditMiktarEmptyRowRef.current === rowId) {
+          tutarEditMiktarEmptyRowRef.current = null;
+        }
       }
       let prevIdx = colIdx - 1;
       while (prevIdx >= 0 && isColPassive(GRID_COLS[prevIdx])) {
@@ -8336,7 +8782,11 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         normalizeRowOnBlur(rowId, "kur");
       }
       if (colKey === "tutar") {
+        tutarEnterCommittedRowRef.current = rowId;
         normalizeRowOnBlur(rowId, "tutar");
+        if (tutarEditMiktarEmptyRowRef.current === rowId) {
+          tutarEditMiktarEmptyRowRef.current = null;
+        }
       }
       if (rowIndex < lines.length - 1) {
         const nr = lines[rowIndex + 1];
@@ -8363,7 +8813,11 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         normalizeRowOnBlur(rowId, "kur");
       }
       if (colKey === "tutar") {
+        tutarEnterCommittedRowRef.current = rowId;
         normalizeRowOnBlur(rowId, "tutar");
+        if (tutarEditMiktarEmptyRowRef.current === rowId) {
+          tutarEditMiktarEmptyRowRef.current = null;
+        }
       }
       if (rowIndex > 0) {
         const pr = lines[rowIndex - 1];
@@ -8985,8 +9439,14 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   // ─── Keyboard Navigation: Detay Modal ─────────────────────────────────────────
   const handleDetayKeyDown = (
     e: React.KeyboardEvent<any>,
-    fieldName: typeof DETAY_FIELDS[number]
+    fieldName: typeof DETAY_FIELDS[number],
+    lookupType?: "ulke" | "uyruk" | "hukukiYapi" | "yetkiliKisi" | "il" | "ilce" | "postaKodu" | "vergiDairesi" | "meslek" | "bankaHesabi"
   ) => {
+    if (e.key === "F4" && lookupType) {
+      e.preventDefault();
+      setActiveDetayLookupType(lookupType);
+      return;
+    }
     const idx = DETAY_FIELDS.indexOf(fieldName);
     const { isAtStart, isAtEnd } = getSelectionBounds(e.currentTarget);
 
@@ -9424,7 +9884,12 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           } else if (isRecordLockedByUser) {
             showNotif("danger", "Bu kayıt başka bir kullanıcıya aittir; iptal edilemez.");
           } else if (fisIptal) {
-            showNotif("warning", "Bu fiş zaten iptal edilmiş.");
+            if (fisGibeGonderildi) {
+              showNotif("warning", "GİB'e gönderilmiş iptal fişi normal fişe çevrilemez.");
+            } else {
+              closeAllModals();
+              setShowIptalGeriAlConfirm(true);
+            }
           } else {
             closeAllModals();
             setShowDeleteConfirm(true);
@@ -9821,7 +10286,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
               <span
                 className={`badge ${fisIptal ? "bg-danger" : "bg-warning text-dark"}`}
                 style={{ fontSize: "11px", letterSpacing: "0.5px" }}
-                title={ebelgeKilidi || "İptal edilmiş fiş"}
+                title={/GİB'e gönderilmiş/i.test(ebelgeKilidi || "") ? "GİB'e gönderildi" : (ebelgeKilidi || "İptal edilmiş fiş")}
               >
                 {fisIptal ? "İPTAL" : /iptal bildirimi sürüyor/i.test(ebelgeKilidi || "") ? "İPTAL EDİLİYOR" : /alınamadı/i.test(ebelgeKilidi || "") ? "İPTAL SONUCU ALINAMADI" : /GİB'de iptal/i.test(ebelgeKilidi || "") ? "e-BELGE İPTAL" : "GİB'E GÖNDERİLDİ"}
               </span>
@@ -10322,35 +10787,40 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                     </InputGroup>
                   </div>
 
-                  {/* Tarih & Saat (Adı bölümünün yanında — Kayıt ve Düzeltme'de düzenlenebilir) */}
+                  {/* Tarih (Ayrı alan — Kayıt ve Düzeltme'de düzenlenebilir) */}
                   <div className="d-flex align-items-center gap-1">
                     <label style={{ fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap" }} className="mb-0 text-secondary">Tarih</label>
-                    <div className="d-flex align-items-center gap-1 bg-white px-2 py-0.5 border rounded shadow-2xs font-monospace" style={{ height: "28px" }}>
-                      <input
-                        type="date"
-                        className="form-control form-control-sm border-0 p-0 text-center fw-semibold text-dark bg-transparent"
-                        style={{ width: "110px", fontSize: "11.5px", height: "22px" }}
-                        value={tarih}
-                        onChange={(e) => {
-                          manualTimeEditedRef.current = true;
-                          setTarih(e.target.value);
-                        }}
-                        disabled={!kYetki.tarihDegistirme}
-                        title={kYetki.tarihDegistirme ? "Fiş Tarihi (Düzenlenebilir)" : "Tarih değiştirme yetkiniz yok"}
-                      />
-                      <input
-                        type="time"
-                        className="form-control form-control-sm border-0 p-0 text-center text-secondary bg-transparent"
-                        style={{ width: "56px", fontSize: "11px", height: "22px" }}
-                        value={saat}
-                        onChange={(e) => {
-                          manualTimeEditedRef.current = true;
-                          setSaat(e.target.value);
-                        }}
-                        disabled={!kYetki.tarihDegistirme}
-                        title={kYetki.tarihDegistirme ? "Fiş Saati (Düzenlenebilir)" : "Saat değiştirme yetkiniz yok"}
-                      />
-                    </div>
+                    <Form.Control
+                      type="date"
+                      size="sm"
+                      className="font-monospace text-center fw-semibold text-dark px-1"
+                      style={{ width: "122px", fontSize: "11.5px", height: "28px" }}
+                      value={tarih}
+                      onChange={(e) => {
+                        manualTimeEditedRef.current = true;
+                        setTarih(e.target.value);
+                      }}
+                      disabled={!kYetki.tarihDegistirme}
+                      title={kYetki.tarihDegistirme ? "Fiş Tarihi (Düzenlenebilir)" : "Tarih değiştirme yetkiniz yok"}
+                    />
+                  </div>
+
+                  {/* Saat (Ayrı alan — Kayıt ve Düzeltme'de düzenlenebilir) */}
+                  <div className="d-flex align-items-center gap-1">
+                    <label style={{ fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap" }} className="mb-0 text-secondary">Saat</label>
+                    <Form.Control
+                      type="time"
+                      size="sm"
+                      className="font-monospace text-center fw-semibold text-dark px-1"
+                      style={{ width: "84px", fontSize: "11.5px", height: "28px" }}
+                      value={saat}
+                      onChange={(e) => {
+                        manualTimeEditedRef.current = true;
+                        setSaat(e.target.value);
+                      }}
+                      disabled={!kYetki.tarihDegistirme}
+                      title={kYetki.tarihDegistirme ? "Fiş Saati (Düzenlenebilir)" : "Saat değiştirme yetkiniz yok"}
+                    />
                   </div>
                 </div>
 
@@ -10404,41 +10874,6 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                   </div>
 
                   {/* Belge No */}
-                  <div className="d-flex align-items-center gap-1">
-                    <label style={{ width: 55, minWidth: 55, fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap" }} className="mb-0 text-secondary">Belge No</label>
-                    <Form.Control
-                      ref={belgeNoRef}
-                      size="sm"
-                      maxLength={20}
-                      placeholder="Otomatik"
-                      title="Belge No"
-                      value={fisNo}
-                      onChange={(e) => setFisNo(e.target.value)}
-                      onBlur={() => {
-                        if (isDuzeltmeMode && fisNo.trim()) {
-                          const bUpper = fisNo.trim().toUpperCase();
-                          const found = fisList.find((f: any) => (f.belgeNo || "").trim().toUpperCase() === bUpper || (f.fisNo || "").trim().toUpperCase() === bUpper || (f.seriNo || "").trim().toUpperCase() === bUpper);
-                          if (found) loadFisById(found.sarrafFisiId);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && isDuzeltmeMode && fisNo.trim()) {
-                          const bUpper = fisNo.trim().toUpperCase();
-                          const found = fisList.find((f: any) => (f.belgeNo || "").trim().toUpperCase() === bUpper || (f.fisNo || "").trim().toUpperCase() === bUpper || (f.seriNo || "").trim().toUpperCase() === bUpper);
-                          if (found) {
-                            loadFisById(found.sarrafFisiId);
-                            return;
-                          }
-                        }
-                        handleHeaderKeyDown(e, "belgeNo");
-                      }}
-                      className="font-monospace"
-                      // 16 haneli e-Belge numarası (ABC2026000000001) rahat sığar; 1366 ekranda sol menü açıkken satır taşmaz (K8)
-                      style={{ width: "calc(18ch + 20px)" }}
-                    />
-                  </div>
-
-                  {/* İstatistik */}
                   <div className="d-flex align-items-center gap-1">
                     <label style={{ width: 55, minWidth: 55, fontSize: "12px", fontWeight: 600 }} className="mb-0 text-secondary">İstatistik</label>
                     <InputGroup size="sm" style={{ width: "135px" }}>
@@ -11371,6 +11806,13 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                               readOnly={!kurAcik}
                               tabIndex={!kurAcik ? -1 : undefined}
                               onBlur={() => {
+                                if (tutarEnterCommittedRowRef.current === row.id) {
+                                  tutarEnterCommittedRowRef.current = null;
+                                  if (tutarEditMiktarEmptyRowRef.current === row.id) {
+                                    tutarEditMiktarEmptyRowRef.current = null;
+                                  }
+                                  return;
+                                }
                                 if (kurAcik) normalizeRowOnBlur(row.id, "tutar");
                                 if (tutarEditMiktarEmptyRowRef.current === row.id) {
                                   tutarEditMiktarEmptyRowRef.current = null;
@@ -12485,22 +12927,41 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                 </span>
                 {isDuzeltmeMode && (
                   <>
-                    <span
-                      className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
-                      style={{
-                        fontSize: "11.5px",
-                        cursor: !fisId || isRecordLockedByUser || fisIptal || isIptalEdiliyor ? "not-allowed" : "pointer",
-                        opacity: !fisId || isRecordLockedByUser || fisIptal || isIptalEdiliyor ? 0.55 : 1,
-                      }}
-                      onClick={() => {
-                        if (!fisId || isRecordLockedByUser || fisIptal || isIptalEdiliyor) return;
-                        setShowDeleteConfirm(true);
-                      }}
-                      title="Fişi İptal Et (F2)"
-                    >
-                      <Badge bg="warning" text="dark" className="px-1.5 py-0.5" style={{ fontSize: "10.5px" }}>F2</Badge>
-                      <span className="fw-bold text-dark">İptal Et</span>
-                    </span>
+                    {fisIptal && !fisGibeGonderildi ? (
+                      <span
+                        className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
+                        style={{
+                          fontSize: "11.5px",
+                          cursor: !fisId || isRecordLockedByUser || isIptalGeriAliniyor ? "not-allowed" : "pointer",
+                          opacity: !fisId || isRecordLockedByUser || isIptalGeriAliniyor ? 0.55 : 1,
+                        }}
+                        onClick={() => {
+                          if (!fisId || isRecordLockedByUser || isIptalGeriAliniyor) return;
+                          setShowIptalGeriAlConfirm(true);
+                        }}
+                        title="Henüz GİB'e gönderilmemiş iptal fişini tekrar normal fişe çevir (F2)"
+                      >
+                        <Badge bg="success" className="px-1.5 py-0.5" style={{ fontSize: "10.5px" }}>F2</Badge>
+                        <span className="fw-bold text-success">İptali Geri Al</span>
+                      </span>
+                    ) : (
+                      <span
+                        className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
+                        style={{
+                          fontSize: "11.5px",
+                          cursor: !fisId || isRecordLockedByUser || fisIptal || isIptalEdiliyor ? "not-allowed" : "pointer",
+                          opacity: !fisId || isRecordLockedByUser || fisIptal || isIptalEdiliyor ? 0.55 : 1,
+                        }}
+                        onClick={() => {
+                          if (!fisId || isRecordLockedByUser || fisIptal || isIptalEdiliyor) return;
+                          setShowDeleteConfirm(true);
+                        }}
+                        title={fisIptal && fisGibeGonderildi ? "GİB'e gönderilmiş iptal fişi normal fişe çevrilemez" : "Fişi İptal Et (F2)"}
+                      >
+                        <Badge bg="warning" text="dark" className="px-1.5 py-0.5" style={{ fontSize: "10.5px" }}>F2</Badge>
+                        <span className="fw-bold text-dark">{fisIptal && fisGibeGonderildi ? "İptal (GİB)" : "İptal Et"}</span>
+                      </span>
+                    )}
                     <span
                       className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
                       style={{
@@ -13437,6 +13898,30 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       </Modal>
       )}
 
+      {/* İptali Geri Al Onay Modalı (Henüz GİB'e gönderilmemiş iptal fişini normale çevirme) */}
+      {showIptalGeriAlConfirm && (
+      <Modal show={showIptalGeriAlConfirm} onHide={() => !isIptalGeriAliniyor && setShowIptalGeriAlConfirm(false)} centered size="sm">
+        <Modal.Header closeButton className="py-2.5 bg-light">
+          <Modal.Title className="fs-6 fw-bold text-success d-flex align-items-center gap-2">
+            <IconRefresh size={18} />
+            İptali Geri Al
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body className="py-3 text-center">
+          <p className="mb-2">
+            <strong>#{fisNo || seriNo || fisId}</strong> numaralı iptal sarraf fişi tekrar <strong>normal (aktif) fişe</strong> çevrilecek ve vezne etkileri geri yüklenecektir.
+          </p>
+          <p className="mb-0 fw-semibold text-success">İptal geri alınsın mı?</p>
+        </Modal.Body>
+        <Modal.Footer className="py-2 bg-light d-flex justify-content-between">
+          <Button size="sm" variant="secondary" onClick={() => setShowIptalGeriAlConfirm(false)} disabled={isIptalGeriAliniyor}>Vazgeç</Button>
+          <Button size="sm" variant="success" onClick={handleIptaliGeriAl} disabled={isIptalGeriAliniyor}>
+            {isIptalGeriAliniyor ? <Spinner animation="border" size="sm" /> : "Evet, İptali Geri Al"}
+          </Button>
+        </Modal.Footer>
+      </Modal>
+      )}
+
       {/* Silme Onay Modalı */}
       {showDeleteConfirm && (
       <Modal show={showDeleteConfirm} onHide={() => setShowDeleteConfirm(false)} centered size="sm">
@@ -13494,327 +13979,757 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       </Modal>
       )}
 
-      {/* ─── F8 Detay Modalı: Label solda, Input sağda, Enter/Yön Tuşları ile Geçiş ─ */}
+      {/* ─── F8 Detay Modalı (Döviz Fişi F8 Detay Modalı ile birebir tüm alanlar) ─ */}
       {showDetayModal && (
-      <Modal show={showDetayModal} onHide={() => setShowDetayModal(false)} centered size="lg">
-        <Modal.Header closeButton className="py-2">
-          <Modal.Title className="h6 mb-0 d-flex align-items-center">
-            <IconBinoculars size={16} className="text-primary me-2" />
-            Müşteri Detayı — F8
+      <Modal
+        show={showDetayModal}
+        onHide={() => setShowDetayModal(false)}
+        centered
+        size="lg"
+        backdrop="static"
+      >
+        <Modal.Header closeButton className="py-2 bg-light">
+          <Modal.Title className="fs-6 fw-bold d-flex align-items-center gap-2">
+            <IconUser size={18} className="text-primary" />
+            Detay (Müşteri &amp; Kimlik Formu) — F8
           </Modal.Title>
         </Modal.Header>
-        <Modal.Body className="p-3">
-          <Row className="g-2">
+        <Modal.Body className="p-3" style={{ fontSize: "13px" }}>
+          <div className="d-flex align-items-center gap-2 mb-3 pb-2 border-bottom">
+            <span className="fw-semibold text-secondary text-nowrap" style={{ minWidth: "80px" }}>
+              Ünvan
+            </span>
+            <Form.Control
+              ref={(el) => { detayRefs.current["unvan"] = el; }}
+              type="text"
+              size="sm"
+              className="fw-semibold"
+              value={detayUnvan}
+              onChange={(e) => {
+                setDetayUnvan(e.target.value);
+                setUnvan(e.target.value);
+              }}
+              onBlur={() => {
+                if (!detayUnvan || !detayUnvan.trim() || isAnonymousCustomerName(detayUnvan)) {
+                  setDetayUnvan(DEFAULT_CUSTOMER_NAME);
+                  setUnvan(DEFAULT_CUSTOMER_NAME);
+                }
+              }}
+              onKeyDown={(e) => handleDetayKeyDown(e, "unvan")}
+              placeholder={DEFAULT_CUSTOMER_NAME}
+            />
+            <Button variant="link" size="sm" className="p-0 text-secondary" title="Ek Bilgiler">
+              <IconPaperclip size={18} />
+            </Button>
+            <Button
+              variant="outline-success"
+              size="sm"
+              className="d-flex align-items-center gap-1 text-nowrap px-2 py-1"
+              onClick={() => {
+                showNotif("info", "Kayıtsız müşteri bilgileri geçici olarak uygulandı.");
+              }}
+            >
+              <IconCheck size={16} /> Kayıtsız müşteri kaydet
+            </Button>
+          </div>
+
+          <Row className="g-3">
             {/* Sol Kolon */}
             <Col xs={12} md={6}>
               <div className="d-flex align-items-center mb-2">
-                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>Unvan / Ad Soyad</label>
-                <Form.Control
-                  ref={(el) => { detayRefs.current["unvan"] = el; }}
-                  size="sm"
-                  value={detayUnvan}
-                  onChange={(e) => setDetayUnvan(e.target.value)}
-                  onKeyDown={(e) => handleDetayKeyDown(e, "unvan")}
-                  style={{ flex: 1 }}
-                />
-              </div>
-
-              <div className="d-flex align-items-center mb-2">
-                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>Kişilik Tipi</label>
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Cari tipi</span>
                 <Form.Select
                   ref={(el) => { detayRefs.current["kisilikTipi"] = el; }}
                   size="sm"
                   value={detayKisilikTipi}
                   onChange={(e) => setDetayKisilikTipi(Number(e.target.value))}
                   onKeyDown={(e) => handleDetayKeyDown(e, "kisilikTipi")}
-                  style={{ flex: 1 }}
                 >
-                  <option value={0}>Gerçek Kişi</option>
-                  <option value={1}>Tüzel Kişi</option>
+                  <option value={0}>Şahıs</option>
+                  <option value={1}>Firma / Şirket</option>
                 </Form.Select>
               </div>
 
               <div className="d-flex align-items-center mb-2">
-                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>Kimlik Belge Türü</label>
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Yetkili kişi</span>
+                <InputGroup size="sm">
+                  <Form.Control
+                    ref={(el) => { detayRefs.current["yetkiliKisi"] = el; }}
+                    value={detayYetkiliKisi}
+                    onKeyDown={(e) => handleDetayKeyDown(e, "yetkiliKisi", "yetkiliKisi")}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDetayYetkiliKisi(val);
+                      if (!val.trim()) {
+                        setDetayYetkiliKisiId(null);
+                      } else {
+                        const found = cariList.find(
+                          (c) => (c.yetkiliKisi || "").toLowerCase().trim() === val.toLowerCase().trim() ||
+                            (c.ad || "").toLowerCase().trim() === val.toLowerCase().trim() ||
+                            String(c.kod || "").trim() === val.trim()
+                        );
+                        setDetayYetkiliKisiId(found ? Number(found.id) : null);
+                      }
+                    }}
+                  />
+                  <Button
+                    variant="outline-secondary"
+                    title="Yetkili Kişi Seçimi (F4)"
+                    onClick={() => setActiveDetayLookupType("yetkiliKisi")}
+                  >
+                    <IconBinoculars size={13} />
+                  </Button>
+                </InputGroup>
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Ülke</span>
+                <InputGroup size="sm">
+                  <Form.Control
+                    ref={(el) => { detayRefs.current["ulke"] = el; }}
+                    value={detayUlke}
+                    maxLength={50}
+                    onKeyDown={(e) => handleDetayKeyDown(e, "ulke", "ulke")}
+                    onChange={(e) => {
+                      const val = e.target.value.slice(0, 50);
+                      setDetayUlke(val);
+                      if (!val.trim()) {
+                        setDetayUlkeId(null);
+                      } else {
+                        const found = detayLookups.ulkeList.find(
+                          (u) => u.ad.toLocaleLowerCase("tr-TR").trim() === val.toLocaleLowerCase("tr-TR").trim() ||
+                            String(u.kod || "").toLowerCase().trim() === val.toLowerCase().trim() ||
+                            String(u.id) === val.trim()
+                        );
+                        setDetayUlkeId(found ? Number(found.id) : null);
+                      }
+                    }}
+                  />
+                  <Button
+                    variant="outline-secondary"
+                    title="Ülke Seçimi (F4)"
+                    onClick={() => setActiveDetayLookupType("ulke")}
+                  >
+                    <IconBinoculars size={13} />
+                  </Button>
+                </InputGroup>
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Uyruk</span>
+                <InputGroup size="sm">
+                  <Form.Control
+                    ref={(el) => { detayRefs.current["uyruk"] = el; }}
+                    value={detayUyruk}
+                    maxLength={50}
+                    onKeyDown={(e) => handleDetayKeyDown(e, "uyruk", "uyruk")}
+                    onChange={(e) => {
+                      const val = e.target.value.slice(0, 50);
+                      setDetayUyruk(val);
+                      if (!val.trim()) {
+                        setDetayUyrukId(null);
+                      } else {
+                        const found = detayLookups.ulkeList.find(
+                          (u) => u.ad.toLocaleLowerCase("tr-TR").trim() === val.toLocaleLowerCase("tr-TR").trim() ||
+                            String(u.kod || "").toLowerCase().trim() === val.toLowerCase().trim() ||
+                            String(u.id) === val.trim()
+                        );
+                        setDetayUyrukId(found ? Number(found.id) : null);
+                      }
+                    }}
+                  />
+                  <Button
+                    variant="outline-secondary"
+                    title="Uyruk Seçimi (F4)"
+                    onClick={() => setActiveDetayLookupType("uyruk")}
+                  >
+                    <IconBinoculars size={13} />
+                  </Button>
+                </InputGroup>
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Pasaport no</span>
+                <Form.Control
+                  ref={(el) => { detayRefs.current["pasaportNo"] = el; }}
+                  size="sm"
+                  value={detayPasaportNo}
+                  maxLength={30}
+                  onChange={(e) => setDetayPasaportNo(e.target.value.slice(0, 30))}
+                  onKeyDown={(e) => handleDetayKeyDown(e, "pasaportNo")}
+                />
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Hukuki yapı</span>
+                <InputGroup size="sm">
+                  <Form.Control
+                    ref={(el) => { detayRefs.current["hukukiYapi"] = el; }}
+                    value={detayHukukiYapi}
+                    maxLength={50}
+                    onKeyDown={(e) => handleDetayKeyDown(e, "hukukiYapi", "hukukiYapi")}
+                    onChange={(e) => {
+                      const val = e.target.value.slice(0, 50);
+                      setDetayHukukiYapi(val);
+                      if (!val.trim()) {
+                        setDetayHukukiYapiId(null);
+                      } else {
+                        const found = detayLookups.hukukiYapiList.find(
+                          (x) => x.ad.toLocaleLowerCase("tr-TR").trim() === val.toLocaleLowerCase("tr-TR").trim() ||
+                            String(x.kod || "") === val.trim() ||
+                            String(x.id) === val.trim()
+                        );
+                        setDetayHukukiYapiId(found ? found.id : null);
+                      }
+                    }}
+                  />
+                  <Button
+                    variant="outline-secondary"
+                    title="Hukuki Yapı Seçimi (F4)"
+                    onClick={() => setActiveDetayLookupType("hukukiYapi")}
+                  >
+                    <IconBinoculars size={13} />
+                  </Button>
+                </InputGroup>
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Cinsiyet</span>
+                <Form.Select
+                  ref={(el) => { detayRefs.current["cinsiyet"] = el; }}
+                  size="sm"
+                  value={detayCinsiyet}
+                  onChange={(e) => setDetayCinsiyet(e.target.value)}
+                  onKeyDown={(e) => handleDetayKeyDown(e, "cinsiyet")}
+                >
+                  <option value="">Seçiniz...</option>
+                  <option value="Erkek">Erkek</option>
+                  <option value="Kadın">Kadın</option>
+                </Form.Select>
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>T.C.Kimlik no</span>
+                <InputGroup size="sm">
+                  <Form.Control
+                    ref={(el) => { detayRefs.current["vergiKimlikNo"] = el; }}
+                    className={`font-monospace ${tcknDogrulandi === true ? "is-valid" : tcknDogrulandi === false ? "is-invalid" : ""}`}
+                    value={detayVergiKimlikNo}
+                    maxLength={11}
+                    onChange={(e) => {
+                      setDetayVergiKimlikNo(onlyDigits(e.target.value).slice(0, 11));
+                      setTcknDogrulandi(null);
+                    }}
+                    onKeyDown={(e) => handleDetayKeyDown(e, "vergiKimlikNo")}
+                  />
+                  <Button
+                    variant={tcknDogrulandi === true ? "success" : tcknDogrulandi === false ? "danger" : "outline-secondary"}
+                    title="T.C. Kimlik / VKN Doğrulama"
+                    onClick={() => {
+                      const t = (detayVergiKimlikNo || "").trim();
+                      if ((t.length === 11 || t.length === 10) && /^\d+$/.test(t) && uzakSorguYapilir(t)) {
+                        setTcknDogrulandi(true);
+                        showNotif("success", `T.C. Kimlik / VKN (${t}) doğrulaması başarılı.`);
+                      } else {
+                        setTcknDogrulandi(false);
+                        showNotif("warning", "Geçersiz T.C. Kimlik / VKN! Lütfen kontrol ediniz.");
+                      }
+                    }}
+                  >
+                    {tcknDogrulandi === true ? <IconCheck size={13} /> : tcknDogrulandi === false ? <IconAlertTriangle size={13} /> : <IconWorld size={13} />}
+                  </Button>
+                  <Button
+                    variant="outline-danger"
+                    className="px-2 py-0 d-flex align-items-center justify-content-center gap-1"
+                    style={{ fontSize: "11px", fontWeight: 600 }}
+                    onClick={() => handleSearchMasak(detayUnvan || unvan, detayVergiKimlikNo)}
+                    disabled={isSearchingMasak}
+                    title="Bu TC/VKN ile MASAK Listelerinde Sorgula"
+                  >
+                    {isSearchingMasak ? <Spinner animation="border" size="sm" /> : <IconShieldExclamation size={13} color="#dc2626" />}
+                    <span>MASAK</span>
+                  </Button>
+                </InputGroup>
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Geçerlilik tarihi</span>
+                <Form.Control
+                  ref={(el) => { detayRefs.current["kimlikGecerlilikTarihi"] = el; }}
+                  type="date"
+                  size="sm"
+                  className="font-monospace"
+                  value={detayKimlikGecerlilikTarihi}
+                  onChange={(e) => setDetayKimlikGecerlilikTarihi(e.target.value)}
+                  onKeyDown={(e) => handleDetayKeyDown(e, "kimlikGecerlilikTarihi")}
+                />
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Doğum tarihi</span>
+                <Form.Control
+                  ref={(el) => { detayRefs.current["dogumTarihi"] = el; }}
+                  type="date"
+                  size="sm"
+                  className="font-monospace"
+                  value={detayDogumTarihi}
+                  onChange={(e) => setDetayDogumTarihi(e.target.value)}
+                  onKeyDown={(e) => handleDetayKeyDown(e, "dogumTarihi")}
+                />
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Doğum yeri</span>
+                <Form.Control
+                  ref={(el) => { detayRefs.current["dogumYeri"] = el; }}
+                  size="sm"
+                  maxLength={100}
+                  value={detayDogumYeri}
+                  onChange={(e) => setDetayDogumYeri(e.target.value.slice(0, 100))}
+                  onKeyDown={(e) => handleDetayKeyDown(e, "dogumYeri")}
+                />
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Belge türü</span>
                 <Form.Select
                   ref={(el) => { detayRefs.current["kimlikBelgeTuru"] = el; }}
                   size="sm"
                   value={detayKimlikBelgeTuru}
                   onChange={(e) => setDetayKimlikBelgeTuru(Number(e.target.value))}
                   onKeyDown={(e) => handleDetayKeyDown(e, "kimlikBelgeTuru")}
-                  style={{ flex: 1 }}
                 >
                   <option value={0}>T.C. Kimlik</option>
                   <option value={1}>Pasaport</option>
                   <option value={2}>Ehliyet</option>
+                  <option value={3}>Vergi Levhası</option>
                 </Form.Select>
               </div>
 
-              {detayKimlikBelgeTuru === 1 ? (
-                <div className="d-flex align-items-center mb-2">
-                  <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>Pasaport No</label>
-                  <InputGroup size="sm" style={{ flex: 1 }}>
-                    <Form.Control
-                      ref={(el) => { detayRefs.current["pasaportNo"] = el; }}
-                      size="sm"
-                      value={detayPasaportNo}
-                      onChange={(e) => setDetayPasaportNo(e.target.value)}
-                      onKeyDown={(e) => handleDetayKeyDown(e, "pasaportNo")}
-                      maxLength={20}
-                    />
-                    <Button
-                      variant="outline-danger"
-                      className="px-2 py-0 d-flex align-items-center justify-content-center gap-1"
-                      style={{ fontSize: "11px", fontWeight: 600 }}
-                      onClick={() => handleSearchMasak(detayUnvan || unvan, detayPasaportNo)}
-                      disabled={isSearchingMasak}
-                      title="Pasaport No ile MASAK Listelerinde Sorgula"
-                    >
-                      {isSearchingMasak ? <Spinner animation="border" size="sm" /> : <IconShieldExclamation size={13} color="#dc2626" />}
-                      <span>MASAK</span>
-                    </Button>
-                  </InputGroup>
-                </div>
-              ) : (
-                <div className="d-flex align-items-center mb-2">
-                  <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>Vergi / TC Kimlik (11)</label>
-                  <InputGroup size="sm" style={{ flex: 1 }}>
-                    <Form.Control
-                      ref={(el) => { detayRefs.current["vergiKimlikNo"] = el; }}
-                      value={detayVergiKimlikNo}
-                      onChange={(e) => setDetayVergiKimlikNo(onlyDigits(e.target.value).slice(0, 11))}
-                      onKeyDown={(e) => handleDetayKeyDown(e, "vergiKimlikNo")}
-                      maxLength={11}
-                    />
-                    <Button
-                      variant="outline-danger"
-                      className="px-2 py-0 d-flex align-items-center justify-content-center gap-1"
-                      style={{ fontSize: "11px", fontWeight: 600 }}
-                      onClick={() => handleSearchMasak(detayUnvan || unvan, detayVergiKimlikNo)}
-                      disabled={isSearchingMasak}
-                      title="Bu TC/VKN ile MASAK Listelerinde Sorgula"
-                    >
-                      {isSearchingMasak ? <Spinner animation="border" size="sm" /> : <IconShieldExclamation size={13} color="#dc2626" />}
-                      <span>MASAK</span>
-                    </Button>
-                  </InputGroup>
-                </div>
-              )}
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Kimlik kaynağı</span>
+                <Form.Control
+                  ref={(el) => { detayRefs.current["kimlikKaynagi"] = el; }}
+                  size="sm"
+                  maxLength={50}
+                  value={detayKimlikKaynagi}
+                  onChange={(e) => setDetayKimlikKaynagi(e.target.value.slice(0, 50))}
+                  onKeyDown={(e) => handleDetayKeyDown(e, "kimlikKaynagi")}
+                />
+              </div>
 
               <div className="d-flex align-items-center mb-2">
-                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>Kimlik Seri No</label>
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Kimlik seri no</span>
                 <Form.Control
                   ref={(el) => { detayRefs.current["kimlikSeriNo"] = el; }}
                   size="sm"
+                  maxLength={30}
                   value={detayKimlikSeriNo}
-                  onChange={(e) => setDetayKimlikSeriNo(e.target.value)}
+                  onChange={(e) => setDetayKimlikSeriNo(e.target.value.slice(0, 30))}
                   onKeyDown={(e) => handleDetayKeyDown(e, "kimlikSeriNo")}
-                  maxLength={20}
-                  style={{ flex: 1 }}
                 />
               </div>
 
               <div className="d-flex align-items-center mb-2">
-                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>Baba Adı</label>
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Baba adı</span>
                 <Form.Control
                   ref={(el) => { detayRefs.current["babaAdi"] = el; }}
                   size="sm"
+                  maxLength={50}
                   value={detayBabaAdi}
-                  onChange={(e) => setDetayBabaAdi(e.target.value)}
+                  onChange={(e) => setDetayBabaAdi(e.target.value.slice(0, 50))}
                   onKeyDown={(e) => handleDetayKeyDown(e, "babaAdi")}
-                  style={{ flex: 1 }}
                 />
               </div>
 
               <div className="d-flex align-items-center mb-2">
-                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>Anne Adı</label>
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Anne adı</span>
                 <Form.Control
                   ref={(el) => { detayRefs.current["anneAdi"] = el; }}
                   size="sm"
+                  maxLength={50}
                   value={detayAnneAdi}
-                  onChange={(e) => setDetayAnneAdi(e.target.value)}
+                  onChange={(e) => setDetayAnneAdi(e.target.value.slice(0, 50))}
                   onKeyDown={(e) => handleDetayKeyDown(e, "anneAdi")}
-                  style={{ flex: 1 }}
                 />
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Vergi dairesi</span>
+                <InputGroup size="sm">
+                  <Form.Control
+                    ref={(el) => { detayRefs.current["vergiDairesi"] = el; }}
+                    list="sarraf-vd-listesi"
+                    autoComplete="off"
+                    value={vdIlIlce.vd}
+                    isInvalid={!!vdIlIlce.vd.trim() && !vdIlIlce.vdId}
+                    title={vdIlIlce.vd.trim() && !vdIlIlce.vdId ? "Listede yok, fişe kaydedilmez" : "Vergi dairesi (F4)"}
+                    onChange={(e) => {
+                      const v = e.target.value.toLocaleUpperCase("tr-TR");
+                      vdIlIlceYaz({ ...vdIlIlceRef.current, vd: v, vdId: vdIdBul(v, adresListe.vd, false) });
+                    }}
+                    onBlur={() => {
+                      const m = vdIlIlceRef.current;
+                      if (!m.vd.trim() || m.vdId) return;
+                      const id = vdIdBul(m.vd, adresListe.vd);
+                      if (id) vdIlIlceYaz({ ...m, vd: (adresListe.vd.find((x) => x.id === id)?.ad || m.vd).trim(), vdId: id });
+                    }}
+                    onKeyDown={(e) => handleDetayKeyDown(e, "vergiDairesi", "vergiDairesi")}
+                  />
+                  <Button
+                    variant="outline-secondary"
+                    title="Vergi Dairesi Seçimi (F4)"
+                    onClick={() => setActiveDetayLookupType("vergiDairesi")}
+                  >
+                    <IconBinoculars size={13} />
+                  </Button>
+                </InputGroup>
+                <datalist id="sarraf-vd-listesi">
+                  {adresAdlari.vd.map((ad) => <option key={ad} value={ad} />)}
+                </datalist>
               </div>
             </Col>
 
             {/* Sağ Kolon */}
             <Col xs={12} md={6}>
               <div className="d-flex align-items-center mb-2">
-                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>Doğum Tarihi</label>
-                <Form.Control
-                  ref={(el) => { detayRefs.current["dogumTarihi"] = el; }}
-                  type="date"
-                  size="sm"
-                  value={detayDogumTarihi}
-                  onChange={(e) => setDetayDogumTarihi(e.target.value)}
-                  onKeyDown={(e) => handleDetayKeyDown(e, "dogumTarihi")}
-                  style={{ flex: 1 }}
-                />
-              </div>
-
-              <div className="d-flex align-items-center mb-2">
-                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>Doğum Yeri</label>
-                <Form.Control
-                  ref={(el) => { detayRefs.current["dogumYeri"] = el; }}
-                  size="sm"
-                  value={detayDogumYeri}
-                  onChange={(e) => setDetayDogumYeri(e.target.value)}
-                  onKeyDown={(e) => handleDetayKeyDown(e, "dogumYeri")}
-                  style={{ flex: 1 }}
-                />
-              </div>
-
-              <div className="d-flex align-items-center mb-2">
-                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>Kimlik Geçerlilik</label>
-                <Form.Control
-                  ref={(el) => { detayRefs.current["kimlikGecerlilikTarihi"] = el; }}
-                  type="date"
-                  size="sm"
-                  value={detayKimlikGecerlilikTarihi}
-                  onChange={(e) => setDetayKimlikGecerlilikTarihi(e.target.value)}
-                  onKeyDown={(e) => handleDetayKeyDown(e, "kimlikGecerlilikTarihi")}
-                  style={{ flex: 1 }}
-                />
-              </div>
-
-              <div className="d-flex align-items-center mb-2">
-                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>Telefon</label>
-                <Form.Control
-                  ref={(el) => { detayRefs.current["telefonNo"] = el; }}
-                  size="sm"
-                  value={detayTelefonNo}
-                  onChange={(e) => setDetayTelefonNo(e.target.value.replace(/\D/g, ""))}
-                  onKeyDown={(e) => handleDetayKeyDown(e, "telefonNo")}
-                  style={{ flex: 1 }}
-                />
-              </div>
-
-              <div className="d-flex align-items-center mb-2">
-                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>Adres</label>
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Adres</span>
                 <Form.Control
                   ref={(el) => { detayRefs.current["adres"] = el; }}
                   size="sm"
+                  maxLength={250}
                   value={detayAdres}
-                  onChange={(e) => setDetayAdres(e.target.value)}
+                  onChange={(e) => setDetayAdres(e.target.value.slice(0, 250))}
+                  onBlur={() => syncTekIlIlceAdres()}
                   onKeyDown={(e) => handleDetayKeyDown(e, "adres")}
-                  style={{ flex: 1 }}
                 />
               </div>
 
-              {/* Vergi dairesi / il / ilçe (docs/GIB_BUTON_IL_ILCE_YOL_HARITASI.md K8): listeden seçilir ya da GİB / cari karttan gelir */}
               <div className="d-flex align-items-center mb-2">
-                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>Vergi Dairesi</label>
-                <Form.Control
-                  ref={(el) => { detayRefs.current["vergiDairesi"] = el; }}
-                  size="sm"
-                  list="sarraf-vd-listesi"
-                  autoComplete="off"
-                  value={vdIlIlce.vd}
-                  isInvalid={!!vdIlIlce.vd.trim() && !vdIlIlce.vdId}
-                  title={vdIlIlce.vd.trim() && !vdIlIlce.vdId ? "Listede yok, fişe kaydedilmez" : "Vergi dairesi"}
-                  onChange={(e) => { const v = e.target.value.toLocaleUpperCase("tr-TR"); vdIlIlceYaz({ ...vdIlIlceRef.current, vd: v, vdId: vdIdBul(v, adresListe.vd, false) }); }}
-                  onBlur={() => {
-                    const m = vdIlIlceRef.current;
-                    if (!m.vd.trim() || m.vdId) return;
-                    const id = vdIdBul(m.vd, adresListe.vd);
-                    if (id) vdIlIlceYaz({ ...m, vd: (adresListe.vd.find((x) => x.id === id)?.ad || m.vd).trim(), vdId: id });
-                  }}
-                  onKeyDown={(e) => handleDetayKeyDown(e, "vergiDairesi")}
-                  style={{ flex: 1 }}
-                />
-                <datalist id="sarraf-vd-listesi">
-                  {adresAdlari.vd.map((ad) => <option key={ad} value={ad} />)}
-                </datalist>
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Posta kodu</span>
+                <InputGroup size="sm">
+                  <Form.Control
+                    ref={(el) => { detayRefs.current["postaKodu"] = el; }}
+                    value={detayPostaKodu}
+                    maxLength={20}
+                    placeholder="Posta kodu"
+                    onKeyDown={(e) => handleDetayKeyDown(e, "postaKodu", "postaKodu")}
+                    onChange={(e) => {
+                      const v = e.target.value.slice(0, 20);
+                      setDetayPostaKodu(v);
+                      if (!v.trim()) {
+                        setDetayPostaKoduId(null);
+                      } else {
+                        const pList = detayLookups.postaKoduList?.length ? detayLookups.postaKoduList : DEFAULT_POSTA_KODLARI;
+                        const matchPk = pList.find(
+                          (p) =>
+                            String(p.kod || "").trim().toLowerCase() === v.trim().toLowerCase() ||
+                            String(p.id).trim() === v.trim() ||
+                            (p.ad && p.ad.toLowerCase().trim() === v.toLowerCase().trim())
+                        );
+                        setDetayPostaKoduId(matchPk ? matchPk.id : null);
+                        if (matchPk) {
+                          const cur = vdIlIlceRef.current;
+                          const nextIl = !cur.il && matchPk.il ? matchPk.il.toLocaleUpperCase("tr-TR") : cur.il;
+                          const nextIlId = !cur.ilId && matchPk.il ? ilIdBul(matchPk.il, adresListe.il) : cur.ilId;
+                          const nextIlce = !cur.ilce && matchPk.ilce ? matchPk.ilce.toLocaleUpperCase("tr-TR") : cur.ilce;
+                          const nextIlceId = !cur.ilceId && matchPk.ilce ? ilceIdBul(matchPk.ilce, nextIlId, adresListe.ilce) : cur.ilceId;
+                          if (nextIl !== cur.il || nextIlce !== cur.ilce || nextIlId !== cur.ilId || nextIlceId !== cur.ilceId) {
+                            vdIlIlceYaz({ ...cur, il: nextIl, ilId: nextIlId, ilce: nextIlce, ilceId: nextIlceId });
+                          }
+                        }
+                      }
+                    }}
+                  />
+                  <Button
+                    variant="outline-secondary"
+                    title="Posta Kodu Seçimi (F4)"
+                    onClick={() => setActiveDetayLookupType("postaKodu")}
+                  >
+                    <IconBinoculars size={13} />
+                  </Button>
+                </InputGroup>
               </div>
 
               <div className="d-flex align-items-center mb-2">
-                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>İl / İlçe</label>
-                <Form.Control
-                  ref={(el) => { detayRefs.current["il"] = el; }}
-                  size="sm"
-                  list="sarraf-il-listesi"
-                  autoComplete="off"
-                  placeholder="İl"
-                  value={vdIlIlce.il}
-                  isInvalid={!!vdIlIlce.il.trim() && !vdIlIlce.ilId}
-                  title={vdIlIlce.il.trim() && !vdIlIlce.ilId ? "Listede yok, fişe kaydedilmez" : "İl"}
-                  onChange={(e) => {
-                    const v = e.target.value.toLocaleUpperCase("tr-TR");
-                    const m = vdIlIlceRef.current;
-                    const ilId = ilIdBul(v, adresListe.il);
-                    vdIlIlceYaz({ ...m, il: v, ilId, ilceId: ilceIdBul(m.ilce, ilId, adresListe.ilce) });
-                  }}
-                  onKeyDown={(e) => handleDetayKeyDown(e, "il")}
-                  style={{ flex: 1 }}
-                />
-                <Form.Control
-                  ref={(el) => { detayRefs.current["ilce"] = el; }}
-                  size="sm"
-                  list="sarraf-ilce-listesi"
-                  autoComplete="off"
-                  placeholder="İlçe"
-                  className="ms-1"
-                  value={vdIlIlce.ilce}
-                  isInvalid={!!vdIlIlce.ilce.trim() && !vdIlIlce.ilceId}
-                  title={vdIlIlce.ilce.trim() && !vdIlIlce.ilceId ? "Listede yok, fişe kaydedilmez" : "İlçe"}
-                  onChange={(e) => {
-                    const v = e.target.value.toLocaleUpperCase("tr-TR");
-                    const m = vdIlIlceRef.current;
-                    vdIlIlceYaz({ ...m, ilce: v, ilceId: ilceIdBul(v, m.ilId, adresListe.ilce) });
-                  }}
-                  onKeyDown={(e) => handleDetayKeyDown(e, "ilce")}
-                  style={{ flex: 1 }}
-                />
-                <datalist id="sarraf-il-listesi">
-                  {adresAdlari.il.map((ad) => <option key={ad} value={ad} />)}
-                </datalist>
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>İlçe</span>
+                <InputGroup size="sm">
+                  <Form.Control
+                    ref={(el) => { detayRefs.current["ilce"] = el; }}
+                    list="sarraf-ilce-listesi"
+                    autoComplete="off"
+                    value={vdIlIlce.ilce}
+                    isInvalid={!!vdIlIlce.ilce.trim() && !vdIlIlce.ilceId}
+                    title={vdIlIlce.ilce.trim() && !vdIlIlce.ilceId ? "Listede yok, fişe kaydedilmez" : "İlçe (F4)"}
+                    onChange={(e) => {
+                      const v = e.target.value.toLocaleUpperCase("tr-TR");
+                      const m = vdIlIlceRef.current;
+                      vdIlIlceYaz({ ...m, ilce: v, ilceId: ilceIdBul(v, m.ilId, adresListe.ilce) });
+                    }}
+                    onBlur={() => syncTekIlIlceAdres()}
+                    onKeyDown={(e) => handleDetayKeyDown(e, "ilce", "ilce")}
+                  />
+                  <Button
+                    variant="outline-secondary"
+                    title="İlçe Seçimi (F4)"
+                    onClick={() => setActiveDetayLookupType("ilce")}
+                  >
+                    <IconBinoculars size={13} />
+                  </Button>
+                </InputGroup>
                 <datalist id="sarraf-ilce-listesi">
                   {adresAdlari.ilce.map((ad) => <option key={ad} value={ad} />)}
                 </datalist>
               </div>
 
               <div className="d-flex align-items-center mb-2">
-                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>E-posta</label>
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>İl</span>
+                <InputGroup size="sm">
+                  <Form.Control
+                    ref={(el) => { detayRefs.current["il"] = el; }}
+                    list="sarraf-il-listesi"
+                    autoComplete="off"
+                    value={vdIlIlce.il}
+                    isInvalid={!!vdIlIlce.il.trim() && !vdIlIlce.ilId}
+                    title={vdIlIlce.il.trim() && !vdIlIlce.ilId ? "Listede yok, fişe kaydedilmez" : "İl (F4)"}
+                    onChange={(e) => {
+                      const v = e.target.value.toLocaleUpperCase("tr-TR");
+                      const m = vdIlIlceRef.current;
+                      const ilId = ilIdBul(v, adresListe.il);
+                      vdIlIlceYaz({ ...m, il: v, ilId, ilceId: ilceIdBul(m.ilce, ilId, adresListe.ilce) });
+                    }}
+                    onBlur={() => syncTekIlIlceAdres()}
+                    onKeyDown={(e) => handleDetayKeyDown(e, "il", "il")}
+                  />
+                  <Button
+                    variant="outline-secondary"
+                    title="İl / Şehir Seçimi (F4)"
+                    onClick={() => setActiveDetayLookupType("il")}
+                  >
+                    <IconBinoculars size={13} />
+                  </Button>
+                </InputGroup>
+                <datalist id="sarraf-il-listesi">
+                  {adresAdlari.il.map((ad) => <option key={ad} value={ad} />)}
+                </datalist>
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>E-Posta</span>
                 <Form.Control
                   ref={(el) => { detayRefs.current["eposta"] = el; }}
                   size="sm"
                   type="email"
+                  maxLength={100}
                   value={detayEposta}
-                  onChange={(e) => setDetayEposta(e.target.value)}
+                  onChange={(e) => setDetayEposta(e.target.value.slice(0, 100))}
                   onKeyDown={(e) => handleDetayKeyDown(e, "eposta")}
-                  style={{ flex: 1 }}
                 />
               </div>
 
               <div className="d-flex align-items-center mb-2">
-                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>Vekil Adı</label>
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Telefon</span>
+                <Form.Control
+                  ref={(el) => { detayRefs.current["telefonNo"] = el; }}
+                  size="sm"
+                  maxLength={20}
+                  value={detayTelefonNo}
+                  onChange={(e) => setDetayTelefonNo(e.target.value.replace(/[^0-9+\s-]/g, "").slice(0, 20))}
+                  onKeyDown={(e) => handleDetayKeyDown(e, "telefonNo")}
+                />
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Vekil</span>
+                <Form.Select
+                  ref={(el) => { detayRefs.current["vekilTuru"] = el; }}
+                  size="sm"
+                  value={detayVekilTuru}
+                  onChange={(e) => setDetayVekilTuru(Number(e.target.value))}
+                  onKeyDown={(e) => handleDetayKeyDown(e, "vekilTuru")}
+                >
+                  <option value={0}>Yok</option>
+                  <option value={1}>Var</option>
+                </Form.Select>
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Vekil tipi</span>
+                <Form.Control
+                  ref={(el) => { detayRefs.current["vekilTipi"] = el; }}
+                  size="sm"
+                  maxLength={30}
+                  value={detayVekilTipi}
+                  onChange={(e) => setDetayVekilTipi(e.target.value.slice(0, 30))}
+                  onKeyDown={(e) => handleDetayKeyDown(e, "vekilTipi")}
+                />
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Vekil adı</span>
                 <Form.Control
                   ref={(el) => { detayRefs.current["vekilAdi"] = el; }}
                   size="sm"
+                  maxLength={50}
                   value={detayVekilAdi}
-                  onChange={(e) => setDetayVekilAdi(e.target.value)}
+                  onChange={(e) => setDetayVekilAdi(e.target.value.slice(0, 50))}
                   onKeyDown={(e) => handleDetayKeyDown(e, "vekilAdi")}
-                  style={{ flex: 1 }}
                 />
               </div>
 
               <div className="d-flex align-items-center mb-2">
-                <label style={{ width: 135, minWidth: 135, fontSize: "12px", fontWeight: 600 }}>Vekil Kimlik No</label>
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Vergi kimlik no</span>
                 <Form.Control
                   ref={(el) => { detayRefs.current["vekilKimlikNo"] = el; }}
                   size="sm"
+                  maxLength={11}
                   value={detayVekilKimlikNo}
-                  onChange={(e) => setDetayVekilKimlikNo(e.target.value)}
+                  onChange={(e) => setDetayVekilKimlikNo(e.target.value.replace(/\D/g, "").slice(0, 11))}
                   onKeyDown={(e) => handleDetayKeyDown(e, "vekilKimlikNo")}
-                  style={{ flex: 1 }}
+                />
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Meslek</span>
+                <InputGroup size="sm">
+                  <Form.Control
+                    ref={(el) => { detayRefs.current["meslek"] = el; }}
+                    value={detayMeslek}
+                    maxLength={50}
+                    onKeyDown={(e) => handleDetayKeyDown(e, "meslek", "meslek")}
+                    onChange={(e) => {
+                      const val = e.target.value.slice(0, 50);
+                      setDetayMeslek(val);
+                      if (!val.trim()) {
+                        setDetayMeslekId(null);
+                      } else {
+                        const matchM = detayLookups.meslekList.find(
+                          (m) => m.ad.toLocaleLowerCase("tr-TR").trim() === val.toLocaleLowerCase("tr-TR").trim() ||
+                            String(m.kod || "").trim() === val.trim() ||
+                            String(m.id) === val.trim()
+                        );
+                        setDetayMeslekId(matchM ? matchM.id : null);
+                      }
+                    }}
+                  />
+                  <Button
+                    variant="outline-secondary"
+                    title="Meslek Seçimi (F4)"
+                    onClick={() => setActiveDetayLookupType("meslek")}
+                  >
+                    <IconBinoculars size={13} />
+                  </Button>
+                </InputGroup>
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Meslek ünvanı</span>
+                <Form.Control
+                  ref={(el) => { detayRefs.current["meslekUnvani"] = el; }}
+                  size="sm"
+                  maxLength={100}
+                  placeholder="Meslek / ünvan"
+                  value={detayMeslekUnvani}
+                  onChange={(e) => setDetayMeslekUnvani(e.target.value.slice(0, 100))}
+                  onKeyDown={(e) => handleDetayKeyDown(e, "meslekUnvani")}
+                />
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Çalıştığı kurum</span>
+                <Form.Control
+                  ref={(el) => { detayRefs.current["calistigiKurum"] = el; }}
+                  size="sm"
+                  maxLength={150}
+                  placeholder="Çalıştığı kurum / iş yeri"
+                  value={detayCalistigiKurum}
+                  onChange={(e) => setDetayCalistigiKurum(e.target.value.slice(0, 150))}
+                  onKeyDown={(e) => handleDetayKeyDown(e, "calistigiKurum")}
+                />
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Dernek Amacı</span>
+                <Form.Control
+                  ref={(el) => { detayRefs.current["dernekAmaci"] = el; }}
+                  size="sm"
+                  maxLength={100}
+                  value={detayDernekAmaci}
+                  onChange={(e) => setDetayDernekAmaci(e.target.value.slice(0, 100))}
+                  onKeyDown={(e) => handleDetayKeyDown(e, "dernekAmaci")}
+                />
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>Banka hesabı</span>
+                <InputGroup size="sm">
+                  <Form.Control
+                    ref={(el) => { detayRefs.current["bankaHesabi"] = el; }}
+                    value={detayBankaHesabi}
+                    maxLength={100}
+                    placeholder="Banka / IBAN seçiniz"
+                    onKeyDown={(e) => handleDetayKeyDown(e, "bankaHesabi", "bankaHesabi")}
+                    onChange={(e) => {
+                      const val = e.target.value.slice(0, 100);
+                      setDetayBankaHesabi(val);
+                      if (!val.trim()) {
+                        setDetayBankaHesabiId(null);
+                      } else {
+                        const bList = bankaList.length > 0 ? bankaList : (detayLookups.bankaList || []);
+                        const foundB = bList.find(
+                          (x: any) =>
+                            String(x.hesapNo || x.kod || "").trim() === val.trim() ||
+                            (x.hesapAdi || x.ad || x.bankaAdi || "").toLowerCase().includes(val.toLowerCase().trim()) ||
+                            String(x.bankaId ?? x.id) === val.trim()
+                        );
+                        setDetayBankaHesabiId(foundB ? Number((foundB as any).bankaId ?? (foundB as any).id) : null);
+                      }
+                    }}
+                  />
+                  <Button
+                    variant="outline-secondary"
+                    title="Banka Hesabı Seçimi (F4)"
+                    onClick={() => setActiveDetayLookupType("bankaHesabi")}
+                  >
+                    <IconBinoculars size={13} />
+                  </Button>
+                </InputGroup>
+              </div>
+
+              <div className="d-flex align-items-center mb-2">
+                <span className="text-secondary small text-nowrap" style={{ width: "110px", minWidth: "110px" }}>e-Belge Not</span>
+                <Form.Control
+                  ref={(el) => { detayRefs.current["eBelgeNot"] = el; }}
+                  size="sm"
+                  maxLength={500}
+                  title="e-Belge Notlar kısmına yazılır"
+                  value={detayEBelgeNot}
+                  onChange={(e) => setDetayEBelgeNot(e.target.value.slice(0, 500))}
+                  onKeyDown={(e) => handleDetayKeyDown(e, "eBelgeNot")}
                 />
               </div>
             </Col>
           </Row>
+
+          {/* Kimlik Değiştirme Nedeni ve Belge / Fotoğraf */}
+          <div className="border-top pt-2 mt-2 w-100">
+            <KimlikDegistirmeNedeniBelgeSection
+              neden={detayKimlikDegistirmeNedeni}
+              onNedenChange={(val) => setDetayKimlikDegistirmeNedeni(val)}
+              belgeData={detayKimlikBelgeData}
+              belgeMime={detayKimlikBelgeMime}
+              belgeDosyaAdi={detayKimlikBelgeDosyaAdi}
+              onBelgeChange={(p) => {
+                setDetayKimlikBelgeData(p.belgeData);
+                setDetayKimlikBelgeMime(p.belgeMime);
+                setDetayKimlikBelgeDosyaAdi(p.belgeDosyaAdi);
+              }}
+              layout="horizontal"
+              labelWidth="165px"
+            />
+          </div>
         </Modal.Body>
-        <Modal.Footer className="py-1 d-flex justify-content-between">
+        <Modal.Footer className="py-2 bg-light d-flex justify-content-between">
           <div className="d-flex align-items-center gap-2">
             <Button
               variant="info"
@@ -13839,6 +14754,132 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           </div>
         </Modal.Footer>
       </Modal>
+      )}
+
+      {/* F8 Detay Modalı F4 Lookup Seçim Modalı */}
+      {activeDetayLookupType && (
+        <LookupModal<any>
+          show={Boolean(activeDetayLookupType)}
+          onHide={() => setActiveDetayLookupType(null)}
+          title={
+            activeDetayLookupType === "ulke" ? "Ülke Seçimi" :
+            activeDetayLookupType === "uyruk" ? "Uyruk Seçimi" :
+            activeDetayLookupType === "hukukiYapi" ? "Hukuki Yapı Seçimi" :
+            activeDetayLookupType === "yetkiliKisi" ? "Yetkili Kişi Seçimi" :
+            activeDetayLookupType === "il" ? "İl Seçimi" :
+            activeDetayLookupType === "ilce" ? "İlçe Seçimi" :
+            activeDetayLookupType === "postaKodu" ? "Posta Kodu Seçimi" :
+            activeDetayLookupType === "vergiDairesi" ? "Vergi Dairesi Seçimi" :
+            activeDetayLookupType === "meslek" ? "Meslek Seçimi" :
+            "Banka Hesabı Seçimi"
+          }
+          items={
+            activeDetayLookupType === "ulke" || activeDetayLookupType === "uyruk" ? detayLookups.ulkeList :
+            activeDetayLookupType === "hukukiYapi" ? detayLookups.hukukiYapiList :
+            activeDetayLookupType === "yetkiliKisi" ? cariList :
+            activeDetayLookupType === "il" ? detayLookups.ilList :
+            activeDetayLookupType === "ilce" ? (() => {
+              const src = detayLookups.ilceList || [];
+              if (!vdIlIlce.ilId && !vdIlIlce.il) return src;
+              const filtered = src.filter((i: any) => (vdIlIlce.ilId && i.ustId === vdIlIlce.ilId) || (vdIlIlce.il && i.ilAdi?.toLocaleLowerCase("tr-TR") === vdIlIlce.il.toLocaleLowerCase("tr-TR")));
+              return filtered.length > 0 ? filtered : src;
+            })() :
+            activeDetayLookupType === "postaKodu" ? (detayLookups.postaKoduList?.length ? detayLookups.postaKoduList : DEFAULT_POSTA_KODLARI) :
+            activeDetayLookupType === "vergiDairesi" ? detayLookups.vergiDairesiList :
+            activeDetayLookupType === "meslek" ? detayLookups.meslekList :
+            (bankaList.length > 0 ? bankaList : (detayLookups.bankaList || []))
+          }
+          columns={
+            activeDetayLookupType === "postaKodu"
+              ? [
+                  { header: "Posta Kodu", width: "110px", render: (it) => <span className="font-monospace fw-bold text-primary">{it.kod || it.id}</span> },
+                  { header: "Semt / Mahalle", render: (it) => <span>{it.ad}</span> },
+                  { header: "İlçe", width: "130px", render: (it) => <span>{it.ilce || "-"}</span> },
+                  { header: "İl", width: "120px", render: (it) => <span className="fw-semibold">{it.il || "-"}</span> },
+                ]
+              : activeDetayLookupType === "bankaHesabi"
+                ? [
+                    { header: "Hesap No / Kod", width: "140px", render: (it) => <span className="font-monospace fw-bold text-primary">{it.hesapNo || it.kod || it.id}</span> },
+                    { header: "Banka / Hesap Ünvanı", render: (it) => <span className="fw-semibold">{it.hesapAdi || it.ad || it.bankaAdi || "-"}</span> },
+                    { header: "IBAN", width: "220px", render: (it) => <span className="font-monospace small text-muted">{it.iban || "-"}</span> },
+                  ]
+                : activeDetayLookupType === "yetkiliKisi"
+                  ? [
+                      { header: "Cari Kod", width: "110px", render: (it) => <span className="font-monospace fw-bold">{it.kod}</span> },
+                      { header: "Yetkili Kişi / Ünvan", render: (it) => <span>{it.yetkiliKisi || it.ad}</span> },
+                      { header: "Telefon", width: "120px", render: (it) => <span>{it.telefon || "-"}</span> },
+                    ]
+                  : [
+                      { header: "Kod", width: "100px", render: (it) => <span className="font-monospace fw-bold">{it.kod || it.id}</span> },
+                      { header: "Tanım / Açıklama", render: (it) => <span>{it.ad}</span> },
+                    ]
+          }
+          filterFn={(it, term) => {
+            const t = term.toLocaleLowerCase("tr-TR");
+            return (
+              String(it.kod || "").toLocaleLowerCase("tr-TR").includes(t) ||
+              String(it.ad || "").toLocaleLowerCase("tr-TR").includes(t) ||
+              String(it.hesapAdi || "").toLocaleLowerCase("tr-TR").includes(t) ||
+              String(it.hesapNo || "").toLocaleLowerCase("tr-TR").includes(t) ||
+              String(it.iban || "").toLocaleLowerCase("tr-TR").includes(t) ||
+              String(it.yetkiliKisi || "").toLocaleLowerCase("tr-TR").includes(t) ||
+              String(it.il || "").toLocaleLowerCase("tr-TR").includes(t) ||
+              String(it.ilce || "").toLocaleLowerCase("tr-TR").includes(t) ||
+              String(it.id || "").includes(t)
+            );
+          }}
+          onSelect={(it) => {
+            if (activeDetayLookupType === "ulke") {
+              setDetayUlkeId(it.id);
+              setDetayUlke(it.ad);
+            } else if (activeDetayLookupType === "uyruk") {
+              setDetayUyrukId(it.id);
+              setDetayUyruk(it.ad);
+            } else if (activeDetayLookupType === "hukukiYapi") {
+              setDetayHukukiYapiId(it.id);
+              setDetayHukukiYapi(it.ad);
+            } else if (activeDetayLookupType === "yetkiliKisi") {
+              setDetayYetkiliKisi(it.yetkiliKisi || it.ad || "");
+              if (it.id) setDetayYetkiliKisiId(Number(it.id));
+            } else if (activeDetayLookupType === "il") {
+              const m = vdIlIlceRef.current;
+              const nextVd = { ...m, il: (it.ad || "").toLocaleUpperCase("tr-TR"), ilId: it.id, ilceId: ilceIdBul(m.ilce, it.id, adresListe.ilce) };
+              vdIlIlceYaz(nextVd);
+              syncTekIlIlceAdres(nextVd);
+            } else if (activeDetayLookupType === "ilce") {
+              const m = vdIlIlceRef.current;
+              let nextIl = m.il;
+              let nextIlId = m.ilId;
+              if (it.ustId && !nextIlId) {
+                nextIlId = it.ustId;
+                const matchedIl = detayLookups.ilList.find((l) => l.id === it.ustId);
+                if (matchedIl) nextIl = matchedIl.ad.toLocaleUpperCase("tr-TR");
+              }
+              const nextVd = { ...m, ilce: (it.ad || "").toLocaleUpperCase("tr-TR"), ilceId: it.id, il: nextIl, ilId: nextIlId };
+              vdIlIlceYaz(nextVd);
+              syncTekIlIlceAdres(nextVd);
+            } else if (activeDetayLookupType === "postaKodu") {
+              setDetayPostaKoduId(it.id);
+              setDetayPostaKodu(it.kod || String(it.id));
+              const m = vdIlIlceRef.current;
+              const nextIl = it.il ? it.il.toLocaleUpperCase("tr-TR") : m.il;
+              const nextIlId = it.il ? (ilIdBul(it.il, adresListe.il) ?? m.ilId) : m.ilId;
+              const nextIlce = it.ilce ? it.ilce.toLocaleUpperCase("tr-TR") : m.ilce;
+              const nextIlceId = it.ilce ? (ilceIdBul(it.ilce, nextIlId, adresListe.ilce) ?? m.ilceId) : m.ilceId;
+              vdIlIlceYaz({ ...m, il: nextIl, ilId: nextIlId, ilce: nextIlce, ilceId: nextIlceId });
+            } else if (activeDetayLookupType === "vergiDairesi") {
+              const m = vdIlIlceRef.current;
+              vdIlIlceYaz({ ...m, vd: (it.ad || "").toLocaleUpperCase("tr-TR"), vdId: it.id });
+            } else if (activeDetayLookupType === "meslek") {
+              setDetayMeslekId(it.id);
+              setDetayMeslek(it.ad);
+            } else if (activeDetayLookupType === "bankaHesabi") {
+              setDetayBankaHesabiId(Number(it.bankaId ?? it.id));
+              setDetayBankaHesabi(it.hesapAdi || it.ad || it.bankaAdi || it.kod || "");
+            }
+            setActiveDetayLookupType(null);
+          }}
+        />
       )}
 
       {/* MASAK Sorgulama Sonuç Modalı */}
@@ -13911,12 +14952,12 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         belgeNo={printSnapshot?.belgeNo ?? fisNo}
         unvan={printSnapshot?.unvan ?? (unvan || detayUnvan)}
         vergiKimlikNo={printSnapshot?.vergiKimlikNo ?? detayVergiKimlikNo}
-        detayIl={printSnapshot?.detayIl ?? ""}
-        detayIlce={printSnapshot?.detayIlce ?? ""}
-        detayUyruk={printSnapshot?.detayUyruk ?? ""}
+        detayIl={printSnapshot?.detayIl ?? vdIlIlce.il}
+        detayIlce={printSnapshot?.detayIlce ?? vdIlIlce.ilce}
+        detayUyruk={printSnapshot?.detayUyruk ?? detayUyruk}
         detayPasaportNo={printSnapshot?.detayPasaportNo ?? detayPasaportNo}
-        detayMeslek={printSnapshot?.detayMeslek ?? ""}
-        detayCariTipi={printSnapshot?.detayCariTipi ?? ""}
+        detayMeslek={printSnapshot?.detayMeslek ?? detayMeslek}
+        detayCariTipi={printSnapshot?.detayCariTipi ?? (detayKisilikTipi === 1 ? "Firma" : "Şahıs")}
         detayAdres={printSnapshot?.detayAdres ?? detayAdres}
         detayTelefonNo={printSnapshot?.detayTelefonNo ?? detayTelefonNo}
         vezneKod={printSnapshot?.vezneKod ?? vezneKod}

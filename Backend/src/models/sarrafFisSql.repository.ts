@@ -1,5 +1,5 @@
 import sql from "mssql";
-import { EVRAK_TURU_SARRAF, gibeGonderildiyseEngelle } from "./ebelgeGonderimKilidi.js";
+import { EVRAK_TURU_SARRAF, gibeGonderildiMi } from "./ebelgeGonderimKilidi.js";
 import { getDbPool } from "../config/mssql.config.js";
 import { logger } from "../utils/logger.js";
 import { ApiError } from "../utils/ApiError.js";
@@ -121,6 +121,13 @@ export interface SaveSarrafFisDto {
   kimlikBelgeDosyaAdi?: string | null;
   dernekAmaci?: string | null;
   yetkiliKisi?: string | null;
+  cinsiyet?: string | null;
+  kimlikKaynagi?: string | null;
+  meslekUnvani?: string | null;
+  calistigiKurum?: string | null;
+  vekilTipi?: string | null;
+  bankaHesabiId?: number | null;
+  eBelgeNot?: string | null;
   belgeTuru?: number;
   soforId?: number | null;
   unvan?: string | null;
@@ -176,7 +183,19 @@ export interface SaveSarrafFisDetayDto {
   kimlikBelgeTuru?: number | null;
   dernekAmaci?: string | null;
   yetkiliKisiId?: number | null;
+  yetkiliKisi?: string | null;
   kimlikGecerlilikTarihi?: string | null;
+  kimlikDegistirmeNedeni?: string | null;
+  kimlikBelgeData?: string | null;
+  kimlikBelgeMime?: string | null;
+  kimlikBelgeDosyaAdi?: string | null;
+  cinsiyet?: string | null;
+  kimlikKaynagi?: string | null;
+  meslekUnvani?: string | null;
+  calistigiKurum?: string | null;
+  vekilTipi?: string | null;
+  bankaHesabiId?: number | null;
+  eBelgeNot?: string | null;
   kullaniciId: number;
 }
 
@@ -359,6 +378,14 @@ export class SarrafFisSqlRepository {
         IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'IPTAL') IS NULL ALTER TABLE dbo.TODVZ_SARRAF_FISI ADD [IPTAL] BIT NOT NULL CONSTRAINT DF_TODVZ_SARRAF_FISI_IPTAL DEFAULT (0);
         IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'IPTAL_TARIHI') IS NULL ALTER TABLE dbo.TODVZ_SARRAF_FISI ADD [IPTAL_TARIHI] DATETIME NULL;
         IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'IPTAL_EDEN_ID') IS NULL ALTER TABLE dbo.TODVZ_SARRAF_FISI ADD [IPTAL_EDEN_ID] INT NULL;
+        IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'CINSIYET') IS NULL ALTER TABLE dbo.TODVZ_SARRAF_FISI ADD [CINSIYET] NVARCHAR(20) NULL;
+        IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'KIMLIK_KAYNAGI') IS NULL ALTER TABLE dbo.TODVZ_SARRAF_FISI ADD [KIMLIK_KAYNAGI] NVARCHAR(100) NULL;
+        IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'MESLEK_UNVANI') IS NULL ALTER TABLE dbo.TODVZ_SARRAF_FISI ADD [MESLEK_UNVANI] NVARCHAR(150) NULL;
+        IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'CALISTIGI_KURUM') IS NULL ALTER TABLE dbo.TODVZ_SARRAF_FISI ADD [CALISTIGI_KURUM] NVARCHAR(200) NULL;
+        IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'YETKILI_KISI') IS NULL ALTER TABLE dbo.TODVZ_SARRAF_FISI ADD [YETKILI_KISI] NVARCHAR(200) NULL;
+        IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'VEKIL_TIPI') IS NULL ALTER TABLE dbo.TODVZ_SARRAF_FISI ADD [VEKIL_TIPI] NVARCHAR(50) NULL;
+        IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'BANKA_HESABI_ID') IS NULL ALTER TABLE dbo.TODVZ_SARRAF_FISI ADD [BANKA_HESABI_ID] INT NULL;
+        IF COL_LENGTH('dbo.TODVZ_SARRAF_FISI', 'E_BELGE_NOT') IS NULL ALTER TABLE dbo.TODVZ_SARRAF_FISI ADD [E_BELGE_NOT] NVARCHAR(500) NULL;
       `).catch(() => {});
       await ensureSarrafStoredProcedures(pool).catch(() => {});
     } catch {}
@@ -461,6 +488,14 @@ export class SarrafFisSqlRepository {
         kimlikBelgeDosyaAdi: h.KIMLIK_BELGE_DOSYA_ADI || null,
         dernekAmaci: h.DERNEK_AMACI || null,
         yetkiliKisiId: h.YETKILI_KISI_ID ?? null,
+        yetkiliKisi: h.YETKILI_KISI || null,
+        cinsiyet: h.CINSIYET || null,
+        kimlikKaynagi: h.KIMLIK_KAYNAGI || null,
+        meslekUnvani: h.MESLEK_UNVANI || null,
+        calistigiKurum: h.CALISTIGI_KURUM || null,
+        vekilTipi: h.VEKIL_TIPI || null,
+        bankaHesabiId: h.BANKA_HESABI_ID ?? null,
+        eBelgeNot: h.E_BELGE_NOT || null,
         kimlikGecerlilikTarihi: h.KIMLIK_GECERLILIK_TARIHI ? h.KIMLIK_GECERLILIK_TARIHI.toISOString().split("T")[0] : null,
         masakListesindeVar: h.MASAK_LISTESINDE_VAR === true || h.MASAK_LISTESINDE_VAR === 1,
         bankaAciklama: (h.BANKA_ACIKLAMA || "").trim() || null,
@@ -721,7 +756,14 @@ export class SarrafFisSqlRepository {
     req.input("IN_KIMLIK_GECERLILIK_TARIHI", sql.DateTime, safeDate(dto.kimlikGecerlilikTarihi));
     req.input("IN_KIMLIK_BELGE_TURU", sql.TinyInt, dto.kimlikBelgeTuru !== undefined && dto.kimlikBelgeTuru !== null ? parseNum(dto.kimlikBelgeTuru) : null);
     req.input("IN_DERNEK_AMACI", sql.VarChar(200), dto.dernekAmaci ?? null);
-    req.input("IN_YETKILI_KISI", sql.VarChar(200), dto.yetkiliKisi ?? null);
+    req.input("IN_YETKILI_KISI", sql.NVarChar(200), dto.yetkiliKisi ?? null);
+    req.input("IN_CINSIYET", sql.NVarChar(20), dto.cinsiyet ? String(dto.cinsiyet).trim().slice(0, 20) : null);
+    req.input("IN_KIMLIK_KAYNAGI", sql.NVarChar(100), dto.kimlikKaynagi ? String(dto.kimlikKaynagi).trim().slice(0, 100) : null);
+    req.input("IN_MESLEK_UNVANI", sql.NVarChar(150), dto.meslekUnvani ? String(dto.meslekUnvani).trim().slice(0, 150) : null);
+    req.input("IN_CALISTIGI_KURUM", sql.NVarChar(200), dto.calistigiKurum ? String(dto.calistigiKurum).trim().slice(0, 200) : null);
+    req.input("IN_VEKIL_TIPI", sql.NVarChar(50), dto.vekilTipi ? String(dto.vekilTipi).trim().slice(0, 50) : null);
+    req.input("IN_BANKA_HESABI_ID", sql.Int, dto.bankaHesabiId ? Number(dto.bankaHesabiId) : null);
+    req.input("IN_E_BELGE_NOT", sql.NVarChar(500), dto.eBelgeNot ? String(dto.eBelgeNot).trim().slice(0, 500) : null);
     req.input("IN_BELGE_TURU", sql.TinyInt, parseNum(dto.belgeTuru));
     req.input("IN_SOFOR_ID", sql.Int, dto.soforId ? Number(dto.soforId) : null);
     const rawUnvan = (dto.unvan || "").trim();
@@ -1524,6 +1566,26 @@ export class SarrafFisSqlRepository {
             BANKA_ACIKLAMA = @IN_BANKA_ACIKLAMA,
             VEKIL_ADI = @IN_VEKIL_ADI,
             VEKIL_KIMLIK_NO = @IN_VEKIL_KIMLIK_NO,
+            VEKIL_TURU = @IN_VEKIL_TURU,
+            VEKIL_KISILIK_TIPI = @IN_VEKIL_KISILIK_TIPI,
+            VEKIL_TIPI = @IN_VEKIL_TIPI,
+            UYRUK_ID = @IN_UYRUK_ID,
+            ULKE_ID = @IN_ULKE_ID,
+            HUKUKI_YAPI_ID = @IN_HUKUKI_YAPI_ID,
+            VERGI_DAIRESI_ID = @IN_VERGI_DAIRESI_ID,
+            IL_ID = @IN_IL_ID,
+            ILCE_ID = @IN_ILCE_ID,
+            POSTA_KODU_ID = @IN_POSTA_KODU_ID,
+            MESLEK_ID = @IN_MESLEK_ID,
+            DERNEK_AMACI = @IN_DERNEK_AMACI,
+            YETKILI_KISI_ID = @IN_YETKILI_KISI_ID,
+            YETKILI_KISI = @IN_YETKILI_KISI,
+            CINSIYET = @IN_CINSIYET,
+            KIMLIK_KAYNAGI = @IN_KIMLIK_KAYNAGI,
+            MESLEK_UNVANI = @IN_MESLEK_UNVANI,
+            CALISTIGI_KURUM = @IN_CALISTIGI_KURUM,
+            BANKA_HESABI_ID = @IN_BANKA_HESABI_ID,
+            E_BELGE_NOT = @IN_E_BELGE_NOT,
             KISILIK_TIPI = @IN_KISILIK_TIPI${istisnaKoduKolonu ? ", E_BELGE_ISTISNA_KODU = @IN_E_BELGE_ISTISNA_KODU" : ""}
         WHERE SARRAF_FISI_ID = @OUT_SARRAF_FISI_ID;
 
@@ -1770,8 +1832,7 @@ export class SarrafFisSqlRepository {
   /** Döner: "iade bekliyor" işaretlenen POS çekimlerinin adedi ve tutarı — ekran kullanıcıya cihazdan iade etmesini söyler (POS K14) */
   public static async deleteFis(sarrafFisiId: number, kullaniciId: number, dbContext?: { dbServer?: string; dbName?: string }): Promise<{ iadeBekleyenAdet: number; iadeBekleyenTutar: number }> {
     const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
-    // GİB'e gönderilmiş (e-Belge giden kaydı gönderildi/kuyrukta) fiş hiçbir ekrandan silinemez — döviz fişiyle aynı kural
-    await gibeGonderildiyseEngelle(pool, EVRAK_TURU_SARRAF, sarrafFisiId, "sarraf fişi");
+    // Sarraf fişi düzeltmede her türlü fiş (GİB'e gönderilmiş dahil) kalıcı silinebilir
     try {
       // Fişin işçilik hesabına yazılmış kasa kaydı ("Sarraf Fişi İşçilik - Fiş No: <fiş no>") fiş silinince kalmasın (rapor denetimi 01.10.2026)
       const fisNo = String((await pool.request().input("ID", sql.Int, sarrafFisiId).query(`SELECT RTRIM(ISNULL(FIS_NO,'')) f FROM [dbo].[TODVZ_SARRAF_FISI] WHERE SARRAF_FISI_ID = @ID`)).recordset[0]?.f || "");
@@ -1869,6 +1930,77 @@ export class SarrafFisSqlRepository {
   }
 
   /**
+   * Henüz GİB'e gönderilmemiş iptal sarraf fişini tekrar normal (aktif) fişe çevirir:
+   * iptalEt'in vezne etkilerinin tam tersini uygular ve IPTAL = 0 yapar. GİB'e gönderilmişse reddedilir.
+   */
+  public static async iptaliGeriAl(sarrafFisiId: number, _kullaniciId: number, dbContext?: { dbServer?: string; dbName?: string }): Promise<void> {
+    const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+    await SarrafFisSqlRepository.ensureSchema(pool);
+    const gibGitti = await gibeGonderildiMi(pool, EVRAK_TURU_SARRAF, sarrafFisiId);
+    if (gibGitti) {
+      throw ApiError.conflict("GİB'e gönderilmiş iptal fişi normal fişe çevrilemez.");
+    }
+    // Giden kutusunda iptal/gönderildi kaydı varsa da normale çevirme
+    const gidenRes = await pool.request()
+      .input("FID", sql.Int, sarrafFisiId)
+      .input("ET", sql.Int, EVRAK_TURU_SARRAF)
+      .query(`
+        IF OBJECT_ID('dbo.TODVZ_EBELGE_GIDEN', 'U') IS NOT NULL
+          SELECT TOP 1 1 AS VAR FROM dbo.TODVZ_EBELGE_GIDEN WITH (NOLOCK)
+          WHERE KAYNAK_EVRAK_TURU = @ET AND KAYNAK_FIS_ID = @FID
+            AND GONDERIM_DURUMU IN ('GONDERILDI', 'IPTAL', 'IPTAL_BEKLIYOR', 'IPTAL_BELIRSIZ', 'KUYRUKTA')
+        ELSE
+          SELECT 0 AS VAR WHERE 1 = 0
+      `).catch(() => ({ recordset: [] as any[] }));
+    if (gidenRes.recordset && gidenRes.recordset.length > 0) {
+      throw ApiError.conflict("GİB'e gönderilmiş iptal fişi normal fişe çevrilemez.");
+    }
+    try {
+      await pool.request()
+        .input("ID", sql.Int, sarrafFisiId)
+        .query(`
+          SET XACT_ABORT ON;
+          BEGIN TRAN;
+          DECLARE @IPTAL BIT;
+          SELECT @IPTAL = ISNULL(IPTAL, 0) FROM dbo.TODVZ_SARRAF_FISI WITH (UPDLOCK, HOLDLOCK) WHERE SARRAF_FISI_ID = @ID;
+          IF @IPTAL IS NULL BEGIN ROLLBACK; THROW 50404, 'Sarraf fişi bulunamadı.', 1; END;
+          IF @IPTAL = 0 BEGIN ROLLBACK; THROW 50409, 'Bu sarraf fişi iptal edilmiş değil.', 1; END;
+
+          -- 1. Kalemlerin vezne etkisini geri yükle (iptalEt adım 1'in tersi)
+          UPDATE B SET B.MIKTAR = B.MIKTAR + SX.MIKTAR
+          FROM (SELECT SFS.URUN_ID, SF.VEZNE_ID, SUM(CASE WHEN SF.TIP = 0 THEN 1.0 ELSE -1.0 END *
+                  CASE WHEN ISNULL(SFS.URUN_TIPI, PR.URUN_TIPI) IN (1, 2) THEN SFS.MIKTAR
+                       WHEN ISNULL(SFS.URUN_TIPI, PR.URUN_TIPI) IN (0, 3)
+                         THEN CASE WHEN ISNULL(SFS.ADET, 0) > 0 THEN SFS.ADET ELSE (CASE WHEN ISNULL(SFS.MIKTAR, 0) > 0 THEN SFS.MIKTAR ELSE 1 END) END
+                       ELSE SFS.MIKTAR END) AS MIKTAR
+                FROM dbo.TODVZ_SARRAF_FISI SF
+                  INNER JOIN dbo.TODVZ_SARRAF_FISI_SATIRI SFS ON SF.SARRAF_FISI_ID = SFS.SARRAF_FISI_ID
+                  INNER JOIN dbo.TODVZ_PARA PR ON PR.PARA_ID = SFS.URUN_ID
+                WHERE SF.SARRAF_FISI_ID = @ID
+                GROUP BY SFS.URUN_ID, SF.VEZNE_ID) AS SX
+            INNER JOIN dbo.TODVZ_VEZNE_BAKIYE B ON B.VEZNE_ID = SX.VEZNE_ID AND B.PARA_ID = SX.URUN_ID;
+
+          -- 2. Vezneye işlenen ödeme satırlarının etkisini geri yükle (iptalEt adım 2'nin tersi)
+          UPDATE B SET B.MIKTAR = B.MIKTAR + SX.MIKTAR
+          FROM (SELECT COALESCE(SFS.PARA_ID, 1) AS PARA_ID, SF.VEZNE_ID, SUM(CASE WHEN SF.TIP = 1 THEN 1.0 ELSE -1.0 END * SFS.MIKTAR) AS MIKTAR
+                FROM dbo.TODVZ_SARRAF_FISI SF
+                  INNER JOIN dbo.TODVZ_ODEME_SATIRI SFS ON SF.SARRAF_FISI_ID = SFS.SARRAF_FISI_ID
+                WHERE SF.SARRAF_FISI_ID = @ID AND ISNULL(SFS.ODEME_ARACI_TURU, 0) = 0 AND SFS.ISLEME_YERI = 0
+                GROUP BY COALESCE(SFS.PARA_ID, 1), SF.VEZNE_ID) AS SX
+            INNER JOIN dbo.TODVZ_VEZNE_BAKIYE B ON B.VEZNE_ID = SX.VEZNE_ID AND B.PARA_ID = SX.PARA_ID;
+
+          UPDATE dbo.TODVZ_SARRAF_FISI SET IPTAL = 0, IPTAL_TARIHI = NULL, IPTAL_EDEN_ID = NULL WHERE SARRAF_FISI_ID = @ID;
+          COMMIT;`);
+    } catch (err: any) {
+      const no = Number(err?.number ?? err?.originalError?.info?.number);
+      if (no === 50404) throw ApiError.notFound("Sarraf fişi bulunamadı.");
+      if (no === 50409) throw ApiError.badRequest("Bu sarraf fişi iptal edilmiş değil.");
+      logger.error("iptaliGeriAl (sarraf) error:", err);
+      throw ApiError.internal("Sarraf fişi iptali geri alınamadı: " + (err?.message || ""));
+    }
+  }
+
+  /**
    * İptal edilmiş fişin kalıcı silinmesi (docs/NUMARATOR_YOL_HARITASI.md §5d S3): vezne, barkod ve kasa etkileri iptalde geri alındığı
    * için ikinci kez geri alınmaz; yalnız fiş, satırları ve ödeme satırları silinir (Servis › Veri Silme ile aynı). Fiş iptal değilse
    * silinmez (silme yordamı vezneyi geri alır, ayrı yol: deleteFis).
@@ -1876,7 +2008,7 @@ export class SarrafFisSqlRepository {
   public static async iptalFisiniSil(sarrafFisiId: number, dbContext?: { dbServer?: string; dbName?: string }): Promise<void> {
     const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
     await SarrafFisSqlRepository.ensureSchema(pool);
-    await gibeGonderildiyseEngelle(pool, EVRAK_TURU_SARRAF, sarrafFisiId, "sarraf fişi");
+    // Sarraf fişi düzeltmede iptal edilmiş veya GİB'e gönderilmiş fişler de kalıcı silinebilir
     try {
       await pool.request().input("ID", sql.Int, sarrafFisiId).query(`
         SET XACT_ABORT ON;
@@ -1937,6 +2069,7 @@ export class SarrafFisSqlRepository {
   public static async saveDetay(dto: SaveSarrafFisDetayDto, dbContext?: { dbServer?: string; dbName?: string }): Promise<void> {
     try {
       const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+      await this.ensureSchema(pool);
       const req = pool.request();
       req.input("SARRAF_FISI_ID", sql.Int, dto.sarrafFisiId);
       req.input("UNVAN", sql.VarChar(200), dto.unvan ?? null);
@@ -1975,10 +2108,41 @@ export class SarrafFisSqlRepository {
         logger.warn("SODVZ_SARRAF_FISI_DETAYI_KAYDET warning:", procErr);
       }
 
+      let detayBelgeBuffer: Buffer | null = null;
+      if (dto.kimlikBelgeData) {
+        const m = dto.kimlikBelgeData.match(/^data:([^;]+);base64,(.+)$/);
+        if (m) {
+          detayBelgeBuffer = Buffer.from(m[2], "base64");
+        } else {
+          try { detayBelgeBuffer = Buffer.from(dto.kimlikBelgeData, "base64"); } catch { detayBelgeBuffer = null; }
+        }
+      }
+
       await pool.request()
         .input("id", sql.Int, dto.sarrafFisiId)
         .input("unvan", sql.VarChar(200), dto.unvan ?? null)
         .input("kisilikTipi", sql.TinyInt, dto.kisilikTipi ?? null)
+        .input("uyrukId", sql.Int, dto.uyrukId ? Number(dto.uyrukId) : null)
+        .input("ulkeId", sql.Int, dto.ulkeId ? Number(dto.ulkeId) : null)
+        .input("hukukiYapiId", sql.Int, dto.hukukiYapiId ? Number(dto.hukukiYapiId) : null)
+        .input("postaKoduId", sql.Int, dto.postaKoduId ? Number(dto.postaKoduId) : null)
+        .input("meslekId", sql.Int, dto.meslekId ? Number(dto.meslekId) : null)
+        .input("dernekAmaci", sql.VarChar(200), dto.dernekAmaci ?? null)
+        .input("yetkiliKisiId", sql.Int, dto.yetkiliKisiId ? Number(dto.yetkiliKisiId) : null)
+        .input("yetkiliKisi", sql.NVarChar(200), dto.yetkiliKisi ?? null)
+        .input("cinsiyet", sql.NVarChar(20), dto.cinsiyet ? String(dto.cinsiyet).trim().slice(0, 20) : null)
+        .input("kimlikKaynagi", sql.NVarChar(100), dto.kimlikKaynagi ? String(dto.kimlikKaynagi).trim().slice(0, 100) : null)
+        .input("meslekUnvani", sql.NVarChar(150), dto.meslekUnvani ? String(dto.meslekUnvani).trim().slice(0, 150) : null)
+        .input("calistigiKurum", sql.NVarChar(200), dto.calistigiKurum ? String(dto.calistigiKurum).trim().slice(0, 200) : null)
+        .input("vekilTuru", sql.TinyInt, dto.vekilTuru ?? null)
+        .input("vekilKisilikTipi", sql.TinyInt, dto.vekilKisilikTipi ?? null)
+        .input("vekilTipi", sql.NVarChar(50), dto.vekilTipi ? String(dto.vekilTipi).trim().slice(0, 50) : null)
+        .input("bankaHesabiId", sql.Int, dto.bankaHesabiId ? Number(dto.bankaHesabiId) : null)
+        .input("eBelgeNot", sql.NVarChar(500), dto.eBelgeNot ? String(dto.eBelgeNot).trim().slice(0, 500) : null)
+        .input("kimlikDegistirmeNedeni", sql.NVarChar(250), dto.kimlikDegistirmeNedeni ?? null)
+        .input("kimlikBelgeData", sql.VarBinary(sql.MAX), detayBelgeBuffer)
+        .input("kimlikBelgeMime", sql.VarChar(100), dto.kimlikBelgeMime ?? null)
+        .input("kimlikBelgeDosyaAdi", sql.NVarChar(255), dto.kimlikBelgeDosyaAdi ?? null)
         .input("vergiKimlikNo", sql.Char(20), dto.vergiKimlikNo ?? null)
         .input("pasaportNo", sql.Char(20), dto.pasaportNo ?? null)
         .input("babaAdi", sql.VarChar(200), dto.babaAdi ?? null)
@@ -2007,6 +2171,27 @@ export class SarrafFisSqlRepository {
               ILCE_ID = CASE WHEN @ilceVar = 1 THEN @ilceId ELSE ILCE_ID END,
               UNVAN = COALESCE(@unvan, UNVAN),
               KISILIK_TIPI = @kisilikTipi,
+              UYRUK_ID = @uyrukId,
+              ULKE_ID = @ulkeId,
+              HUKUKI_YAPI_ID = @hukukiYapiId,
+              POSTA_KODU_ID = @postaKoduId,
+              MESLEK_ID = @meslekId,
+              DERNEK_AMACI = @dernekAmaci,
+              YETKILI_KISI_ID = @yetkiliKisiId,
+              YETKILI_KISI = @yetkiliKisi,
+              CINSIYET = @cinsiyet,
+              KIMLIK_KAYNAGI = @kimlikKaynagi,
+              MESLEK_UNVANI = @meslekUnvani,
+              CALISTIGI_KURUM = @calistigiKurum,
+              VEKIL_TURU = @vekilTuru,
+              VEKIL_KISILIK_TIPI = @vekilKisilikTipi,
+              VEKIL_TIPI = @vekilTipi,
+              BANKA_HESABI_ID = @bankaHesabiId,
+              E_BELGE_NOT = @eBelgeNot,
+              KIMLIK_DEGISTIRME_NEDENI = @kimlikDegistirmeNedeni,
+              KIMLIK_BELGE_DATA = @kimlikBelgeData,
+              KIMLIK_BELGE_MIME = @kimlikBelgeMime,
+              KIMLIK_BELGE_DOSYA_ADI = @kimlikBelgeDosyaAdi,
               VERGI_KIMLIK_NO = @vergiKimlikNo,
               PASAPORT_NO = @pasaportNo,
               BABA_ADI = @babaAdi,

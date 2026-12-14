@@ -845,6 +845,30 @@ export const DovizFisiPage: React.FC = () => {
   const [detayIlceId, setDetayIlceId] = useState<number | null>(null);
   const [detayIl, setDetayIl] = useState<string>("");
   const [detayIlId, setDetayIlId] = useState<number | null>(null);
+  /** F8 Detay: İl, İlçe, Adres alanlarından yalnızca 1'i dolu diğer 2'si boşsa üçünü de o bilgiyle doldurur. */
+  const syncTekIlIlceAdres = (ilVal?: string, ilceVal?: string, adresVal?: string) => {
+    const ilT = (ilVal !== undefined ? ilVal : detayIl || "").trim();
+    const ilceT = (ilceVal !== undefined ? ilceVal : detayIlce || "").trim();
+    const adrT = (adresVal !== undefined ? adresVal : detayAdres || "").trim();
+    const doluSayisi = (ilT ? 1 : 0) + (ilceT ? 1 : 0) + (adrT ? 1 : 0);
+    if (doluSayisi !== 1) return;
+    const tek = ilT || ilceT || adrT;
+    const lk = lookupDataRef.current || lookupData;
+    if (!ilT) {
+      setDetayIl(tek);
+      const matchIl = lk.ilList.find((i) => i.ad.toLocaleLowerCase("tr-TR").trim() === tek.toLocaleLowerCase("tr-TR"));
+      if (matchIl) setDetayIlId(matchIl.id);
+    }
+    if (!ilceT) {
+      setDetayIlce(tek);
+      const ilceSrc = lk.ilceList?.length ? lk.ilceList : DEFAULT_ILCELER;
+      const matchIlce = ilceSrc.find((c) => c.ad.toLocaleLowerCase("tr-TR").trim() === tek.toLocaleLowerCase("tr-TR"));
+      if (matchIlce) setDetayIlceId(matchIlce.id);
+    }
+    if (!adrT) {
+      setDetayAdres(tek);
+    }
+  };
   const [detayEposta, setDetayEposta] = useState<string>("");
   const [detayTelefon, setDetayTelefon] = useState<string>("");
   const [detayVekil, setDetayVekil] = useState<string>("Yok");
@@ -3239,6 +3263,10 @@ export const DovizFisiPage: React.FC = () => {
       if (raw.postaKodu) setDetayPostaKodu(String(raw.postaKodu));
       if (raw.bankaHesabiId) setDetayBankaHesabiId(Number(raw.bankaHesabiId));
     }
+    const secilenIlTxt = raw?.il || (raw?.ilId ? lookupData.ilList.find((l) => l.id === Number(raw.ilId))?.ad : "") || result.il || "";
+    const secilenIlceTxt = raw?.ilce || (raw?.ilceId ? ((lookupData.ilceList?.length ? lookupData.ilceList : DEFAULT_ILCELER).find((c) => c.id === Number(raw.ilceId))?.ad) : "") || result.ilce || "";
+    const secilenAdresTxt = raw?.adres || result.adres || "";
+    syncTekIlIlceAdres(secilenIlTxt, secilenIlceTxt, secilenAdresTxt);
 
     // Eğer VKN varsa ve adres/detay eksikse arka planda GİB & adres sorgula
     const cleanVknForCheck = (result.vergiKimlikNo || (raw && raw.vergiKimlikNo) || "").replace(/\D/g, "");
@@ -3413,6 +3441,7 @@ export const DovizFisiPage: React.FC = () => {
       const ildeki = adaylar.filter((x) => ilKaydi && x.ustId === ilKaydi.id);
       setDetayIlce(gIlce);
       setDetayIlceId((ildeki.length === 1 ? ildeki[0] : adaylar.length === 1 ? adaylar[0] : undefined)?.id ?? null);
+      syncTekIlIlceAdres(gIl, gIlce, "");
       setNotification({
         type: s.ilIlceUyari ? "warning" : "success",
         message: `Müşteri adı GİB'den alındı: ${ad}${s.ilIlceUyari ? ` · ${s.ilIlceUyari}` : ""}`,
@@ -7934,15 +7963,15 @@ export const DovizFisiPage: React.FC = () => {
                     backgroundColor: activeFisThemeBg,
                   }}
                 >
-                  {/* Tarih / Saat */}
-                  <div className="d-flex flex-row align-items-center gap-1.5">
-                    <label
-                      className="small fw-semibold mb-0 text-nowrap"
-                      style={{ minWidth: "82px", width: "82px", flexShrink: 0, fontSize: "12.5px", color: "#334155" }}
-                    >
-                      Tarih / Saat
-                    </label>
-                    <div className="d-flex align-items-center gap-1 flex-grow-1" style={{ minWidth: 0 }}>
+                  {/* Tarih ve Saat (Ayrı ayrı alanlar) */}
+                  <div className="d-flex flex-row align-items-center gap-2">
+                    <div className="d-flex flex-row align-items-center gap-1.5">
+                      <label
+                        className="small fw-semibold mb-0 text-nowrap"
+                        style={{ minWidth: "42px", width: "42px", flexShrink: 0, fontSize: "12.5px", color: "#334155" }}
+                      >
+                        Tarih
+                      </label>
                       <Form.Control
                         type="date"
                         size="sm"
@@ -7953,9 +7982,17 @@ export const DovizFisiPage: React.FC = () => {
                           setTarih(e.target.value);
                         }}
                         className="font-monospace px-1.5 py-1"
-                        style={{ width: "120px", flexShrink: 0, height: "30px", fontSize: "12px", borderColor: "#cbd5e1" }}
+                        style={{ width: "122px", flexShrink: 0, height: "30px", fontSize: "12px", borderColor: "#cbd5e1" }}
                         title={kYetki.tarihDegistirme ? "Fiş Tarihi (Düzenlenebilir)" : "Tarih değiştirme yetkiniz yok"}
                       />
+                    </div>
+                    <div className="d-flex flex-row align-items-center gap-1.5">
+                      <label
+                        className="small fw-semibold mb-0 text-nowrap"
+                        style={{ fontSize: "12.5px", color: "#334155" }}
+                      >
+                        Saat
+                      </label>
                       <Form.Control
                         type="time"
                         size="sm"
@@ -7967,7 +8004,7 @@ export const DovizFisiPage: React.FC = () => {
                           setSaat(e.target.value);
                         }}
                         className="font-monospace text-center px-1 py-1"
-                        style={{ minWidth: "82px", width: "82px", flex: "0 0 82px", height: "30px", fontSize: "12px", borderColor: "#cbd5e1" }}
+                        style={{ minWidth: "84px", width: "84px", flex: "0 0 84px", height: "30px", fontSize: "12px", borderColor: "#cbd5e1" }}
                         title={kYetki.tarihDegistirme ? "İşlem Saati (Tıklayarak saat seçebilirsiniz)" : "Saat değiştirme yetkiniz yok"}
                       />
                     </div>
@@ -9937,6 +9974,7 @@ export const DovizFisiPage: React.FC = () => {
                   value={detayAdres}
                   maxLength={250}
                   onChange={(e) => setDetayAdres(e.target.value.slice(0, 250))}
+                  onBlur={() => syncTekIlIlceAdres()}
                 />
               </div>
 
@@ -10008,6 +10046,7 @@ export const DovizFisiPage: React.FC = () => {
                         setDetayIlceId(found ? found.id : undefined);
                       }
                     }}
+                    onBlur={() => syncTekIlIlceAdres()}
                   />
                   <Button
                     variant="outline-secondary"
@@ -10041,6 +10080,7 @@ export const DovizFisiPage: React.FC = () => {
                         setDetayIlId(matchIl ? matchIl.id : undefined);
                       }
                     }}
+                    onBlur={() => syncTekIlIlceAdres()}
                   />
                   <Button
                     variant="outline-secondary"
@@ -10310,7 +10350,10 @@ export const DovizFisiPage: React.FC = () => {
               variant="success"
               size="sm"
               className="d-flex align-items-center gap-1"
-              onClick={() => setShowDetayModal(false)}
+              onClick={() => {
+                syncTekIlIlceAdres();
+                setShowDetayModal(false);
+              }}
             >
               <IconCheck size={16} /> Tamam
             </Button>
@@ -10708,17 +10751,26 @@ export const DovizFisiPage: React.FC = () => {
           } else if (activeLookupType === "il") {
             setDetayIlId(it.id);
             setDetayIl(it.ad);
+            syncTekIlIlceAdres(it.ad, detayIlce, detayAdres);
           } else if (activeLookupType === "ilce") {
             setDetayIlceId(it.id);
             setDetayIlce(it.ad);
+            let resolvedIl = detayIl;
             if (it.ustId && !detayIlId) {
               setDetayIlId(it.ustId);
               const matchedIl = lookupData.ilList.find((l) => l.id === it.ustId);
-              if (matchedIl) setDetayIl(matchedIl.ad);
-              else if (it.ilAdi) setDetayIl(it.ilAdi);
+              if (matchedIl) {
+                setDetayIl(matchedIl.ad);
+                resolvedIl = matchedIl.ad;
+              } else if (it.ilAdi) {
+                setDetayIl(it.ilAdi);
+                resolvedIl = it.ilAdi;
+              }
             } else if (it.ilAdi && !detayIl) {
               setDetayIl(it.ilAdi);
+              resolvedIl = it.ilAdi;
             }
+            syncTekIlIlceAdres(resolvedIl, it.ad, detayAdres);
           } else if (activeLookupType === "postaKodu") {
             setDetayPostaKoduId(it.id);
             setDetayPostaKodu(it.kod || String(it.id));

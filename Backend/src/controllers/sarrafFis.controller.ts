@@ -8,7 +8,8 @@ import { bankaHesabiDenetle, sarrafKurDenetle, sarrafMilyemDenetle } from "../se
 import { notifyVezneBakiyeDegisti } from "../services/vezneEventService.js";
 import { fisDurbunFiltresiOku } from "../utils/fisDurbunFiltre.js";
 import { sarrafF1Kaydet, sarrafF10Kaydet } from "../services/sarrafF10Belge.js";
-import { KuyumFisIptalService } from "../services/kuyumFisIptal.service.js";
+import { KuyumFisIptalService, fisKilidiyle } from "../services/kuyumFisIptal.service.js";
+import { SarrafFisSqlRepository } from "../models/sarrafFisSql.repository.js";
 import { SarrafFisSilService, kaydirilmisNumarayiKoru } from "../services/sarrafFisSil.service.js";
 
 export const SarrafFisController = {
@@ -67,7 +68,7 @@ export const SarrafFisController = {
       if (!data) return res.status(404).json({ success: false, message: "Fiş bulunamadı" });
       // İptal işareti ve e-Belge kilidi (docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K13): ekran rozeti ve düzenleme kilidi
       const durum = await KuyumFisIptalService.ekranDurumu("sarraf", id, dbContext);
-      res.json({ success: true, data: { ...data, iptal: durum.iptal, ebelgeKilidi: durum.ebelgeKilidi } });
+      res.json({ success: true, data: { ...data, iptal: durum.iptal, ebelgeKilidi: durum.ebelgeKilidi, gibeGonderildi: durum.gibeGonderildi } });
     } catch (err) { next(err); }
   },
 
@@ -142,6 +143,20 @@ export const SarrafFisController = {
       const sonuc = await KuyumFisIptalService.iptalEt("sarraf", id, dbContext, kullaniciId);
       // iade bekleyen POS çekimi varsa ekran uyarır (POS K14); ebelgeIptal.mesaj ekranda gösterilir
       res.json({ success: true, data: sonuc, message: sonuc.ebelgeIptal.mesaj });
+    } catch (err) { next(err); }
+  },
+
+  /** Henüz GİB'e gönderilmemiş iptal fişini tekrar normal fişe çevirir */
+  async iptaliGeriAl(req: Request, res: Response, next: NextFunction) {
+    try {
+      const dbContext = SarrafFisController.getDbContext(req);
+      const id = Number(req.params.id);
+      const kullaniciId = Number(req.user?.userId || req.body?.kullaniciId || req.query.kullaniciId);
+      if (!id) return res.status(400).json({ success: false, message: "Geçersiz ID" });
+      await kayitErisimi(req, "sarraf", id, { isDelete: true });
+      await fisKilidiyle(dbContext, "sarraf", id, () => SarrafFisSqlRepository.iptaliGeriAl(id, kullaniciId, dbContext));
+      notifyVezneBakiyeDegisti({ type: "sarraf", id });
+      res.json({ success: true, message: "Fiş iptali geri alındı; fiş tekrar normal (aktif) duruma çevrildi." });
     } catch (err) { next(err); }
   },
 

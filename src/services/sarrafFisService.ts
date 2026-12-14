@@ -135,6 +135,14 @@ export interface SarrafFisModel {
   kimlikBelgeDosyaAdi?: string | null;
   dernekAmaci?: string | null;
   yetkiliKisiId?: number | null;
+  yetkiliKisi?: string | null;
+  cinsiyet?: string | null;
+  kimlikKaynagi?: string | null;
+  meslekUnvani?: string | null;
+  calistigiKurum?: string | null;
+  vekilTipi?: string | null;
+  bankaHesabiId?: number | null;
+  eBelgeNot?: string | null;
   kimlikGecerlilikTarihi?: string | null;
   masakListesindeVar?: boolean;
   bankaAciklama?: string | null;
@@ -208,6 +216,13 @@ export interface SaveSarrafFisPayload {
   kimlikBelgeDosyaAdi?: string | null;
   dernekAmaci?: string | null;
   yetkiliKisi?: string | null;
+  cinsiyet?: string | null;
+  kimlikKaynagi?: string | null;
+  meslekUnvani?: string | null;
+  calistigiKurum?: string | null;
+  vekilTipi?: string | null;
+  bankaHesabiId?: number | null;
+  eBelgeNot?: string | null;
   belgeTuru?: number;
   unvan?: string | null;
   favoriParaId?: number | null;
@@ -376,6 +391,13 @@ export class SarrafFisService {
       iadeBekleyenAdet: Number(d.iadeBekleyenAdet) || 0,
       iadeBekleyenTutar: Number(d.iadeBekleyenTutar) || 0,
     };
+  }
+
+  /** Henüz GİB'e gönderilmemiş iptal sarraf fişini tekrar normal (aktif) fişe çevirir */
+  static async iptaliGeriAl(id: number): Promise<{ message: string }> {
+    const res = await apiClient.post<any>(`/sarraf-fis/${id}/iptal-geri-al`);
+    notifyVezneBakiyeChanged({ type: "sarraf", id });
+    return { message: String(res?.message || "Fiş iptali geri alındı; fiş tekrar normal duruma çevrildi.") };
   }
 
   /**

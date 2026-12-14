@@ -133,8 +133,14 @@ export function iptalKarari(
     case "IPTAL_SURUYOR":
       return { is: "ENGEL", kod: 409, mesaj: `Fişin e-Belge iptal bildirimi zaten sürüyor${no}.` };
     case "DOGRULANMALI":
+      if (f.tur === "sarraf") {
+        return { is: "FIS", mesaj: `Fiş iptal edildi${no}.` };
+      }
       return { is: "ENGEL", kod: 409, mesaj: `e-Belge gönderim sonucu doğrulanmamış${no}; e-Belge › Kaynak ekranından kontrol edin. Fiş iptal edilmedi.` };
     case "ESKI":
+      if (f.tur === "sarraf") {
+        return { is: "FIS", mesaj: "Fiş iptal edildi." };
+      }
       return {
         is: "ENGEL",
         kod: 409,
@@ -151,6 +157,12 @@ export function iptalKarari(
         };
       }
       if (b.belgeTuru === "EGiderPusulasi") {
+        if (f.tur === "sarraf") {
+          return {
+            is: "FIS",
+            mesaj: `Fiş iptal edildi. e-Gider pusulası${no} için gerekirse entegratör portalından da iptal işlemi yapın.`,
+          };
+        }
         return {
           is: "ENGEL",
           kod: 400,
@@ -159,6 +171,9 @@ export function iptalKarari(
       }
       if (b.belgeTuru === "EIrsaliye") {
         return { is: "FIS", mesaj: `Fiş iptal edildi. e-İrsaliye${no} ICE üzerinden iptal edilemez; gerekirse GİB portalından işlem yapın.` };
+      }
+      if (f.tur === "sarraf") {
+        return { is: "FIS", mesaj: `Fiş iptal edildi${no}.` };
       }
       return { is: "ENGEL", kod: 400, mesaj: `Fişin ${belgeAdi(b.belgeTuru)} belgesi bu ekrandan iptal edilemez.` };
     }
@@ -260,11 +275,15 @@ export class KuyumFisIptalService {
     if (k) throw ApiError.conflict(k);
   }
 
-  /** Ekran için: iptal işareti ve kilit yazısı */
-  static async ekranDurumu(tur: KuyumTur, fisId: number, ctx?: DbContext): Promise<{ iptal: boolean; ebelgeKilidi: string | null }> {
+  /** Ekran için: iptal işareti, kilit yazısı ve GİB gönderim durumu */
+  static async ekranDurumu(tur: KuyumTur, fisId: number, ctx?: DbContext): Promise<{ iptal: boolean; ebelgeKilidi: string | null; gibeGonderildi: boolean }> {
     const f = await this.fis(tur, fisId, ctx);
-    if (!f) return { iptal: false, ebelgeKilidi: null };
-    return { iptal: f.iptal, ebelgeKilidi: f.iptal ? null : await this.kilit(tur, fisId, ctx) };
+    if (!f) return { iptal: false, ebelgeKilidi: null, gibeGonderildi: false };
+    const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
+    const gibGitti =
+      (await gibeGonderildiMi(pool, tur === "sarraf" ? EVRAK_TURU_SARRAF : EVRAK_TURU_PERAKENDE, fisId)) ||
+      ["IPTAL", "IPTAL_SURUYOR", "IPTAL_GEREK", "GONDERIM_SURUYOR", "ESKI"].includes(f.belge.hal);
+    return { iptal: f.iptal, ebelgeKilidi: f.iptal ? null : await this.kilit(tur, fisId, ctx), gibeGonderildi: gibGitti };
   }
 
   /** Fişi iptal eder. Ret ya da engelde hata fırlatır; fiş değişmez. */
