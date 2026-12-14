@@ -5,7 +5,9 @@ import { kullaniciYetkisi } from "../services/yetki/kullaniciYetkisi.js";
 import { bankaHesabiDenetle, sarrafKurDenetle, sarrafMilyemDenetle } from "../services/yetki/fisIcerikYetkisi.js";
 import { notifyVezneBakiyeDegisti } from "../services/vezneEventService.js";
 import { fisDurbunFiltresiOku } from "../utils/fisDurbunFiltre.js";
+import { sarrafF1Kaydet, sarrafF10Kaydet } from "../services/sarrafF10Belge.js";
 import { KuyumFisIptalService } from "../services/kuyumFisIptal.service.js";
+import { SarrafFisSilService, kaydirilmisNumarayiKoru } from "../services/sarrafFisSil.service.js";
 export const SarrafFisController = {
     getDbContext(req) {
         return {
@@ -119,8 +121,20 @@ export const SarrafFisController = {
             if (nolar) {
                 dto.seriNo = nolar.FIS_NO ?? null;
                 dto.fisNo = dto.belgeNo = dto.irsaliyeNo = nolar.IRSALIYE_NO ?? null;
+                delete dto.kayitliBelgeNo;
             }
-            const result = await SarrafFisService.saveFis(dto, dbContext);
+            else {
+                // Shift+F2 silmesi numarayı kaydırdıysa eski ekrandaki numara geri yazılmaz (docs/NUMARATOR_YOL_HARITASI.md §5d)
+                await kaydirilmisNumarayiKoru(dto, dbContext);
+            }
+            // Numara kararları yalnız sunucuda verilir
+            const { f10, ...kayit } = dto;
+            delete kayit.belgeNoKesin;
+            delete kayit.belgeNoBos;
+            delete kayit.gayriResmiNumara;
+            const result = f10 === true
+                ? await sarrafF10Kaydet(kayit, String(req.user?.username || req.user?.userId || "bilinmiyor"), dbContext)
+                : await sarrafF1Kaydet(kayit, dbContext);
             notifyVezneBakiyeDegisti({ type: "sarraf", id: result?.sarrafFisiId });
             res.json({ success: true, data: result });
         }
@@ -140,6 +154,23 @@ export const SarrafFisController = {
             const sonuc = await KuyumFisIptalService.iptalEt("sarraf", id, dbContext, kullaniciId);
             // iade bekleyen POS çekimi varsa ekran uyarır (POS K14); ebelgeIptal.mesaj ekranda gösterilir
             res.json({ success: true, data: sonuc, message: sonuc.ebelgeIptal.mesaj });
+        }
+        catch (err) {
+            next(err);
+        }
+    },
+    /** Shift+F2 (docs/NUMARATOR_YOL_HARITASI.md §5d): GİB'e gitmemiş fiş kalıcı silinir, sonraki gönderilmemiş fişlerin numarası kayar */
+    async kaliciSil(req, res, next) {
+        try {
+            const dbContext = SarrafFisController.getDbContext(req);
+            const id = Number(req.params.id);
+            const kullaniciId = Number(req.user?.userId || req.body?.kullaniciId || req.query.kullaniciId);
+            if (!id)
+                return res.status(400).json({ success: false, message: "Geçersiz ID" });
+            await kayitErisimi(req, "sarraf", id, { isDelete: true });
+            const sonuc = await SarrafFisSilService.sil(id, dbContext, kullaniciId);
+            notifyVezneBakiyeDegisti({ type: "sarraf", id });
+            res.json({ success: true, data: sonuc, message: sonuc.mesaj });
         }
         catch (err) {
             next(err);

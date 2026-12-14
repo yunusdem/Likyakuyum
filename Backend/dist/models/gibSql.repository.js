@@ -198,4 +198,15 @@ export class GibSqlRepository {
             logger.error(`[GIB] Sorgu kaydı yazılamadı: ${err?.message}`);
         }
     }
+    /**
+     * Ayarlar › GİB Sorgu Ayarları'nda kayıtlı şifrenin açılması: sorgu kaydına SONUC = 'SIFRE_GOR', NO boş, KAYNAK 'AYARLAR'
+     * satırı (yeni tablo / kolon yok). Şifre yazılmaz. Sorgu kaydından farkı: yazılamazsa hata fırlatır, şifre kayıtsız gösterilmez.
+     */
+    static async sifreGormeKaydi(ctx, kullanici) {
+        const pool = await this.havuz(ctx);
+        await pool
+            .request()
+            .input("kullanici", sql.NVarChar(100), (kullanici || "").slice(0, 100))
+            .query(`INSERT INTO dbo.TODVZ_GIB_VKN_SORGU_LOG (KULLANICI, NO, SONUC, KAYNAK) VALUES (@kullanici, '', 'SIFRE_GOR', 'AYARLAR')`);
+    }
 }

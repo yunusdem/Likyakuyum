@@ -1,5 +1,6 @@
 import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
+import { ebelgeNumaratorIlerlet } from "./ebelgeNumarator.js";
 import { getDbPool } from "../config/mssql.config.js";
 import { logger } from "../utils/logger.js";
 import { ApiError } from "../utils/ApiError.js";
@@ -737,6 +738,7 @@ export class EbelgeSqlRepository {
              @iceResponseCode, @iceResponseMesaj, @kaynakFisId, @xmlIcerik,
              @olusturan, GETDATE(), @gonderen, @gonderimTarihi)
         `);
+            await ebelgeNumaratorIlerlet(kayit.belgeTuru || "EFatura", kayit.belgeNo, dbContext);
         }
         catch (err) {
             // 2601/2627: benzersiz indeks ihlali → aynı fatura numarası zaten var
@@ -854,9 +856,13 @@ export class EbelgeSqlRepository {
               -- Tablo her veritabanında olmayabilir: dinamik SQL ile okunur
               IF @perakende = 1 AND OBJECT_ID('dbo.TODVZ_FATURA', 'U') IS NOT NULL
                 EXEC sp_executesql N'SELECT MAX(TRY_CAST(RIGHT([FATURA_NO], 9) AS BIGINT)) AS SIRA FROM [dbo].[TODVZ_FATURA] WHERE LEN([FATURA_NO]) = 16 AND LEFT([FATURA_NO], 7) = @o', N'@o VARCHAR(7)', @o = @onEk;
+              ELSE SELECT CAST(NULL AS BIGINT) AS SIRA;
+              -- Sarraf fişine F10'da ayrılmış numara (docs/NUMARATOR_YOL_HARITASI.md §5b). İlk hanesi Fiş Dizayn Tipi olan F1 numarası sayılmaz
+              IF @perakende = 1 AND OBJECT_ID('dbo.TODVZ_SARRAF_FISI', 'U') IS NOT NULL
+                EXEC sp_executesql N'SELECT MAX(TRY_CAST(RIGHT(RTRIM([IRSALIYE_NO]), 9) AS BIGINT)) AS SIRA FROM [dbo].[TODVZ_SARRAF_FISI] WHERE LEN([IRSALIYE_NO]) = 16 AND LEFT([IRSALIYE_NO], 7) = @o AND SUBSTRING([IRSALIYE_NO], 8, 1) = ''0''', N'@o VARCHAR(7)', @o = @onEk;
               ELSE SELECT CAST(NULL AS BIGINT) AS SIRA;`);
         const sets = res.recordsets;
-        return Math.max(Number(sets[0]?.[0]?.SIRA) || 0, Number(sets[1]?.[0]?.SIRA) || 0);
+        return Math.max(...[0, 1, 2].map((i) => Number(sets[i]?.[0]?.SIRA) || 0));
     }
     /** Bu hesaptan kesilmiş belgelerin serileri (fatura no önerisi için), ör. ["ABC", "EAR"] */
     static async gidenSerileri(belgeTuru, dbContext) {

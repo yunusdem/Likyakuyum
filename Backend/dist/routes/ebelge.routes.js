@@ -52,6 +52,7 @@ router.get("/mukellef", EbelgeController.mukellefSorgula);
 router.get("/nace", EbelgeController.naceListe);
 // Fatura serileri (docs/GIRIS_VE_EBELGE_DUZENLEME.md R3)
 router.get("/seri", EbelgeController.seriListe);
+router.get("/seri/numarator", EbelgeController.seriNumarator);
 router.get("/seri/ice-bul", authorizeRoles(UserRole.ADMIN, UserRole.MANAGER, UserRole.CASHIER), EbelgeController.seriIceBul);
 router.put("/seri", authorizeRoles(UserRole.ADMIN, UserRole.MANAGER, UserRole.CASHIER), EbelgeController.seriKaydet);
 router.put("/nace", authorizeRoles(UserRole.ADMIN, UserRole.MANAGER, UserRole.CASHIER), EbelgeController.naceKaydet);
@@ -83,6 +84,7 @@ router.post("/giden/:uuid/mail", authorizeRoles(UserRole.ADMIN, UserRole.MANAGER
 // Okuma ve doğrulama uçları — belge göndermez
 router.post("/irsaliye/dogrula", EbelgeController.irsaliyeDogrula);
 router.get("/irsaliye/mukellef", EbelgeController.irsaliyeMukellef);
+router.get("/irsaliye/sarraf/:id", EbelgeController.irsaliyeSarraf);
 router.get("/irsaliye/statu", EbelgeController.irsaliyeStatu);
 router.get("/irsaliye", EbelgeController.irsaliyeListe);
 router.get("/irsaliye/:ettn/pdf", EbelgeController.irsaliyePdf);

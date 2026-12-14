@@ -1,6 +1,7 @@
 import { hazirlikKumesi } from "../config/semaOnbellegi.js";
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
+import { ebelgeNumaratorleri, numaratorSirasi } from "./ebelgeNumarator.js";
 const hazirlanan = hazirlikKumesi();
 export class EbelgeSeriRepository {
     static async pool(ctx) {
@@ -34,6 +35,24 @@ export class EbelgeSeriRepository {
             .query(`SELECT RTRIM(BELGE_TURU) AS belgeTuru, RTRIM(SERI) AS seri, VARSAYILAN AS varsayilan
               FROM dbo.TODVZ_EBELGE_SERI WHERE @tur IS NULL OR BELGE_TURU = @tur ORDER BY BELGE_TURU, SIRA, ID`);
         return r.recordset.map((x) => ({ belgeTuru: x.belgeTuru, seri: x.seri, varsayilan: !!x.varsayilan }));
+    }
+    /**
+     * Numara vermede kullanılacak seriler. Ayarlar › Numaratörler'de bu tür tanımlıysa o seri varsayılandır; e-Belge Ayarları'ndaki
+     * seriler yalnız elle seçilebilen ek seri olarak kalır. Numaratör yoksa e-Belge Ayarları olduğu gibi geçerlidir.
+     */
+    static async gecerli(belgeTuru, ctx) {
+        const [ayar, numarator] = await Promise.all([this.listele(belgeTuru, ctx), ebelgeNumaratorleri(ctx)]);
+        const n = numarator.filter((x) => !belgeTuru || x.belgeTuru === belgeTuru);
+        return [
+            ...n.map((x) => ({ belgeTuru: x.belgeTuru, seri: x.seri, varsayilan: true, numarator: x })),
+            ...ayar
+                .filter((a) => !n.some((x) => x.belgeTuru === a.belgeTuru && x.seri === a.seri))
+                .map((a) => ({ ...a, varsayilan: a.varsayilan && !n.some((x) => x.belgeTuru === a.belgeTuru) })),
+        ];
+    }
+    /** Serinin numaratörden gelen en küçük sırası (numaratör yoksa 1) */
+    static enKucukSira(s, yil) {
+        return numaratorSirasi(s?.numarator, yil);
     }
     /** Listenin tamamını değiştirir (tek işlem içinde). */
     static async kaydet(liste, kullanici, ctx) {

@@ -182,7 +182,7 @@ const POS_YENIDEN_KAYIT_DK = 30;
  * düzeltmesi) yapılabilir. Silme ve başka kayıtların düzeltmesi yine kapalı (docs/POS_ENTEGRASYON_YOL_HARITASI.md K15, K29;
  * ortak alan denetimi 19.11.2026, #27). Süre sunucu saatiyle SQL'de ölçülür (sürücünün UTC çevrimine bağlı kalmaz).
  */
-async function posAkisiYenidenKayit(req, tur, id) {
+export async function posAkisiYenidenKayit(req, tur, id) {
     if (tur !== "sarraf" && tur !== "fatura")
         return false;
     const k = pozitif(id);

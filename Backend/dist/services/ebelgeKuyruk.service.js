@@ -17,6 +17,7 @@ import { toBase64 } from "./ice/ubl/invoiceBuilder.js";
 import { DestekOlay } from "./destek/destekOlay.js";
 import { kopyaKaydet } from "./firmaKlasoru.js";
 import { SilmeDuraklama } from "./servis/silmeDuraklama.js";
+import { ebelgeGorselleri } from "./belge/ebelgeGorsel.service.js";
 /** Kullanıcıya "Gönderildi" gösterilen, arka planda sonucu beklenen durumlar */
 export const ASKIDAKI_DURUMLAR = ["KUYRUKTA", "GONDERILIYOR", "BELIRSIZ", "ONAYLANIYOR"];
 const MAKS_DENEME = 5;
@@ -177,10 +178,11 @@ export const ADAPTORLER = {
         metod: "send_edoviz_basic",
         // XML saklanmaz; gönderim girdisi kuyruğa yazılır. Sahipsiz eski kayıt yalnızca sorgulanır.
         gonderilebilir: (_k, veri) => !!veri?.dovizGirdi,
-        async gonder(config, kayit, veri) {
+        async gonder(config, kayit, veri, ctx) {
             let sonuc;
             try {
-                sonuc = await sendEDoviz(config, veri.dovizGirdi);
+                // Firmanın logo / imza / kaşesi gönderim anında eklenir, kuyruğa yazılmaz (docs/EBELGE_LOGO_KASE_YOL_HARITASI.md)
+                sonuc = await sendEDoviz(config, { ...veri.dovizGirdi, gorseller: await ebelgeGorselleri(ctx) });
             }
             catch (e) {
                 // 2.0 ön kontrolü (GİB 30.11.2026 kuralları) ICE'ye gitmeden durdurdu: numara yanmadı, sonuç kesin.

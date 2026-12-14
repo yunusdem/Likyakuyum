@@ -249,11 +249,11 @@ export function perakendeKuyumGiderGirdisi(kaynak, secenek = {}) {
     };
 }
 /**
- * Perakende numaratörünün ön eki (P3): e-Belge Ayarları'ndaki varsayılan seri; yoksa eski ön ek.
+ * Perakende numarasının serisi (P3): geçerli seri (Numaratörler, yoksa e-Belge Ayarları); tanımlı değilse eski ön ek.
  * faturaTipi 0 → EGider, 1 → senaryoya göre EArsiv / EFatura.
  */
 export const perakendeSeriTuru = (faturaTipi, senaryo) => Number(faturaTipi) === 0 ? "EGider" : temiz(senaryo).toUpperCase() === "EARSIVFATURA" ? "EArsiv" : "EFatura";
-export const VARSAYILAN_ON_EK = { EGider: "GDR", EArsiv: "EAR", EFatura: "GIB" };
+export const VARSAYILAN_ON_EK = { EGider: "GDR", EArsiv: "EAR", EFatura: "GIB", EIrsaliye: "IRS" };
 export const perakendeOnEki = (faturaTipi, senaryo, varsayilanSeri) => {
     const tur = perakendeSeriTuru(faturaTipi, senaryo);
     const seri = temiz(varsayilanSeri).toUpperCase();

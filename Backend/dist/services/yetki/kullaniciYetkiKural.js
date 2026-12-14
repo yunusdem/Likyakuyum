@@ -92,7 +92,7 @@ export const yetkiProfilden = (u) => {
         yonetici: isAdmin,
         menu: { ...(u.menuPerms || (base ? base.menu : {})) },
         gosterimGunu: u.displayDays !== undefined ? Math.max(0, Math.trunc(sayi(u.displayDays))) : (base ? base.gosterimGunu : 0),
-        tarihDegistirme: true, // T1: kartın hasDateChangePerm değeri okunmaz
+        tarihDegistirme: u.hasDateChangePerm !== undefined ? evet(u.hasDateChangePerm) : (base ? base.tarihDegistirme : false),
         fisNoDegistirme: u.hasSlipNoChangePerm !== undefined ? evet(u.hasSlipNoChangePerm) : (base ? base.fisNoDegistirme : false),
         tutarDegistirme: u.hasSlipAmountChangePerm !== undefined ? evet(u.hasSlipAmountChangePerm) : (base ? base.tutarDegistirme : false),
         bankaHesabiSecme: u.hasSlipBankAccountPerm !== undefined ? evet(u.hasSlipBankAccountPerm) : (base ? base.bankaHesabiSecme : false),
@@ -115,6 +115,7 @@ export const yetkiProfilden = (u) => {
         sapmaUyarisiYok: evet(u.noDeviationWarning),
         masakUyarisi: evet(u.hasMasakWarning),
         calismaAlani: evet(u.hasWorkspacePerm),
+        ozelMaddeler: ozelMaddelerKodlardan(Array.isArray(u.gorunumKapali) ? u.gorunumKapali : []),
     };
 };
 /** TODVZ_KULLANICI satırı → yetki (sunucu). Yönetici yalnız kartta Sistem Yöneticisi olandır. */
@@ -141,7 +142,7 @@ export const yetkiSatirdan = (r) => {
             techOps: r.TEKNIK_ISLEMLER_YETKISI ?? (yonetici ? "Tam Yetki" : null),
         },
         gosterimGunu: Math.max(0, Math.trunc(sayi(r.FIS_GOSTERME_GUN_SAYISI))),
-        tarihDegistirme: true, // T1: TARIH_DEGISTIRME_YETKISI okunmaz
+        tarihDegistirme: evet(r.TARIH_DEGISTIRME_YETKISI),
         fisNoDegistirme: evet(r.FIS_NO_DEGISTIRME_YETKISI) || yonetici,
         tutarDegistirme: evet(r.FIS_TUTAR_DEGISTIRME_YETKISI) || yonetici,
         bankaHesabiSecme: evet(r.FIS_BANKA_HESABI_SECME_YETKISI) || yonetici,
@@ -247,6 +248,30 @@ export const BAGLI_MADDELER = {
         T: "kur:A", U: "kur:B", "Ü": "kur:C", V: "kur:D", Y: "kur:E", Z: "kur:F", W: "kur:G",
     },
 };
+/**
+ * Kendi kutusuyla açılıp kapanan maddeler (docs/SARRAF_GERI_BILDIRIM_1312.md K4). Eski programla ortak harf kolonu 16 harfle
+ * dolu olduğundan seçim kullanıcı görünümü tablosunda (TODVZ_KULLANICI_GORUNUM) saklanır: kapalı = maddenin modül kodu (sayfa
+ * ve üst çubuk kısayolu da kapanır), açık = "izin:" kodu. İkisi de yoksa madde BAGLI_MADDELER'deki maddeye uyar (eski davranış;
+ * mevcut kullanıcılarda yetki kendiliğinden genişlemez). Açıkken bağlı madde kapalı olsa da açıktır (bağımsız).
+ */
+export const AYRI_MADDELER = [
+    { anahtar: "vezne:R", kapaliKod: "vezne:hizli-satis/sarraf", acikKod: "izin:vezne/hizli-satis/sarraf" },
+];
+export const AYRI_MADDE_KODLARI = AYRI_MADDELER.flatMap((m) => [m.kapaliKod, m.acikKod]);
+/** Görünüm kodlarından ayrı maddelerin durumu (yalnız kaydı olanlar) */
+export const ozelMaddelerKodlardan = (kodlar) => {
+    const k = new Set(kodlar);
+    const sonuc = {};
+    for (const m of AYRI_MADDELER) {
+        if (k.has(m.acikKod))
+            sonuc[m.anahtar] = true;
+        else if (k.has(m.kapaliKod))
+            sonuc[m.anahtar] = false;
+    }
+    return sonuc;
+};
+/** Ayrı maddelerin durumundan görünüm kodları (undefined: kayıt yok, bağlı maddeye uyar) */
+export const ozelMaddeKodlari = (durum) => AYRI_MADDELER.flatMap((m) => (durum[m.anahtar] === true ? [m.acikKod] : durum[m.anahtar] === false ? [m.kapaliKod] : []));
 /** Yalnız yöneticiye açık ana menüler (eski programda harfi yok): Y7 */
 export const YALNIZ_YONETICI_MENULERI = ["mobil"];
 /** Bağlı maddenin ekranda yazımı: "M" → "M", "kur:A" → "Kur › A" */
@@ -272,6 +297,9 @@ export const menuMaddesiAcik = (y, anaKey, harf) => {
     const a = ANA_MENULER[anaKey];
     if (!a?.alan || !harf)
         return true;
+    const ozel = y.ozelMaddeler?.[`${anaKey}:${harf}`];
+    if (ozel !== undefined)
+        return ozel;
     const bag = BAGLI_MADDELER[anaKey]?.[harf];
     if (bag?.includes(":")) {
         const [digerAna, digerHarf] = bag.split(":");

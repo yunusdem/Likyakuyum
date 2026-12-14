@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { escapeXml } from "../ice.client.js";
 import { ApiError } from "../../../utils/ApiError.js";
 import { tutarYaziyla } from "../../ebelgeKaynakPdf.js";
+import { genelXsltUyarla, gorselVarMi, xsltGorselEkle, xsltMetni } from "../../belge/ebelgeGorselXslt.js";
 /* ==========================================================================
    Kuyum görünüm şablonu (docs/EBANKA_FATURALANDIRMA_YOL_HARITASI.md EF19, U7): Kütükçü düzeni.
    Backend/belge/xslt/kuyumFatura.xslt (src ve dist aynı derinlikte; belge klasörü exe paketine de kopyalanır).
@@ -27,16 +28,30 @@ export const kuyumXslt = () => {
     kuyumXsltBase64 = icerik.toString("base64");
     return kuyumXsltBase64;
 };
-const gorunumEkiXml = (uuid, tarih, belgeNo) => `<cac:AdditionalDocumentReference>` +
-    `<cbc:ID>${escapeXml(uuid)}</cbc:ID>` +
-    `<cbc:IssueDate>${escapeXml(tarih)}</cbc:IssueDate>` +
-    `<cbc:DocumentType>XSLT</cbc:DocumentType>` +
-    `<cac:Attachment>` +
-    `<cbc:EmbeddedDocumentBinaryObject characterSetCode="UTF-8" encodingCode="Base64" filename="${escapeXml(belgeNo)}.xslt" mimeCode="application/xml">` +
-    kuyumXslt() +
-    `</cbc:EmbeddedDocumentBinaryObject>` +
-    `</cac:Attachment>` +
-    `</cac:AdditionalDocumentReference>`;
+/**
+ * Görünüm şablonunun Base64'ü: firmanın logo / imza / kaşesi şablona gömülür (docs/EBELGE_LOGO_KASE_YOL_HARITASI.md).
+ * KUYUM: kuyumFatura.xslt; GENEL: GİB genel e-Fatura şablonu (genelFatura.xslt) — bulunamazsa boş (ek konmaz, ICE görünümü).
+ */
+const gorunumBase64 = (gorunum, gorseller) => {
+    if (gorunum === "KUYUM") {
+        if (!gorselVarMi(gorseller))
+            return kuyumXslt();
+        return Buffer.from(xsltGorselEkle(Buffer.from(kuyumXslt(), "base64").toString("utf8"), "KUYUM", gorseller), "utf8").toString("base64");
+    }
+    const metin = xsltMetni("genelFatura.xslt");
+    return metin ? Buffer.from(xsltGorselEkle(genelXsltUyarla(metin), "GENEL", gorseller), "utf8").toString("base64") : "";
+};
+const gorunumEkiXml = (uuid, tarih, belgeNo, b64) => !b64 ? "" :
+    `<cac:AdditionalDocumentReference>` +
+        `<cbc:ID>${escapeXml(uuid)}</cbc:ID>` +
+        `<cbc:IssueDate>${escapeXml(tarih)}</cbc:IssueDate>` +
+        `<cbc:DocumentType>XSLT</cbc:DocumentType>` +
+        `<cac:Attachment>` +
+        `<cbc:EmbeddedDocumentBinaryObject characterSetCode="UTF-8" encodingCode="Base64" filename="${escapeXml(belgeNo)}.xslt" mimeCode="application/xml">` +
+        b64 +
+        `</cbc:EmbeddedDocumentBinaryObject>` +
+        `</cac:Attachment>` +
+        `</cac:AdditionalDocumentReference>`;
 /** Yatırım teşvik belgesi (YTB No / Tarihi) isteyen tipler. */
 export const ytbTipiMi = (t) => t === "YTBSATIS" || t === "YTBISTISNA" || t === "YTBIADE";
 /** İade niteliğindeki tipler: dayanak fatura (`cac:BillingReference`) zorunludur. */
@@ -657,6 +672,8 @@ export const buildInvoiceXml = (girdi) => {
     const paraBirimi = (girdi.paraBirimi || "TRY").toUpperCase();
     const tarih = girdi.tarih?.trim() || bugun();
     const saat = girdi.saat?.trim() || simdi();
+    // Görünüm şablonu: verilmemişse göndericinin e-Belge görseli varsa GİB genel şablonu (logo / imza / kaşe basılsın diye)
+    const gorunum = girdi.gorunum ?? (gorselVarMi(girdi.gonderici?.gorseller) ? "GENEL" : undefined);
     // Kuyum görünümünde yazıyla tutar notu yoksa eklenir (elle kesilen fatura; şablon "YALNIZ" ile başlayan notu basar)
     const notlar = [...(girdi.notlar || [])];
     if (girdi.gorunum === "KUYUM" && !notlar.some((n) => /^\s*YALNIZ/.test(n || ""))) {
@@ -721,7 +738,7 @@ export const buildInvoiceXml = (girdi) => {
         (girdi.senaryo === "EARSIVFATURA" && girdi.earsiv?.gonderimSekli
             ? belgeReferansXml("cac:AdditionalDocumentReference", { no: girdi.earsiv.gonderimSekli, tarih, tur: "GONDERIMSEKLI" })
             : "") +
-        (girdi.gorunum === "KUYUM" ? gorunumEkiXml(uuid, tarih, girdi.belgeNo.trim()) : "") +
+        (gorunum ? gorunumEkiXml(uuid, tarih, girdi.belgeNo.trim(), gorunumBase64(gorunum, girdi.gonderici.gorseller)) : "") +
         `<cac:AccountingSupplierParty>${partyXml(girdi.gonderici)}</cac:AccountingSupplierParty>` +
         `<cac:AccountingCustomerParty>${partyXml(girdi.alici)}</cac:AccountingCustomerParty>` +
         // UBL-TR sequence: AccountingCustomerParty → BuyerCustomerParty → ... → TaxRepresentativeParty → Delivery

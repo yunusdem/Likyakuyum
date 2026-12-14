@@ -11,6 +11,7 @@ import { EbelgeKodRepository } from "../models/ebelgeKod.repository.js";
 import { EbelgeTaslakRepository } from "../models/ebelgeTaslak.repository.js";
 import { EbelgeNaceRepository } from "../models/ebelgeNace.repository.js";
 import { EbelgeSeriRepository } from "../models/ebelgeSeri.repository.js";
+import { SERI_BELGE_TURLERI, ebelgeNumaratorleri } from "../models/ebelgeNumarator.js";
 import { ebelgeNaceKaydetSchema, ebelgeSeriKaydetSchema } from "../schemas/ebelge.schema.js";
 import { EbelgeKnskRepository, KNSK_UYARI_GUN } from "../models/ebelgeKnsk.repository.js";
 import { ebelgeKnskVknSchema, ebelgeKnskListeSchema, ebelgeKnskOnaySchema } from "../schemas/ebelge.schema.js";
@@ -370,14 +371,18 @@ export class EbelgeController {
     static faturaNoOnerileri = asyncHandler(async (req, res) => {
         const belgeTuru = String(req.query.belgeTuru || "").trim();
         // EGider: e-Gider elle giriş ekranının numara önerisi (docs/E_GIDER_YOL_HARITASI.md K11)
-        if (belgeTuru !== "EFatura" && belgeTuru !== "EArsiv" && belgeTuru !== "EGider") {
-            throw ApiError.badRequest("Belge türü EFatura, EArsiv ya da EGider olmalıdır.");
+        if (belgeTuru !== "EFatura" && belgeTuru !== "EArsiv" && belgeTuru !== "EGider" && belgeTuru !== "EIrsaliye") {
+            throw ApiError.badRequest("Belge türü EFatura, EArsiv, EGider ya da EIrsaliye olmalıdır.");
         }
         const yil = Number(req.query.yil) || new Date().getFullYear();
         if (!Number.isInteger(yil) || yil < 2000 || yil > 2100)
             throw ApiError.badRequest("Yıl geçersiz.");
         const sonuc = await EbelgeService.faturaNoOnerileri(belgeTuru, yil, EbelgeController.getDbContext(req));
         return ApiResponse.ok(res, "Fatura no önerileri getirildi.", sonuc);
+    });
+    /** GET /api/v1/e-belge/seri/numarator — Ayarlar › Numaratörler'deki e-Belge serileri (esas olan; docs/NUMARATOR_YOL_HARITASI.md N1) */
+    static seriNumarator = asyncHandler(async (req, res) => {
+        return ApiResponse.ok(res, "Numaratör serileri listelendi.", await ebelgeNumaratorleri(EbelgeController.getDbContext(req)));
     });
     /** GET /api/v1/e-belge/seri — ayarlarda tanımlı seriler */
     static seriListe = asyncHandler(async (req, res) => {
@@ -392,7 +397,7 @@ export class EbelgeController {
         const anahtarlar = liste.map((s) => `${s.belgeTuru}:${s.seri}`);
         if (new Set(anahtarlar).size !== anahtarlar.length)
             throw ApiError.badRequest("Aynı seri aynı türde iki kez girilmiş.");
-        for (const tur of ["EFatura", "EArsiv", "EGider"]) {
+        for (const tur of SERI_BELGE_TURLERI) {
             const turdekiler = liste.filter((s) => s.belgeTuru === tur);
             const varsayilanSayisi = turdekiler.filter((s) => s.varsayilan).length;
             if (varsayilanSayisi > 1)
@@ -630,9 +635,20 @@ export class EbelgeController {
         if (!parsed.success) {
             throw ApiError.badRequest("İrsaliye bilgileri geçersiz.", parsed.error.format());
         }
-        const { onizleme, ...girdi } = parsed.data;
-        const sonuc = await EbelgeService.irsaliyeGonder(girdi, EbelgeController.getKullanici(req), EbelgeController.getDbContext(req));
+        const { onizleme, sarrafFisId, ...girdi } = parsed.data;
+        const kullanici = EbelgeController.getKullanici(req);
+        const ctx = EbelgeController.getDbContext(req);
+        const sonuc = sarrafFisId
+            ? await EbelgeKaynakService.sarrafIrsaliyeGonder(sarrafFisId, girdi, kullanici, ctx)
+            : await EbelgeService.irsaliyeGonder(girdi, kullanici, ctx);
         return ApiResponse.created(res, "e-İrsaliye GİB'e gönderildi.", sonuc);
+    });
+    /** GET /api/v1/e-belge/irsaliye/sarraf/:id — sarraf satış fişinin alıcı ve mal bilgileri */
+    static irsaliyeSarraf = asyncHandler(async (req, res) => {
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0)
+            throw ApiError.badRequest("Fiş kimliği geçersiz.");
+        return ApiResponse.ok(res, "Fiş bilgileri getirildi.", await EbelgeKaynakService.sarrafIrsaliyeBilgisi(id, EbelgeController.getDbContext(req)));
     });
     /**
      * GET /api/v1/e-belge/irsaliye/mukellef?vkn=

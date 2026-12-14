@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { escapeXml } from "../ice.client.js";
 import { ApiError } from "../../../utils/ApiError.js";
 import { kimlikSemasi } from "./invoiceBuilder.js";
+import { gorselVarMi, xsltGorselEkle } from "../../belge/ebelgeGorselXslt.js";
 /**
  * e-Gider Pusulası üreteci — Faz 8d.
  *
@@ -89,8 +90,8 @@ const etiket = (ad, deger) => {
 
    GİB kılavuzu §3.1.13: AdditionalDocumentReference içinde Base64 XSLT eki ZORUNLU (1…n).
    Ek yokken ICE belgeyi açamıyor: "Invoice Serializer Error … geçerli bir Base-64 dizesi değil"
-   (ilk gerçek gönderim, 27.10.2026). Dosya GİB paketindeki giderPusulasi.xslt'nin değişmemiş
-   kopyasıdır: Backend/belge/xslt/ (src ve dist aynı derinlikte, yol ikisinde de tutar;
+   (ilk gerçek gönderim, 27.10.2026). Dosya GİB paketindeki giderPusulasi.xslt'nin kopyasıdır; ICE'de
+   boşluk kaybı, tek ad ve saat biçimi için küçük değişiklikler dosyanın başındaki notta: Backend/belge/xslt/ (src ve dist aynı derinlikte, yol ikisinde de tutar;
    belge klasörü exe paketine de kopyalanır).
    ========================================================================== */
 const XSLT_YOLU = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../belge/xslt/giderPusulasi.xslt");
@@ -129,13 +130,20 @@ export const giderPusulasiXsltBase64 = () => {
     xsltBase64 = Buffer.from(xsltFaturaKokuneUyarla(icerik.toString("utf8")), "utf8").toString("base64");
     return xsltBase64;
 };
+/**
+ * Şablon + firmanın logo / imza / kaşesi (docs/EBELGE_LOGO_KASE_YOL_HARITASI.md): görsel yoksa önbellekteki şablon aynen;
+ * varsa şablon metnine gömülüp yeniden kodlanır. GİB dosyası diskte değişmez.
+ */
+const giderXsltGorselli = (gorseller) => gorselVarMi(gorseller)
+    ? Buffer.from(xsltGorselEkle(Buffer.from(giderPusulasiXsltBase64(), "base64").toString("utf8"), "GIDER", gorseller), "utf8").toString("base64")
+    : giderPusulasiXsltBase64();
 /** GİB örneğindeki biçim: ID = ETTN, dosya adı = belge no */
-const xsltEkiXml = (uuid, tarih, belgeNo) => `<cac:AdditionalDocumentReference>` +
+const xsltEkiXml = (uuid, tarih, belgeNo, gorseller) => `<cac:AdditionalDocumentReference>` +
     `<cbc:ID>${escapeXml(uuid)}</cbc:ID>` +
     `<cbc:IssueDate>${escapeXml(tarih)}</cbc:IssueDate>` +
     `<cac:Attachment>` +
     `<cbc:EmbeddedDocumentBinaryObject characterSetCode="UTF-8" encodingCode="Base64" filename="${escapeXml(belgeNo)}.xslt" mimeCode="application/xml">` +
-    giderPusulasiXsltBase64() +
+    giderXsltGorselli(gorseller) +
     `</cbc:EmbeddedDocumentBinaryObject>` +
     `</cac:Attachment>` +
     `</cac:AdditionalDocumentReference>`;
@@ -394,7 +402,7 @@ export const buildGiderPusulasiXml = (girdi) => {
             ? billingReferenceXml(girdi.iadeDayanak)
             : "") +
         // GİB örneklerindeki sıra: BillingReference → AdditionalDocumentReference → (Signature, ICE) → AccountingSupplierParty
-        xsltEkiXml(uuid, tarih, belgeNo) +
+        xsltEkiXml(uuid, tarih, belgeNo, girdi.gonderici?.gorseller) +
         `<cac:AccountingSupplierParty>${partyXml(girdi.gonderici)}</cac:AccountingSupplierParty>` +
         `<cac:AccountingCustomerParty>${aliciPartyXml(girdi.alici, girdi.iadeKanali)}</cac:AccountingCustomerParty>` +
         (girdi.belgeTipi === "IADE" && girdi.kargo ? deliveryXml(girdi.kargo) : "") +

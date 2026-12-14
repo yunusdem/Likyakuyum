@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { escapeXml } from "../ice.client.js";
 import { ApiError } from "../../../utils/ApiError.js";
 import { tutarYaziyla } from "../../ebelgeKaynakPdf.js";
+import { gorselVarMi, xsltGorselEkle } from "../../belge/ebelgeGorselXslt.js";
 /**
  * e-Döviz ve Kıymetli Maden Alım Satım Belgesi UBL (CreditNote) üreticisi — GİB paket v1.3 (docs/ice/gib-edoviz-v13 örnekleri,
  * docs/EDOVIZ_SURUM2_YOL_HARITASI.md K11).
@@ -20,7 +21,8 @@ const xsltOnbellek = new Map();
 /**
  * GİB paketindeki alim.xslt / satim.xslt'nin kopyaları (Backend/belge/xslt), Base64. Değişiklik yalnız kıymetli maden satırları:
  * miktar CreditNoteLine/CreditedQuantity'den küsuratıyla ve birimiyle ("2,5 gr (24 Ayar Gram Altın)"), birim fiyat
- * CreditNoteLine/Price'tan TL (satır yoksa GİB'in eski hesabı); "(ADET)" etiketten kalktı. Döviz belgesinin görünümü aynen GİB'in.
+ * CreditNoteLine/Price'tan TL (satır yoksa GİB'in eski hesabı); "(ADET)" etiketten kalktı; ICE'de boşluk kaybı ve tek ad için küçük değişiklikler dosyanın başındaki notta.
+ * Döviz belgesinin görünümü aynen GİB'in.
  */
 export const edovizXsltBase64 = (alim) => {
     const ad = alim ? "edovizAlim.xslt" : "edovizSatim.xslt";
@@ -41,6 +43,10 @@ export const edovizXsltBase64 = (alim) => {
     xsltOnbellek.set(ad, b64);
     return b64;
 };
+/** Şablon + firmanın logo / imza / kaşesi (docs/EBELGE_LOGO_KASE_YOL_HARITASI.md); görsel yoksa şablon aynen */
+export const edovizXsltGorselli = (alim, gorseller) => gorselVarMi(gorseller)
+    ? Buffer.from(xsltGorselEkle(Buffer.from(edovizXsltBase64(alim), "base64").toString("utf8"), "EDOVIZ", gorseller), "utf8").toString("base64")
+    : edovizXsltBase64(alim);
 const e = escapeXml;
 const dolu = (v) => v !== undefined && v !== null && String(v).trim() !== "";
 const tutar = (n) => (Math.round(Number(n) * 100) / 100).toFixed(2);
@@ -165,7 +171,7 @@ export const edovizUblXml = (g, s) => {
     const xslt = `<cac:AdditionalDocumentReference><cbc:ID>${e(g.uuid)}</cbc:ID><cbc:IssueDate>${e(tarih)}</cbc:IssueDate>` +
         `<cbc:DocumentType>XSLT</cbc:DocumentType><cac:Attachment>` +
         `<cbc:EmbeddedDocumentBinaryObject mimeCode="application/xml" encodingCode="Base64" characterSetCode="UTF-8" filename="${e(belgeNo)}.xslt">` +
-        (s.xsltBase64 ?? edovizXsltBase64(s.alim)) +
+        (s.xsltBase64 ?? edovizXsltGorselli(s.alim, g.gorseller)) +
         `</cbc:EmbeddedDocumentBinaryObject></cac:Attachment></cac:AdditionalDocumentReference>`;
     const istatistik = dolu(g.istatistikNo) ? ekBelgeXml(String(g.istatistikNo).trim(), tarih, "ISTATISTIKNO") : "";
     const eb = g.ekBilgiler;

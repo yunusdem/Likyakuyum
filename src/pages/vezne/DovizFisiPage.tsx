@@ -709,6 +709,7 @@ export const DovizFisiPage: React.FC = () => {
     const d = new Date();
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   });
+  const manualTimeEditedRef = useRef<boolean>(false);
 
   // Empty inputs by default
   const [seriNo, setSeriNo] = useState<string>("");
@@ -1303,6 +1304,7 @@ export const DovizFisiPage: React.FC = () => {
     const now = new Date();
     setTarih(yerelGun(now));
     setSaat(`${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`);
+    manualTimeEditedRef.current = false;
     setSeriNo("");
     setBelgeNo("");
     resetNumbersFlagRef.current = false;
@@ -1714,6 +1716,7 @@ export const DovizFisiPage: React.FC = () => {
       setTip(fis.tip);
       setTarih(fis.tarih ? fis.tarih.split("T")[0] : yerelGun());
       setSaat(fis.zaman || "17:50");
+      manualTimeEditedRef.current = false;
       setSeriNo(fis.seriNo || "");
       setBelgeNo(fis.belgeNo || "");
       resetNumbersFlagRef.current = false;
@@ -5256,11 +5259,10 @@ export const DovizFisiPage: React.FC = () => {
         return liveTarih;
       };
 
-      // Gezinmeyle açılmış kayıtlı fiş Kayıt ekranında da kendi tarih/saatini korur (bugüne kayıyor, tarih yetkisi
-      // olmayana 403 dönüyordu); yalnız yeni fiş anlık tarih alır
-      const kayitliFis = isDuzeltmeMode || !!fisId;
-      const finalTarih = kayitliFis ? formatIsoDate(tarih) : liveTarih;
-      const finalZaman = (kayitliFis ? (saat || liveSaat) : liveSaat).trim().slice(0, 8);
+      // Gezinmeyle açılmış kayıtlı fiş veya elle tarih/saat değiştirilmiş yeni fiş kendi tarih/saatini korur
+      const useFormTime = isDuzeltmeMode || !!fisId || manualTimeEditedRef.current;
+      const finalTarih = useFormTime ? formatIsoDate(tarih) : liveTarih;
+      const finalZaman = (useFormTime ? (saat || liveSaat) : liveSaat).trim().slice(0, 8);
 
         // Arbitraj Satırları (TODVZ_FIS_ARBITRAJ tablosu için ayrılmış liste)
         const rawArb = (savedArbitrajInfo?.result?.allLines && savedArbitrajInfo.result.allLines.length > 0)
@@ -6025,8 +6027,11 @@ export const DovizFisiPage: React.FC = () => {
       const sonT = isAlis ? totalT - totalM : totalT + totalM;
 
       const now = new Date();
-      const finalTarih = yerelGun(now);
-      const finalZaman = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      const arbLiveTarih = yerelGun(now);
+      const arbLiveSaat = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      const useArbFormTime = isDuzeltmeMode || !!fisId || manualTimeEditedRef.current;
+      const finalTarih = useArbFormTime ? (tarih || arbLiveTarih) : arbLiveTarih;
+      const finalZaman = (useArbFormTime ? (saat || arbLiveSaat) : arbLiveSaat).trim().slice(0, 8);
 
       let effectiveMainFisId: number | undefined = (fisId && fisId > 0) ? fisId : undefined;
 
@@ -6958,8 +6963,11 @@ export const DovizFisiPage: React.FC = () => {
       const sonT = isAlis ? totalT - totalM : totalT + totalM;
 
       const now = new Date();
-      const finalTarih = yerelGun(now);
-      const finalZaman = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      const arbLiveTarih = yerelGun(now);
+      const arbLiveSaat = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      const useArbFormTime = isDuzeltmeMode || !!fisId || manualTimeEditedRef.current;
+      const finalTarih = useArbFormTime ? (tarih || arbLiveTarih) : arbLiveTarih;
+      const finalZaman = (useArbFormTime ? (saat || arbLiveSaat) : arbLiveSaat).trim().slice(0, 8);
 
       const snapshot = {
         fisId: fisId || savedArbitrajInfo?.fisId || undefined,
@@ -7938,23 +7946,29 @@ export const DovizFisiPage: React.FC = () => {
                       <Form.Control
                         type="date"
                         size="sm"
-                        disabled={!isDuzeltmeMode || isLocked || !kYetki.tarihDegistirme}
+                        disabled={isLocked || !kYetki.tarihDegistirme}
                         value={tarih}
-                        onChange={(e) => setTarih(e.target.value)}
-                        className={`font-monospace px-1.5 py-1 ${!isDuzeltmeMode ? "bg-light text-muted" : ""}`}
+                        onChange={(e) => {
+                          manualTimeEditedRef.current = true;
+                          setTarih(e.target.value);
+                        }}
+                        className="font-monospace px-1.5 py-1"
                         style={{ width: "120px", flexShrink: 0, height: "30px", fontSize: "12px", borderColor: "#cbd5e1" }}
-                        title={!isDuzeltmeMode ? "Kayıt anında otomatik (anlık) tarih alınır" : "Fiş Tarihi (Düzenlenebilir)"}
+                        title={kYetki.tarihDegistirme ? "Fiş Tarihi (Düzenlenebilir)" : "Tarih değiştirme yetkiniz yok"}
                       />
                       <Form.Control
-                        type="text"
+                        type="time"
                         size="sm"
                         autoComplete="off"
-                        disabled={!isDuzeltmeMode || isLocked || !kYetki.tarihDegistirme}
-                        value={saat}
-                        onChange={(e) => setSaat(e.target.value)}
-                        className={`font-monospace text-center px-1 py-1 ${!isDuzeltmeMode ? "bg-light text-muted" : ""}`}
-                        style={{ minWidth: "68px", width: "68px", flex: "0 0 68px", height: "30px", fontSize: "12px", borderColor: "#cbd5e1" }}
-                        title={!isDuzeltmeMode ? "Kayıt anında otomatik (anlık) saat alınır" : "İşlem Saati (SS:DD - Düzenlenebilir)"}
+                        disabled={isLocked || !kYetki.tarihDegistirme}
+                        value={saat ? saat.slice(0, 5) : ""}
+                        onChange={(e) => {
+                          manualTimeEditedRef.current = true;
+                          setSaat(e.target.value);
+                        }}
+                        className="font-monospace text-center px-1 py-1"
+                        style={{ minWidth: "82px", width: "82px", flex: "0 0 82px", height: "30px", fontSize: "12px", borderColor: "#cbd5e1" }}
+                        title={kYetki.tarihDegistirme ? "İşlem Saati (Tıklayarak saat seçebilirsiniz)" : "Saat değiştirme yetkiniz yok"}
                       />
                     </div>
                   </div>
