@@ -10875,6 +10875,41 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
                   {/* Belge No */}
                   <div className="d-flex align-items-center gap-1">
+                    <label style={{ width: 55, minWidth: 55, fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap" }} className="mb-0 text-secondary">Belge No</label>
+                    <Form.Control
+                      ref={belgeNoRef}
+                      size="sm"
+                      maxLength={20}
+                      placeholder="Otomatik"
+                      title="Belge No (Boş bırakılırsa numaratörden otomatik atanır)"
+                      value={fisNo}
+                      onChange={(e) => setFisNo(e.target.value)}
+                      onBlur={() => {
+                        if (isDuzeltmeMode && fisNo.trim()) {
+                          const bUpper = fisNo.trim().toUpperCase();
+                          const found = fisList.find((f: any) => (f.belgeNo || "").trim().toUpperCase() === bUpper || (f.fisNo || "").trim().toUpperCase() === bUpper || (f.seriNo || "").trim().toUpperCase() === bUpper);
+                          if (found) loadFisById(found.sarrafFisiId);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && isDuzeltmeMode && fisNo.trim()) {
+                          const bUpper = fisNo.trim().toUpperCase();
+                          const found = fisList.find((f: any) => (f.belgeNo || "").trim().toUpperCase() === bUpper || (f.fisNo || "").trim().toUpperCase() === bUpper || (f.seriNo || "").trim().toUpperCase() === bUpper);
+                          if (found) {
+                            loadFisById(found.sarrafFisiId);
+                            return;
+                          }
+                        }
+                        handleHeaderKeyDown(e, "belgeNo");
+                      }}
+                      className="font-monospace"
+                      // 16 haneli e-Belge numarası (ABC2026000000001) rahat sığar; 1366 ekranda sol menü açıkken satır taşmaz (K8)
+                      style={{ width: "calc(18ch + 20px)" }}
+                    />
+                  </div>
+
+                  {/* İstatistik */}
+                  <div className="d-flex align-items-center gap-1">
                     <label style={{ width: 55, minWidth: 55, fontSize: "12px", fontWeight: 600 }} className="mb-0 text-secondary">İstatistik</label>
                     <InputGroup size="sm" style={{ width: "135px" }}>
                       <Form.Control
