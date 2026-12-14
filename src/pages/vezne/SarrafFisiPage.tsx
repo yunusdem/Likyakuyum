@@ -9,7 +9,7 @@ import { PosKarti, usePosTahsilat } from "../../components/pos/PosTahsilat";
 import { Card, Row, Col, Form, Button, Table, Badge, Alert, InputGroup, Modal, Spinner, Dropdown } from "react-bootstrap";
 import {
   IconCheck, IconBinoculars, IconAlertTriangle, IconPlus, IconShieldExclamation, IconShieldCheck, IconPrinter, IconClock, IconCoins, IconUsers, IconBuildingBank, IconBuildingStore,
-  IconRefresh, IconFileText, IconBan,
+  IconRefresh, IconFileText, IconBan, IconTrash,
 } from "@tabler/icons-react";
 import ERPToolbar from "../../components/common/ERPToolbar";
 import { SayfaCikisUyarisiModal, useSayfaCikisUyarisi } from "../../components/common/SayfaCikisUyarisiModal";
@@ -9773,11 +9773,15 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         hideSave={isRecordLockedByUser || Boolean(ebelgeKilidi)}
         onSearch={isDuzeltmeMode ? handleOpenFisModal : undefined}
         onDetailSearch={openDetayModal}
-        onDelete={isDuzeltmeMode && fisId && !isRecordLockedByUser && !fisIptal ? () => setShowDeleteConfirm(true) : undefined}
+        onDelete={
+          isDuzeltmeMode && fisId && !isRecordLockedByUser
+            ? () => (fisIptal ? kaliciSilmeyiAc() : setShowDeleteConfirm(true))
+            : undefined
+        }
         hideSearch={!isDuzeltmeMode}
-        hideDelete={!isDuzeltmeMode || !fisId || isRecordLockedByUser || fisIptal}
-        deleteTitle="Fişi İptal Et (GİB'e gitmemiş fişi kalıcı silmek: Shift+F2)"
-        deleteIcon={<IconBan size={20} color="#dc2626" stroke={2} />}
+        hideDelete={!isDuzeltmeMode || !fisId || isRecordLockedByUser}
+        deleteTitle={fisIptal ? "İptal Edilmiş Fişi Kalıcı Sil (Shift+F2)" : "Fişi İptal Et (Kalıcı silmek: Shift+F2)"}
+        deleteIcon={fisIptal ? <IconTrash size={20} color="#dc2626" stroke={2} /> : <IconBan size={20} color="#dc2626" stroke={2} />}
         hideNavigation={!isDuzeltmeMode}
         onFirst={isDuzeltmeMode ? handleFirst : undefined}
         onPrev={isDuzeltmeMode ? handlePrev : undefined}
