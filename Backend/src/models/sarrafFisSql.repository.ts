@@ -20,7 +20,7 @@ export const SARRAF_DURBUN_KOLONLARI: FisDurbunKolonlari = {
     "(SELECT TOP 1 DC.KOD FROM [dbo].[TODVZ_CARI_KART] DC WHERE DC.CARI_KART_ID = SF.CARI_KART_ID)",
   ],
   tutar: "(SELECT ISNULL(SUM(DS.TUTAR), 0) FROM [dbo].[TODVZ_SARRAF_FISI_SATIRI] DS WHERE DS.SARRAF_FISI_ID = SF.SARRAF_FISI_ID)",
-  belgeNo: ["SF.FIS_NO", "CAST(SF.SARRAF_FISI_ID AS varchar(20))"],
+  belgeNo: ["SF.IRSALIYE_NO", "SF.FIS_NO", "CAST(SF.SARRAF_FISI_ID AS varchar(20))"],
 };
 
 export interface SarrafFisSatiriDto {
@@ -202,6 +202,8 @@ export interface SaveSarrafFisDetayDto {
 export interface SarrafFisListItem {
   sarrafFisiId: number;
   fisNo: string;
+  seriNo?: string;
+  belgeNo?: string;
   tarih: string;
   tip: number;
   tipLabel: string;
@@ -312,7 +314,11 @@ export class SarrafFisSqlRepository {
       await this.ensureSchema(pool); // IPTAL kolonu (göç 056)
       let query = `
         SELECT TOP (@limit)
-          SF.SARRAF_FISI_ID AS sarrafFisiId, ISNULL(RTRIM(SF.FIS_NO),'') AS fisNo, CAST(ISNULL(SF.IPTAL,0) AS int) AS iptal,
+          SF.SARRAF_FISI_ID AS sarrafFisiId,
+          ISNULL(RTRIM(SF.FIS_NO),'') AS fisNo,
+          ISNULL(RTRIM(SF.FIS_NO),'') AS seriNo,
+          ISNULL(RTRIM(SF.IRSALIYE_NO),'') AS belgeNo,
+          CAST(ISNULL(SF.IPTAL,0) AS int) AS iptal,
           CONVERT(varchar(10),SF.TARIH,120) AS tarih, SF.TIP AS tip,
           CASE SF.TIP WHEN 0 THEN N'Alış' ELSE N'Satış' END AS tipLabel,
           ISNULL(SF.UNVAN,N'İsim beyan edilmemiştir') AS unvan,
@@ -326,7 +332,7 @@ export class SarrafFisSqlRepository {
       const req = pool.request().input("limit", sql.Int, filters.limit || 200);
       if (filters.vezneId && filters.vezneId > 0) { query += " AND SF.VEZNE_ID = @vezneId"; req.input("vezneId", sql.Int, filters.vezneId); }
       if (filters.tip !== undefined && filters.tip !== null) { query += " AND SF.TIP = @tip"; req.input("tip", sql.TinyInt, filters.tip); }
-      if (filters.search) { query += " AND (SF.FIS_NO LIKE @search OR SF.UNVAN LIKE @search)"; req.input("search", sql.VarChar(200), `%${filters.search}%`); }
+      if (filters.search) { query += " AND (SF.FIS_NO LIKE @search OR SF.IRSALIYE_NO LIKE @search OR SF.UNVAN LIKE @search)"; req.input("search", sql.VarChar(200), `%${filters.search}%`); }
       // Kullanıcının işlem gösterme sınırı (docs/YETKI_VE_VEZNE_YOL_HARITASI.md §4.2)
       if (filters.baslangic) { query += " AND SF.TARIH >= CAST(@bas AS date)"; req.input("bas", sql.VarChar(10), filters.baslangic); }
       if (filters.onlyOwnRecords && filters.userId) {
@@ -343,7 +349,11 @@ export class SarrafFisSqlRepository {
       query += " ORDER BY SF.TARIH DESC, SF.SARRAF_FISI_ID DESC";
       const result = await req.query(query);
       return (result.recordset || []).map((r: any) => ({
-        sarrafFisiId: r.sarrafFisiId, fisNo: (r.fisNo || "").trim(), tarih: r.tarih || "",
+        sarrafFisiId: r.sarrafFisiId,
+        fisNo: (r.fisNo || "").trim(),
+        seriNo: (r.seriNo || r.fisNo || "").trim(),
+        belgeNo: (r.belgeNo || "").trim(),
+        tarih: r.tarih || "",
         tip: r.tip, tipLabel: r.tipLabel || "", unvan: r.unvan || "",
         altinHasKuru: Number(r.altinHasKuru) || 0, vezneId: r.vezneId,
         vezneKod: (r.vezneKod || "").trim(), eklemeZamani: r.eklemeZamani ? String(r.eklemeZamani) : undefined,

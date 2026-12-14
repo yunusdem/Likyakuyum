@@ -49,6 +49,8 @@ export interface OdemeSatiriItem {
 export interface SarrafFisListItem {
   sarrafFisiId: number;
   fisNo: string;
+  seriNo?: string;
+  belgeNo?: string;
   tarih: string;
   tip: number;
   tipLabel: string;

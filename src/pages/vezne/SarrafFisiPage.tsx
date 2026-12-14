@@ -9941,7 +9941,8 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
   // LookupModal columns
   const fisColumns: LookupColumn<SarrafFisListItem>[] = [
-    { header: "Belge No", render: (i) => i.fisNo },
+    { header: "Seri No", render: (i) => <span className="font-monospace">{i.seriNo || i.fisNo || "-"}</span>, width: "130px" },
+    { header: "Belge No", render: (i) => <span className="font-monospace">{i.belgeNo || "-"}</span>, width: "155px" },
     { header: "Tarih", render: (i) => i.tarih, width: "100px" },
     { header: "Tip", render: (i) => (i.iptal ? <Badge bg="danger" title="İptal edilmiş fiş">İPTAL</Badge> : <Badge bg={i.tip === 0 ? "primary" : "success"}>{i.tipLabel}</Badge>), width: "60px" },
     { header: "Müşteri", render: (i) => i.unvan },
@@ -12997,22 +12998,6 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                         <span className="fw-bold text-dark">{fisIptal && fisGibeGonderildi ? "İptal (GİB)" : "İptal Et"}</span>
                       </span>
                     )}
-                    <span
-                      className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
-                      style={{
-                        fontSize: "11.5px",
-                        cursor: !fisId || isRecordLockedByUser || isSiliniyor ? "not-allowed" : "pointer",
-                        opacity: !fisId || isRecordLockedByUser || isSiliniyor ? 0.55 : 1,
-                      }}
-                      onClick={() => {
-                        if (!fisId || isRecordLockedByUser || isSiliniyor) return;
-                        kaliciSilmeyiAc();
-                      }}
-                      title="Sarraf fişini kalıcı sil (Shift+F2)"
-                    >
-                      <Badge bg="danger" className="px-1.5 py-0.5" style={{ fontSize: "10.5px" }}>Shift+F2</Badge>
-                      <span className="fw-bold text-danger">Fişi Sil</span>
-                    </span>
                   </>
                 )}
                 <span
@@ -13257,12 +13242,12 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         getir={durbunFisGetir}
         kesmeSirasi={sarrafDurbunYeniOnce}
         sunucuArama
-        searchPlaceholder="Fiş no veya ünvan ile arayın..."
+        searchPlaceholder="Seri no, belge no veya ünvan ile arayın..."
         alanlar={{ tarih: true, vezne: true, urun: true, tip: true, cari: true, tutar: true, belgeNo: true }}
         vezneler={vezneList.map((v) => ({ deger: String(v.id), ad: `${v.kod} - ${v.ad}` }))}
         urunler={urunList.map((u) => ({ deger: String(u.paraId || u.id), ad: `${u.kod} - ${u.ad}` }))}
         tipler={[{ deger: "0", ad: "Alış" }, { deger: "1", ad: "Satış" }]}
-        etiketler={{ urun: "Altın / ürün", tutar: "Satır tutarı toplamı", belgeNo: "Fiş no" }}
+        etiketler={{ urun: "Altın / ürün", tutar: "Satır tutarı toplamı", belgeNo: "Seri / Belge no" }}
         onSelect={(item) => {
           setShowFisModal(false);
           const foundIdx = fisList.findIndex((f) => Number(f.sarrafFisiId) === Number(item.sarrafFisiId));
