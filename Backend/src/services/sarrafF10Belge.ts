@@ -91,19 +91,67 @@ const fisYili = (tarih: unknown): number => {
 /**
  * F1 kaydı (e-Belge sorgusuz): belge no'yu eski numaratör yordamından alır ve fişi ayrı adımda yazar; arada Shift+F2 silmesi numaraları
  * kaydırırsa aynı numara iki fişe düşebilir. F10 ve silmeyle aynı sırada çalışır (docs/NUMARATOR_YOL_HARITASI.md §5d).
+ * Mobil onay bunu kullanır; Sarraf fişi ekranının F1'i ve Hızlı Satış sarrafF1BelgeTuruKaydet'i.
  */
 export function sarrafF1Kaydet(dto: SaveSarrafFisDto, ctx?: Baglam) {
   return sirayla(ctx, () => SarrafFisSqlRepository.saveFis(dto, ctx));
 }
 
+/** Cari kartta e-Fatura posta kutusu yazılı mı (docs/KAYNAK_BELGE_TURU_FILTRE.md B3) */
+async function cariEfaturaMi(cariKartId: unknown, ctx?: Baglam): Promise<boolean> {
+  const id = Number(cariKartId) || 0;
+  if (!id) return false;
+  const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
+  const r = await pool.request().input("id", sql.Int, id)
+    .query(`SELECT TOP 1 1 V FROM dbo.TODVZ_CARI_KART WHERE CARI_KART_ID=@id AND NULLIF(RTRIM(E_FATURA_POSTA_KUTUSU),'') IS NOT NULL`);
+  return r.recordset.length > 0;
+}
+
+/**
+ * Fişe kaydedilen Belge Türü'nden alıcının e-Fatura mükellefiyeti (B2, B3): ekrandaki GİB sorgusu mükellefte Belge Türü'nü e-Fatura (1)
+ * yapar. Nihai tüketici hiçbir zaman mükellef değildir; e-İrsaliye (2) seçiliyse cari kartın e-Fatura posta kutusuna bakılır.
+ * Kaynak listesinin türü (ebelgeKaynak.repository list) aynı kuralla.
+ */
+export async function kayitliMukellefMi(dto: Pick<SaveSarrafFisDto, "vergiKimlikNo" | "belgeTuru" | "cariKartId">, ctx?: Baglam): Promise<boolean> {
+  if (sarrafAliciVkn({ VERGI_KIMLIK_NO: dto.vergiKimlikNo ?? null }) === NIHAI_TUKETICI) return false;
+  const belgeTuru = Number(dto.belgeTuru) || 0;
+  if (belgeTuru === BELGE_TURU_EFATURA) return true;
+  return belgeTuru === BELGE_TURU_EIRSALIYE ? cariEfaturaMi(dto.cariKartId, ctx) : false;
+}
+
+const verilenNo = (dto: SaveSarrafFisDto) => dto.resetNumbers ? "" : String(dto.belgeNo || dto.irsaliyeNo || "").trim().toUpperCase();
+
+/** F10 ile F1'in ortak kayıt sonucu: kayıt + fişe yazılan Belge Türü + e-Belge sonucu */
+const kaydedici = (dto: SaveSarrafFisDto, ctx?: Baglam) => async (ek: Partial<SaveSarrafFisDto>, eBelge: SarrafF10Sonucu) => {
+  const r = await SarrafFisSqlRepository.saveFis({ ...dto, ...ek }, ctx);
+  return { ...r, belgeTuru: Number(ek.belgeTuru ?? dto.belgeTuru) || 0, eBelge };
+};
+const BOS_NUMARA: Partial<SaveSarrafFisDto> = { belgeNo: null, irsaliyeNo: null, fisNo: null };
+
+/**
+ * Sarraf fişi ekranının F1'i ve Hızlı Satış (docs/KAYNAK_BELGE_TURU_FILTRE.md B6): belge no, fişteki Belge Türü'ne göre (GİB sorgusunun
+ * kayıtlı sonucu) F10 ile aynı seriden ve aynı numara ayırmayla verilir; canlı mükellef sorgusu yapılmaz. Kaynak listesinde görünen numara
+ * gönderimde değişmez. Eski yol (kayıt yordamının numarası) kalır: gayri resmi istatistik, e-Belge bağlantısı olmayan ya da entegratörü
+ * kurulu olmayan firma, belge no'su boş kaydedilmiş fişin düzeltmesi (saveFis boş bırakır).
+ */
+export async function sarrafF1BelgeTuruKaydet(dto: SaveSarrafFisDto, ctx?: Baglam) {
+  const verilen = verilenNo(dto);
+  if (await gayriResmiMi(dto, ctx)) return sarrafF1Kaydet(dto, ctx);
+  const baglanti = await EbelgeSqlRepository.getConnectionConfig(ctx).catch(() => null);
+  if (!baglanti) return sarrafF1Kaydet(dto, ctx);
+  if (!verilen && Number(dto.sarrafFisiId) > 0 && !dto.resetNumbers) {
+    const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
+    const k = await pool.request().input("id", sql.Int, Number(dto.sarrafFisiId))
+      .query(`SELECT RTRIM(ISNULL(IRSALIYE_NO,'')) B FROM dbo.TODVZ_SARRAF_FISI WHERE SARRAF_FISI_ID=@id`);
+    if (k.recordset.length > 0 && !k.recordset[0].B) return sarrafF1Kaydet(dto, ctx);
+  }
+  return mukellefiyeteGoreKaydet(dto, verilen, await kayitliMukellefMi(dto, ctx), kaydedici(dto, ctx), ctx);
+}
+
 export async function sarrafF10Kaydet(dto: SaveSarrafFisDto, kullanici: string, ctx?: Baglam) {
-  const alis = Number(dto.tip) === 0;
-  const verilen = dto.resetNumbers ? "" : String(dto.belgeNo || dto.irsaliyeNo || "").trim().toUpperCase();
-  const kaydet = async (ek: Partial<SaveSarrafFisDto>, eBelge: SarrafF10Sonucu) => {
-    const r = await SarrafFisSqlRepository.saveFis({ ...dto, ...ek }, ctx);
-    return { ...r, belgeTuru: Number(ek.belgeTuru ?? dto.belgeTuru) || 0, eBelge };
-  };
-  const bos: Partial<SaveSarrafFisDto> = { belgeNo: null, irsaliyeNo: null, fisNo: null };
+  const verilen = verilenNo(dto);
+  const kaydet = kaydedici(dto, ctx);
+  const bos = BOS_NUMARA;
 
   if (await gayriResmiMi(dto, ctx)) {
     const eNumara = verilen && (await kendiSerimizden(verilen, ["EFatura", "EArsiv", "EGider", "EIrsaliye"], ctx));
@@ -125,7 +173,14 @@ export async function sarrafF10Kaydet(dto: SaveSarrafFisDto, kullanici: string, 
     }
     mukellef = s.mukellefMi;
   }
+  return mukellefiyeteGoreKaydet(dto, verilen, mukellef, kaydet, ctx);
+}
 
+/** F10 ve F1'in ortak numara adımı: mükellefiyet bilindikten sonra (F10 canlı sorgu, F1 fişteki Belge Türü) */
+async function mukellefiyeteGoreKaydet(dto: SaveSarrafFisDto, verilen: string, mukellef: boolean,
+  kaydet: ReturnType<typeof kaydedici>, ctx?: Baglam) {
+  const alis = Number(dto.tip) === 0;
+  const bos = BOS_NUMARA;
   if (alis && mukellef) {
     // Faturayı müşteri keser: gider pusulası numarası harcanmaz, elle yazılmış fatura numarası korunur
     const elle = verilen && !(await kendiSerimizden(verilen, ["EGider"], ctx)) ? verilen : null;

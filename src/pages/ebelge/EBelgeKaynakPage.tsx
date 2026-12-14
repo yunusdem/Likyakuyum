@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Badge, Button, Card, Form, Modal, Table } from "react-bootstrap";
 import { Link, useSearchParams } from "react-router-dom";
-import { EbelgeKaynakDetay, EbelgeKaynakSatiri, ebelgeService, ebelgeTutar } from "../../services/ebelgeService";
+import { EbelgeKaynakBelgeTuru, EbelgeKaynakDetay, EbelgeKaynakSatiri, ebelgeService, ebelgeTutar } from "../../services/ebelgeService";
 import { BelgeService } from "../../services/belgeService";
 import { useUrunOzellikleri } from "../../hooks/useUrunOzellikleri";
 import './ebelgeKaynak.css';
@@ -17,8 +17,18 @@ const KAYNAK_SECENEKLERI: { deger: Exclude<Kaynak, ''>; ad: string; grup: 'sarra
   { deger: 'PERAKENDE_SATIS', ad: 'Perakende Satış', grup: 'perakende' }, { deger: 'PERAKENDE_ALIS', ad: 'Perakende Alış (e-Gider)', grup: 'perakende' },
   { deger: 'TICARI_SATIS', ad: 'Ticari Satış', grup: 'ticari' },
 ];
+// Belge türü süzgeci (docs/KAYNAK_BELGE_TURU_FILTRE.md B1): türü taşıyan fiş grubu lisansta yoksa seçenek gösterilmez
+const BELGE_TURU_SECENEKLERI: { deger: EbelgeKaynakBelgeTuru; ad: string; gruplar: ('sarraf' | 'doviz' | 'perakende' | 'ticari')[] }[] = [
+  { deger: 'EFATURA', ad: 'e-Fatura', gruplar: ['sarraf', 'perakende', 'ticari'] }, { deger: 'EARSIV', ad: 'e-Arşiv', gruplar: ['sarraf', 'perakende', 'ticari'] },
+  { deger: 'EIRSALIYE', ad: 'e-İrsaliye', gruplar: ['sarraf'] }, { deger: 'EGIDER', ad: 'e-Gider Pusulası', gruplar: ['sarraf', 'perakende'] },
+  { deger: 'EDOVIZ', ad: 'e-Döviz', gruplar: ['doviz'] },
+];
+/** Satırın belge numarası; numarası olmayan (gönderimde verilecek) satırda "—" (B5) */
+const noYaz = (k: { belgeNo?: string | null }) => String(k.belgeNo || '').trim() || '—';
 
 const key = (k: { evrakTuru: number; belgeId: number; belgeTuru: number; belgeNo?: string }) => `${k.evrakTuru}:${k.belgeId}:${k.belgeTuru}${k.evrakTuru === 99 && k.belgeNo ? ':' + k.belgeNo.trim() : ''}`;
+// Aynı belge listede birden çok satırla gelebilir (döviz fişinin para satırları aynı belge no'yu taşır): belge bir kez sayılır ve gönderilir
+const tekil = <T extends Parameters<typeof key>[0]>(l: T[]) => l.filter((k, i) => l.findIndex(x => key(x) === key(k)) === i);
 const turAdi = (k: { kaynak?: string; belgeTuru: number }) =>
   k.kaynak === 'DOVIZ' ? 'e-Döviz'
     // Perakende fişi (docs/PERAKENDE_EBELGE_YOL_HARITASI.md): belgeTuru = fiş tipi
@@ -96,6 +106,8 @@ const gonderSonucu = (durum?: string) => durum === 'IPTAL' ? 'İptal edildi' : d
 export default function EBelgeKaynakPage() {
   const ozellik = useUrunOzellikleri();
   const secenekler = KAYNAK_SECENEKLERI.filter(s => ozellik[s.grup]);
+  const turSecenekleri = BELGE_TURU_SECENEKLERI.filter(s => s.gruplar.some(g => ozellik[g]));
+  const [eBelgeTuru, setEBelgeTuru] = useState<'' | EbelgeKaynakBelgeTuru>('');
   // "Tümü" seçiliyken sunucu yalnız lisanstaki fiş gruplarını listeler; hepsi açıksa parametre gönderilmez
   const gruplar = (['sarraf', 'doviz', 'perakende', 'ticari'] as const).filter(g => ozellik[g]);
   const [kayitlar, setKayitlar] = useState<EbelgeKaynakSatiri[]>([]);
@@ -117,7 +129,7 @@ export default function EBelgeKaynakPage() {
   const [dovizTipi, setDovizTipi] = useState(''); const [listelendi, setListelendi] = useState(false);
   const [sonuclar, setSonuclar] = useState<Record<string, { no: string; durum: string; mesaj: string }>>({});
   const [detay, setDetay] = useState<EbelgeKaynakDetay | null>(null);
-  const [pdf, setPdf] = useState<{ url: string; no: string; html?: string | null } | null>(null);
+  const [pdf, setPdf] = useState<{ url: string; no: string; baslik?: string; html?: string | null } | null>(null);
   const requestId = useRef(0);
   // ?sec=<evrakTuru>:<belgeId>: mutabakattan gelinen fiş listede bulunup seçili gelir (bir kez)
   const pSec = /^\d+:\d+$/.test(parametreler.get('sec') || '') ? parametreler.get('sec')! : '';
@@ -132,13 +144,14 @@ export default function EBelgeKaynakPage() {
     setBusy(true); setHata(''); setListelendi(true);
     try { const data = await ebelgeService.kaynakListe({ arama: arama.trim() || undefined, durum: durum || undefined,
       kaynak: kaynak || undefined, gruplar: !kaynak && gruplar.length < 4 ? gruplar.join(',') || 'yok' : undefined, belgeTuru: kaynak === 'DOVIZ' && dovizTipi ? Number(dovizTipi) : undefined,
+      eBelgeTuru: eBelgeTuru || undefined,
       // Tam belge numarası (3 harf + 13 hane) yazıldıysa tarih aralığına bakılmadan doğrudan bulunur.
       ...(/^[A-Za-z0-9]{3}\d{13}$/.test(arama.trim()) ? {} : { baslangicTarihi: ilk || undefined, bitisTarihi: son || undefined }) });
       if (id === requestId.current) { setKayitlar(data.kayitlar); setToplam(data.toplam); setKesildi(!!data.kesildi);
         if (pSec && !secUygulandi.current) { secUygulandi.current = true;
           const adaylar = data.kayitlar.filter(r => `${r.evrakTuru}:${r.belgeId}` === pSec); const k = adaylar.find(r => r.secilebilir) || adaylar[0];
-          if (k && k.secilebilir) { setSecili([key(k)]); setSecBilgi({ tur: 'info', metin: `${k.belgeNo} fişi seçildi (${k.unvan}, ${ebelgeTutar(k.tutar, k.paraBirimi)}). Fatura fişin bilgileriyle oluşturulur; kontrol edip Gönder'e basın.` }); }
-          else setSecBilgi({ tur: 'warning', metin: k ? `${k.belgeNo} fişi gönderilemez: ${k.engel || k.hata || 'seçilemiyor'}` : 'Banka hareketinin fişi bu listede bulunamadı; tarih ve kaynak süzgecini kontrol edin.' }); } }
+          if (k && k.secilebilir) { setSecili([key(k)]); setSecBilgi({ tur: 'info', metin: `${noYaz(k)} fişi seçildi (${k.unvan}, ${ebelgeTutar(k.tutar, k.paraBirimi)}). Fatura fişin bilgileriyle oluşturulur; kontrol edip Gönder'e basın.` }); }
+          else setSecBilgi({ tur: 'warning', metin: k ? `${noYaz(k)} fişi gönderilemez: ${k.engel || k.hata || 'seçilemiyor'}` : 'Banka hareketinin fişi bu listede bulunamadı; tarih ve kaynak süzgecini kontrol edin.' }); } }
     } catch (e: any) { if (id === requestId.current) { setKayitlar([]); setToplam(0); setKesildi(false); setHata(e.message || 'Kaynak belgeler alınamadı.'); } }
     finally { if (id === requestId.current) setBusy(false); }
   };
@@ -155,7 +168,7 @@ export default function EBelgeKaynakPage() {
       if (k.kaynak === 'DOVIZ') { setPdf({ url: (await BelgeService.pdfBlobUrl({ fisId: k.belgeId, belgeNo: k.belgeNo })).url, no: k.belgeNo }); return; }
       // Gönderilmiş belgede ICE'deki belgenin kendisi (Giden kutusundaki önizleme); gönderilmemişte faturanın ön görüntüsü
       const g = k.uuid && k.durum === 'GONDERILDI' ? await ebelgeService.getGidenOnizleme(k.uuid) : await ebelgeService.kaynakPdf(k);
-      setPdf({ url: g.url, no: k.belgeNo, html: g.html });
+      setPdf({ url: g.url, no: k.belgeNo || `fis-${k.belgeId}`, baslik: k.belgeNo, html: g.html });
     }
     catch (e: any) { setHata(e.message || 'PDF önizlemesi açılamadı.'); }
     finally { setBusy(false); }
@@ -164,28 +177,35 @@ export default function EBelgeKaynakPage() {
   // test geçerse aynı parmak iziyle gönderilir. Kullanıcıya ara adım gösterilmez.
   const gonder = async () => {
     setBusy(true); setHata(''); setSonuclar({});
-    // ICE bir seride numarayı sırayla kabul eder (büyük numara gidince küçüğü bir daha gönderilemez): küçük numaradan büyüğe gönderilir
-    const gidecekler = kayitlar.filter(r => r.secilebilir && secili.includes(key(r))).sort((a, b) => a.belgeNo.localeCompare(b.belgeNo));
+    // ICE bir seride numarayı sırayla kabul eder (büyük numara gidince küçüğü bir daha gönderilemez): küçük numaradan büyüğe gönderilir;
+    // numarası henüz olmayan (gönderimde verilecek) fiş en sona
+    const gidecekler = tekil(kayitlar.filter(r => r.secilebilir && secili.includes(key(r))))
+      .sort((a, b) => Number(!a.belgeNo) - Number(!b.belgeNo) || (a.belgeNo || '').localeCompare(b.belgeNo || ''));
     setIlerleme({ islem: 'Gönderiliyor', bitti: 0, toplam: gidecekler.length });
     for (const [i, k] of gidecekler.entries()) {
       setIlerleme({ islem: 'Gönderiliyor', bitti: i, toplam: gidecekler.length });
-      setSonuclar(o => ({ ...o, [key(k)]: { no: k.belgeNo, durum: 'Gönderiliyor', mesaj: '' } }));
+      setSonuclar(o => ({ ...o, [key(k)]: { no: noYaz(k), durum: 'Gönderiliyor', mesaj: '' } }));
       try { const hazir = await ebelgeService.kaynakHazirla(k);
+        // Gönderimde kesinleşen numara sonuç tablosunda görünür
+        const no = hazir.belgeNo || noYaz(k);
         // KDV'li sarraf alışı: kullanıcı onaylarsa KDV 0 olarak gönderilir (docs/E_GIDER_YOL_HARITASI.md K9)
-        if (hazir.uyari && !window.confirm(`${hazir.belgeNo || k.belgeNo}: ${hazir.uyari}\n\nYine de gönderilsin mi?`)) {
-          setSonuclar(o => ({ ...o, [key(k)]: { no: k.belgeNo, durum: 'Atlandı', mesaj: 'Gönderilmedi (KDV uyarısı onaylanmadı).' } }));
+        if (hazir.uyari && !window.confirm(`${no}: ${hazir.uyari}\n\nYine de gönderilsin mi?`)) {
+          setSonuclar(o => ({ ...o, [key(k)]: { no, durum: 'Atlandı', mesaj: 'Gönderilmedi (KDV uyarısı onaylanmadı).' } }));
           continue;
         }
         const cevap = await ebelgeService.kaynakGonder(hazir.uyari ? { ...hazir, kdvSifir: true } : hazir);
-        setSonuclar(o => ({ ...o, [key(k)]: { no: k.belgeNo, durum: gonderSonucu(cevap.durum), mesaj: cevap.mesaj } }));
-      } catch (e: any) { setSonuclar(o => ({ ...o, [key(k)]: { no: k.belgeNo, durum: 'Hatalı', mesaj: e.message || 'Gönderim sonucu alınamadı; giden kutusunu kontrol edin.' } })); }
+        setSonuclar(o => ({ ...o, [key(k)]: { no, durum: gonderSonucu(cevap.durum), mesaj: cevap.mesaj } }));
+      } catch (e: any) { setSonuclar(o => ({ ...o, [key(k)]: { no: noYaz(k), durum: 'Hatalı', mesaj: e.message || 'Gönderim sonucu alınamadı; giden kutusunu kontrol edin.' } })); }
     }
     setIlerleme(null);
     await yukle();
   };
   // "Seçilenleri sil" kaldırıldı (docs/KAYNAK_GAYRI_RESMI.md G5): fiş silme / iptal fişin kendi ekranından; burada yalnız gönderilebilir fiş seçilir
   const secilebilir = kayitlar.filter(k => k.secilebilir);
-  const seciliGidecek = secilebilir.filter(k => secili.includes(key(k))).length;
+  const seciliGidecek = tekil(secilebilir.filter(k => secili.includes(key(k)))).length;
+  // Satır anahtarı: aynı belgenin ikinci satırı sırasıyla ayrılır (aynı anahtar React'te eski satırı ekranda bırakıyordu)
+  const satirAnahtari = useMemo(() => { const say = new Map<string, number>();
+    return kayitlar.map(k => { const a = key(k); const n = say.get(a) ?? 0; say.set(a, n + 1); return n ? `${a}#${n}` : a; }); }, [kayitlar]);
   // Üstteki özet (K3): son Gönder sonuçları ve gönderilmeyen fişlerin nedenleri, aynı yazılar bir kez ve sayısıyla
   const sonucGruplari = useMemo(() => grupla(Object.values(sonuclar).filter(x => x.durum !== 'Gönderiliyor'),
     // Başarılı sonuçların yazısı belgeye göre değişebilir: yalnız sonuca göre sayılır
@@ -207,12 +227,13 @@ export default function EBelgeKaynakPage() {
       <Form.Group controlId="kaynak-son"><Form.Label>Son tarih</Form.Label><Form.Control size="sm" type="date" value={son} onChange={e => setSon(e.target.value)} /></Form.Group>
       <Form.Group controlId="kaynak-tur"><Form.Label>Kaynak</Form.Label><Form.Select size="sm" value={kaynak} onChange={e => setKaynak(e.target.value as Kaynak)}><option value="">Tümü</option>{secenekler.map(s => <option key={s.deger} value={s.deger}>{s.ad}</option>)}</Form.Select></Form.Group>
       <Form.Group controlId="kaynak-durum"><Form.Label>Durum</Form.Label><Form.Select size="sm" value={durum} onChange={e => setDurum(e.target.value)}><option value="">Tümü</option><option value="HAZIR">Hazır</option><option value="GONDERILMEDI">Gönderilmedi</option><option value="GONDERILDI">Gönderildi</option><option value="IPTAL">İptal</option><option value="ESKI_DONEM">Eski program dönemi</option></Form.Select></Form.Group>
+      <Form.Group controlId="kaynak-belge-turu"><Form.Label>Belge türü</Form.Label><Form.Select size="sm" value={eBelgeTuru} onChange={e => setEBelgeTuru(e.target.value as '' | EbelgeKaynakBelgeTuru)}><option value="">Tümü</option>{turSecenekleri.map(s => <option key={s.deger} value={s.deger}>{s.ad}</option>)}</Form.Select></Form.Group>
       {kaynak === 'DOVIZ' && <Form.Group controlId="kaynak-doviz-tipi"><Form.Label>Alış / Satış</Form.Label><Form.Select size="sm" value={dovizTipi} onChange={e => setDovizTipi(e.target.value)}><option value="">Tümü</option><option value="0">Alış</option><option value="1">Satış</option></Form.Select></Form.Group>}
       <Button size="sm" type="submit">{busy ? 'Bekleyin…' : 'Listele'}</Button><Link className="text-nowrap pb-1" to="/e-belge/giden">Giden Kutusu</Link>
     </fieldset></Form></Card.Body></Card>
     <Card><Card.Body>
       <div className="d-flex flex-wrap gap-2 align-items-center mb-2">
-        <Button size="sm" disabled={busy || !secilebilir.length} onClick={() => setSecili(secilebilir.map(key))}>Tümünü seç</Button>
+        <Button size="sm" disabled={busy || !secilebilir.length} onClick={() => setSecili(tekil(secilebilir).map(key))}>Tümünü seç</Button>
         <Button size="sm" variant="outline-secondary" disabled={busy || !secili.length} onClick={() => setSecili([])}>Seçimi kaldır</Button>
         <Button size="sm" disabled={busy || !seciliGidecek} onClick={gonder}>Gönder</Button>
         <span className="small">{secili.length} seçili</span>
@@ -225,12 +246,13 @@ export default function EBelgeKaynakPage() {
       </div>}
       <div ref={liste.ref} style={liste.style} className="kaynak-kaydir">
       <Table size="sm" hover className="kaynak-tablo mb-0"><thead><tr><th>Seç</th><th>Belge no</th><th>Tarih</th><th>Ünvan</th><th>Tutar</th><th>Tür</th><th>Durum / açıklama</th></tr></thead>
-        <tbody>{kayitlar.map(k => { const g = gorunenDurum(k); const rozet = GORUNEN_ROZET[g]; const ayrinti = g === 'IPTAL' ? iptalAyrinti(k) : ''; const metin = satirNedeni(k, g); const sonuc = sonuclar[key(k)];
+        <tbody>{kayitlar.map((k, sira) => { const g = gorunenDurum(k); const rozet = GORUNEN_ROZET[g]; const ayrinti = g === 'IPTAL' ? iptalAyrinti(k) : ''; const metin = satirNedeni(k, g); const sonuc = sonuclar[key(k)];
           // Son işlemin yazısı satırın kalıcı nedeninde zaten varsa (ön kontrol hatası) ikinci kez yazılmaz
-          const sonucMesaji = sonuc && sonuc.mesaj && !metin.includes(sonuc.mesaj) ? sonuc.mesaj : ''; return <tr key={key(k)}>
-          <td title={k.engel || undefined}><Form.Check aria-label={`${k.belgeNo} seç`} disabled={busy || !k.secilebilir} checked={secili.includes(key(k))} onChange={e => {
+          const sonucMesaji = sonuc && sonuc.mesaj && !metin.includes(sonuc.mesaj) ? sonuc.mesaj : ''; return <tr key={satirAnahtari[sira]}>
+          <td title={k.engel || undefined}><Form.Check aria-label={`${noYaz(k)} seç`} disabled={busy || !k.secilebilir} checked={secili.includes(key(k))} onChange={e => {
             setSecili(o => e.target.checked ? [...o,key(k)] : o.filter(id => id!==key(k)));
-          }} /></td><td>{k.kaynak === 'DOVIZ' ? <Link to={`/vezne/doviz-fisi-duzeltme?id=${k.belgeId}`} title="Döviz fişini aç">{k.belgeNo}</Link> : <Button className="p-0 text-start" variant="link" disabled={busy} onClick={() => detayAc(k)}>{k.belgeNo}</Button>}</td><td><Button className="p-0 text-nowrap" variant="link" disabled={busy} title="PDF önizlemesini aç" onClick={() => pdfAc(k)}>{tarihYaz(k.tarih)}</Button></td><td>{k.unvan}</td><td className="text-nowrap">{ebelgeTutar(k.tutar,k.paraBirimi)}</td><td>{turAdi(k)}</td>
+          }} /></td><td>{k.kaynak === 'DOVIZ' ? <Link to={`/vezne/doviz-fisi-duzeltme?id=${k.belgeId}`} title="Döviz fişini aç">{noYaz(k)}</Link> : <Button className="p-0 text-start" variant="link" disabled={busy} title={k.belgeNo ? undefined : 'Belge no gönderimde verilir'} onClick={() => detayAc(k)}>{noYaz(k)}</Button>}</td><td><Button className="p-0 text-nowrap" variant="link" disabled={busy} title="PDF önizlemesini aç" onClick={() => pdfAc(k)}>{tarihYaz(k.tarih)}</Button></td><td>{k.unvan}</td><td className="text-nowrap">{ebelgeTutar(k.tutar,k.paraBirimi)}</td>
+          <td>{turAdi(k)}{(k.eBelgeTuru === 'EFATURA' || k.eBelgeTuru === 'EARSIV') && <div className="small text-muted">{k.eBelgeTuru === 'EFATURA' ? 'e-Fatura' : 'e-Arşiv'}</div>}</td>
           <td className="kaynak-aciklama"><div className="d-flex flex-wrap align-items-center column-gap-2">
               <Badge bg={rozet.bg} text={rozet.text}>{rozet.etiket}</Badge>{ayrinti && <span className="small text-muted">{ayrinti}</span>}
               {k.eskiEttn && <span className="small text-nowrap">ETTN: <span className="kaynak-ettn">{k.eskiEttn}</span></span>}
@@ -245,9 +267,9 @@ export default function EBelgeKaynakPage() {
       {listelendi && <div className="small mt-2">{kesildi ? `${kayitlar.length.toLocaleString('tr-TR')} / ${toplam.toLocaleString('tr-TR')}` : toplam.toLocaleString('tr-TR')} kayıt</div>}
     </Card.Body></Card>
     {!!Object.keys(sonuclar).length && <Card className="mt-3"><Card.Body><h6>İşlem sonuçları</h6><div ref={sonucTablosu.ref} style={sonucTablosu.style} className="kaynak-kaydir"><Table size="sm" className="mb-0"><thead><tr><th>Belge no</th><th>Sonuç</th><th>Açıklama</th></tr></thead><tbody>{Object.entries(sonuclar).map(([id,s]) => <tr key={id}><td className="text-nowrap">{s.no}</td><td className="text-nowrap">{s.durum}</td><td className="kaynak-aciklama">{s.mesaj && neden(`t:${id}`, s.mesaj)}</td></tr>)}</tbody></Table></div></Card.Body></Card>}
-    <Modal show={!!pdf} onHide={() => setPdf(null)} size="xl"><Modal.Header closeButton><Modal.Title>{pdf?.no} — PDF önizleme</Modal.Title></Modal.Header><Modal.Body className="p-0">{pdf && (pdf.html
+    <Modal show={!!pdf} onHide={() => setPdf(null)} size="xl"><Modal.Header closeButton><Modal.Title>{(pdf?.baslik ?? pdf?.no) ? `${pdf?.baslik ?? pdf?.no} — ` : ''}PDF önizleme</Modal.Title></Modal.Header><Modal.Body className="p-0">{pdf && (pdf.html
         ? <iframe title="Belge önizlemesi" srcDoc={pdf.html} sandbox="allow-scripts allow-modals" referrerPolicy="no-referrer" style={{ width: '100%', height: '75vh', border: 0, background: '#fff' }} />
         : <iframe title="Belge PDF önizlemesi" src={pdf.url} style={{ width: '100%', height: '75vh', border: 0 }} />)}</Modal.Body><Modal.Footer>{pdf && !pdf.html && <a className="btn btn-primary btn-sm" href={pdf.url} download={`${pdf.no}.pdf`}>PDF indir</a>}</Modal.Footer></Modal>
-    <Modal show={!!detay} onHide={() => setDetay(null)} size="lg"><Modal.Header closeButton><Modal.Title>{detay?.belgeNo} — Fiş detayı</Modal.Title></Modal.Header><Modal.Body>{detay && <><p>{detay.unvan} · {tarihYaz(detay.tarih)} · {detay.tur}</p><Table responsive><thead><tr><th>Açıklama</th><th>Miktar</th><th>Tutar</th><th>KDV</th></tr></thead><tbody>{detay.satirlar.map((s, i) => <tr key={i}><td>{s.ad}</td><td>{s.miktar}</td><td>{ebelgeTutar(s.tutar, detay.paraBirimi)}</td><td>{ebelgeTutar(s.kdv || 0, detay.paraBirimi)}</td></tr>)}</tbody></Table><strong>Toplam: {ebelgeTutar(detay.tutar, detay.paraBirimi)}</strong></>}</Modal.Body></Modal>
+    <Modal show={!!detay} onHide={() => setDetay(null)} size="lg"><Modal.Header closeButton><Modal.Title>{detay?.belgeNo ? `${detay.belgeNo} — ` : ''}Fiş detayı</Modal.Title></Modal.Header><Modal.Body>{detay && <><p>{detay.unvan} · {tarihYaz(detay.tarih)} · {detay.tur}</p><Table responsive><thead><tr><th>Açıklama</th><th>Miktar</th><th>Tutar</th><th>KDV</th></tr></thead><tbody>{detay.satirlar.map((s, i) => <tr key={i}><td>{s.ad}</td><td>{s.miktar}</td><td>{ebelgeTutar(s.tutar, detay.paraBirimi)}</td><td>{ebelgeTutar(s.kdv || 0, detay.paraBirimi)}</td></tr>)}</tbody></Table><strong>Toplam: {ebelgeTutar(detay.tutar, detay.paraBirimi)}</strong></>}</Modal.Body></Modal>
   </div>;
 }

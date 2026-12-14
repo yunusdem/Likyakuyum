@@ -4,7 +4,7 @@ import { getDbPool } from "../config/mssql.config.js";
 import { DbContext, EbelgeSqlRepository } from "./ebelgeSql.repository.js";
 import { ApiError } from "../utils/ApiError.js";
 import { logger } from "../utils/logger.js";
-import { PERAKENDE_EVRAK_TURU } from "../services/ebelgePerakende.js";
+import { NIHAI_TUKETICI, PERAKENDE_EVRAK_TURU } from "../services/ebelgePerakende.js";
 import { PerakendeSqlRepository } from "./perakendeSql.repository.js";
 import { PosEntegrasyonSqlRepository } from "./posEntegrasyonSql.repository.js";
 import { gibeGonderildiMi } from "./ebelgeGonderimKilidi.js";
@@ -106,6 +106,15 @@ const GIB_GIDEN_DURUMLARI = "'GONDERILDI','KUYRUKTA','GONDERILIYOR','BELIRSIZ','
  */
 const listedeKalirSql = (istatistikKolonu: string) => `(NOT ${gayriResmiSql(istatistikKolonu)}
           OR G.GONDERIM_DURUMU IN (${GIB_GIDEN_DURUMLARI}) OR ISNULL(R.DURUM,'GONDERILMEDI') NOT IN ('GONDERILMEDI','HATA','${ESKI_DONEM}'))`;
+/** Kaynak listesinin Belge türü süzgeci (docs/KAYNAK_BELGE_TURU_FILTRE.md B1) */
+export type KaynakEBelgeTuru = "EFATURA" | "EARSIV" | "EIRSALIYE" | "EGIDER" | "EDOVIZ";
+/**
+ * Gönderilmiş belgenin türü giden kaydından (B2): EFatura / EArsiv / EIrsaliye / EGiderPusulasi / EDoviz. Reddedilen (HATA) gönderim
+ * türü belirlemez; yeniden gönderimde tür değişebilir. Giden kaydı yoksa NULL (fişe kaydedilmiş tür kullanılır). G: listedeki giden kaydı.
+ */
+const gidenTuruSql = `CASE WHEN G.UUID IS NULL OR ISNULL(G.GONDERIM_DURUMU,'')='HATA' THEN NULL
+          WHEN UPPER(RTRIM(G.BELGE_TURU)) LIKE 'EGIDER%' THEN 'EGIDER'
+          WHEN UPPER(RTRIM(G.BELGE_TURU)) IN ('EFATURA','EARSIV','EIRSALIYE','EDOVIZ') THEN UPPER(RTRIM(G.BELGE_TURU)) END`;
 /** Gönderilmeden (hazırlıkta) duran fişin kaynak kaydına yazılan hatanın öneki; hazırlık geçince bu kayıt silinir */
 export const ON_KONTROL_ONEKI = 'Ön kontrol: ';
 export class EbelgeKaynakRepository {
@@ -140,7 +149,7 @@ export class EbelgeKaynakRepository {
     `);
     return pool;
   }
-  static async list(f: { kendi?: KendiKayit | null; arama?: string; durum?: string; belgeTuru?: number; kaynak?: "FATURA" | "IRSALIYE" | "GIDER" | "DOVIZ" | "PERAKENDE_SATIS" | "PERAKENDE_ALIS" | "TICARI_SATIS"; gruplar?: string[]; baslangicTarihi?: string; bitisTarihi?: string; sayfa?: number }, ctx?: DbContext) {
+  static async list(f: { kendi?: KendiKayit | null; arama?: string; durum?: string; belgeTuru?: number; kaynak?: "FATURA" | "IRSALIYE" | "GIDER" | "DOVIZ" | "PERAKENDE_SATIS" | "PERAKENDE_ALIS" | "TICARI_SATIS"; gruplar?: string[]; eBelgeTuru?: KaynakEBelgeTuru; baslangicTarihi?: string; bitisTarihi?: string; sayfa?: number }, ctx?: DbContext) {
     const pool = await this.pool(ctx);
     // "Tümü"de yalnız firmanın lisansındaki fiş grupları (gruplar verilmezse hepsi)
     const grup = (g: string) => !f.gruplar || f.gruplar.includes(g);
@@ -151,7 +160,7 @@ export class EbelgeKaynakRepository {
     // Kendi kayıtları yetkisi: üç kaynakta da ekleyen ya da kart veznesi (ortak alan denetimi 19.11.2026)
     const r = pool.request().input("kkKullanici", sql.Int, f.kendi?.kullaniciId ?? null).input("kkVezne", sql.Int, f.kendi?.vezneId ?? 0).input("arama", sql.NVarChar(200), `%${f.arama || ""}%`)
       .input("sinif", sql.VarChar(30), sinif).input("tur", sql.Int, f.belgeTuru ?? null)
-      .input("kaynak", sql.VarChar(20), f.kaynak || null)
+      .input("kaynak", sql.VarChar(20), f.kaynak || null).input("ebt", sql.VarChar(12), f.eBelgeTuru || null)
       .input("gD", sql.Bit, grup("doviz")).input("gS", sql.Bit, grup("sarraf")).input("gP", sql.Bit, grup("perakende")).input("gT", sql.Bit, grup("ticari"))
       .input("ilk", sql.Date, f.baslangicTarihi || null).input("son", sql.Date, f.bitisTarihi || null)
       .input("sinir", sql.Int, KAYNAK_LISTE_SINIRI);
@@ -185,7 +194,8 @@ export class EbelgeKaynakRepository {
             ELSE 'KONTROL_GEREKLI' END) AS varchar(30)) durum,
         CASE WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN NULL ELSE COALESCE(G.ICE_RESPONSE_MESAJ,R.HATA,D.E_BELGE_HATA_ACIKLAMASI) END hata,
         G.UUID uuid,
-        CAST(NULL AS varchar(20)) aliciVkn, CAST(0 AS int) posBekliyor, CAST(ISNULL(D.IPTAL,0) AS int) fisIptal
+        CAST(NULL AS varchar(20)) aliciVkn, CAST(0 AS int) posBekliyor, CAST(ISNULL(D.IPTAL,0) AS int) fisIptal,
+        CAST('EDOVIZ' AS varchar(12)) eBelgeTuru
       INTO #Kaynak
       FROM ${dovizKaynagi} D
       -- Numarasız eski anahtar (99:FIS_ID:TIP, veri aktarımı) yalnız fişin kendi satırlarınındır; bacak yalnız numaralı anahtarıyla eşleşir
@@ -200,6 +210,7 @@ export class EbelgeKaynakRepository {
         WHERE G.BELGE_NO=RTRIM(D.BELGE_NO) OR G.UUID=NULLIF(RTRIM(D.ETTN),'')
         ORDER BY G.OLUSTURMA_TARIHI DESC) G
       WHERE (@kkKullanici IS NULL OR EXISTS (SELECT 1 FROM dbo.TODVZ_FIS KF WHERE KF.FIS_ID=D.BELGE_ID AND (KF.EKLEYEN_ID=@kkKullanici OR (@kkVezne>0 AND KF.VEZNE_ID=@kkVezne)))) AND ((@kaynak IS NULL AND @gD=1) OR @kaynak='DOVIZ')
+        AND (@ebt IS NULL OR @ebt='EDOVIZ')
         AND (@tur IS NULL OR D.FIS_TIPI=@tur)
         AND (@ilk IS NULL OR D.TARIH>=@ilk) AND (@son IS NULL OR D.TARIH<DATEADD(day,1,@son))
         AND (D.BELGE_NO LIKE @arama OR D.UNVAN LIKE @arama)
@@ -208,14 +219,21 @@ export class EbelgeKaynakRepository {
 
       -- Sarraf fişleri doğrudan tablodan (eski görünüm yalnız "e-Fatura" seçili ve e-belge başlangıç tarihi tanımlı
       -- fişleri veriyordu, numara olarak da fişin iç numarasını). Fiş, belge türü ve numara biçimi ne olursa olsun
-      -- listelenir; e-Belge numarası gönderimde seriden verilir ve kaynak kaydına yazılır (belgeNo: verilmiş e-Belge
-      -- numarası, yoksa fişin kendi numarası). belgeTuru: 1 satış, 3 alış (e-Gider); fişte e-İrsaliye seçiliyse satış ayrıca
+      -- listelenir; e-Belge numarası gönderimde kesinleşir ve kaynak kaydına yazılır.
+      -- belgeNo (docs/KAYNAK_BELGE_TURU_FILTRE.md B5): fişin Belge No'su (IRSALIYE_NO; kayıtta F1 / F10 verir), gönderilmiş ya da
+      -- gönderimi süren belgede kaynak kaydındaki numara. Seri no (FIS_NO) belge no değildir, yazılmaz; numara yoksa boş.
+      -- e-İrsaliye satırının numarası yalnız kendi kaynak kaydında (irsaliye gönderiminde verilir).
+      -- belgeTuru: 1 satış, 3 alış (e-Gider); fişte e-İrsaliye seçiliyse satış ayrıca
       -- 2 ile de gelir (irsaliye faturaya ek belge, docs/NUMARATOR_YOL_HARITASI.md N3).
+      -- eBelgeTuru (B2, B3): giden kaydının türü; gönderilmemişte alış e-Gider, irsaliye satırı e-İrsaliye, satışta fişin Belge Türü
+      -- (GİB sorgusunun sonucu): nihai tüketici e-Arşiv, 1 e-Fatura, 2 (e-İrsaliye) cari kartta e-Fatura posta kutusu varsa e-Fatura.
       -- Fişin kayıtta üretilmiş ETTN'si gönderim sayılmaz (eskiEttn boş); durum yalnız bizim kayıtlarımızdan.
       -- Reddedilen gönderimden sonra yeni numarayla yeniden gönderilebilsin diye HATA'daki giden kaydı seçimi kilitlemez.
-      IF ((@kaynak IS NULL AND @gS=1) OR @kaynak IN ('FATURA','IRSALIYE','GIDER'))
-      INSERT INTO #Kaynak (evrakTuru,belgeId,belgeTuru,kaynak,belgeNo,tarih,unvan,tutar,paraBirimi,eskiEttn,eskiDurum,eskiHata,durum,hata,uuid,aliciVkn,posBekliyor,fisIptal)
-      SELECT 0, S.SARRAF_FISI_ID, S.kaynakTuru, 'SARRAF', COALESCE(NULLIF(RTRIM(R.BELGE_NO),''), NULLIF(RTRIM(S.FIS_NO),''), CAST(S.SARRAF_FISI_ID AS varchar(20))),
+      IF ((@kaynak IS NULL AND @gS=1) OR @kaynak IN ('FATURA','IRSALIYE','GIDER')) AND (@ebt IS NULL OR @ebt<>'EDOVIZ')
+      INSERT INTO #Kaynak (evrakTuru,belgeId,belgeTuru,kaynak,belgeNo,tarih,unvan,tutar,paraBirimi,eskiEttn,eskiDurum,eskiHata,durum,hata,uuid,aliciVkn,posBekliyor,fisIptal,eBelgeTuru)
+      SELECT 0, S.SARRAF_FISI_ID, S.kaynakTuru, 'SARRAF', ISNULL(CASE WHEN S.kaynakTuru=2 THEN NULLIF(RTRIM(R.BELGE_NO),'')
+          WHEN R.DURUM IS NOT NULL AND R.DURUM NOT IN ('GONDERILMEDI','HATA') THEN COALESCE(NULLIF(RTRIM(R.BELGE_NO),''), NULLIF(RTRIM(S.IRSALIYE_NO),''))
+          ELSE COALESCE(NULLIF(RTRIM(S.IRSALIYE_NO),''), NULLIF(RTRIM(R.BELGE_NO),'')) END, ''),
         S.TARIH, RTRIM(S.UNVAN), ISNULL(T.TOPLAM,0), 'TRY', NULL, CASE WHEN S.kaynakTuru=2 THEN 0 ELSE ISNULL(S.E_FATURA_DURUMU,0) END, CASE WHEN S.kaynakTuru<>2 THEN NULLIF(RTRIM(S.E_FATURA_HATA_ACIKLAMASI),'') END,
         -- İptal edilmiş fiş (docs/EBELGE_IPTAL_YOL_HARITASI.md Faz 4.2): belgenin iptal durumu; e-Fatura / e-Gider ICE'den iptal
         -- edilemediği için açık kalan belge IPTAL_PORTAL, gönderilmemiş belge IPTAL_FIS (gönderilmez)
@@ -228,7 +246,12 @@ export class EbelgeKaynakRepository {
         CASE WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN NULL ELSE COALESCE(G.ICE_RESPONSE_MESAJ,R.HATA,CASE WHEN S.kaynakTuru<>2 THEN NULLIF(RTRIM(S.E_FATURA_HATA_ACIKLAMASI),'') END) END,
         CASE WHEN G.GONDERIM_DURUMU='HATA' THEN NULL ELSE G.UUID END, RTRIM(S.VERGI_KIMLIK_NO),
         CASE WHEN EXISTS (SELECT 1 FROM dbo.TODVZ_POS_ISLEM I WHERE I.BELGE_TURU='sarraf' AND I.BELGE_ID=S.SARRAF_FISI_ID AND I.DURUM IN ('BEKLIYOR','BELIRSIZ'))
-          THEN 1 ELSE 0 END, CAST(ISNULL(S.IPTAL,0) AS int)
+          THEN 1 ELSE 0 END, CAST(ISNULL(S.IPTAL,0) AS int),
+        COALESCE(${gidenTuruSql}, CASE WHEN S.kaynakTuru=3 THEN 'EGIDER' WHEN S.kaynakTuru=2 THEN 'EIRSALIYE'
+          WHEN ISNULL(NULLIF(RTRIM(S.VERGI_KIMLIK_NO),''),'${NIHAI_TUKETICI}')='${NIHAI_TUKETICI}' THEN 'EARSIV'
+          WHEN S.BELGE_TURU=1 THEN 'EFATURA'
+          WHEN S.BELGE_TURU=2 AND EXISTS (SELECT 1 FROM dbo.TODVZ_CARI_KART CK WHERE CK.CARI_KART_ID=S.CARI_KART_ID AND NULLIF(RTRIM(CK.E_FATURA_POSTA_KUTUSU),'') IS NOT NULL) THEN 'EFATURA'
+          ELSE 'EARSIV' END)
       FROM (SELECT X.*, K.kaynakTuru FROM dbo.TODVZ_SARRAF_FISI X
         CROSS APPLY (SELECT CASE WHEN X.TIP=0 THEN 3 ELSE 1 END kaynakTuru UNION ALL SELECT 2 WHERE ISNULL(X.TIP,1)<>0 AND X.BELGE_TURU=2) K) S
       OUTER APPLY (SELECT TOP 1 R.* FROM dbo.TODVZ_EBELGE_KAYNAK R WHERE R.ANAHTAR=CONCAT('0:',S.SARRAF_FISI_ID,':',S.kaynakTuru)
@@ -247,8 +270,10 @@ export class EbelgeKaynakRepository {
       -- Durum yalnız bizim kayıtlarımızdan (giden kutusu / kaynak kaydı) gelir; eskiDurum 0 sayılır.
       -- posBekliyor (P6): fişin POS işlemi varken bekleyen / belirsiz işlem var ya da onaylı tutar POS satır toplamını karşılamıyor.
       -- Ticari satış fişi (FIS_KAYNAGI 1, docs/TICARI_ISLEMLER_YOL_HARITASI.md T16) aynı tablodan, kaynak 'TICARI' ile gelir
-      IF ((@kaynak IS NULL AND (@gP=1 OR @gT=1)) OR @kaynak IN ('PERAKENDE_SATIS','PERAKENDE_ALIS','TICARI_SATIS'))
-      INSERT INTO #Kaynak (evrakTuru,belgeId,belgeTuru,kaynak,belgeNo,tarih,unvan,tutar,paraBirimi,eskiEttn,eskiDurum,eskiHata,durum,hata,uuid,aliciVkn,posBekliyor,fisIptal)
+      -- eBelgeTuru (docs/KAYNAK_BELGE_TURU_FILTRE.md B2): giden kaydının türü; gönderilmemişte alış e-Gider, satışta fişe kayıtta yazılan
+      -- senaryo (ekrandaki GİB sorgusunun sonucu): EARSIVFATURA / boş e-Arşiv, diğeri e-Fatura
+      IF ((@kaynak IS NULL AND (@gP=1 OR @gT=1)) OR @kaynak IN ('PERAKENDE_SATIS','PERAKENDE_ALIS','TICARI_SATIS')) AND (@ebt IS NULL OR @ebt NOT IN ('EDOVIZ','EIRSALIYE'))
+      INSERT INTO #Kaynak (evrakTuru,belgeId,belgeTuru,kaynak,belgeNo,tarih,unvan,tutar,paraBirimi,eskiEttn,eskiDurum,eskiHata,durum,hata,uuid,aliciVkn,posBekliyor,fisIptal,eBelgeTuru)
       SELECT ${PERAKENDE_EVRAK_TURU}, F.FATURA_ID, F.FATURA_TIPI, CASE WHEN ISNULL(F.FIS_KAYNAGI,0)=1 THEN 'TICARI' ELSE 'PERAKENDE' END, RTRIM(F.FATURA_NO), F.TARIH, RTRIM(F.ALICI_UNVAN),
         F.GENEL_TOPLAM, CASE WHEN ISNULL(RTRIM(PB.KOD),'TL') IN ('TL','TRY') THEN 'TRY' ELSE RTRIM(PB.KOD) END, NULL, 0, NULL,
         -- İptal edilmiş fiş: Sarraf'taki gibi (Faz 4.2)
@@ -263,7 +288,9 @@ export class EbelgeKaynakRepository {
           AND (EXISTS (SELECT 1 FROM dbo.TODVZ_POS_ISLEM I WHERE I.BELGE_TURU='perakende' AND I.BELGE_ID=F.FATURA_ID AND I.DURUM IN ('BEKLIYOR','BELIRSIZ'))
             OR ISNULL((SELECT SUM(O.TUTAR) FROM dbo.TODVZ_FATURA_ODEME O WHERE O.FATURA_ID=F.FATURA_ID AND O.ODEME_ARACI_TURU=2),0)
              > ISNULL((SELECT SUM(I.TUTAR) FROM dbo.TODVZ_POS_ISLEM I WHERE I.BELGE_TURU='perakende' AND I.BELGE_ID=F.FATURA_ID AND I.DURUM='ONAY' AND I.IADE_DURUMU=0),0) + 0.005)
-          THEN 1 ELSE 0 END, CAST(ISNULL(F.IPTAL,0) AS int)
+          THEN 1 ELSE 0 END, CAST(ISNULL(F.IPTAL,0) AS int),
+        COALESCE(${gidenTuruSql}, CASE WHEN F.FATURA_TIPI=0 THEN 'EGIDER'
+          WHEN ISNULL(NULLIF(UPPER(RTRIM(F.SENARYO)),''),'EARSIVFATURA')='EARSIVFATURA' THEN 'EARSIV' ELSE 'EFATURA' END)
       FROM dbo.TODVZ_FATURA F
       LEFT JOIN dbo.TODVZ_PARA PB ON PB.PARA_ID=F.PARA_ID
       OUTER APPLY (SELECT TOP 1 R.* FROM dbo.TODVZ_EBELGE_KAYNAK R WHERE R.ANAHTAR=CONCAT('${PERAKENDE_EVRAK_TURU}:',F.FATURA_ID,':',F.FATURA_TIPI)
@@ -281,13 +308,16 @@ export class EbelgeKaynakRepository {
       -- Durum sınıfları (docs/KAYNAK_ALTIN_SIFRELER_YOL_HARITASI.md K1; kaynakGorunenDurum ile aynı): ESKI_DONEM; IPTAL = iptal
       -- durumları ya da iptal edilmiş fiş; GONDERILDI; BEKLEYEN = gönderilmemiş öteki her şey (Hazır + Gönderilmedi; ayrımı uygulamada).
       -- Sayfalama yok: süzgece uyan satırların en çok @sinir kadarı döner (K2), toplam her zaman tam sayıdır.
-      SELECT * INTO #Secilen FROM #Kaynak WHERE @sinif IS NULL
+      -- Belge türü süzgeci (docs/KAYNAK_BELGE_TURU_FILTRE.md B1) Kaynak süzgeciyle birlikte uygulanır
+      SELECT * INTO #Secilen FROM #Kaynak WHERE (@ebt IS NULL OR eBelgeTuru=@ebt) AND (@sinif IS NULL
         OR (@sinif='${ESKI_DONEM}' AND durum='${ESKI_DONEM}')
         OR (@sinif='IPTAL' AND durum<>'${ESKI_DONEM}' AND (durum LIKE 'IPTAL%' OR fisIptal=1))
         OR (@sinif='GONDERILDI' AND durum='GONDERILDI' AND fisIptal=0)
-        OR (@sinif='BEKLEYEN' AND durum NOT IN ('GONDERILDI','${ESKI_DONEM}') AND durum NOT LIKE 'IPTAL%' AND fisIptal=0);
+        OR (@sinif='BEKLEYEN' AND durum NOT IN ('GONDERILDI','${ESKI_DONEM}') AND durum NOT LIKE 'IPTAL%' AND fisIptal=0));
       SELECT COUNT(*) toplam FROM #Secilen;
-      SELECT TOP (@sinir) * FROM #Secilen ORDER BY tarih DESC,evrakTuru,belgeId DESC,belgeTuru,belgeNo;
+      -- Sıralama (B4): gün yeni → eski, aynı gün belge no küçükten büyüğe (numarasız satır günün sonunda); sınır en yeni günleri verir
+      SELECT TOP (@sinir) * FROM #Secilen
+        ORDER BY CAST(tarih AS date) DESC, CASE WHEN NULLIF(RTRIM(belgeNo),'') IS NULL THEN 1 ELSE 0 END, belgeNo, evrakTuru, belgeId DESC, belgeTuru;
     `);
     const sets = result.recordsets as any[];
     const ham: number = sets[0][0].toplam;

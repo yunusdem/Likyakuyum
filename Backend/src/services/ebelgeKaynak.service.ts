@@ -91,7 +91,8 @@ export class EbelgeKaynakService {
       try {
         fatura = sarrafKaynakTuru(b.TIP) === 1 ? sarrafFaturaOnizlemeSatirlari({ baslik: b, satirlar }) : sarrafPerakendeBicimi({ baslik: b, satirlar }, '').satirlar;
       } catch { fatura = null; }
-      return { belgeNo: temiz(b.FIS_NO), tarih: new Date(b.TARIH).toISOString(), unvan: temiz(b.UNVAN),
+      // Belge no fişin Belge No'su (IRSALIYE_NO), seri no değil (docs/KAYNAK_BELGE_TURU_FILTRE.md B5); irsaliye satırının numarası gönderimde verilir
+      return { belgeNo: k.belgeTuru === SARRAF_IRSALIYE ? '' : temiz(b.SARRAF_BELGE_NO), tarih: new Date(b.TARIH).toISOString(), unvan: temiz(b.UNVAN),
         tur: ({ 1: 'Sarraf Satış', 2: 'Sarraf Satış (e-İrsaliye)', 3: 'Sarraf Alış (e-Gider)' } as Record<number, string>)[k.belgeTuru === SARRAF_IRSALIYE ? SARRAF_IRSALIYE : sarrafKaynakTuru(b.TIP)],
         paraBirimi: 'TRY', tutar: sarrafToplam(satirlar), ettn: '', durum: Number(b.E_FATURA_DURUMU || 0), firma: '', vergiKimlikNo: sarrafAliciVkn(b),
         satirlar: fatura

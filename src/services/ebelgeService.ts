@@ -415,7 +415,11 @@ export interface EbelgeKaynakSatiri extends EbelgeKaynakKimlik {
   fisIptal?: number | null;
   /** Ekrandaki durum (docs/KAYNAK_ALTIN_SIFRELER_YOL_HARITASI.md K1) */
   gorunenDurum?: "HAZIR" | "GONDERILMEDI" | "GONDERILDI" | "IPTAL" | "ESKI_DONEM";
+  /** Belge türü (docs/KAYNAK_BELGE_TURU_FILTRE.md B2): giden kaydından, gönderilmemişte fişe kayıtta yazılan türden */
+  eBelgeTuru?: EbelgeKaynakBelgeTuru;
 }
+/** Kaynak listesinin Belge türü süzgeci (docs/KAYNAK_BELGE_TURU_FILTRE.md B1) */
+export type EbelgeKaynakBelgeTuru = "EFATURA" | "EARSIV" | "EIRSALIYE" | "EGIDER" | "EDOVIZ";
 export interface EbelgeKaynakDetay {
   belgeNo: string; tarih: string; unvan: string; tur: string; paraBirimi: string; tutar: number;
   ettn: string; durum: number; satirlar: { ad: string; miktar: number; kur?: number; tutar: number; kdv?: number }[];
@@ -659,7 +663,7 @@ const ebelgeGoruntuBlob = async (yol: string): Promise<EbelgeGoruntu> => {
 };
 
 export const ebelgeService = {
-  async kaynakListe(filtre: { arama?: string; durum?: string; belgeTuru?: number; kaynak?: "FATURA" | "IRSALIYE" | "GIDER" | "DOVIZ" | "PERAKENDE_SATIS" | "PERAKENDE_ALIS" | "TICARI_SATIS"; gruplar?: string; baslangicTarihi?: string; bitisTarihi?: string; sayfa?: number }) {
+  async kaynakListe(filtre: { arama?: string; durum?: string; belgeTuru?: number; kaynak?: "FATURA" | "IRSALIYE" | "GIDER" | "DOVIZ" | "PERAKENDE_SATIS" | "PERAKENDE_ALIS" | "TICARI_SATIS"; gruplar?: string; eBelgeTuru?: EbelgeKaynakBelgeTuru; baslangicTarihi?: string; bitisTarihi?: string; sayfa?: number }) {
     // Sayfalama yok (K2): süzgece uyan satırların en çok `sinir` kadarı; `kesildi` ise tarih aralığı daraltılmalı
     return (await apiClient.get<{ toplam: number; kayitlar: EbelgeKaynakSatiri[]; sinir?: number; kesildi?: boolean }>("/e-belge/kaynak",filtre)).data;
   },
