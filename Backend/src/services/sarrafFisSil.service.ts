@@ -93,11 +93,9 @@ export class SarrafFisSilService {
 
       const ilk = await oku();
       if (!ilk) throw ApiError.notFound("Sarraf fişi bulunamadı.");
-      if (await gibeGonderildiMi(pool, EVRAK_TURU_SARRAF, fisId)) {
-        throw ApiError.badRequest("GİB'e gönderilmiş sarraf fişi silinemez; Fişi İptal Et ile iptal edin.");
-      }
+      const gibeGonderilmisti = await gibeGonderildiMi(pool, EVRAK_TURU_SARRAF, fisId);
       // Seri ve ICE son numarası sıraya girmeden alınır (ICE beklenirken F10'lar durmasın); kaydırma seriyi değil yalnız sırayı değiştirir
-      const ilkNo = gibNumarasi(ilk);
+      const ilkNo = !gibeGonderilmisti ? gibNumarasi(ilk) : null;
       const ilkTur = ilkNo ? await seriTuru(ilkNo, ctx) : null;
       const ilkDisSon = ilkNo && ilkTur ? await iceSonu(ilkTur, ilkNo) : 0;
 
@@ -120,7 +118,7 @@ export class SarrafFisSilService {
 
         const sonuc: SarrafSilmeSonucu = { belgeNo, iptalFisiydi, ...iade, numara: { durum: "YOK", kayanlar: [] }, mesaj: "" };
         let hata: string | undefined;
-        if (gibNo && tur) {
+        if (!gibeGonderilmisti && gibNo && tur) {
           try {
             const k = await seriBoslugunuKapat(gibNo, disSon, ctx);
             sonuc.numara = { durum: k.sonuc, kayanlar: k.kayanlar };
