@@ -50,6 +50,55 @@ const F_KOLONLARI = `FIS_ID, BOLUM, VEZNE_ID, TIP, TARIH, ZAMAN, SERI_NO, BELGE_
 /** SERI_NO: döviz fişi satırının kendi seri numarası (e-Döviz döneminde her satır ayrı belge; eski MASAK / vergi raporları satır serisini basar — denetim 24.11.2026); öteki fişlerde NULL */
 const S_KOLONLARI = `FIS_ID, BOLUM, SATIR_NO, PARA_ID, MIKTAR, KUR, GISE_KURU, TUTAR, KOMISYON_ORANI, KOMISYON, BMV_ORANI, BMV, ISCILIK, KDV_ORANI, KDV, KMV_ORANI, KMV, SERI_NO`;
 
+/** Arbitraj karşı bacağının birleşik kaynaktaki kimlik kayması (FIS_ID = 250.000.000 + ARBITRAJ_ID; döviz bölümü) */
+const ARBITRAJ_KAYMASI = 250000000;
+
+/**
+ * Fiş satırının e-Belge › Kaynak'ta görünen belge numarası (docs/EBELGE_SIRA_VE_HIZ.md S4; kural EbelgeKaynakRepository.list ile aynı).
+ * `uygula` FROM'daki birleşik kaynağın (F, S) arkasına eklenir, `ifade` SELECT'te okunur:
+ *  - Döviz fişi satırı: satırın e-Döviz belge no'su (TODVZ_FIS_SATIRI.BELGE_NO; Kaynak'ın e-Döviz görünümü her satırı bu numarayla verir), boşsa fişin
+ *    belge no'su. Arbitraj bacağı: bacağın belge no'su (TODVZ_FIS_ARBITRAJ.BELGE_NO).
+ *  - Sarraf fişi: gönderilmiş ya da gönderimi süren belgede kaynak kaydındaki numara (TODVZ_EBELGE_KAYNAK, anahtar 0:fiş:1 satış / 0:fiş:3 alış), değilse
+ *    fişin Belge No'su (IRSALIYE_NO), o da yoksa kaynak kaydındaki numara; hiçbiri yoksa boş. Seri no (FIS_NO) belge no değildir.
+ *  - Perakende / ticari fiş: fatura no (birleşik kaynağın BELGE_NO'su; Kaynak da onu gösterir).
+ * Kolon / tablo yoksa ilgili parça boş geçer (fişin kendi belge no'su).
+ */
+export async function kaynakBelgeNoSql(pool: sql.ConnectionPool): Promise<{ uygula: string; ifade: string }> {
+  const v = (await pool.request().query(`SELECT
+    CASE WHEN COL_LENGTH('dbo.TODVZ_FIS_SATIRI','BELGE_NO') IS NULL THEN 0 ELSE 1 END satirBelge,
+    CASE WHEN COL_LENGTH('dbo.TODVZ_FIS_ARBITRAJ','BELGE_NO') IS NULL THEN 0 ELSE 1 END arbitrajBelge,
+    CASE WHEN OBJECT_ID('dbo.TODVZ_SARRAF_FISI','U') IS NULL OR COL_LENGTH('dbo.TODVZ_SARRAF_FISI','IRSALIYE_NO') IS NULL THEN 0 ELSE 1 END sarrafBelge,
+    CASE WHEN OBJECT_ID('dbo.TODVZ_EBELGE_KAYNAK','U') IS NULL THEN 0 ELSE 1 END kaynakKaydi`)).recordset[0] || {};
+  const fisNo = "RTRIM(ISNULL(F.BELGE_NO,''))";
+  const parcalar: string[] = [], dovizNo: string[] = [];
+  if (v.satirBelge) {
+    parcalar.push(`OUTER APPLY (SELECT TOP 1 NULLIF(RTRIM(KBS0.BELGE_NO),'') no FROM dbo.TODVZ_FIS_SATIRI KBS0
+        WHERE F.BOLUM=1 AND F.FIS_ID<${ARBITRAJ_KAYMASI} AND KBS0.FIS_ID=F.FIS_ID AND KBS0.SATIR_NO=S.SATIR_NO) KBD`);
+    dovizNo.push("KBD.no");
+  }
+  if (v.arbitrajBelge) {
+    parcalar.push(`OUTER APPLY (SELECT TOP 1 NULLIF(RTRIM(KBA0.BELGE_NO),'') no FROM dbo.TODVZ_FIS_ARBITRAJ KBA0
+        WHERE F.BOLUM=1 AND F.FIS_ID>=${ARBITRAJ_KAYMASI} AND F.FIS_ID<${FIS_ID_KAYMASI[2]} AND KBA0.ARBITRAJ_ID=F.FIS_ID-${ARBITRAJ_KAYMASI}) KBA`);
+    dovizNo.push("KBA.no");
+  }
+  let sarraf = "''";
+  if (v.sarrafBelge) {
+    const kayit = v.kaynakKaydi
+      ? `OUTER APPLY (SELECT TOP 1 KBR0.DURUM, NULLIF(RTRIM(KBR0.BELGE_NO),'') no FROM dbo.TODVZ_EBELGE_KAYNAK KBR0
+          WHERE KBR0.ANAHTAR=CONCAT('0:',KBF0.SARRAF_FISI_ID,':',CASE WHEN KBF0.TIP=0 THEN 3 ELSE 1 END) ORDER BY KBR0.TARIH DESC) KBR`
+      : "OUTER APPLY (SELECT CAST(NULL AS varchar(30)) DURUM, CAST(NULL AS varchar(40)) no) KBR";
+    parcalar.push(`OUTER APPLY (SELECT TOP 1 NULLIF(RTRIM(KBF0.IRSALIYE_NO),'') belge, KBR.DURUM durum, KBR.no kayitNo FROM dbo.TODVZ_SARRAF_FISI KBF0
+        ${kayit}
+        WHERE F.BOLUM=2 AND KBF0.SARRAF_FISI_ID=F.FIS_ID-${FIS_ID_KAYMASI[2]}) KBF`);
+    sarraf = `ISNULL(CASE WHEN KBF.durum IS NOT NULL AND KBF.durum NOT IN ('GONDERILMEDI','HATA') THEN COALESCE(KBF.kayitNo, KBF.belge)
+      ELSE COALESCE(KBF.belge, KBF.kayitNo) END, '')`;
+  }
+  return {
+    uygula: parcalar.join("\n      "),
+    ifade: `CASE F.BOLUM WHEN 1 THEN ${dovizNo.length ? `COALESCE(${dovizNo.join(", ")}, ${fisNo})` : fisNo} WHEN 2 THEN ${sarraf} ELSE ${fisNo} END`,
+  };
+}
+
 /**
  * Birleşik fiş kaynağı. `yalniz`: yalnız bu bölümler (lisansla kesişimi alınır) — döviz fişine özgü raporlar için [1].
  * Tek bölüm Döviz ise türetilmiş tablo TODVZ_FIS'in kendisidir (tüm kolonlar, aynı sorgu planı).

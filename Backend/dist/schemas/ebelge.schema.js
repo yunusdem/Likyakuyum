@@ -456,6 +456,13 @@ export const ebelgeKaynakGonderSchema = z.intersection(ebelgeKaynakKimlikSchema,
     // KDV'li sarraf alışını "KDV 0" olarak göndermeye onay (docs/E_GIDER_YOL_HARITASI.md K9)
     kdvSifir: z.boolean().optional(),
 }));
+// Kaynak'tan toplu gönderim (docs/EBELGE_SIRA_VE_HIZ.md S3): seçilen fişler tek istekte; KDV onayı (kdvSifir) belge başına
+export const ebelgeKaynakTopluGonderSchema = z.object({
+    // listeNo: listede görünen belge no (yalnız sıralama: hazırlaması geçmeyen belge de serisindeki yerinde kalsın, sonrakiler bekletilsin)
+    belgeler: z.array(z.intersection(ebelgeKaynakKimlikSchema, z.object({ kdvSifir: z.boolean().optional(), listeNo: z.string().trim().max(40).optional() }))).min(1).max(500),
+    // Varsayılan açık: seride gönderilemeyen belgeden sonraki numaralar gönderilmez (seride boşluk kalmasın)
+    siraKorunsun: z.boolean().optional(),
+});
 const kaynakTarih = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v => Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v, "Geçersiz tarih");
 export const ebelgeKaynakListeSchema = z.object({
     arama: z.string().trim().max(150).optional(), durum: z.string().max(30).optional(),

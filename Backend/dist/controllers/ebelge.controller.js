@@ -7,6 +7,7 @@ import { EbelgeKuyrukService } from "../services/ebelgeKuyruk.service.js";
 import { kopyaKaydet } from "../services/firmaKlasoru.js";
 import { kendiKayitSuzgeci } from "../services/yetki/fisYetkileri.js";
 import { EbelgeKaynakRepository } from "../models/ebelgeKaynak.repository.js";
+import { kaynakSiraDenetle, kaynakSiraIsaretle } from "../services/ebelgeKaynakSira.js";
 import { EbelgeKodRepository } from "../models/ebelgeKod.repository.js";
 import { EbelgeTaslakRepository } from "../models/ebelgeTaslak.repository.js";
 import { EbelgeNaceRepository } from "../models/ebelgeNace.repository.js";
@@ -18,6 +19,8 @@ import { ebelgeKnskVknSchema, ebelgeKnskListeSchema, ebelgeKnskOnaySchema } from
 import { ebelgeYerelTaslakListeSchema, ebelgeYerelTaslakKaydetSchema } from "../schemas/ebelge.schema.js";
 import { ebelgeKodListeSchema, ebelgeKodEkleSchema } from "../schemas/ebelge.schema.js";
 import { ebelgeKaynakKimlikSchema, ebelgeKaynakGonderSchema, ebelgeKaynakListeSchema, ebelgeMustahsilSchema } from "../schemas/ebelge.schema.js";
+import { ebelgeKaynakTopluGonderSchema } from "../schemas/ebelge.schema.js";
+import { EbelgeTopluGonderimService } from "../services/ebelgeTopluGonderim.service.js";
 import { ebelgeAyarSchema, ebelgeDogrulaSchema, ebelgeTaslakSchema, ebelgeTarihSchema, ebelgeArsivSenkronizeSchema, ebelgeArsivListeSchema, ebelgeArsivStatuSchema, ebelgeGiderPusulasiSchema, giderHataMetni, ebelgeIrsaliyeSchema, } from "../schemas/ebelge.schema.js";
 import { EbelgeSqlRepository } from "../models/ebelgeSql.repository.js";
 import { ICE_BELGE_STATULERI } from "../services/ice/ice.efatura.js";
@@ -44,7 +47,9 @@ export class EbelgeController {
         const parsed = ebelgeKaynakListeSchema.safeParse(req.query);
         if (!parsed.success)
             throw ApiError.badRequest("Kaynak belge filtresi geçersiz.", parsed.error.format());
-        return ApiResponse.ok(res, "Kaynak belgeler listelendi.", await EbelgeKaynakRepository.list({ ...parsed.data, kendi: await kendiKayitSuzgeci(req) }, EbelgeController.getDbContext(req)));
+        const ctx = EbelgeController.getDbContext(req);
+        // Numara / tarih sırası çakışması ve numara boşluğu (docs/EBELGE_SIRA_VE_HIZ.md S1)
+        return ApiResponse.ok(res, "Kaynak belgeler listelendi.", await kaynakSiraIsaretle(await EbelgeKaynakRepository.list({ ...parsed.data, kendi: await kendiKayitSuzgeci(req) }, ctx), ctx));
     });
     static kaynakHazirla = asyncHandler(async (req, res) => {
         const parsed = ebelgeKaynakKimlikSchema.safeParse(req.body);
@@ -76,7 +81,17 @@ export class EbelgeController {
         const p = parsed.data;
         await EbelgeKaynakRepository.iptalFisEngeli(p, EbelgeController.getDbContext(req));
         await EbelgeKaynakRepository.gayriResmiEngeli(p, EbelgeController.getDbContext(req));
+        // Numara / tarih sırası çakışan belge gönderilmez (S1): ICE'ye gitmeden, numara yakılmadan 409
+        await kaynakSiraDenetle(p, EbelgeController.getDbContext(req));
         return ApiResponse.ok(res, "Kaynak belge gönderildi.", await EbelgeKaynakService.gonder(p, p.parmakizi, p.senaryo, EbelgeController.getKullanici(req), EbelgeController.getDbContext(req), p.kdvSifir === true));
+    });
+    /** Kaynak'tan toplu gönderim (docs/EBELGE_SIRA_VE_HIZ.md S3): hazırla + gönder sunucuda, ortak sorgular bir kez, seri içinde sırayla */
+    static kaynakTopluGonder = asyncHandler(async (req, res) => {
+        const parsed = ebelgeKaynakTopluGonderSchema.safeParse(req.body);
+        if (!parsed.success)
+            throw ApiError.badRequest("Toplu gönderim bilgileri geçersiz.");
+        const sonuc = await EbelgeTopluGonderimService.gonderTopluca(parsed.data.belgeler, EbelgeController.getKullanici(req), EbelgeController.getDbContext(req), { siraKorunsun: parsed.data.siraKorunsun });
+        return ApiResponse.ok(res, "Toplu gönderim tamamlandı.", sonuc);
     });
     static dovizDurum = asyncHandler(async (req, res) => {
         const uuid = String(req.params.uuid || "").trim();

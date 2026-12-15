@@ -22,6 +22,44 @@ const MAX_RESPONSE_BYTES = 80 * 1024 * 1024; // 80 MB
 const YAVAS_CAGRI_MS = 10_000;
 /** Yalnızca bu adreslere bağlanılır (SSRF koruması) */
 const ALLOWED_HOST_SUFFIX = ".iceteknoloji.com.tr";
+/**
+ * Ağ katmanı hatası işareti (zaman aşımı / bağlantı kurulamadı-koptu). ICE'nin SOAP cevabından gelen hatalarda yoktur.
+ * Okuma çağrılarının bir kez yeniden denenmesi (ice.session.ts) yalnız buna bakar; gönderim çağrıları yeniden denenmez.
+ */
+export const ICE_AG_HATASI = Symbol("iceAgHatasi");
+export const iceAgHatasi = (err) => (err && typeof err === "object" ? err[ICE_AG_HATASI] : undefined);
+const agHatasi = (err, tur) => Object.assign(err, { [ICE_AG_HATASI]: tur });
+/**
+ * ICE bağlantısını açık tutan dağıtıcı (docs/EBELGE_SIRA_VE_HIZ.md S3). Node'un fetch'i (undici) bağlantıyı ~4 sn boşta
+ * tutup kapatıyor; ICE TEST ölçümü (15.12.2026, tmp/ebelge-hiz-test): yeni TLS bağlantılı çağrı ~290-330 ms, açık
+ * bağlantıda ~100 ms. Ayrı paket kurmadan Node'un kendi undici Agent sınıfı kullanılır (ilk gerçek fetch'ten sonra
+ * global dağıtıcının sınıfı); bulunamazsa (sürüm farkı / sahte fetch) eski davranış: dispatcher verilmez.
+ * Boşta süre 20 sn: sunucu tarafı (IIS / yük dengeleyici) boştaki bağlantıyı daha önce kapatıp yarı ölü soket bırakmasın.
+ */
+let iceDagitici;
+let dagiticiDenendi = false;
+const dagiticiKur = () => {
+    if (dagiticiDenendi)
+        return;
+    try {
+        const g = globalThis[Symbol.for("undici.globalDispatcher.1")];
+        if (!g)
+            return; // henüz gerçek fetch yapılmadı: sonraki çağrıda yeniden denenir
+        dagiticiDenendi = true;
+        const Agent = g?.constructor;
+        if (typeof Agent !== "function" || typeof g.dispatch !== "function")
+            return;
+        const ajan = new Agent({ keepAliveTimeout: 20_000, keepAliveMaxTimeout: 60_000 });
+        if (typeof ajan?.dispatch === "function")
+            iceDagitici = ajan;
+    }
+    catch {
+        dagiticiDenendi = true;
+        iceDagitici = undefined;
+    }
+};
+/** Test / tanı: ICE çağrıları açık tutulan bağlantıdan mı gidiyor */
+export const iceBaglantiHavuzuVar = () => !!iceDagitici;
 const parser = new XMLParser({
     ignoreAttributes: false,
     attributeNamePrefix: "@_",
@@ -144,6 +182,7 @@ export const callSoap = async (options) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     let response;
+    dagiticiKur();
     try {
         response = await fetch(url, {
             method: "POST",
@@ -153,6 +192,7 @@ export const callSoap = async (options) => {
             },
             body: envelope,
             signal: controller.signal,
+            ...(iceDagitici ? { dispatcher: iceDagitici } : {}),
         });
     }
     catch (err) {
@@ -160,12 +200,13 @@ export const callSoap = async (options) => {
         const sureMs = Date.now() - started;
         if (err?.name === "AbortError") {
             logger.warn(`ICE ${method}: zaman aşımı (${timeoutMs} ms)`);
-            throw new ApiError(HttpStatus.SERVICE_UNAVAILABLE, `Entegratör servisi ${timeoutMs / 1000} saniyede yanıt vermedi (${method}).`);
+            throw agHatasi(new ApiError(HttpStatus.SERVICE_UNAVAILABLE, `Entegratör servisi ${timeoutMs / 1000} saniyede yanıt vermedi (${method}).`), "ZAMAN_ASIMI");
         }
         logger.error(`ICE ${method}: bağlantı hatası (${sureMs} ms)`, err);
-        throw new ApiError(HttpStatus.BAD_GATEWAY, `Entegratör servisine ulaşılamadı (${method}): ${err?.message || "bilinmeyen hata"}`);
+        throw agHatasi(new ApiError(HttpStatus.BAD_GATEWAY, `Entegratör servisine ulaşılamadı (${method}): ${err?.message || "bilinmeyen hata"}`), "BAGLANTI");
     }
     clearTimeout(timer);
+    dagiticiKur();
     const contentLength = Number(response.headers.get("content-length") || 0);
     if (contentLength && contentLength > MAX_RESPONSE_BYTES) {
         throw new ApiError(HttpStatus.BAD_GATEWAY, `Entegratör cevabı çok büyük (${Math.round(contentLength / 1048576)} MB). İstek daraltılmalı.`);
@@ -180,9 +221,10 @@ export const callSoap = async (options) => {
     catch (err) {
         if (err?.name === "AbortError") {
             logger.warn(`ICE ${method}: zaman aşımı (${timeoutMs} ms)`);
-            throw new ApiError(HttpStatus.SERVICE_UNAVAILABLE, `Entegratör servisi ${timeoutMs / 1000} saniyede yanıt vermedi (${method}).`);
+            throw agHatasi(new ApiError(HttpStatus.SERVICE_UNAVAILABLE, `Entegratör servisi ${timeoutMs / 1000} saniyede yanıt vermedi (${method}).`), "ZAMAN_ASIMI");
         }
-        throw err;
+        // Gövde okunurken kopan bağlantı (undici "terminated" / soket hatası)
+        throw agHatasi(new ApiError(HttpStatus.BAD_GATEWAY, `Entegratör cevabı yarıda kesildi (${method}): ${err?.message || "bilinmeyen hata"}`), "BAGLANTI");
     }
     finally {
         clearTimeout(govdeTimer);

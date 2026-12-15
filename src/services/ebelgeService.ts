@@ -417,6 +417,16 @@ export interface EbelgeKaynakSatiri extends EbelgeKaynakKimlik {
   gorunenDurum?: "HAZIR" | "GONDERILMEDI" | "GONDERILDI" | "IPTAL" | "ESKI_DONEM";
   /** Belge türü (docs/KAYNAK_BELGE_TURU_FILTRE.md B2): giden kaydından, gönderilmemişte fişe kayıtta yazılan türden */
   eBelgeTuru?: EbelgeKaynakBelgeTuru;
+  /** Numara / tarih sırası çakışması (docs/EBELGE_SIRA_VE_HIZ.md S1): satır kırmızı, Gönder seçilenlerde biri bile varsa başlamaz */
+  siraCakismasi?: string | null;
+  /** Aynı önekte bir önceki numaradan atlanan sıralar ("5594–5601"); bilgi amaçlı */
+  siraBoslugu?: string | null;
+  /** Aynı seri + yılda bu belgeden küçük numaralı gitmemiş Sarraf / Perakende / Ticari fişleri: seçimde bundan önce olmalı */
+  oncekiBekleyenler?: string[] | null;
+  /** oncekiBekleyenler'in tam sayısı (liste sınırlıysa daha büyük) */
+  oncekiBekleyenSayisi?: number | null;
+  /** Numarası entegratörün son sırasının altında (giden kutusuna göre): Sarraf'ta gönderilirse yeni numara alır; yalnız gösterilir */
+  siraUyarisi?: string | null;
 }
 /** Kaynak listesinin Belge türü süzgeci (docs/KAYNAK_BELGE_TURU_FILTRE.md B1) */
 export type EbelgeKaynakBelgeTuru = "EFATURA" | "EARSIV" | "EIRSALIYE" | "EGIDER" | "EDOVIZ";
@@ -431,6 +441,18 @@ export interface EbelgeKaynakHazir extends EbelgeKaynakKimlik {
   /** Uyarı onaylandı: KDV'li sarraf alışı KDV 0 olarak gönderilir */
   kdvSifir?: boolean;
 }
+/**
+ * Kaynak toplu gönderim sonucu (POST /e-belge/kaynak/toplu-gonder, docs/EBELGE_SIRA_VE_HIZ.md S3). durum:
+ * GONDERILDI (ICE kabul etti) · KUYRUKTA (gönderildi, sonuç arka planda kesinleşir — ekranda "Gönderildi") · HATA (gönderilemedi) ·
+ * ONAY_GEREKLI (KDV uyarısı; onaylanırsa kdvSifir: true ile yeniden gönderilir) · BEKLETILDI (seride önceki belge gitmediği için
+ * sıra korunarak gönderilmedi) · DURDURULDU (entegratör yanıt vermedi, numara harcanmadı) · IPTAL / IPTAL_EDILIYOR (iptal fişi)
+ */
+export interface EbelgeKaynakTopluSatir extends EbelgeKaynakKimlik {
+  belgeNo: string | null; uuid: string | null;
+  durum: 'GONDERILDI' | 'KUYRUKTA' | 'HATA' | 'ONAY_GEREKLI' | 'BEKLETILDI' | 'DURDURULDU' | 'IPTAL' | 'IPTAL_EDILIYOR';
+  mesaj: string; uyari?: string; asama: 'HAZIRLA' | 'GONDER' | 'ICE';
+}
+export interface EbelgeKaynakTopluSonuc { toplam: number; sureMs: number; ozet: Record<string, number>; sonuclar: EbelgeKaynakTopluSatir[] }
 export interface EbelgeMustahsilIstegi {
   belgeNo:string; tarih:string; saat?:string; paraBirimi:"TRY"; smsKodu:string; smsSaglayiciAdi:string; smsSaglayiciVkn:string;
   uretici:EbelgeTaraf; gonderici?:Partial<EbelgeTaraf>;
@@ -674,6 +696,10 @@ export const ebelgeService = {
   },
   async kaynakHazirla(k: EbelgeKaynakKimlik) { return (await apiClient.post<EbelgeKaynakHazir>("/e-belge/kaynak/hazirla",k,{ timeoutMs: 180_000 })).data; },
   async kaynakGonder(k: EbelgeKaynakHazir) { return (await apiClient.post<{ durum: string; mesaj: string }>("/e-belge/kaynak/gonder",k,{ timeoutMs: 300_000 })).data; },
+  /** Toplu gönderim: en çok 500 belge; seçim parçalara bölünerek (ör. 100'er) çağrılmalı. siraKorunsun varsayılan açık */
+  async kaynakTopluGonder(belgeler: (EbelgeKaynakKimlik & { kdvSifir?: boolean; listeNo?: string })[], secenek: { siraKorunsun?: boolean } = {}) {
+    return (await apiClient.post<EbelgeKaynakTopluSonuc>("/e-belge/kaynak/toplu-gonder", { belgeler, ...secenek }, { timeoutMs: 600_000 })).data;
+  },
   async dovizDurum(uuid: string) { return (await apiClient.get<any>(`/e-belge/doviz/${encodeURIComponent(uuid)}/durum`)).data; },
   async getDovizPdfBlobUrl(uuid: string) { return ebelgePdfBlobUrl(`/e-belge/doviz/${encodeURIComponent(uuid)}/pdf`); },
   async dovizIptal(uuid: string, iptalTarihi?: string) { return (await apiClient.post<{ durum: string; mesaj: string }>(`/e-belge/doviz/${encodeURIComponent(uuid)}/iptal`,{ iptalTarihi })).data; },

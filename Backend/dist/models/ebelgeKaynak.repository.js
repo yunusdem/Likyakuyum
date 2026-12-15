@@ -329,9 +329,11 @@ export class EbelgeKaynakRepository {
         OR (@sinif='GONDERILDI' AND durum='GONDERILDI' AND fisIptal=0)
         OR (@sinif='BEKLEYEN' AND durum NOT IN ('GONDERILDI','${ESKI_DONEM}') AND durum NOT LIKE 'IPTAL%' AND fisIptal=0));
       SELECT COUNT(*) toplam FROM #Secilen;
-      -- Sıralama (B4): gün yeni → eski, aynı gün belge no küçükten büyüğe (numarasız satır günün sonunda); sınır en yeni günleri verir
-      SELECT TOP (@sinir) * FROM #Secilen
-        ORDER BY CAST(tarih AS date) DESC, CASE WHEN NULLIF(RTRIM(belgeNo),'') IS NULL THEN 1 ELSE 0 END, belgeNo, evrakTuru, belgeId DESC, belgeTuru;
+      -- Sıralama (docs/EBELGE_SIRA_VE_HIZ.md S2; B4'ün yerine): gün eski → yeni, aynı gün belge no küçükten büyüğe (numarasız satır günün
+      -- sonunda). Toplu gönderim de bu sırayla. Sınır yine en yeni günleri verir: önce en yeni @sinir satır seçilir, sonra eskiden yeniye dizilir
+      SELECT X.* FROM (SELECT TOP (@sinir) * FROM #Secilen
+        ORDER BY CAST(tarih AS date) DESC, CASE WHEN NULLIF(RTRIM(belgeNo),'') IS NULL THEN 1 ELSE 0 END, belgeNo, evrakTuru, belgeId, belgeTuru) X
+        ORDER BY CAST(X.tarih AS date), CASE WHEN NULLIF(RTRIM(X.belgeNo),'') IS NULL THEN 1 ELSE 0 END, X.belgeNo, X.evrakTuru, X.belgeId, X.belgeTuru;
     `);
         const sets = result.recordsets;
         const ham = sets[0][0].toplam;

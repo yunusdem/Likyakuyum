@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { EbelgeKaynakBelgeTuru, EbelgeKaynakDetay, EbelgeKaynakSatiri, ebelgeService, ebelgeTutar } from "../../services/ebelgeService";
 import { BelgeService } from "../../services/belgeService";
 import { useUrunOzellikleri } from "../../hooks/useUrunOzellikleri";
+import { kaynakGonderimSirasi, onceMetni, siraEngelleri } from "./kaynakSira";
 import './ebelgeKaynak.css';
 
 const bugun = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
@@ -102,7 +103,9 @@ const grupla = <T,>(dizi: T[], anahtar: (x: T) => string) => {
   return [...m.entries()].map(([metin, adet]) => ({ metin, adet })).sort((a, b) => b.adet - a.adet);
 };
 /** Gönder cevabının sonuç yazısı: iptal fişte belge + iptal ya da yalnız iptal gider */
-const gonderSonucu = (durum?: string) => durum === 'IPTAL' ? 'İptal edildi' : durum === 'IPTAL_EDILIYOR' ? 'İptal ediliyor' : 'Gönderildi';
+/** Toplu gönderim sonucunun ekran yazısı: kuyrukta olan belge "Gönderildi" (sonuç arka planda kesinleşir, Q1) */
+const topluSonucu = (durum: string) => durum === 'IPTAL' ? 'İptal edildi' : durum === 'IPTAL_EDILIYOR' ? 'İptal ediliyor'
+  : durum === 'GONDERILDI' || durum === 'KUYRUKTA' ? 'Gönderildi' : durum === 'HATA' ? 'Hatalı' : durum === 'ONAY_GEREKLI' ? 'Atlandı' : 'Gönderilmedi';
 export default function EBelgeKaynakPage() {
   const ozellik = useUrunOzellikleri();
   const secenekler = KAYNAK_SECENEKLERI.filter(s => ozellik[s.grup]);
@@ -128,6 +131,8 @@ export default function EBelgeKaynakPage() {
   const [secili, setSecili] = useState<string[]>([]);
   const [dovizTipi, setDovizTipi] = useState(''); const [listelendi, setListelendi] = useState(false);
   const [sonuclar, setSonuclar] = useState<Record<string, { no: string; durum: string; mesaj: string }>>({});
+  // Gönder'e basıldığında seçilenlerde numara / tarih sırası çakışanlar (S1): gönderim başlamadı
+  const [siraEngeli, setSiraEngeli] = useState<{ no: string; metin: string }[]>([]);
   const [detay, setDetay] = useState<EbelgeKaynakDetay | null>(null);
   const [pdf, setPdf] = useState<{ url: string; no: string; baslik?: string; html?: string | null } | null>(null);
   const requestId = useRef(0);
@@ -139,7 +144,7 @@ export default function EBelgeKaynakPage() {
   useEffect(() => { if (pKaynak || pTarih || parametreler.get('ara')) void yukle(); /* yalnızca açılışta */ }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const yukle = async () => {
     const id = ++requestId.current;
-    setSecili([]); setAcik({});
+    setSecili([]); setAcik({}); setSiraEngeli([]);
     if (ilk && son && ilk > son) { setBusy(false); setHata('İlk tarih, son tarihten sonra olamaz.'); return; }
     setBusy(true); setHata(''); setListelendi(true);
     try { const data = await ebelgeService.kaynakListe({ arama: arama.trim() || undefined, durum: durum || undefined,
@@ -176,28 +181,60 @@ export default function EBelgeKaynakPage() {
   // Tek adım: her belge arka planda önce test edilir (mükellefiyet + doğrulama + parmak izi),
   // test geçerse aynı parmak iziyle gönderilir. Kullanıcıya ara adım gösterilmez.
   const gonder = async () => {
-    setBusy(true); setHata(''); setSonuclar({});
-    // ICE bir seride numarayı sırayla kabul eder (büyük numara gidince küçüğü bir daha gönderilemez): küçük numaradan büyüğe gönderilir;
-    // numarası henüz olmayan (gönderimde verilecek) fiş en sona
-    const gidecekler = tekil(kayitlar.filter(r => r.secilebilir && secili.includes(key(r))))
-      .sort((a, b) => Number(!a.belgeNo) - Number(!b.belgeNo) || (a.belgeNo || '').localeCompare(b.belgeNo || ''));
-    setIlerleme({ islem: 'Gönderiliyor', bitti: 0, toplam: gidecekler.length });
-    for (const [i, k] of gidecekler.entries()) {
-      setIlerleme({ islem: 'Gönderiliyor', bitti: i, toplam: gidecekler.length });
-      setSonuclar(o => ({ ...o, [key(k)]: { no: noYaz(k), durum: 'Gönderiliyor', mesaj: '' } }));
-      try { const hazir = await ebelgeService.kaynakHazirla(k);
-        // Gönderimde kesinleşen numara sonuç tablosunda görünür
-        const no = hazir.belgeNo || noYaz(k);
-        // KDV'li sarraf alışı: kullanıcı onaylarsa KDV 0 olarak gönderilir (docs/E_GIDER_YOL_HARITASI.md K9)
-        if (hazir.uyari && !window.confirm(`${no}: ${hazir.uyari}\n\nYine de gönderilsin mi?`)) {
-          setSonuclar(o => ({ ...o, [key(k)]: { no, durum: 'Atlandı', mesaj: 'Gönderilmedi (KDV uyarısı onaylanmadı).' } }));
-          continue;
+    setHata(''); setSonuclar({}); setSiraEngeli([]);
+    // Liste sırasıyla (docs/EBELGE_SIRA_VE_HIZ.md S2): gün eski → yeni, gün içinde belge no küçükten büyüğe, numarasız fiş günün sonunda.
+    // Çakışma yoksa bir serinin numaraları bu sırada küçükten büyüğe gider (ICE büyük numaradan sonra küçüğü kabul etmez)
+    const gidecekler = kaynakGonderimSirasi(tekil(kayitlar.filter(r => r.secilebilir && secili.includes(key(r)))));
+    // Numara / tarih sırası çakışan belge varsa hiçbiri gönderilmez, numara yakılmaz (S1); sunucu da aynı denetimle durdurur
+    const engeller = siraEngelleri(gidecekler);
+    if (engeller.length) { setSiraEngeli(engeller); return; }
+    setBusy(true);
+    try {
+      // KDV uyarısı (KDV'li sarraf / perakende alışı → KDV 0; docs/E_GIDER_YOL_HARITASI.md K9) yalnız e-Gider pusulasında çıkar: o belgeler
+      // önce hazırlanır, uyarılar gönderimden önce tek soruda toplanır. Onaylanmayan belge gönderilmez; serisinde ondan büyük numaralar
+      // sunucunun "önce küçük numara" denetiminde durur.
+      const adaylar = gidecekler.filter(k => k.eBelgeTuru === 'EGIDER');
+      const uyarili: { k: EbelgeKaynakSatiri; no: string; uyari: string }[] = [];
+      for (const [i, k] of adaylar.entries()) {
+        setIlerleme({ islem: 'Hazırlanıyor', bitti: i, toplam: adaylar.length });
+        try { const h = await ebelgeService.kaynakHazirla(k); if (h.uyari) uyarili.push({ k, no: h.belgeNo || noYaz(k), uyari: h.uyari }); }
+        catch { /* hazırlama hatası toplu gönderimin sonucunda belge belge görünür */ }
+      }
+      const onayli = new Set<string>();
+      if (uyarili.length) {
+        const gruplu = grupla(uyarili, x => x.uyari).map(g => `${g.metin}\n  ${uyarili.filter(x => x.uyari === g.metin).map(x => x.no).join(', ')}`);
+        if (window.confirm(`${uyarili.length} belgede uyarı var:\n\n${gruplu.join('\n\n')}\n\nBu belgeler de gönderilsin mi? (İptal: bunlar gönderilmez, öteki belgeler gider)`)) uyarili.forEach(x => onayli.add(key(x.k)));
+      }
+      const atlanan = new Set(uyarili.filter(x => !onayli.has(key(x.k))).map(x => key(x.k)));
+      if (atlanan.size) setSonuclar(o => { const n = { ...o }; for (const x of uyarili) if (atlanan.has(key(x.k))) n[key(x.k)] = { no: x.no, durum: 'Atlandı', mesaj: 'Gönderilmedi (KDV uyarısı onaylanmadı).' }; return n; });
+      const gonderilecek = gidecekler.filter(k => !atlanan.has(key(k)));
+      // Toplu gönderim (docs/EBELGE_SIRA_VE_HIZ.md S3): sunucu seri başına numara sırasıyla kuyruğa yazar, ICE'ye sınırlı paralel gönderir,
+      // son numara / mükellef / kontör sorgularını bir kez yapar. Parçalar liste sırasıyla gider: küçük numaralar önceki parçada.
+      const PARCA = 100;
+      for (let i = 0; i < gonderilecek.length; i += PARCA) {
+        const parca = gonderilecek.slice(i, i + PARCA);
+        setIlerleme({ islem: 'Gönderiliyor', bitti: i, toplam: gonderilecek.length });
+        setSonuclar(o => { const n = { ...o }; for (const k of parca) n[key(k)] = { no: noYaz(k), durum: 'Gönderiliyor', mesaj: '' }; return n; });
+        let cevap;
+        try {
+          cevap = await ebelgeService.kaynakTopluGonder(parca.map(k => ({ evrakTuru: k.evrakTuru, belgeId: k.belgeId, belgeTuru: k.belgeTuru,
+            ...(k.evrakTuru === 99 && k.belgeNo ? { belgeNo: k.belgeNo } : {}), ...(k.belgeNo ? { listeNo: k.belgeNo } : {}), ...(onayli.has(key(k)) ? { kdvSifir: true } : {}) })));
+        } catch (e: any) {
+          // Cevap alınamadı: bu parçanın bir kısmı gitmiş olabilir; kalan parçalar başlatılmaz (numara harcanmaz), liste yenilenince durum görünür
+          const mesaj = e.message || 'Gönderim sonucu alınamadı; giden kutusunu kontrol edin.';
+          setSonuclar(o => { const n = { ...o }; for (const k of parca) n[key(k)] = { no: noYaz(k), durum: 'Hatalı', mesaj }; for (const k of gonderilecek.slice(i + PARCA)) n[key(k)] = { no: noYaz(k), durum: 'Gönderilmedi', mesaj: 'Önceki belgelerin sonucu alınamadığı için başlatılmadı.' }; return n; });
+          break;
         }
-        const cevap = await ebelgeService.kaynakGonder(hazir.uyari ? { ...hazir, kdvSifir: true } : hazir);
-        setSonuclar(o => ({ ...o, [key(k)]: { no, durum: gonderSonucu(cevap.durum), mesaj: cevap.mesaj } }));
-      } catch (e: any) { setSonuclar(o => ({ ...o, [key(k)]: { no: noYaz(k), durum: 'Hatalı', mesaj: e.message || 'Gönderim sonucu alınamadı; giden kutusunu kontrol edin.' } })); }
+        // Sonuçlar gönderilen sırayla döner (döviz arbitraj bacakları aynı fiş kimliğini taşır: sıra + kimlik birlikte eşlenir)
+        const satirlar = cevap.sonuclar;
+        setSonuclar(o => { const n = { ...o }; parca.forEach((k, j) => { const s = satirlar[j]?.evrakTuru === k.evrakTuru && satirlar[j]?.belgeId === k.belgeId && satirlar[j]?.belgeTuru === k.belgeTuru ? satirlar[j]
+          : satirlar.find(x => x.evrakTuru === k.evrakTuru && x.belgeId === k.belgeId && x.belgeTuru === k.belgeTuru);
+          n[key(k)] = s ? { no: s.belgeNo || noYaz(k), durum: topluSonucu(s.durum), mesaj: s.mesaj } : { no: noYaz(k), durum: 'Hatalı', mesaj: 'Gönderim sonucu alınamadı; giden kutusunu kontrol edin.' }; }); return n; });
+      }
+    } finally {
+      setIlerleme(null);
+      setBusy(false);
     }
-    setIlerleme(null);
     await yukle();
   };
   // "Seçilenleri sil" kaldırıldı (docs/KAYNAK_GAYRI_RESMI.md G5): fiş silme / iptal fişin kendi ekranından; burada yalnız gönderilebilir fiş seçilir
@@ -240,6 +277,8 @@ export default function EBelgeKaynakPage() {
         {ilerleme && <span className="small fw-semibold kaynak-ilerleme" role="status">{ilerleme.islem}… {ilerleme.bitti} / {ilerleme.toplam}</span>}
       </div>
       {kesildi && <Alert variant="warning" className="py-2 small">Süzgece uyan {toplam.toLocaleString('tr-TR')} kayıt var; en yeni {kayitlar.length.toLocaleString('tr-TR')} kayıt gösteriliyor. Hepsini görmek için tarih aralığını daraltın.</Alert>}
+      {siraEngeli.length > 0 && <div className="kaynak-ozet kaynak-sira-engeli mb-2" role="alert"><div className="fw-semibold">Gönderim başlamadı: seçilen {new Set(siraEngeli.map(x => x.no)).size} belgede numara sırası uygun değil (numara / tarih çakışması ya da önce gönderilmesi gereken küçük numara). Hiçbir belge gönderilmedi, numara kullanılmadı.</div>
+        <ul>{siraEngeli.map(x => <li key={x.no + x.metin}><strong>{x.no}:</strong> {x.metin}</li>)}</ul></div>}
       {(sonucGruplari.length > 0 || nedenGruplari.length > 0) && <div className="kaynak-ozet mb-2">
         {sonucGruplari.length > 0 && <div><div className="fw-semibold">Son işlem</div><ul>{sonucGruplari.map(g => <li key={`${g.durum}|${g.mesaj}`}><strong>{g.durum}</strong> · {g.adet} belge{g.mesaj ? (nedenGruplari.some(n => n.metin.includes(g.mesaj)) ? ' (nedeni aşağıda)' : `: ${g.mesaj}`) : ''}</li>)}</ul></div>}
         {nedenGruplari.length > 0 && <div><div className="fw-semibold">Gönderilmeyen {gonderilmeyenler.length} belgenin nedeni</div><ul>{nedenGruplari.map(g => <li key={g.metin}><strong>{g.adet} belge:</strong> {g.metin}</li>)}</ul></div>}
@@ -248,7 +287,9 @@ export default function EBelgeKaynakPage() {
       <Table size="sm" hover className="kaynak-tablo mb-0"><thead><tr><th>Seç</th><th>Belge no</th><th>Tarih</th><th>Ünvan</th><th>Tutar</th><th>Tür</th><th>Durum / açıklama</th></tr></thead>
         <tbody>{kayitlar.map((k, sira) => { const g = gorunenDurum(k); const rozet = GORUNEN_ROZET[g]; const ayrinti = g === 'IPTAL' ? iptalAyrinti(k) : ''; const metin = satirNedeni(k, g); const sonuc = sonuclar[key(k)];
           // Son işlemin yazısı satırın kalıcı nedeninde zaten varsa (ön kontrol hatası) ikinci kez yazılmaz
-          const sonucMesaji = sonuc && sonuc.mesaj && !metin.includes(sonuc.mesaj) ? sonuc.mesaj : ''; return <tr key={satirAnahtari[sira]}>
+          const sonucMesaji = sonuc && sonuc.mesaj && !metin.includes(sonuc.mesaj) ? sonuc.mesaj : '';
+          // Numara / tarih sırası çakışan gitmemiş satır kırmızı (S1)
+          const cakisma = String(k.siraCakismasi || '').trim(); return <tr key={satirAnahtari[sira]} className={cakisma ? 'table-danger kaynak-sira-cakisma' : undefined}>
           <td title={k.engel || undefined}><Form.Check aria-label={`${noYaz(k)} seç`} disabled={busy || !k.secilebilir} checked={secili.includes(key(k))} onChange={e => {
             setSecili(o => e.target.checked ? [...o,key(k)] : o.filter(id => id!==key(k)));
           }} /></td><td>{k.kaynak === 'DOVIZ' ? <Link to={`/vezne/doviz-fisi-duzeltme?id=${k.belgeId}`} title="Döviz fişini aç">{noYaz(k)}</Link> : <Button className="p-0 text-start" variant="link" disabled={busy} title={k.belgeNo ? undefined : 'Belge no gönderimde verilir'} onClick={() => detayAc(k)}>{noYaz(k)}</Button>}</td><td><Button className="p-0 text-nowrap" variant="link" disabled={busy} title="PDF önizlemesini aç" onClick={() => pdfAc(k)}>{tarihYaz(k.tarih)}</Button></td><td>{k.unvan}</td><td className="text-nowrap">{ebelgeTutar(k.tutar,k.paraBirimi)}</td>
@@ -258,7 +299,12 @@ export default function EBelgeKaynakPage() {
               {k.eskiEttn && <span className="small text-nowrap">ETTN: <span className="kaynak-ettn">{k.eskiEttn}</span></span>}
               {Number(k.eskiDurum) !== 0 && <span className="small">Kaynak durum kodu: {k.eskiDurum}</span>}
             </div>
+            {cakisma && <div className="text-danger fw-semibold">{neden(`c:${key(k)}`, cakisma)}</div>}
             {metin && neden(`n:${key(k)}`, metin)}
+            {/* Önce küçük numara (sarı): seçimde bunlar bu belgeden önce olmalı; numarası entegratörün son sırasının altında (sarı) */}
+            {!!k.oncekiBekleyenler?.length && <div className="kaynak-sira-uyari">{neden(`o:${key(k)}`, `${onceMetni(k.oncekiBekleyenler)}${Number(k.oncekiBekleyenSayisi || 0) > k.oncekiBekleyenler.length ? ` (toplam ${k.oncekiBekleyenSayisi})` : ''}; birlikte seçilirse sırayla gider.`)}</div>}
+            {k.siraUyarisi && <div className="kaynak-sira-uyari">{neden(`u:${key(k)}`, k.siraUyarisi)}</div>}
+            {k.siraBoslugu && <div className="small text-muted kaynak-bosluk" title="Aynı seride bir önceki numaradan atlanan sıralar (bilgi amaçlı)">boşluk: {k.siraBoslugu}</div>}
             {k.irsaliyeBekliyor && <Link className="btn btn-sm btn-outline-primary py-0 mt-1" to={`/e-belge/irsaliye?sarraf=${k.belgeId}`}>e-İrsaliye oluştur</Link>}
             {sonuc && neden(`s:${key(k)}`, sonucMesaji, <strong>{sonuc.durum}{sonucMesaji ? ': ' : ''}</strong>)}</td>
         </tr>; })}{!kayitlar.length && <tr><td colSpan={7}>{busy ? 'Yükleniyor…' : listelendi ? 'Seçilen tarih ve filtrelerde kayıt bulunamadı.' : 'Filtreleri seçip Listele düğmesine basın.'}</td></tr>}</tbody>

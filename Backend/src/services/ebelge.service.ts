@@ -87,6 +87,7 @@ import { ASKIDAKI_DURUMLAR, EbelgeKuyrukService, type ArdindanIptal, type BelgeT
 import { goruntuCoz } from "./ice/ice.earsiv.js";
 import { edovizIptalTarihi, iceYerelZaman } from "./ice/ice.edoviz.js";
 import { ebelgeGorselleri } from "./belge/ebelgeGorsel.service.js";
+import { topluBaglam, topluKimlik, topluOku, topluUnut } from "./ebelgeTopluBaglam.js";
 import {
   callWithSession,
   clearSession,
@@ -173,6 +174,27 @@ const sonucuAl = <T>(s: PromiseSettledResult<T>): T => {
   if (s.status === "rejected") throw s.reason;
   return s.value;
 };
+
+/**
+ * Toplu gönderimde (ebelgeTopluBaglam.ts, docs/EBELGE_SIRA_VE_HIZ.md S3) belge başına tekrarlanan okumalar bir kez sorulur.
+ * Bağlam yoksa (tek belge) doğrudan sorulur — davranış değişmez.
+ *  - Son belge no: seri + tür + yıl başına; 60 sn sonra yeniden sorulur. Toplu gönderimin kendi belgeleri bu arada yerel giden
+ *    kaydından sayılır (seriSonSira / siraDenetle yerel sırayı ayrıca okur), önbellek yalnız ICE'nin bildiğini taşır.
+ *  - GİB mükellef listesi: VKN başına, toplu gönderim boyunca (yalnız başarılı cevap).
+ */
+type BaglantiAyari = Awaited<ReturnType<typeof EbelgeSqlRepository.getConnectionConfig>>;
+const TOPLU_SON_BELGE_MS = 60_000;
+const TOPLU_MUKELLEF_MS = 6 * 60 * 60_000;
+/** Kontör: 5 dakikada bir ya da kalan bu eşiğin altına inince her belgede yeniden sorulur */
+const TOPLU_KONTOR_MS = 5 * 60_000;
+const TOPLU_KONTOR_ESIK = 20;
+const topluAnahtar = (config: BaglantiAyari, ...parca: unknown[]) =>
+  ["ICE", config.dbServer ?? "-", config.dbName ?? "-", config.kullaniciAdi ?? "-", ...parca].join("|");
+const sonBelgeIdOku = (config: BaglantiAyari, seri: string, belgeTuru: string, yil: number) =>
+  topluOku(topluAnahtar(config, "son", seri, belgeTuru, yil), TOPLU_SON_BELGE_MS, () => getSonBelgeId(config, seri, belgeTuru, yil),
+    (son: any) => son?.Son_Belge_ID != null && String(son.Son_Belge_ID).trim() !== "");
+const gibKullaniciListesi = (config: BaglantiAyari, vknTckn: string) =>
+  topluOku(topluAnahtar(config, "gib", vknTckn.trim()), TOPLU_MUKELLEF_MS, () => getUserListEFatura(config, vknTckn), (l) => l.basarili);
 
 export class EbelgeService {
   /**
@@ -625,6 +647,8 @@ export class EbelgeService {
     mesaj: string;
     html: string | null;
   }> {
+    // Toplu gönderimde ETTN + saat bir kez kurulur, gönderim aynısını kullanır (ebelgeTopluBaglam.ts); tek belgede değişmez
+    girdi = topluKimlik(girdi);
     const gonderici = await this.goncericiTamamla(girdi.gonderici, dbContext);
     const { xml, uuid, ozet } = buildInvoiceXml({ ...girdi, gonderici });
 
@@ -713,7 +737,7 @@ export class EbelgeService {
     }
 
     try {
-      const sonuc = await getUserListEFatura(config, vknTckn.trim());
+      const sonuc = await gibKullaniciListesi(config, vknTckn.trim());
       if (!sonuc.basarili) {
         return {
           mukellefMi: false,
@@ -1015,7 +1039,7 @@ export class EbelgeService {
     }
 
     // 3) ICE'deki son sıra
-    const son = await getSonBelgeId(
+    const son = await sonBelgeIdOku(
       config,
       belgeNo.slice(0, 3),
       "EIrsaliye",
@@ -1271,7 +1295,7 @@ export class EbelgeService {
     const verilen = verilenAlias?.trim();
     if (verilen) return verilen;
 
-    const mukellef = await getUserListEFatura(config, aliciVkn);
+    const mukellef = await gibKullaniciListesi(config, aliciVkn);
     // Başarısız sorgu "mükellef değil" anlamına gelmez — gönderim durur
     if (!mukellef.basarili) {
       throw ApiError.unprocessable(
@@ -1318,6 +1342,8 @@ export class EbelgeService {
     const tarih =
       girdi.tarih || new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Istanbul" });
     girdi = { ...girdi, belgeNo, tarih };
+    // Toplu gönderimde hazırlamada doğrulanan ETTN + saat (aynı XML, doğrulama tekrarlanmaz; ebelgeTopluBaglam.ts)
+    girdi = topluKimlik(girdi);
 
     if (girdi.senaryo === "EARSIVFATURA") {
       throw ApiError.badRequest(
@@ -1786,15 +1812,34 @@ export class EbelgeService {
     dbContext: DbContext | undefined,
     kullanici: string
   ): Promise<{ kalan: number | null; uyari: string | null }> {
+    // Toplu gönderimde kontör bir kez sorulur (S3); okunduğundan beri ön denetimden geçen belge sayısı kalandan düşülür.
+    // Kalan azaldıysa (TOPLU_KONTOR_ESIK) her belgede yeniden sorulur: kontör biterken numara yakılmasın.
+    const toplu = topluBaglam()?.ortak;
+    const kAnahtar = topluAnahtar(config, "kontor");
     let satirlar: IceKontorSatiri[] = [];
+    let dusulen = 0;
     try {
-      satirlar = await this.fetchKontor(config, dbContext, kullanici);
+      if (toplu) {
+        const once = toplu.okumalar.get(kAnahtar);
+        satirlar = await topluOku(kAnahtar, TOPLU_KONTOR_MS, () => this.fetchKontor(config, dbContext, kullanici));
+        if (once && toplu.okumalar.get(kAnahtar) === once) dusulen = toplu.kontorKullanilan;
+        else toplu.kontorKullanilan = 0;
+      } else {
+        satirlar = await this.fetchKontor(config, dbContext, kullanici);
+      }
     } catch (err: any) {
       logger.warn("Gönderim öncesi kontör sorgusu başarısız:", err);
       return { kalan: null, uyari: "Kontör bilgisi okunamadı; gönderim kontör kontrolü olmadan sürdürüldü." };
     }
 
-    const { okunabildi, kalan, kaynakAlan } = this.kontorOku(satirlar);
+    const okunan = this.kontorOku(satirlar);
+    const { okunabildi, kaynakAlan } = okunan;
+    const kalan = okunan.kalan === null ? null : okunan.kalan - dusulen;
+    if (toplu && dusulen > 0 && kalan !== null && kalan <= TOPLU_KONTOR_ESIK) {
+      topluUnut(kAnahtar);
+      return this.kontorOnKontrol(config, dbContext, kullanici);
+    }
+    if (toplu && okunabildi && (kalan === null || kalan > 0)) toplu.kontorKullanilan++;
 
     if (!okunabildi) {
       return {
@@ -1890,7 +1935,7 @@ export class EbelgeService {
     const config = await EbelgeSqlRepository.getConnectionConfig(dbContext);
 
     // Karşı taraf e-Fatura mükellefi ise gider pusulası düzenlenmemelidir.
-    const mukellef = await getUserListEFatura(config, girdi.alici.vknTckn);
+    const mukellef = await gibKullaniciListesi(config, girdi.alici.vknTckn);
     if (!mukellef.basarili) {
       throw ApiError.unprocessable(
         mukellef.mesaj || "Karşı tarafın mükellef durumu doğrulanamadı; gönderim durduruldu."
@@ -1902,7 +1947,7 @@ export class EbelgeService {
       );
     }
 
-    const son = await getSonBelgeId(
+    const son = await sonBelgeIdOku(
       config,
       belgeNo.slice(0, 3),
       "EGiderPusulasi",
@@ -2064,6 +2109,8 @@ export class EbelgeService {
   }> {
     const belgeNo = girdi.belgeNo.trim().toUpperCase();
     girdi = { ...girdi, belgeNo, tarih: girdi.tarih || new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Istanbul" }) };
+    // Toplu gönderimde hazırlamada doğrulanan ETTN + saat (aynı XML, doğrulama tekrarlanmaz; ebelgeTopluBaglam.ts)
+    girdi = topluKimlik(girdi);
 
     // Üreteç istisna, tevkifat, iade referansı, döviz kuru ve özel matrahı destekliyor (docs/ebelge-revizyon.md K4).
     // TEVKIFATIADE ICE portalinde yalnızca e-Fatura tiplerinde yer alır; e-Arşiv'de kesilmez.
@@ -2106,7 +2153,7 @@ export class EbelgeService {
     }
 
     // Başarısız mükellef sorgusu, "mükellef değil" anlamına gelmez.
-    const mukellef = await getUserListEFatura(config, girdi.alici.vknTckn);
+    const mukellef = await gibKullaniciListesi(config, girdi.alici.vknTckn);
     if (!mukellef.basarili) {
       throw ApiError.unprocessable(mukellef.mesaj || "Alıcının mükellef durumu doğrulanamadı; gönderim durduruldu.");
     }
@@ -2664,7 +2711,7 @@ export class EbelgeService {
     const baglanti = config || (await EbelgeSqlRepository.getConnectionConfig(dbContext));
     if (belgeTuru !== "EIrsaliye") return this.seriSonSira(baglanti, seri, yil, dbContext, perakendeDahil);
     // e-İrsaliyenin ICE'de kendi sayacı var; gönderim ICE son sırasından büyük numara ister (irsaliyeGonder)
-    const son = await getSonBelgeId(baglanti, seri, "EIrsaliye", yil);
+    const son = await sonBelgeIdOku(baglanti, seri, "EIrsaliye", yil);
     const sira = Number(son?.Son_Belge_ID);
     if (son?.Son_Belge_ID == null || String(son.Son_Belge_ID).trim() === "" || !Number.isInteger(sira) || sira < 0) {
       throw ApiError.unprocessable(`ICE'den ${seri} serisinin e-İrsaliye son numarası alınamadı; işlem durduruldu.`);
@@ -2687,7 +2734,7 @@ export class EbelgeService {
   ): Promise<number> {
     const yerel = await EbelgeSqlRepository.seriYerelSonSira(seri, yil, dbContext, perakendeDahil);
     try {
-      const son = await getSonBelgeId(config || (await EbelgeSqlRepository.getConnectionConfig(dbContext)), seri, "EGiderPusulasi", yil);
+      const son = await sonBelgeIdOku(config || (await EbelgeSqlRepository.getConnectionConfig(dbContext)), seri, "EGiderPusulasi", yil);
       const sira = Number(son?.Son_Belge_ID);
       if (son?.Son_Belge_ID == null || String(son.Son_Belge_ID).trim() === "" || !Number.isInteger(sira) || sira < 0) return yerel;
       return Math.max(yerel, sira);
@@ -2710,7 +2757,7 @@ export class EbelgeService {
     perakendeDahil = true
   ): Promise<number> {
     const iceSon = async (tur: "EFatura" | "EArsiv") => {
-      const son = await getSonBelgeId(config, seri, tur, yil);
+      const son = await sonBelgeIdOku(config, seri, tur, yil);
       const sira = Number(son?.Son_Belge_ID);
       if (son?.Son_Belge_ID == null || String(son.Son_Belge_ID).trim() === "" || !Number.isInteger(sira) || sira < 0) {
         throw ApiError.unprocessable(`ICE'den ${seri} serisinin ${tur} son numarası alınamadı; işlem durduruldu.`);

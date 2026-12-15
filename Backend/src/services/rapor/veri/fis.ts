@@ -2,7 +2,7 @@ import sql from "mssql";
 import { ApiError } from "../../../utils/ApiError.js";
 import type { RaporGrup, RaporSonucVeri, RaporTanim } from "../raporTanim.js";
 import { type RaporParametreler, FIS_USD_KOLON_SQL, adetOzeti, usdKuruCozucu, aralikOzeti, ek, ekOnay, filtreler, idFiltre, ozetEk, sinirla, tarihTr } from "../raporOrtak.js";
-import { fisKaynagi, type FisKaynagi } from "../fisKaynak.js";
+import { fisKaynagi, kaynakBelgeNoSql, type FisKaynagi } from "../fisKaynak.js";
 import { SATIR_BELGE_SQL, SATIR_ISTATISTIK_SQL, SATIR_SERI, SATIR_TIP_SQL, type BelgeTablolari, belgeTablolari, dovizSatirKaynagi, kmvKuraDahilSql } from "../kaynak.js";
 import { paraBasliklariEkle, paraGrupBilgisi, type ParaGrubu } from "../paraGrup.js";
 
@@ -319,13 +319,17 @@ export const FIS_SORGULARI: Record<string, Sorgu> = {
     const req = tipGirdisi(pool.request().input("bas", sql.Date, p.baslangic).input("bit", sql.Date, p.bitis).input("iptal", sql.Int, iptal ? 1 : 0), p);
     const f = filtreler(req, p, { cari: "C", vezne: "V", para: "S.PARA_ID" }) + idFiltre(req, p.istatistikIdler, "F.ISTATISTIK_ID", "is");
     const cariSecili = !!(p.cariIdler?.length || p.cariSonId || p.cariKartId);
+    // Belge no = fişin e-Belge Kaynak'taki numarası (S4); Sarraf fişinin seri no'su FIS_NO (birleşik kaynakta BELGE_NO'ya eşlenir; Sarraf ekranındaki Seri No)
+    const kbn = await kaynakBelgeNoSql(pool);
     const res = await req.query(`
-      SELECT F.BOLUM bolum, F.FIS_ID fisId, S.SATIR_NO satirNo, F.TARIH zaman, ISNULL(F.ZAMAN,F.TARIH) saatZaman, CAST(F.TARIH AS date) gun, F.TIP tipKod, ${SATIR_SERI(k.d)} seriNo, RTRIM(ISNULL(F.BELGE_NO,'')) belgeNo,
+      SELECT F.BOLUM bolum, F.FIS_ID fisId, S.SATIR_NO satirNo, F.TARIH zaman, ISNULL(F.ZAMAN,F.TARIH) saatZaman, CAST(F.TARIH AS date) gun, F.TIP tipKod,
+        CASE WHEN F.BOLUM=2 THEN RTRIM(ISNULL(F.BELGE_NO,'')) ELSE ${SATIR_SERI(k.d)} END seriNo, ${kbn.ifade} belgeNo,
         RTRIM(ISNULL(F.UNVAN,'')) unvan, RTRIM(ISNULL(F.VERGI_KIMLIK_NO,'')) kimlikNo, RTRIM(ISNULL(C.KOD,'')) cariKod,
         RTRIM(ISNULL(I.KOD,'')) istatistikKod, RTRIM(ISNULL(V.KOD,'')) vezneKod, RTRIM(P.KOD) paraKod, ISNULL(P.SIRA_NO,99) siraNo,
         ISNULL(S.MIKTAR,0) miktar, ISNULL(S.KUR,0) kur, ISNULL(S.TUTAR,0) tutar, ISNULL(S.KOMISYON,0) komisyon, ISNULL(S.BMV,0) bmv, ISNULL(S.KMV,0) kmv, ISNULL(S.KDV,0) kdv,
         ISNULL(F.TOPLAM_TUTAR,0) toplamTutar, ISNULL(F.ODEME_TUTARI,0) odemeTutari
       FROM ${satirJoin(k)} ${cariSecili ? "JOIN" : "LEFT JOIN"} dbo.TODVZ_CARI_KART C ON C.CARI_KART_ID=F.CARI_KART_ID
+      ${kbn.uygula}
       WHERE ISNULL(F.IPTAL,0)=@iptal AND CAST(F.TARIH AS date) BETWEEN @bas AND @bit AND (@tip IS NULL OR F.TIP=@tip) ${f}
       ORDER BY F.BOLUM, CAST(F.TARIH AS date), ISNULL(F.ZAMAN,F.TARIH), F.FIS_ID, S.SATIR_NO;`);
     const ham = fisSirala(res.recordset.filter((r: any) => metinAraliginda(r.seriNo, seri.ilk, seri.son) && metinAraliginda(r.belgeNo, belge.ilk, belge.son))

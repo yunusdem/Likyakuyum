@@ -18,6 +18,7 @@ import { DestekOlay } from "./destek/destekOlay.js";
 import { kopyaKaydet } from "./firmaKlasoru.js";
 import { SilmeDuraklama } from "./servis/silmeDuraklama.js";
 import { ebelgeGorselleri } from "./belge/ebelgeGorsel.service.js";
+import { topluBaglam } from "./ebelgeTopluBaglam.js";
 /** Kullanıcıya "Gönderildi" gösterilen, arka planda sonucu beklenen durumlar */
 export const ASKIDAKI_DURUMLAR = ["KUYRUKTA", "GONDERILIYOR", "BELIRSIZ", "ONAYLANIYOR"];
 const MAKS_DENEME = 5;
@@ -29,6 +30,48 @@ const SAHIPSIZ_TARAMA_MS = 5 * 60_000;
 /** Kuyruk tablosu olmayan ya da hiç bekleyen işi olmayan firma bu aralıkla yoklanır (yeni iş gelince hemen uyanır) */
 const BOS_FIRMA_ARALIK_MS = 5 * 60_000;
 export const BEKLEME_MS = 15_000;
+/**
+ * Toplu gönderimde aynı firma + seride ICE'ye aynı anda çıkan gönderim sayısı. Varsayılan 1: aynı serinin belgeleri ICE'ye
+ * numara sırasıyla birbiri ardına varır (GİB numara/tarih sırası, docs/EBELGE_SIRA_VE_HIZ.md S1); farklı seriler (EFA / EAR / …)
+ * yine paralel gider. 200 belgelik denemede 1 → ~2 dk, 4 → ~1 dk ama ICE'ye varış sırası sapıyor (55/200). ICE e-Fatura'da sıra
+ * dışı numarayı kabul ettiği doğrulanırsa EBELGE_SERI_ESZAMANLI=4 ile seri içi paralellik açılır (1–8).
+ */
+export const SERI_ICI_ESZAMANLI = Math.min(8, Math.max(1, Math.trunc(Number(process.env.EBELGE_SERI_ESZAMANLI)) || 1));
+/** FIFO sayılı kapı: en çok `sinir` iş aynı anda; yer isteme sırasıyla verilir */
+export class SiraliKapi {
+    sinir;
+    aktif = 0;
+    bekleyenler = [];
+    constructor(sinir) {
+        this.sinir = sinir;
+    }
+    gir() {
+        return new Promise((coz) => {
+            const ver = () => {
+                this.aktif++;
+                let birakildi = false;
+                coz(() => {
+                    if (birakildi)
+                        return;
+                    birakildi = true;
+                    this.aktif--;
+                    this.sonraki();
+                });
+            };
+            if (this.aktif < this.sinir && !this.bekleyenler.length)
+                ver();
+            else
+                this.bekleyenler.push(ver);
+        });
+    }
+    sonraki() {
+        while (this.aktif < this.sinir && this.bekleyenler.length)
+            this.bekleyenler.shift()();
+    }
+    get dolu() {
+        return this.aktif + this.bekleyenler.length;
+    }
+}
 const dogru = (v) => String(v).toLowerCase() === "true";
 const yanlis = (v) => String(v).toLowerCase() === "false";
 const dolu = (v) => String(v ?? "").trim() !== "";
@@ -375,6 +418,9 @@ export class EbelgeKuyrukService {
      */
     static async kuyrugaAl(is, ctx, beklemeMs = BEKLEME_MS) {
         this.baglamKaydet(ctx);
+        const toplu = topluBaglam()?.belge;
+        if (toplu && is.islem === "GONDER")
+            return this.topluSirayaAl(is, ctx, toplu);
         const id = await EbelgeKuyrukRepository.ekle(is, ctx);
         const isleniyor = (async () => {
             const [alinan] = await EbelgeKuyrukRepository.al(1, ctx, id);
@@ -383,6 +429,42 @@ export class EbelgeKuyrukService {
         })().catch((e) => logger.warn(`e-Belge kuyruğu ${is.islem} ${is.uuid} ilk deneme hatası:`, e));
         if (beklemeMs > 0)
             await Promise.race([isleniyor, bekle(beklemeMs)]);
+    }
+    /** Firma + seri başına gönderim kapısı (toplu gönderim) */
+    static seriKapilari = new Map();
+    /**
+     * Toplu gönderimde (docs/EBELGE_SIRA_VE_HIZ.md S3, ebelgeTopluBaglam.ts) iş beklenmeden sıraya alınır. Kurallar tek belgeyle aynı
+     * (ilk deneme burada, belirsizde ETTN sorgusu, kör yeniden gönderim yok); farklar:
+     *  - İş yazılır yazılmaz sahiplenilir (ISLENIYOR): 30 sn'lik arka plan turu sırası gelmemiş işi alıp öne geçirmesin.
+     *  - Aynı firma + seride ICE'ye en çok SERI_ICI_ESZAMANLI gönderim aynı anda çıkar, numara sırasıyla başlar (kapı FIFO).
+     *  - ICE'ye, toplu servis bu belgenin gönder çağrısını bitirmeden çıkılmaz (`hazir`): kaynak kaydına önce "Gönderildi",
+     *    sonra kuyruğun kesin sonucu yazılsın, ters sırada ezilmesin.
+     * `belge.gonderim` iş bitince (sonuç ya da belirsizlik kesinleşince) çözülür; hata fırlatmaz.
+     */
+    static async topluSirayaAl(is, ctx, belge) {
+        const id = await EbelgeKuyrukRepository.ekle(is, ctx);
+        const [alinan] = await EbelgeKuyrukRepository.al(1, ctx, id);
+        const anahtar = `${getPoolKey(ctx?.dbServer, ctx?.dbName)}|${belge.sira}`;
+        let kapi = this.seriKapilari.get(anahtar);
+        if (!kapi)
+            this.seriKapilari.set(anahtar, (kapi = new SiraliKapi(SERI_ICI_ESZAMANLI)));
+        // Sıra yeri burada (eşzamanlı değil, çağrı sırasıyla) ayrılır: toplu servis seride belgeleri numara sırasıyla getirir
+        const yer = kapi.gir();
+        belge.uuid = is.uuid;
+        belge.gonderim = (async () => {
+            const birak = await yer;
+            try {
+                await belge.hazir;
+                // Sahiplenme olmadıysa (beklenmez) iş BEKLIYOR kalır, arka plan turu işler
+                if (alinan)
+                    await this.isle(ctx, alinan);
+            }
+            finally {
+                birak();
+            }
+        })().catch((e) => {
+            logger.warn(`e-Belge kuyruğu (toplu) ${is.uuid} ilk deneme hatası:`, e);
+        });
     }
     static async isle(ctx, is) {
         try {

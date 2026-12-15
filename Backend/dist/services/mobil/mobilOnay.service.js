@@ -7,7 +7,7 @@ import { ApiError } from "../../utils/ApiError.js";
 import { logger } from "../../utils/logger.js";
 import { trZaman } from "../../utils/zaman.utils.js";
 import { DovizFisService } from "../dovizFis.service.js";
-import { sarrafF1Kaydet } from "../sarrafF10Belge.js";
+import { sarrafF1BelgeTuruKaydet } from "../sarrafF10Belge.js";
 import { MobilBildirimService } from "./mobilBildirim.service.js";
 import { mobilFirmaDurumu } from "./mobilFirma.js";
 import { MobilFiyatService } from "./mobilFiyat.service.js";
@@ -183,8 +183,12 @@ export class MobilOnayService {
                 }
                 else {
                     await MobilOnaySqlRepository.sarrafOnHazirlik(b.ctx);
-                    const r = await sarrafF1Kaydet(kayit, b.ctx); // Shift+F2 numara kaydırmasıyla aynı sırada
+                    // Belge no masaüstü F1 gibi fişteki Belge Türü'ne göre (docs/KAYNAK_BELGE_TURU_FILTRE.md B6): nihai tüketiciye e-Arşiv,
+                    // mükellefe e-Fatura serisi; Shift+F2 numara kaydırmasıyla aynı sırada
+                    const r = await sarrafF1BelgeTuruKaydet(kayit, b.ctx);
                     fis = { fisId: Number(r?.sarrafFisiId) || 0, fisNo: String(r?.fisNo || "").trim() || null };
+                    if (r?.eBelge?.uyari)
+                        logger.warn(`[MOBIL] Emir #${emirId}: ${r.eBelge.uyari}`);
                 }
                 if (!fis.fisId)
                     throw new Error("Fiş kaydedildi ancak numarası alınamadı.");

@@ -1,6 +1,6 @@
 import { ApiError } from "../../utils/ApiError.js";
 import { logger } from "../../utils/logger.js";
-import { buildLoginHeaderXml, callSoap, escapeXml, READ_TIMEOUT_MS, } from "./ice.client.js";
+import { buildLoginHeaderXml, callSoap, escapeXml, iceAgHatasi, READ_TIMEOUT_MS, } from "./ice.client.js";
 /** Oturumun bellekte tutulacağı azami süre; sonrasında yeniden giriş yapılır */
 const SESSION_TTL_MS = 20 * 60 * 1000;
 const sessions = new Map();
@@ -121,18 +121,48 @@ export const clearSession = (config) => {
     blockedAccounts.delete(key);
 };
 /**
+ * Ağ hatasında bir kez yeniden sorulan küçük okuma çağrıları (cevabı küçük, ICE'de iş yükü az). Büyük listeler (GetInvoice vb.)
+ * burada değil: zaman aşımına uğramış ağır listeyi yeniden sormak yalnız bekleyişi uzatır.
+ */
+const HAFIF_OKUMALAR = new Set([
+    "Get_Son_Belge_ID",
+    "getUserList_EFatura",
+    "getUserList_EFatura_Detail",
+    "getUserList_DespatchAdvice",
+    "getUserList_DespatchAdvice_Detail",
+    "Get_Credit",
+    "Get_Invoice_Status_Detail",
+    "Get_DespatchAdvice_Status",
+    "GetInvoice_Rapor_Statu",
+    "Get_EDoviz_Status",
+]);
+/**
  * Oturumlu çağrı sarmalayıcısı.
  */
 export const callWithSession = async (config, options) => {
     const { method, buildInnerXml, timeoutMs, authHatasindaTekrarla } = options;
     const header = await getSession(config);
+    const cagir = () => callSoap({
+        url: config.servisUrl,
+        method,
+        innerXml: buildInnerXml(buildLoginHeaderXml(header)),
+        timeoutMs,
+    });
     try {
-        return await callSoap({
-            url: config.servisUrl,
-            method,
-            innerXml: buildInnerXml(buildLoginHeaderXml(header)),
-            timeoutMs,
-        });
+        try {
+            return await cagir();
+        }
+        catch (err) {
+            // Hafif okuma (son belge no, mükellef listesi, kontör, durum sorgusu…) zaman aşımında / bağlantı kopunca BİR kez daha sorulur
+            // (RARE 15.12.2026: "30 saniyede yanıt vermedi (Get_Son_Belge_ID)" belgeyi durduruyordu). Yalnız ağ katmanı hatası; ICE'nin
+            // kendi hata cevabı tekrarlanmaz. Gönderim / red-kabul gibi yazma çağrıları (authHatasindaTekrarla=false) ve uzun süreli
+            // doğrulama (90 sn) yeniden denenmez.
+            const hafifOkuma = authHatasindaTekrarla && HAFIF_OKUMALAR.has(method) && (timeoutMs ?? READ_TIMEOUT_MS) <= READ_TIMEOUT_MS;
+            if (!hafifOkuma || !iceAgHatasi(err))
+                throw err;
+            logger.warn(`ICE ${method}: ${iceAgHatasi(err) === "ZAMAN_ASIMI" ? "zaman aşımı" : "bağlantı hatası"}; okuma bir kez yeniden deneniyor.`);
+            return await cagir();
+        }
     }
     catch (err) {
         const yetkiHatasi = err instanceof ApiError && err.statusCode === 401;
