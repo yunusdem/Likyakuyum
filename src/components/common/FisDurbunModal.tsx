@@ -81,6 +81,7 @@ function FisDurbunIcerik<T extends Record<string, any>>(props: FisDurbunModalPro
   return (
     <LookupModal<T>
       {...lookup}
+      selectOnDoubleClick={lookup.selectOnDoubleClick ?? true}
       show={show}
       initialSearchTerm={initialSearchTerm}
       items={liste}

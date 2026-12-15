@@ -9944,7 +9944,16 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     { header: "Seri No", render: (i) => <span className="font-monospace">{i.seriNo || i.fisNo || "-"}</span>, width: "130px" },
     { header: "Belge No", render: (i) => <span className="font-monospace">{i.belgeNo || "-"}</span>, width: "155px" },
     { header: "Tarih", render: (i) => i.tarih, width: "100px" },
-    { header: "Tip", render: (i) => (i.iptal ? <Badge bg="danger" title="İptal edilmiş fiş">İPTAL</Badge> : <Badge bg={i.tip === 0 ? "primary" : "success"}>{i.tipLabel}</Badge>), width: "60px" },
+    {
+      header: "Tip",
+      render: (i) => (
+        <span className="d-inline-flex align-items-center gap-1 flex-nowrap">
+          <Badge bg={i.tip === 0 ? "primary" : "success"}>{i.tipLabel || (i.tip === 0 ? "Alış" : "Satış")}</Badge>
+          {i.iptal && <Badge bg="danger" title="İptal edilmiş fiş">İPTAL</Badge>}
+        </span>
+      ),
+      width: "115px",
+    },
     { header: "Müşteri", render: (i) => i.unvan },
     { header: "Has Kur", render: (i) => i.altinHasKuru?.toLocaleString("tr-TR"), width: "90px", align: "right" },
   ];
@@ -13248,6 +13257,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         urunler={urunList.map((u) => ({ deger: String(u.paraId || u.id), ad: `${u.kod} - ${u.ad}` }))}
         tipler={[{ deger: "0", ad: "Alış" }, { deger: "1", ad: "Satış" }]}
         etiketler={{ urun: "Altın / ürün", tutar: "Satır tutarı toplamı", belgeNo: "Seri / Belge no" }}
+        getRowClassName={(item) => (Boolean(item.iptal) ? "lookup-danger-row lookup-iptal-row" : "")}
         onSelect={(item) => {
           setShowFisModal(false);
           const foundIdx = fisList.findIndex((f) => Number(f.sarrafFisiId) === Number(item.sarrafFisiId));

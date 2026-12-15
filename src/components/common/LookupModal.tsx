@@ -448,6 +448,12 @@ function LookupModalContent<T extends Record<string, any>>({
             box-shadow: inset 0 0 0 9999px #fee2e2 !important;
             color: #991b1b !important;
           }
+          .lookup-table tbody tr.lookup-iptal-row > td {
+            text-decoration: line-through;
+          }
+          .lookup-table tbody tr.lookup-iptal-row > td .badge {
+            text-decoration: none;
+          }
         `}</style>
 
         {/* Table Content */}
