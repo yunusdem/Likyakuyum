@@ -89,17 +89,22 @@ export const CariCardListPage: React.FC = () => {
 
       // Search term filter
       if (!searchTerm.trim()) return true;
+      // Türkçe küçük harf (I→ı, İ→i): "yıldız" YILDIZ'ı, "istanbul" İSTANBUL'u bulsun; eski (toLowerCase) eşleşme de geçerli kalır (15.12.2026)
       const term = searchTerm.toLowerCase();
-      return (
-        item.kod.toLowerCase().includes(term) ||
-        item.ad.toLowerCase().includes(term) ||
-        (item.vergiKimlikNo && item.vergiKimlikNo.toLowerCase().includes(term)) ||
-        (item.telefon && item.telefon.toLowerCase().includes(term)) ||
-        (item.yetkiliKisi && item.yetkiliKisi.toLowerCase().includes(term)) ||
-        (item.adres && item.adres.toLowerCase().includes(term))
+      const termTr = searchTerm.toLocaleLowerCase("tr-TR");
+      return [item.kod, item.ad, item.vergiKimlikNo, item.telefon, item.yetkiliKisi, item.adres].some(
+        (v) => !!v && (v.toLowerCase().includes(term) || v.toLocaleLowerCase("tr-TR").includes(termTr))
       );
     });
   }, [cariList, searchTerm, selectedType, bakiyeFilter]);
+
+  // Büyük firmada (RARE 18.993 cari) bütün satırları çizmek sayfayı saniyelerce donduruyordu: ilk 300 çizilir, "Daha fazla göster" ile artar (15.12.2026)
+  const [gosterimSiniri, setGosterimSiniri] = useState<number>(300);
+  useEffect(() => { setGosterimSiniri(300); }, [searchTerm, selectedType, bakiyeFilter]);
+  const gorunenCariler = useMemo(
+    () => filteredCariler.slice(0, Math.max(gosterimSiniri, selectedIndex + 1)),
+    [filteredCariler, gosterimSiniri, selectedIndex]
+  );
 
   // KPI calculations
   const kpis = useMemo(() => {
@@ -422,7 +427,7 @@ export const CariCardListPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredCariler.map((item, idx) => {
+                  {gorunenCariler.map((item, idx) => {
                     const isSelected = idx === selectedIndex;
                     const hasNetBakiye = (item.netBakiye || 0) > 0.001;
                     const hasGold = (item.hasBakiye || 0) > 0.001;
@@ -576,6 +581,15 @@ export const CariCardListPage: React.FC = () => {
                       </tr>
                     );
                   })}
+                  {filteredCariler.length > gorunenCariler.length && (
+                    <tr>
+                      <td colSpan={20} className="text-center py-2">
+                        <Button variant="outline-primary" size="sm" className="py-0.5 px-3 small" onClick={() => setGosterimSiniri(gorunenCariler.length + 300)}>
+                          Daha fazla göster ({gorunenCariler.length} / {filteredCariler.length})
+                        </Button>
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </Table>
             </div>

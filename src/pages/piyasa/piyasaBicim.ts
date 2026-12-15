@@ -119,6 +119,13 @@ export interface EnIyi {
   sayi: number;
 }
 
+/**
+ * Kıyasa giren fiyat: alış ve satış ikisi de var ve alış satıştan büyük değil. Tek fiyat (Kapalıçarşı paritelerinde yalnız orta
+ * fiyat) her zaman "en düşük satış" çıkıyordu; ters fiyat (Altınkaynak USD/CHF, USD/JPY … alış > satış, sitenin kendi verisi)
+ * hem en yüksek alış hem en düşük satış işaretleniyordu. Bunlar kartta olduğu gibi görünür, yalnız en iyi / aralık hesabına girmez.
+ */
+export const kiyaslanirMi = (s: PiyasaSatiri): boolean => s.alis !== null && s.satis !== null && s.alis <= s.satis;
+
 /** Görünen kaynaklar arasında bir ortak kalemin en iyi değerleri */
 export const enIyiBul = (dizin: OrtakDizin, kaynakKodlari: string[], ortakKod: string): EnIyi => {
   let alis: number | null = null;
@@ -127,7 +134,7 @@ export const enIyiBul = (dizin: OrtakDizin, kaynakKodlari: string[], ortakKod: s
   let sayi = 0;
   for (const kk of kaynakKodlari) {
     const s = dizin.get(kk)?.get(ortakKod);
-    if (!s) continue;
+    if (!s || !kiyaslanirMi(s)) continue;
     sayi++;
     if (s.alis !== null && (alis === null || s.alis > alis)) alis = s.alis;
     if (s.satis !== null) {

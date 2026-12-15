@@ -75,20 +75,46 @@ const TANIMLAR = [
         ],
     },
 ];
-/** "12-08-2026 00:58:16" gibi tarihli zaman, sembolün günlerdir güncellenmediğini gösterir → gösterilmez. */
-const bayatMi = (zaman) => {
-    const m = zaman?.match(/^(\d{2})-(\d{2})-(\d{4})/);
+/**
+ * Gün içinde güncellenen sembolün zamanı yalnız saattir ("11:27:57"); günü geçmişte "12-12-2026 20:54:41" (Türkiye saati, UTC+3)
+ * gelir. O günün başından 2 günden eskiyse sembol günlerdir güncellenmiyor demektir → gösterilmez (hafta sonu kapanışı geçer).
+ * 15.12.2026: NOK/SEK 12.12 20:54'te donmuştu, fiyatları gerçeğinden %13–21 uzaktı (Ahlatcı NOK 5,07 / SEK 4,84).
+ * Sunucunun saat diliminden bağımsız hesaplanır (canlı sunucu UTC-7).
+ */
+const BAYAT_MS = 2 * 86_400_000;
+const tarihliZaman = (zaman) => {
+    const m = zaman?.match(/^(\d{2})-(\d{2})-(\d{4})(?: (\d{2}):(\d{2})(?::(\d{2}))?)?/);
     if (!m)
-        return false;
-    const tarih = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
-    return Date.now() - tarih.getTime() > 2 * 86_400_000;
+        return null;
+    const [gun, ay, yil] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
+    return {
+        an: new Date(Date.UTC(yil, ay, gun, Number(m[4] ?? 0) - 3, Number(m[5] ?? 0), Number(m[6] ?? 0))),
+        gunBasiMs: Date.UTC(yil, ay, gun, -3),
+    };
 };
+/**
+ * "kapalicarsi" olayı her seferinde TAM görüntü taşır (15.12.2026: 36 sembol, günlerdir güncellenmeyen NOK/SEK dahil). Bu süre
+ * gelmeyen sembol siteden kalkmış sayılır: son fiyatı donmuş hâliyle gösterilmez, kaynak denetimi "eksik" görür.
+ */
+const GORULMEDI_MS = 60_000;
+/**
+ * "update" (pariteler) de bugün her olayda 16 anahtarın hepsini taşıyor, ama içeriği zamanla değişiyor (09.12.2026'da USD/SGD ve
+ * Dolar Endeksi hiç, USD/RUB ara ara geldi) → kaldırılmış sayılması için daha uzun süre gelmemesi beklenir.
+ */
+const PARITE_GORULMEDI_MS = 10 * 60_000;
+/** 15.12.2026 ölçümü: "kapalicarsi" ~3 sn, "update" ~1 sn arayla; olaylar seyrekleşirse süre tek başına yetmez */
+const GELMEYEN_OLAY = 3;
 export class KapalicarsiKaynak extends TabanKaynak {
     kod = "kapalicarsi";
     ad = "Kapalıçarşı";
     site = "anlikaltinfiyatlari.com";
     ham = new Map();
     pariteler = new Map();
+    /** Sitenin gönderdiği ama günlerdir güncellemediği semboller: kod → sitenin son güncelleme anı */
+    bayat = new Map();
+    /** Olay sayaçları (her olay tam görüntü taşır): anahtar ancak art arda birkaç olayda yoksa düşer */
+    kcOlay = 0;
+    parOlay = 0;
     socket = null;
     baslat() {
         if (this.calisiyor)
@@ -97,27 +123,55 @@ export class KapalicarsiKaynak extends TabanKaynak {
         this.socket = new SocketIoBaglanti("wss://socket.anlikaltinfiyatlari.com/sio/p7013/socket.io/", { Origin: "https://anlikaltinfiyatlari.com" }, { hata: (m) => this.hataOldu(m) })
             .on("kapalicarsi", (metin) => {
             const veri = (typeof metin === "string" ? JSON.parse(metin) : metin);
+            const simdi = Date.now();
+            const olay = ++this.kcOlay;
             for (const [k, v] of Object.entries(veri)) {
                 if (!v || typeof v !== "object" || haricMi(k))
                     continue;
-                if (bayatMi(v.zaman))
+                const t = tarihliZaman(v.zaman);
+                if (t && simdi - t.gunBasiMs > BAYAT_MS) {
                     this.ham.delete(k);
-                else
-                    this.ham.set(k, v);
+                    this.bayat.set(k, { an: t.an, gorulme: simdi, olay });
+                }
+                else {
+                    this.ham.set(k, { veri: v, gorulme: simdi, olay });
+                    this.bayat.delete(k);
+                }
             }
+            // Yalnız kendi olayında: "update" (saniyede bir) altın satırlarını silmez; olay seyrekleşse de (gece / hafta sonu)
+            // sembol ancak art arda birkaç tam görüntüde yoksa düşer
+            this.gelmeyenleriAt([this.ham, this.bayat], simdi, GORULMEDI_MS, olay);
             this.yenidenKur();
         })
             .on("update", (metin) => {
             const veri = (typeof metin === "string" ? JSON.parse(metin) : metin);
+            const simdi = Date.now();
+            const olay = ++this.parOlay;
             for (const [k, v] of Object.entries(veri)) {
                 const n = sayi(v);
                 if (n !== null && /^[A-Z]{6}$/.test(k))
-                    this.pariteler.set(k, n);
+                    this.pariteler.set(k, { deger: n, gorulme: simdi, olay });
             }
+            this.gelmeyenleriAt([this.pariteler], simdi, PARITE_GORULMEDI_MS, olay);
             if (this.ham.size)
                 this.yenidenKur();
         });
         this.socket.baslat();
+    }
+    /** Kaynak denetimi bu kalemleri "eksik" değil "bayat" sayar (site gönderiyor, eşleme sağlam) */
+    bayatKalemler() {
+        // Siteden kalkan sembol "kapalicarsi" olayında bayat listesinden de düşer (gelmeyenleriAt) → burada süre süzgeci gerekmez
+        return TANIMLAR.flatMap((g) => g.satirlar).flatMap(([kod, ad, ortakKod]) => {
+            const b = this.bayat.get(kod);
+            return b ? [{ kod, ad, ...(ortakKod ? { ortakKod } : {}), sonGuncelleme: b.an.toISOString() }] : [];
+        });
+    }
+    /** Hem süre hem art arda GELMEYEN_OLAY olay boyunca görülmeyen anahtar siteden kalkmış sayılır */
+    gelmeyenleriAt(haritalar, simdi, sure, olay) {
+        for (const m of haritalar)
+            for (const [k, v] of m)
+                if (simdi - v.gorulme > sure && olay - v.olay >= GELMEYEN_OLAY)
+                    m.delete(k);
     }
     durdur() {
         this.calisiyor = false;
@@ -127,10 +181,10 @@ export class KapalicarsiKaynak extends TabanKaynak {
     yenidenKur() {
         this.veriGeldi(gruplariKur(TANIMLAR, (kod) => {
             if (kod.startsWith("P_")) {
-                const n = this.pariteler.get(kod.slice(2));
+                const n = this.pariteler.get(kod.slice(2))?.deger;
                 return n === undefined ? null : { alis: null, satis: n, ondalik: n >= 100 ? 2 : 4 };
             }
-            const h = this.ham.get(kod);
+            const h = this.ham.get(kod)?.veri;
             if (!h)
                 return null;
             return {

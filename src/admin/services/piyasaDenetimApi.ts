@@ -4,7 +4,7 @@ import { AdminApiHatasi, OTURUM_BITTI_OLAYI, tokenOku, tokenYaz } from "./adminA
 const API_KOK = "/api/v1/admin";
 
 export type BulguSeviye = "hata" | "uyari" | "bilgi";
-export type BulguTur = "baglanti" | "bos" | "taban" | "eksik" | "yeni" | "olcek" | "aralik";
+export type BulguTur = "baglanti" | "bos" | "taban" | "eksik" | "bayat" | "yeni" | "olcek" | "aralik";
 export type DenetimNedeni = "ekran" | "gunluk" | "elle";
 
 export interface Bulgu {

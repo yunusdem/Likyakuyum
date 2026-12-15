@@ -2483,9 +2483,12 @@ export const CariHareketPage: React.FC = () => {
         ]}
         filterFn={(c, term) => {
           const t = term.toLowerCase();
+          const tTr = term.toLocaleLowerCase("tr-TR"); // "yıldız" → YILDIZ, "istanbul" → İSTANBUL (15.12.2026)
           return (
             c.kod.toLowerCase().includes(t) ||
             c.ad.toLowerCase().includes(t) ||
+            c.kod.toLocaleLowerCase("tr-TR").includes(tTr) ||
+            c.ad.toLocaleLowerCase("tr-TR").includes(tTr) ||
             (c.telefon && c.telefon.includes(t)) ||
             (c.vergiKimlikNo && c.vergiKimlikNo.includes(t))
           );

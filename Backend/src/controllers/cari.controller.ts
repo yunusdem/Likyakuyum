@@ -52,6 +52,30 @@ export class CariController {
   });
 
   /**
+   * GET /api/v1/cari/ara?q=&limit=&alan=hepsi|kod|unvan|vkn — dürbün / müşteri seçimi araması (ilk `limit` eşleşme, en çok 200).
+   * Yanıt { kayitlar, toplam, limit }; cari sınırlaması ve "Cari bakiye görebilir" yetkisi GET /cari ile aynı.
+   */
+  public static araCariKartlar = asyncHandler(async (req: Request, res: Response) => {
+    const dbContext = CariController.getDbContext(req);
+    const yetki = await kullaniciYetkisi(req);
+    const filter = {
+      userId: req.user?.userId ? Number(req.user.userId) : undefined,
+      cariSinirlamaTipi: yetki.cariSinirlamaTipi,
+      isSysAdmin: yetki.yonetici,
+    };
+    const alan = String(req.query.alan || "hepsi");
+    const sonuc = await CariService.araCariKartlar(dbContext, filter, {
+      arama: typeof req.query.q === "string" ? req.query.q : "",
+      limit: Number(req.query.limit) || undefined,
+      alan: (["hepsi", "kod", "unvan", "vkn"].includes(alan) ? alan : "hepsi") as "hepsi" | "kod" | "unvan" | "vkn",
+    });
+    if (!yetki.cariBakiye) {
+      sonuc.kayitlar = sonuc.kayitlar.map(({ borcBakiye, alacakBakiye, netBakiye, bakiyeYon, hasBakiye, hasYon, bakiyeOzet, ...k }: any) => k);
+    }
+    return ApiResponse.ok(res, "Cari arama sonuçları.", sonuc);
+  });
+
+  /**
    * GET /api/v1/cari/:id
    */
   public static getCariKartById = asyncHandler(async (req: Request, res: Response) => {

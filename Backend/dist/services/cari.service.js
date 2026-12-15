@@ -9,6 +9,10 @@ export class CariService {
     static async listCariKartlar(dbContext, filter) {
         return CariSqlRepository.findAll(dbContext, filter);
     }
+    /** Dürbün / müşteri seçimi araması: eşleşen ilk `limit` kart (bkz. CariSqlRepository.ara) */
+    static async araCariKartlar(dbContext, filter, secenek) {
+        return CariSqlRepository.ara(dbContext, filter, secenek);
+    }
     static async getCariKartById(id, dbContext) {
         const item = await CariSqlRepository.findById(id, dbContext);
         if (!item) {

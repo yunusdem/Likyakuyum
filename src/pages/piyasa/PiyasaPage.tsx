@@ -150,16 +150,20 @@ const PiyasaPage: React.FC = () => {
   const tumKaynaklar = veri?.kaynaklar ?? [];
   const gorunenler = useMemo(() => tumKaynaklar.filter((k) => !gizli.includes(k.kod)), [tumKaynaklar, gizli]);
   const dizin = useMemo(() => ortakDizinKur(gorunenler), [gorunenler]);
+  // En iyi alış/satış ve aralık yalnız canlı kaynaklardan: bağlantısı kopmuş kaynağın son (eski) fiyatı işaretlenmez
   const enIyiler = useMemo(() => {
-    const kodlar = gorunenler.map((k) => k.kod);
+    const kodlar = gorunenler.filter((k) => k.durum === "canli").map((k) => k.kod);
     const m = new Map<string, EnIyi>();
     for (const k of ORTAK_KALEMLER) m.set(k.kod, enIyiBul(dizin, kodlar, k.kod));
     return m;
   }, [dizin, gorunenler]);
 
+  // Seçili referansın bağlantısı yoksa üstteki büyük rakamlar onun eski fiyatı değil, ilk canlı kaynaktan gelir (seçim saklı kalır,
+  // kaynak dönünce ona geri geçilir)
   const referans =
-    gorunenler.find((k) => k.kod === referansKod && k.gruplar.length) ??
+    gorunenler.find((k) => k.kod === referansKod && k.durum === "canli" && k.gruplar.length) ??
     gorunenler.find((k) => k.durum === "canli" && k.gruplar.length) ??
+    gorunenler.find((k) => k.kod === referansKod && k.gruplar.length) ??
     gorunenler[0];
   const canliSayisi = tumKaynaklar.filter((k) => k.durum === "canli").length;
 
@@ -193,7 +197,7 @@ const PiyasaPage: React.FC = () => {
               <select value={referans?.kod ?? referansKod} onChange={(e) => setReferansKod(e.target.value)}>
                 {gorunenler.map((k) => (
                   <option key={k.kod} value={k.kod}>
-                    {k.ad}
+                    {`${k.ad}${k.durum === "kopuk" ? " (bağlantı yok)" : ""}`}
                   </option>
                 ))}
               </select>

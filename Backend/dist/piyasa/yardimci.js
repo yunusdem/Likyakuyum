@@ -48,9 +48,26 @@ export class TabanKaynak {
     gruplar = [];
     sonGuncelleme = null;
     sonHata = null;
-    calisiyor = false;
     /** Bu süreden eski veri "kopuk" sayılır */
     eskimeMs = 90_000;
+    /**
+     * Bağlantının son açılış anı. Pano / Kur Kaynağı boşta kalınca kaynak durur ve verisi bellekte kalır; yeniden açılışta o veri
+     * "kopuk" sayılırsa ilk yanıt yanlış olur (pano "0/8 canlı", F8 "bağlanılamıyor"). Önceki oturumun verisi yeni veri (ya da hata)
+     * gelene kadar "bekliyor" sayılır; servisler "bekliyor"u birkaç saniye bekler.
+     */
+    oturumBasi = 0;
+    _calisiyor = false;
+    /** Alt sınıflar baslat/durdur'da yazar; kapalıdan açığa geçiş yeni oturumu başlatır (eski hata da silinir) */
+    get calisiyor() {
+        return this._calisiyor;
+    }
+    set calisiyor(acik) {
+        if (acik && !this._calisiyor) {
+            this.oturumBasi = Date.now();
+            this.sonHata = null;
+        }
+        this._calisiyor = acik;
+    }
     veriGeldi(gruplar) {
         const temiz = temizle(gruplar);
         if (!temiz.length)
@@ -65,14 +82,21 @@ export class TabanKaynak {
         this.sonHata = mesaj;
     }
     anlik() {
-        const yas = this.sonGuncelleme ? Date.now() - this.sonGuncelleme.getTime() : Infinity;
+        const simdi = Date.now();
+        const yas = this.sonGuncelleme ? simdi - this.sonGuncelleme.getTime() : Infinity;
+        // Yeniden açılmış bağlantı, henüz yeni veri yok: önceki oturumun fiyatı gösterilmez; hata gelir ya da süre dolarsa kopuk
+        const oncekiOturum = !!this.sonGuncelleme && this._calisiyor && this.sonGuncelleme.getTime() < this.oturumBasi;
         const durum = !this.sonGuncelleme
             ? this.sonHata
                 ? "kopuk"
                 : "bekliyor"
-            : yas > this.eskimeMs
-                ? "kopuk"
-                : "canli";
+            : oncekiOturum
+                ? this.sonHata || simdi - this.oturumBasi > this.eskimeMs
+                    ? "kopuk"
+                    : "bekliyor"
+                : yas > this.eskimeMs
+                    ? "kopuk"
+                    : "canli";
         return {
             kod: this.kod,
             ad: this.ad,
@@ -80,7 +104,7 @@ export class TabanKaynak {
             durum,
             sonGuncelleme: this.sonGuncelleme?.toISOString() ?? null,
             hata: durum === "canli" ? null : this.sonHata,
-            gruplar: this.gruplar,
+            gruplar: oncekiOturum && durum === "bekliyor" ? [] : this.gruplar,
         };
     }
 }

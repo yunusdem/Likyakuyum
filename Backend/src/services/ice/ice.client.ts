@@ -24,6 +24,9 @@ export const WRITE_TIMEOUT_MS = 120_000;
 /** Cevap gövdesi üst sınırı — XML bombası / bellek taşması koruması */
 const MAX_RESPONSE_BYTES = 80 * 1024 * 1024; // 80 MB
 
+/** Bu süreyi aşan çağrı sunucu loguna metot, süre ve istek boyutuyla yazılır (süre sınırı şikâyetinde hangi adımın yavaş olduğu) */
+const YAVAS_CAGRI_MS = 10_000;
+
 /** Yalnızca bu adreslere bağlanılır (SSRF koruması) */
 const ALLOWED_HOST_SUFFIX = ".iceteknoloji.com.tr";
 
@@ -231,6 +234,9 @@ export const callSoap = async <T = any>(options: IceCallOptions): Promise<IceCal
     clearTimeout(govdeTimer);
   }
   const sureMs = Date.now() - started;
+  if (sureMs >= YAVAS_CAGRI_MS) {
+    logger.warn(`ICE ${method}: yavaş yanıt ${sureMs} ms (istek ${Math.round(envelope.length / 1024)} KB, cevap ${Math.round(text.length / 1024)} KB)`);
+  }
 
   if (text.length > MAX_RESPONSE_BYTES) {
     throw new ApiError(

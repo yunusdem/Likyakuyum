@@ -22,16 +22,27 @@ export interface SecimPenceresiProps<T> {
   coklu?: boolean;
   secili?: string[];
   onSec: (secilen: T[]) => void;
+  /**
+   * Verilirse liste sunucudan aranır (items kullanılmaz): pencere açılınca ve yazdıkça (250 ms bekleyip) çağrılır, yalnız eşleşen ilk kayıtları döndürür.
+   * Büyük cari listesinde (RARE 18.993 kart) bütün listeyi indirip süzmek yerine (15.12.2026).
+   */
+  sunucuArama?: (metin: string) => Promise<{ kayitlar: T[]; toplam: number }>;
 }
 
 const kucult = (v: unknown) => String(v ?? "").toLocaleLowerCase("tr-TR");
+/** Pencerede en çok bu kadar satır çizilir; fazlası için arama daraltılır (19 bin satırı çizmek pencereyi ~15 sn donduruyordu). */
+const GOSTERIM_SINIRI = 300;
 
-export function SecimPenceresi<T>({ show, onHide, title, items, yukleniyor, kolonlar, aramaAlanlari, anahtar, aramaYerTutucu, coklu, secili, onSec }: SecimPenceresiProps<T>) {
+export function SecimPenceresi<T>({ show, onHide, title, items, yukleniyor, kolonlar, aramaAlanlari, anahtar, aramaYerTutucu, coklu, secili, onSec, sunucuArama }: SecimPenceresiProps<T>) {
   const [arama, setArama] = useState("");
   const [isaretli, setIsaretli] = useState<Set<string>>(new Set());
   const isaretliRef = useRef<Set<string>>(new Set());
   const [imlec, setImlec] = useState<string | null>(null);
   const aramaRef = useRef<HTMLInputElement>(null);
+  const [sunucu, setSunucu] = useState<{ kayitlar: T[]; toplam: number; yukleniyor: boolean; hata: string }>({ kayitlar: [], toplam: 0, yukleniyor: false, hata: "" });
+  const sunucuSira = useRef(0);
+  /** Sunucu kipinde işaretlenen kayıtlar (arama değişince listeden düşseler de seçimde kalsınlar) */
+  const bilinen = useRef(new Map<string, T>());
 
   useEffect(() => {
     if (show) {
@@ -43,12 +54,38 @@ export function SecimPenceresi<T>({ show, onHide, title, items, yukleniyor, kolo
     }
   }, [show, secili]);
 
+  // Satır içi verilen işlevler her çizimde yenilenir; arama yalnız pencere açılınca ve metin değişince yapılsın
+  const sunucuAramaRef = useRef(sunucuArama);
+  sunucuAramaRef.current = sunucuArama;
+  const anahtarRef = useRef(anahtar);
+  anahtarRef.current = anahtar;
+  const sunucuKipi = !!sunucuArama;
+  useEffect(() => {
+    if (!show || !sunucuKipi) return;
+    const sira = ++sunucuSira.current;
+    setSunucu(o => ({ ...o, yukleniyor: true, hata: "" }));
+    const zamanlayici = setTimeout(() => {
+      const ara = sunucuAramaRef.current;
+      if (!ara) return;
+      ara(arama.trim()).then(
+        s => { if (sira !== sunucuSira.current) return; s.kayitlar.forEach(x => bilinen.current.set(anahtarRef.current(x), x)); setSunucu({ kayitlar: s.kayitlar, toplam: s.toplam, yukleniyor: false, hata: "" }); },
+        (e: any) => { if (sira === sunucuSira.current) setSunucu({ kayitlar: [], toplam: 0, yukleniyor: false, hata: e?.message || "Arama yapılamadı." }); });
+    }, arama.trim() ? 250 : 0);
+    return () => clearTimeout(zamanlayici);
+  }, [show, arama, sunucuKipi]);
+
   const suzulmus = useMemo(() => {
+    if (sunucuArama) return sunucu.kayitlar;
     const t = kucult(arama.trim());
     if (!t) return items;
     const parcalar = t.split(/\s+/).filter(Boolean);
     return items.filter(x => { const metin = aramaAlanlari(x).map(kucult).join(" "); return parcalar.every(pp => metin.includes(pp)); });
-  }, [items, arama, aramaAlanlari]);
+  }, [items, arama, aramaAlanlari, sunucuArama, sunucu.kayitlar]);
+  const gorunen = useMemo(() => suzulmus.slice(0, GOSTERIM_SINIRI), [suzulmus]);
+  const toplamKayit = sunucuArama ? sunucu.toplam : suzulmus.length;
+  const isaretlenenler = () => sunucuArama
+    ? [...isaretliRef.current].map(k => bilinen.current.get(k) ?? items.find(x => anahtar(x) === k)).filter((x): x is T => x !== undefined)
+    : items.filter(x => isaretliRef.current.has(anahtar(x)));
 
   const sec = (x: T) => {
     if (coklu) {
@@ -78,7 +115,7 @@ export function SecimPenceresi<T>({ show, onHide, title, items, yukleniyor, kolo
       n.add(k);
       isaretliRef.current = n;
       setIsaretli(n);
-      const secilenler = items.filter(item => n.has(anahtar(item)));
+      const secilenler = isaretlenenler();
       onSec(secilenler);
       onHide();
     } else {
@@ -89,7 +126,7 @@ export function SecimPenceresi<T>({ show, onHide, title, items, yukleniyor, kolo
 
   const onayla = () => {
     if (coklu) {
-      onSec(items.filter(x => isaretliRef.current.has(anahtar(x))));
+      onSec(isaretlenenler());
       onHide();
       return;
     }
@@ -99,10 +136,10 @@ export function SecimPenceresi<T>({ show, onHide, title, items, yukleniyor, kolo
   const klavye = (e: React.KeyboardEvent<HTMLElement>) => {
     if (e.key === "Enter") { e.preventDefault(); if (coklu && imlec) { const x = suzulmus.find(y => anahtar(y) === imlec); if (x) { sec(x); return; } } onayla(); }
     else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault(); if (!suzulmus.length) return;
-      const i = suzulmus.findIndex(x => anahtar(x) === imlec);
-      const yeni = e.key === "ArrowDown" ? Math.min(i + 1, suzulmus.length - 1) : Math.max(i - 1, 0);
-      setImlec(anahtar(suzulmus[yeni]));
+      e.preventDefault(); if (!gorunen.length) return;
+      const i = gorunen.findIndex(x => anahtar(x) === imlec);
+      const yeni = e.key === "ArrowDown" ? Math.min(i + 1, gorunen.length - 1) : Math.max(i - 1, 0);
+      setImlec(anahtar(gorunen[yeni]));
     }
   };
   useEffect(() => { if (imlec) document.querySelector(".rapor-secim-imlec")?.scrollIntoView({ block: "nearest" }); }, [imlec]);
@@ -132,8 +169,9 @@ export function SecimPenceresi<T>({ show, onHide, title, items, yukleniyor, kolo
             background: #bfdbfe !important; background-color: #bfdbfe !important; box-shadow: inset 0 0 0 9999px #bfdbfe !important; --bs-table-accent-bg: #bfdbfe !important; --bs-table-bg-state: #bfdbfe !important; color: #1e3a8a !important; }
         `}</style>
         <div className="border rounded" style={{ maxHeight: 380, overflowY: "auto" }}>
-          {yukleniyor ? <div className="p-4 text-center text-muted"><Spinner size="sm" animation="border" className="me-2" />Yükleniyor…</div>
-            : !suzulmus.length ? <div className="p-4 text-center text-muted">{items.length ? "Arama ölçütüne uygun kayıt yok." : "Kayıt bulunamadı."}</div>
+          {sunucuArama && sunucu.hata ? <div className="p-4 text-center text-danger">{sunucu.hata}</div>
+            : (sunucuArama ? sunucu.yukleniyor && !sunucu.kayitlar.length : yukleniyor) ? <div className="p-4 text-center text-muted"><Spinner size="sm" animation="border" className="me-2" />{sunucuArama ? "Aranıyor…" : "Yükleniyor…"}</div>
+            : !suzulmus.length ? <div className="p-4 text-center text-muted">{sunucuArama ? (arama.trim() ? "Arama ölçütüne uygun kayıt yok." : "Kayıt bulunamadı.") : items.length ? "Arama ölçütüne uygun kayıt yok." : "Kayıt bulunamadı."}</div>
             : <Table hover size="sm" className="mb-0 align-middle rapor-secim-tablo">
               <thead className="table-light sticky-top"><tr>
                 <th style={{ width: 36 }} className="text-center">{coklu ? "✓" : "#"}</th>
@@ -141,7 +179,7 @@ export function SecimPenceresi<T>({ show, onHide, title, items, yukleniyor, kolo
                 {!coklu && <th style={{ width: 60 }} />}
               </tr></thead>
               <tbody>
-                {suzulmus.map((x, i) => { const k = anahtar(x); const im = k === imlec, isr = isaretli.has(k);
+                {gorunen.map((x, i) => { const k = anahtar(x); const im = k === imlec, isr = isaretli.has(k);
                   // Renk hücre stilinde verilir: Bootstrap'in hover gölgesi (inset box-shadow) ve tablo değişkenleri satır rengini ezemez.
                   const hucre: React.CSSProperties | undefined = im ? { backgroundColor: "#bfdbfe", boxShadow: "none" } : isr ? { backgroundColor: "#dcfce7", boxShadow: "none" } : undefined;
                   return <tr key={k} style={{ cursor: "pointer", userSelect: "none" }} className={[isr ? "rapor-secim-isaretli" : "", im ? "rapor-secim-imlec" : ""].filter(Boolean).join(" ")}
@@ -155,7 +193,10 @@ export function SecimPenceresi<T>({ show, onHide, title, items, yukleniyor, kolo
         </div>
       </Modal.Body>
       <Modal.Footer className="py-2 bg-light d-flex justify-content-between">
-        <span className="small text-muted">{suzulmus.length} / {items.length} kayıt</span>
+        <span className="small text-muted">
+          {sunucuArama ? <>{gorunen.length} / {toplamKayit} kayıt{sunucu.yukleniyor && sunucu.kayitlar.length ? <Spinner size="sm" animation="grow" className="ms-2" /> : null}</> : <>{suzulmus.length} / {items.length} kayıt</>}
+          {toplamKayit > gorunen.length ? <span className="ms-2 text-warning-emphasis">· ilk {gorunen.length} gösteriliyor, aramayı daraltın</span> : null}
+        </span>
         <div className="d-flex gap-2">
           {coklu && <Button variant="outline-secondary" size="sm" onClick={() => { const b = new Set<string>(); isaretliRef.current = b; setIsaretli(b); }}>İşaretleri kaldır</Button>}
           <Button variant="secondary" size="sm" onClick={onHide}>Kapat</Button>
@@ -173,6 +214,8 @@ export interface DurbunAlanProps<T> {
   aramaAlanlari: (x: T) => (string | number | null | undefined)[]; anahtar: (x: T) => string; aramaYerTutucu?: string;
   /** Kutu yalnızca gösterim (çoklu seçimde) */
   saltOkunur?: boolean; coklu?: boolean; secili?: string[]; onCokluSec?: (x: T[]) => void; disabled?: boolean;
+  /** Pencere listesi sunucudan aranır (bkz. SecimPenceresiProps.sunucuArama) */
+  sunucuArama?: (metin: string) => Promise<{ kayitlar: T[]; toplam: number }>;
 }
 export function DurbunAlan<T>(p: DurbunAlanProps<T>) {
   const [acik, setAcik] = useState(false);
@@ -180,7 +223,7 @@ export function DurbunAlan<T>(p: DurbunAlanProps<T>) {
     <CodeLookupInput value={p.value} onChange={e => !p.saltOkunur && p.onChange(e.target.value)} onLookupClick={() => setAcik(true)} placeholder={p.placeholder}
       lookupTitle={p.title} disabled={p.disabled} size="sm" readOnly={p.saltOkunur} title={p.saltOkunur ? p.value : undefined} />
     <SecimPenceresi<T> show={acik} onHide={() => setAcik(false)} title={p.title} items={p.items} yukleniyor={p.yukleniyor} kolonlar={p.kolonlar}
-      aramaAlanlari={p.aramaAlanlari} anahtar={p.anahtar} aramaYerTutucu={p.aramaYerTutucu} coklu={p.coklu} secili={p.secili}
+      aramaAlanlari={p.aramaAlanlari} anahtar={p.anahtar} aramaYerTutucu={p.aramaYerTutucu} coklu={p.coklu} secili={p.secili} sunucuArama={p.sunucuArama}
       onSec={s => { if (p.coklu) p.onCokluSec?.(s); else if (s[0]) p.onSelect(s[0]); }} />
   </>;
 }

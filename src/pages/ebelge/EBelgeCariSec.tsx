@@ -15,12 +15,13 @@ export default function EBelgeCariSec({ onSelect }: {
     if (arama.trim().length < 2) { setHata("En az iki karakter giriniz."); return; }
     setBusy(true); setHata(""); setKayitlar([]);
     try {
-      const [cariler, sozluk] = await Promise.all([CariService.getCariKartlar(), CariService.getLookups()]);
-      const q = arama.trim().toLocaleLowerCase("tr-TR");
-      const eslesen = cariler.filter(c => `${c.ad} ${c.kod} ${c.vergiKimlikNo || ""}`.toLocaleLowerCase("tr-TR").includes(q));
-      setKayitlar(eslesen.slice(0, 50)); setLookups(sozluk);
-      if (!eslesen.length) setHata("Bu ad soyad ile cari bulunamadı. Kaydı yoksa TC/VKN alanını elle doldurun.");
-      else if (eslesen.length > 50) setHata("İlk 50 eşleşme gösteriliyor; aramayı daraltabilirsiniz.");
+      // Sunucuda arama: yalnız eşleşen ilk 50 cari gelir. Bütün cari listesi (GET /cari) büyük firmada 15 sn'yi aşıp
+      // "İstek zaman aşımına uğradı (15000ms)" veriyordu (RARE 18.993 kart, 15.12.2026).
+      // Kod çözümleri (lookups) aramayı bekletmez; seçimde alınır
+      const sonuc = await CariService.araCariKartlar(arama.trim(), { limit: 50 });
+      setKayitlar(sonuc.kayitlar);
+      if (!sonuc.kayitlar.length) setHata("Bu ad soyad ile cari bulunamadı. Kaydı yoksa TC/VKN alanını elle doldurun.");
+      else if (sonuc.toplam > sonuc.kayitlar.length) setHata(`İlk ${sonuc.kayitlar.length} eşleşme gösteriliyor (toplam ${sonuc.toplam}); aramayı daraltabilirsiniz.`);
     } catch (e: any) { setHata(e.message || "Cari listesi alınamadı."); }
     finally { setBusy(false); }
   };
@@ -37,7 +38,10 @@ export default function EBelgeCariSec({ onSelect }: {
       <thead><tr><th>Kod</th><th>Ad soyad</th><th>TC / VKN</th><th /></tr></thead>
       <tbody>{kayitlar.map(c => <tr key={c.id}><td>{c.kod}</td><td>{c.ad}</td><td>{c.vergiKimlikNo || "Eksik"}</td>
         <td><Button size="sm" disabled={!/^\d{10,11}$/.test(c.vergiKimlikNo?.trim() || "")}
-          onClick={() => { if (lookups) { onSelect(c, lookups); setKayitlar([]); } }}>Seç</Button></td></tr>)}</tbody>
+          onClick={async () => {
+            try { const l = lookups || await CariService.getLookups(); setLookups(l); onSelect(c, l); setKayitlar([]); }
+            catch (e: any) { setHata(e?.message || "Cari tanımları alınamadı."); }
+          }}>Seç</Button></td></tr>)}</tbody>
     </Table>}
   </div>;
 }

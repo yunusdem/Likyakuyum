@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ApiError } from "../utils/ApiError.js";
 import { logger } from "../utils/logger.js";
 import { SureliOnbellek } from "../utils/sureliOnbellek.js";
@@ -144,6 +145,34 @@ const ALICI_ONBELLEK_EN_FAZLA = 2000;
 const mukellefOnbellek = new SureliOnbellek<{ mukellefMi: boolean; kullanicilar: any[]; mesaj: string; sorgulanamadi?: boolean }>(
   ALICI_ONBELLEK_SURE_MS, ALICI_ONBELLEK_EN_FAZLA);
 const adresOnbellek = new SureliOnbellek<{ adresler: EbelgeAliciAdres[] }>(ALICI_ONBELLEK_SURE_MS, ALICI_ONBELLEK_EN_FAZLA);
+/**
+ * Gönderici (kendi VKN'miz) GİB etiket sorgusu (RARE 15.12.2026): GB etiketi listede olmayan hesapta (çoğu hesap) sonuç ayara
+ * yazılmadığı için her e-Fatura gönderiminde 1-2 ICE çağrısı yeniden yapılıyordu. Başarılı sorgu firma + VKN anahtarıyla 6 saat tutulur.
+ */
+const gondericiEtiketOnbellek = new SureliOnbellek<Awaited<ReturnType<typeof getUserListEFatura>>>(ALICI_ONBELLEK_SURE_MS, 500);
+
+/**
+ * Doğrulanmış belge (RARE 15.12.2026): formdaki Gönder önce /giden/dogrula ile belgeyi ICE'ye doğrulatır; gönderim aynı UUID ve
+ * saatle AYNI XML'i üretip ICE'ye yeniden yüklüyor ve doğrulatıyordu (Kaynak'ta da hazırla → gönder). Logo / imza / kaşeli firmada
+ * belge ~1 MB. Şema + şematron'dan geçen XML'in özeti firma + entegratör anahtarıyla 15 dakika tutulur; aynı XML ikinci kez
+ * doğrulatılmaz. Geçmeyen sonuç saklanmaz; ICE gönderimde belgeyi ayrıca kendisi denetler.
+ */
+const dogrulamaOnbellek = new SureliOnbellek<Awaited<ReturnType<typeof invoiceCheckValidate>>>(15 * 60_000, 500);
+const onizlemesizDogrula = (
+  config: Awaited<ReturnType<typeof EbelgeSqlRepository.getConnectionConfig>>,
+  xml: string,
+  dbContext?: DbContext
+) =>
+  dogrulamaOnbellek.al(
+    `${getPoolKey(dbContext?.dbServer, dbContext?.dbName)}|${(config as { entegrator?: string }).entegrator ?? "ICE"}|${createHash("sha256").update(xml).digest("hex")}`,
+    () => invoiceCheckValidate(config, toBase64(xml), { html: false, pdf: false }),
+    (d) => String(d?.shema_validate).toLowerCase() === "true" && String(d?.shematron_validate).toLowerCase() === "true"
+  );
+/** Promise.allSettled sonucunu açar: reddedilmişse aynı hatayı fırlatır (birlikte sorulan denetimler eski sırayla değerlendirilir) */
+const sonucuAl = <T>(s: PromiseSettledResult<T>): T => {
+  if (s.status === "rejected") throw s.reason;
+  return s.value;
+};
 
 export class EbelgeService {
   /**
@@ -600,7 +629,10 @@ export class EbelgeService {
     const { xml, uuid, ozet } = buildInvoiceXml({ ...girdi, gonderici });
 
     const config = await EbelgeSqlRepository.getConnectionConfig(dbContext);
-    const sonuc = await invoiceCheckValidate(config, toBase64(xml), { html: onizleme, pdf: false });
+    // Önizlemesiz doğrulamanın geçen sonucu gönderimde aynı XML için yeniden kullanılır (onizlemesizDogrula)
+    const sonuc = onizleme
+      ? await invoiceCheckValidate(config, toBase64(xml), { html: true, pdf: false })
+      : await onizlemesizDogrula(config, xml, dbContext);
 
     const semaGecerli = String(sonuc?.shema_validate).toLowerCase() === "true";
     const schematronGecerli = String(sonuc?.shematron_validate).toLowerCase() === "true";
@@ -1207,7 +1239,8 @@ export class EbelgeService {
 
     let liste: Awaited<ReturnType<typeof getUserListEFatura>>;
     try {
-      liste = await getUserListEFatura(config, gondericiVkn);
+      liste = await gondericiEtiketOnbellek.al(`${getPoolKey(dbContext?.dbServer, dbContext?.dbName)}|${gondericiVkn.trim()}`,
+        () => getUserListEFatura(config, gondericiVkn), (l) => l.basarili);
     } catch (err) {
       logger.warn("Gönderici etiketi GİB listesinden sorgulanamadı; from_alias gönderilmeyecek:", err);
       return "";
@@ -1308,11 +1341,20 @@ export class EbelgeService {
     const gonderici = await this.goncericiTamamla(girdi.gonderici, dbContext);
     const { xml, uuid, ozet } = buildInvoiceXml({ ...girdi, belgeNo, gonderici });
     const config = await EbelgeSqlRepository.getConnectionConfig(dbContext);
-    // Ayarda boşsa GİB listesinden bulunur ve ayara yazılır (R1)
-    const fromAlias = await this.gondericiAliasCoz(config, ayar?.firmaAlias, gonderici.vknTckn, kullanici, dbContext);
+    // Gönderim öncesi ICE denetimleri birbirinden bağımsız: sırayla değil birlikte sorulur (RARE 15.12.2026: belge başına 5 ardışık
+    // ICE turu), sonuçlar eski sırayla değerlendirilir — geçmeyen ilk denetimin hatası eskisi gibi döner, belge gönderilmez.
+    const [gondericiS, dogrulamaS, aliciS, sonSiraS, kontorS] = await Promise.allSettled([
+      // Ayarda boşsa GİB listesinden bulunur ve ayara yazılır (R1)
+      this.gondericiAliasCoz(config, ayar?.firmaAlias, gonderici.vknTckn, kullanici, dbContext),
+      onizlemesizDogrula(config, xml, dbContext),
+      this.aliciAliasCoz(config, girdi.alici.vknTckn, girdi.aliciAlias),
+      this.seriSonSira(config, belgeNo.slice(0, 3), Number(belgeNo.slice(3, 7)), dbContext, false),
+      this.kontorOnKontrol(config, dbContext, kullanici),
+    ]);
+    const fromAlias = sonucuAl(gondericiS);
 
-    // 1) Doğrulama — geçmezse GİB'e hiç gitmesin
-    const dogrulama = await invoiceCheckValidate(config, toBase64(xml), { html: false, pdf: false });
+    // 1) Doğrulama — geçmezse GİB'e hiç gitmesin (formun /giden/dogrula'da doğrulattığı aynı XML yeniden yüklenmez)
+    const dogrulama = sonucuAl(dogrulamaS);
     const semaGecerli = String(dogrulama?.shema_validate).toLowerCase() === "true";
     const schematronGecerli = String(dogrulama?.shematron_validate).toLowerCase() === "true";
     if (!semaGecerli || !schematronGecerli) {
@@ -1323,10 +1365,10 @@ export class EbelgeService {
     }
 
     // 2) Alıcı etiketi
-    const aliciAlias = await this.aliciAliasCoz(config, girdi.alici.vknTckn, girdi.aliciAlias);
+    const aliciAlias = sonucuAl(aliciS);
 
     // 3) Serinin son sırası — e-Fatura + e-Arşiv + yerel kayıt ortak (aynı seri iki türde kullanılabilir)
-    const sonSira = await this.seriSonSira(config, belgeNo.slice(0, 3), Number(belgeNo.slice(3, 7)), dbContext, false);
+    const sonSira = sonucuAl(sonSiraS);
     if (Number(belgeNo.slice(7)) <= sonSira) {
       throw ApiError.conflict(
         `Fatura numarası ${belgeNo.slice(0, 3)} serisinde kullanılan son sıradan (${sonSira}) büyük olmalıdır; numarayı yenileyin.`
@@ -1334,7 +1376,7 @@ export class EbelgeService {
     }
 
     // 4) Kontör
-    const kontor = await this.kontorOnKontrol(config, dbContext, kullanici);
+    const kontor = sonucuAl(kontorS);
 
     // 5) Numarayı kalıcı olarak tut, gönderimi kuyruğa al (docs/EBELGE_KUYRUK_YOL_HARITASI.md)
     await EbelgeSqlRepository.insertGiden(
@@ -2051,8 +2093,8 @@ export class EbelgeService {
 
     const config = await EbelgeSqlRepository.getConnectionConfig(dbContext);
 
-    // 1) Doğrulama — geçmezse gönderim yok
-    const dogrulama = await invoiceCheckValidate(config, toBase64(xml), { html: false, pdf: false });
+    // 1) Doğrulama — geçmezse gönderim yok (formun /giden/dogrula'da doğrulattığı aynı XML yeniden yüklenmez)
+    const dogrulama = await onizlemesizDogrula(config, xml, dbContext);
     const semaGecerli = String(dogrulama?.shema_validate).toLowerCase() === "true";
     const schematronGecerli = String(dogrulama?.shematron_validate).toLowerCase() === "true";
 
@@ -2569,14 +2611,13 @@ export class EbelgeService {
     if (!tanimli.length) return [];
     const config = await EbelgeSqlRepository.getConnectionConfig(dbContext);
 
-    const sonuc: { seri: string; sonSira: number; onerilenNo: string; varsayilan: boolean }[] = [];
-    for (const tanim of tanimli) {
+    // Seriler birlikte sorulur (her seri ICE'de bir tur; sırayla sorulunca süre seri sayısıyla katlanıyordu), sıra korunur
+    return Promise.all(tanimli.map(async (tanim) => {
       const { seri, varsayilan } = tanim;
       const sonSira = await this.turSonSira(belgeTuru, config, seri, yil, dbContext);
       const sira = Math.max(sonSira + 1, EbelgeSeriRepository.enKucukSira(tanim, yil));
-      sonuc.push({ seri, sonSira, onerilenNo: faturaNoUret(seri, yil, sira), varsayilan });
-    }
-    return sonuc;
+      return { seri, sonSira, onerilenNo: faturaNoUret(seri, yil, sira), varsayilan };
+    }));
   }
 
   /**

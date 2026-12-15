@@ -48,10 +48,13 @@ for (let i = 0; i < ORNEK; i++) {
         if (a.durum !== "canli")
             continue;
         const satirlar = a.gruplar.flatMap((g) => g.satirlar);
-        const ortak = new Set(satirlar.map((s) => s.ortakKod).filter((x) => !!x));
+        // Bayat kalem (site gönderiyor, günlerdir güncellemiyor; kaynak atıyor) tabana girer: güncellenince "yeni" sayılmaz,
+        // bayatken denetim "bilgi" verir, site gerçekten kaldırırsa "eksik" uyarısı çıkar
+        const bayat = k.bayatKalemler?.() ?? [];
+        const ortak = new Set([...satirlar, ...bayat].map((s) => s.ortakKod).filter((x) => !!x));
         const b = birikim.get(k.kod) ?? { ortak: null, satir: new Set(), ornek: 0 };
         b.ortak = b.ortak ? new Set([...b.ortak].filter((x) => ortak.has(x))) : ortak;
-        for (const s of satirlar)
+        for (const s of [...satirlar, ...bayat])
             b.satir.add(s.kod);
         if (k.bildirilenAralikSn)
             b.aralikSn = k.bildirilenAralikSn;

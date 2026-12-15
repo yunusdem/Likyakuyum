@@ -59,6 +59,15 @@ export interface KaynakTabani {
   aralikSn?: number;
 }
 
+/** Sitenin hâlâ gönderdiği ama günlerdir güncellemediği için gösterilmeyen kalem (Kapalıçarşı NOK/SEK) */
+export interface BayatKalem {
+  kod: string;
+  ad: string;
+  ortakKod?: string;
+  /** Sitenin bildirdiği son güncelleme, ISO */
+  sonGuncelleme: string;
+}
+
 export interface PiyasaKaynagi {
   readonly kod: string;
   readonly ad: string;
@@ -68,4 +77,6 @@ export interface PiyasaKaynagi {
   baslat(): void;
   durdur(): void;
   anlik(): KaynakAnlik;
+  /** Bayat olduğu için atılan kalemler — yalnız satır başına tarih veren kaynaklarda; kaynak denetimi "eksik" saymaz */
+  bayatKalemler?(): BayatKalem[];
 }

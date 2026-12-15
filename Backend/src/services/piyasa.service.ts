@@ -45,6 +45,8 @@ const durdur = (): void => {
   for (const k of PANO_KAYNAKLARI) if (!tekilKullanimda(k.kod)) k.durdur();
   if (denetim) clearInterval(denetim);
   denetim = null;
+  // Yön okları yeni oturumda dakikalar/saatler önceki fiyata göre çizilmesin
+  onceki.clear();
 };
 
 const yonEkle = (anlik: KaynakAnlik): KaynakAnlik => ({

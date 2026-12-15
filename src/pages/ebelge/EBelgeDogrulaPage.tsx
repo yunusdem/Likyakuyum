@@ -349,7 +349,8 @@ const EBelgeDogrulaPage: React.FC = () => {
     setMukellefSorgulaniyor(true);
     setIceAdresler([]);
     try {
-      const cevap = await ebelgeService.mukellefSorgula(vkn);
+      // Sonuç belge türünü seçer: 15 sn'de bırakılan sorgu mükellefi sessizce e-Arşiv'e çeviriyordu (sunucu ICE'yi 90 sn'ye kadar bekler)
+      const cevap = await ebelgeService.mukellefSorgula(vkn, { timeoutMs: 90_000 });
       if (sira !== sorguSirasi.current) return;
       setSorgulananVkn(vkn);
       setGibMukellefMi(!!cevap.mukellefMi);

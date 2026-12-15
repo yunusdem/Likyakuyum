@@ -48,6 +48,9 @@ type UnifiedItem =
   | { _kind: "unregistered"; data: KayitsizMusteriItem }
   | { _kind: "gib"; data: GibKullanici };
 
+/** Pencerede çizilen en çok kayıtlı / kayıtsız müşteri satırı; fazlası için arama daraltılır */
+const MUSTERI_GOSTERIM_SINIRI = 300;
+
 export const MusteriSecimModal: React.FC<MusteriSecimModalProps> = ({
   show,
   onClose,
@@ -73,7 +76,10 @@ export const MusteriSecimModal: React.FC<MusteriSecimModalProps> = ({
   const rowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  const effectiveCariler = cariler && cariler.length > 0 ? cariler : internalCariler;
+  const tamCariler = cariler && cariler.length > 0 ? cariler : internalCariler;
+  /** Bütün cari listesi (GET /cari) gelmediyse — büyük firmada zaman aşımı ya da hâlâ yükleniyor — aranan cari sunucudan bulunur (GET /cari/ara, 15.12.2026) */
+  const [aramaCariler, setAramaCariler] = useState<CariKartItem[]>([]);
+  const effectiveCariler = tamCariler.length > 0 ? tamCariler : aramaCariler;
   const effectiveKayitsizlar = kayitsizMusteriler && kayitsizMusteriler.length > 0 ? kayitsizMusteriler : internalKayitsizlar;
 
   useEffect(() => {
@@ -107,7 +113,7 @@ export const MusteriSecimModal: React.FC<MusteriSecimModalProps> = ({
     }
 
     const checkAndFetch = async () => {
-      const needsCariler = effectiveCariler.length === 0;
+      const needsCariler = tamCariler.length === 0;
       const needsKayitsiz = effectiveKayitsizlar.length === 0;
 
       if (needsCariler || needsKayitsiz) {
@@ -146,6 +152,17 @@ export const MusteriSecimModal: React.FC<MusteriSecimModalProps> = ({
   }, [show, initialSearchTerm, initialSearchField]);
 
   useEffect(() => { setSelectedIndex(0); }, [activeTab]);
+
+  useEffect(() => {
+    if (!show || tamCariler.length > 0) return;
+    let iptal = false;
+    const zamanlayici = setTimeout(() => {
+      CariService.araCariKartlar(searchTerm.trim(), { limit: 200, alan: searchField === "all" ? "hepsi" : searchField })
+        .then((r) => { if (!iptal) setAramaCariler(r.kayitlar.map((c) => ({ ...c, kod: (c.kod || "").replace(/\s+/g, " ").trim(), ad: (c.ad || "").replace(/\s+/g, " ").trim(), telefon: (c.telefon || "").trim() }))); })
+        .catch(() => { if (!iptal) setAramaCariler([]); });
+    }, searchTerm.trim() ? 300 : 0);
+    return () => { iptal = true; clearTimeout(zamanlayici); };
+  }, [show, tamCariler.length, searchTerm, searchField]);
 
   const handleGibSearch = async (targetVkn?: string) => {
     const rawVkn = (targetVkn || searchTerm || "").replace(/\D/g, "");
@@ -222,7 +239,8 @@ export const MusteriSecimModal: React.FC<MusteriSecimModalProps> = ({
 
     const filtered = sourceList.filter((item) => checkItemMatch(item, term, searchField));
 
-    const sqlItems: UnifiedItem[] = filtered.map((item) =>
+    // En çok MUSTERI_GOSTERIM_SINIRI satır çizilir: 19 bin cariyi çizmek pencereyi saniyelerce donduruyordu (RARE, 15.12.2026)
+    const sqlItems: UnifiedItem[] = filtered.slice(0, MUSTERI_GOSTERIM_SINIRI).map((item) =>
       activeTab === "registered"
         ? { _kind: "registered", data: item as CariKartItem }
         : { _kind: "unregistered", data: item as KayitsizMusteriItem }
@@ -767,6 +785,9 @@ export const MusteriSecimModal: React.FC<MusteriSecimModalProps> = ({
           <div className="d-flex align-items-center justify-content-between px-3 py-2 bg-light border-top" style={{ fontSize: "12.5px" }}>
             <div className="text-muted">
               Toplam: <strong>{currentList.length}</strong> kayıt
+              {(activeTab === "registered" ? registeredCount : unregisteredCount) > MUSTERI_GOSTERIM_SINIRI && (
+                <span className="text-warning-emphasis ms-2">(ilk {MUSTERI_GOSTERIM_SINIRI} gösteriliyor; {activeTab === "registered" ? registeredCount : unregisteredCount} eşleşme — aramayı daraltın)</span>
+              )}
               {gibResults.length > 0 && <span className="text-success ms-2">({gibResults.length} e-Fatura dahil)</span>}
             </div>
             <div className="d-flex align-items-center gap-2">

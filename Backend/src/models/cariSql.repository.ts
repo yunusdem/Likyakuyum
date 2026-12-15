@@ -336,87 +336,185 @@ export class CariSqlRepository {
 
       if (list.length === 0) return [];
 
-      // Calculate real-time balances for all cariler across all sources
-      try {
-        // Bakiye kaynağı Cari Bakiye raporu, Cari Hareket ekranı ve mobil ile aynıdır (services/rapor/kaynak.ts cariHareketleriSql — eski VODVZ_00_CARI_HAREKET ile
-        // birebir): cari hareket, virman dekontu (yeni sürümü olan eski sürüm hariç), yalnız bankadan ödenen döviz fişi (bankanın carisine), sarraf / perakende /
-        // ticari fişin cari ödemesi. Önceden bu liste müşteri carisi seçilmiş her döviz fişinin TL tutarını cariye yazıyor, dekontu almıyordu; DEMİRTAŞ'ta 7 caride
-        // 2,89 milyon TL farklı görünüyordu (denetim 24.11.2026; 19.11.2026 kararıyla Cari Hareket ekranı zaten rapor kuralına çekilmişti).
-        const belgeler = await belgeTablolari(pool);
-        const bakiyeQuery = `
-          ;WITH CH (${CARI_HAREKET_KOLONLARI}) AS (${cariHareketleriSql(belgeler)})
-          SELECT CH.cariKartId AS [CARI_KART_ID], CH.paraId AS [PARA_ID], LTRIM(RTRIM(ISNULL(P.[KOD], 'TL'))) AS [PARA_KOD], ISNULL(P.[HAS_ORANI], 0) AS [HAS_ORANI],
-            SUM(CASE WHEN CH.tip = 0 THEN CH.meblag ELSE 0 END) AS [TOPLAM_BORC], SUM(CASE WHEN CH.tip = 1 THEN CH.meblag ELSE 0 END) AS [TOPLAM_ALACAK]
-          FROM CH LEFT JOIN [dbo].[TODVZ_PARA] P WITH (NOLOCK) ON P.[PARA_ID] = CH.paraId
-          WHERE CH.cariKartId IS NOT NULL
-          GROUP BY CH.cariKartId, CH.paraId, P.[KOD], P.[HAS_ORANI];
-        `;
-
-        const bakiyeResult = await pool.request().query<any>(bakiyeQuery);
-        const bakiyeByCariId = new Map<number, any[]>();
-
-        for (const r of bakiyeResult.recordset || []) {
-          const cid = Number(r.CARI_KART_ID);
-          if (!bakiyeByCariId.has(cid)) bakiyeByCariId.set(cid, []);
-          bakiyeByCariId.get(cid)!.push(r);
-        }
-
-        for (const item of list) {
-          const rows = bakiyeByCariId.get(item.id) || [];
-          let totalBorc = 0;
-          let totalAlacak = 0;
-          let totalNetHas = 0;
-          const ozetParts: string[] = [];
-
-          for (const r of rows) {
-            const borc = Number(r.TOPLAM_BORC) || 0;
-            const alacak = Number(r.TOPLAM_ALACAK) || 0;
-            const diff = alacak - borc; // > 0 Alacak, < 0 Borç
-            // TL / döviz kartlarında has oranı 0'dır: "|| 1" ile 1 sayılınca TL ve döviz bakiyesi gram has diye ekleniyordu
-            // (1.305 TL alacak → 1.304,08 gr has). Yalnız HAS kodlu kartta oran boşsa 1 sayılır (ortak alan denetimi 20.11.2026).
-            const hasKodlu = (r.PARA_KOD || "").toUpperCase().includes("HAS");
-            const hasOrani = Number(r.HAS_ORANI) || (hasKodlu ? 1 : 0);
-            const isGold = hasOrani > 0;
-
-            if (isGold && Math.abs(diff) > 0.0001) {
-              totalNetHas += diff * hasOrani;
-            }
-
-            totalBorc += borc;
-            totalAlacak += alacak;
-
-            if (Math.abs(diff) > 0.0001) {
-              const yon = diff > 0 ? "A" : "B";
-              const formatted = new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(diff));
-              ozetParts.push(`${formatted} ${r.PARA_KOD} (${yon})`);
-            }
-          }
-
-          const netDiff = totalAlacak - totalBorc;
-          let bakiyeYon: "B" | "A" | "-" = "-";
-          if (netDiff < -0.001) bakiyeYon = "B";
-          else if (netDiff > 0.001) bakiyeYon = "A";
-
-          let hasYon: "B" | "A" | "-" = "-";
-          if (totalNetHas < -0.001) hasYon = "B";
-          else if (totalNetHas > 0.001) hasYon = "A";
-
-          item.borcBakiye = totalBorc;
-          item.alacakBakiye = totalAlacak;
-          item.netBakiye = Math.abs(netDiff);
-          item.bakiyeYon = bakiyeYon;
-          item.hasBakiye = Math.abs(totalNetHas);
-          item.hasYon = hasYon;
-          item.bakiyeOzet = ozetParts.length > 0 ? ozetParts.join(", ") : "0.00 TL";
-        }
-      } catch (bakiyeErr) {
-        logger.warn("CariSqlRepository.findAll bakiye aggregation warning:", bakiyeErr);
-      }
-
+      await CariSqlRepository.bakiyeleriEkle(pool, list);
       return list;
     } catch (error) {
       logger.error("CariSqlRepository.findAll error:", error);
       throw error;
+    }
+  }
+
+  /**
+   * Dürbün / müşteri seçimi araması (GET /cari/ara): yalnız eşleşen ilk `limit` kart ve yalnız onların bakiyesi. Bütün liste (GET /cari) RARE'de
+   * 18.993 kart, 23 MB'tı; her seçim penceresi onu bekliyordu (cari arama "İstek zaman aşımına uğradı (15000ms)", 15.12.2026).
+   * Arama ön yüzdeki dürbünle aynı: boşlukla ayrılmış her parça kod / ünvan / VKN-TCKN / telefon / yetkili / pasaport / adresin birinde geçmeli;
+   * büyük-küçük harf Türkçe kuralıyla (i-İ, ı-I) — kolon harf düzeni ne olursa olsun Turkish_CI_AS'a çevrilir. Sıra: kod ya da VKN birebir,
+   * ünvanı aramayla başlayanlar, sonra ünvan. Cari sınırlaması (İzin verilen / Yasaklanan cariler) GET /cari ile aynı.
+   */
+  public static async ara(
+    dbContext: { dbServer?: string; dbName?: string } | undefined,
+    filter: { userId?: number; cariSinirlamaTipi?: number; isSysAdmin?: boolean } | undefined,
+    secenek: { arama?: string; limit?: number; alan?: "hepsi" | "kod" | "unvan" | "vkn" }
+  ): Promise<{ kayitlar: CariKartModel[]; toplam: number; limit: number }> {
+    const limit = Math.min(Math.max(Math.trunc(Number(secenek.limit) || 50), 1), 200);
+    const arama = String(secenek.arama ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+    const parcalar = arama ? [...new Set(arama.split(" "))].slice(0, 8) : [];
+    const kacis = (s: string) => s.replace(/[\\%_[]/g, (h) => "\\" + h);
+    // Her kolon ayrı ayrı Turkish_CI_AS'a çevrilir: kolonların harf düzeni farklıysa (eski programdan gelen veritabanı) birleştirme çakışmasın
+    const yazi = (kolon: string) => `ISNULL(CAST(RTRIM(C.[${kolon}]) AS nvarchar(400)) COLLATE Turkish_CI_AS, N'')`;
+    const alanlar = { kod: ["KOD"], unvan: ["AD"], vkn: ["VERGI_KIMLIK_NO", "PASAPORT_NO"], hepsi: ["KOD", "AD", "VERGI_KIMLIK_NO", "TELEFON", "YETKILI_KISI", "PASAPORT_NO", "ADRES"] }[secenek.alan || "hepsi"]
+      || ["KOD", "AD", "VERGI_KIMLIK_NO", "TELEFON", "YETKILI_KISI", "PASAPORT_NO", "ADRES"];
+    try {
+      const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+      const request = pool.request();
+      request.input("limit", sql.Int, limit);
+      request.input("tam", sql.NVarChar(200), arama);
+      request.input("bas", sql.NVarChar(210), kacis(arama) + "%");
+      let kosul = CariSqlRepository.sinirlamaKosulu(request, filter);
+      parcalar.forEach((p, i) => {
+        request.input(`k${i}`, sql.NVarChar(210), `%${kacis(p)}%`);
+        kosul += ` AND M.METIN LIKE @k${i} ESCAPE '\\'`;
+      });
+      // Önce yalnız dar kolonlarla (kimlik, sıra, ad) ilk `limit` eşleşme seçilir, geniş kolonlar sonra bu kimliklerle okunur: bütün kolonlar
+      // (KIMLIK_BELGE_DATA dahil) sıralamaya girince sorgu ~134 MB bellek ayırtıyor (kullandığı 6 MB), eşzamanlı aramada RESOURCE_SEMAPHORE'da
+      // 10 sn bekliyordu (yerel ölçüm 15.12.2026; SQL Express'in belleği az).
+      const result = await request.query<TodvzCariKartEntity & { TOPLAM_ESLESEN: number }>(`
+        ;WITH E AS (
+          SELECT C.[CARI_KART_ID] AS [ID], C.[AD] AS [AD], COUNT(*) OVER () AS [TOPLAM_ESLESEN],
+            CASE WHEN @tam = N'' THEN 2
+                 WHEN RTRIM(C.[KOD]) COLLATE Turkish_CI_AS = @tam OR RTRIM(ISNULL(C.[VERGI_KIMLIK_NO], '')) COLLATE Turkish_CI_AS = @tam THEN 0
+                 WHEN CAST(ISNULL(C.[AD], '') AS nvarchar(400)) COLLATE Turkish_CI_AS LIKE @bas ESCAPE '\\' THEN 1 ELSE 2 END AS [SIRA]
+          FROM [dbo].[TODVZ_CARI_KART] C WITH (NOLOCK)
+          CROSS APPLY (SELECT CAST(${alanlar.map(yazi).join(" + N' ' + ")} AS nvarchar(2000)) COLLATE Turkish_CI_AS AS METIN) M
+          WHERE 1=1${kosul}
+        ), S AS (
+          SELECT TOP (@limit) [ID], [AD], [SIRA], [TOPLAM_ESLESEN] FROM E ORDER BY [SIRA], [AD], [ID]
+        )
+        SELECT
+          C.[CARI_KART_ID], C.[KOD], C.[AD], C.[KISILIK_TIPI], C.[YETKILI_KISI], C.[VERGI_DAIRESI_ID],
+          C.[VERGI_KIMLIK_NO], C.[BABA_ADI], C.[ADRES], C.[POSTA_KODU_ID], C.[ILCE_ID], C.[IL_ID],
+          C.[TELEFON], C.[UYRUK_ID], C.[ULKE_ID], C.[HUKUKI_YAPI_ID], C.[VEKIL_TURU], C.[VEKIL_KISILIK_TIPI],
+          C.[VEKIL_ADI], C.[VEKIL_KIMLIK_NO], C.[PASAPORT_NO], C.[ALIS_ISTATISTIK_ID], C.[SATIS_ISTATISTIK_ID],
+          C.[ARBITRAJ_ALIS_ISTATISTIK_ID], C.[ARBITRAJ_SATIS_ISTATISTIK_ID], C.[EPOSTA], C.[BANKA_HESABI_ID],
+          C.[ANNE_ADI], C.[KIMLIK_SERI_NO], C.[DOGUM_TARIHI], C.[DOGUM_YERI], C.[KARA_LISTEDE],
+          C.[SEKTOR_ID], C.[MESLEK_ID], C.[KIMLIK_GECERLILIK_TARIHI], C.[FAALIYET_BELGESI_ALINDI],
+          C.[VERGI_LEVHASI_ALINDI], C.[IMZA_SIRKULERI_ALINDI], C.[IMZA_SIRKU_GECERLILIK_TARIHI],
+          C.[YETKILI_KIMLIK_NO], C.[YETKILI_KMLK_GECERLIK_TARIH], C.[FILTRE], C.[CARI_BAKIYE_SINIRI],
+          C.[SIRKET_TURU], C.[KIMLIK_BELGE_TURU], C.[DERNEK_AMACI], C.[YETKILI_KISI_ID],
+          C.[FAVORI_PARA_ID], C.[WHATSAPP_ADI], C.[E_FATURA_POSTA_KUTUSU], C.[E_IRSALIYE_POSTA_KUTUSU],
+          C.[ISLEM_GOSTERME_GUN_SAYISI],
+          C.[KIMLIK_DEGISTIRME_NEDENI], C.[KIMLIK_BELGE_DATA], C.[KIMLIK_BELGE_MIME], C.[KIMLIK_BELGE_DOSYA_ADI],
+          S.[TOPLAM_ESLESEN]
+        FROM S INNER JOIN [dbo].[TODVZ_CARI_KART] C WITH (NOLOCK) ON C.[CARI_KART_ID] = S.[ID]
+        ORDER BY S.[SIRA], S.[AD], S.[ID];
+      `);
+      const satirlar = result.recordset || [];
+      const kayitlar = satirlar.map(CariSqlRepository.mapEntityToModel);
+      await CariSqlRepository.bakiyeleriEkle(pool, kayitlar, kayitlar.map((k) => k.id));
+      return { kayitlar, toplam: satirlar.length ? Number(satirlar[0].TOPLAM_ESLESEN) || satirlar.length : 0, limit };
+    } catch (error) {
+      logger.error("CariSqlRepository.ara error:", error);
+      throw error;
+    }
+  }
+
+  /** Kullanıcının cari sınırlaması (göç 031) için WHERE eki; yönetici muaf. GET /cari ve GET /cari/ara ortak. */
+  private static sinirlamaKosulu(request: sql.Request, filter?: { userId?: number; cariSinirlamaTipi?: number; isSysAdmin?: boolean }): string {
+    if (filter?.isSysAdmin || !filter?.userId || (filter.cariSinirlamaTipi !== 1 && filter.cariSinirlamaTipi !== 2)) return "";
+    request.input("uId", sql.Int, filter.userId);
+    return ` AND C.[CARI_KART_ID] ${filter.cariSinirlamaTipi === 1 ? "IN" : "NOT IN"} (SELECT CARI_KART_ID FROM [dbo].[TODVZ_KULLANICI_CARI] WITH (NOLOCK) WHERE KULLANICI_ID = @uId)`;
+  }
+
+  /**
+   * Kartlara bakiye alanlarını yazar (borç / alacak / net / has / özet). `idler` verilirse yalnız o cariler hesaplanır.
+   * Bakiye sorgusu bütün belge tablolarını (cari hareket, döviz fişi, dekont, sarraf, perakende / ticari) tarar; READ COMMITTED'da o an kaydedilmekte olan
+   * TEK bir fişin satır kilidi bütün listeyi sorgu süre aşımına (30 sn) kadar bekletiyordu → ön yüzde "İstek zaman aşımına uğradı (15000ms)", cari listesi boş
+   * (RARE, 15.12.2026; yerelde açık bir TODVZ_FIS güncellemesiyle 30,4 sn ölçüldü). Kart sorgusu zaten NOLOCK'tu; bakiye de kilit beklemeden okunur
+   * (READ UNCOMMITTED; yalnız ekranda gösterilen bilgi, Cari Bakiye raporu ve Cari Hareket ekranı eskisi gibi). SET, sürücünün sp_executesql'i içinde kalır,
+   * bağlantıya sızmaz; yine de sonda geri alınır. Bakiye alınamazsa liste bakiyesiz döner (eskisi gibi).
+   */
+  private static async bakiyeleriEkle(pool: sql.ConnectionPool, list: CariKartModel[], idler?: number[]): Promise<void> {
+    const kimlikler = idler?.map(Number).filter((n) => Number.isInteger(n) && n > 0);
+    if (!list.length || (kimlikler && !kimlikler.length)) return;
+    // Calculate real-time balances for all cariler across all sources
+    try {
+      // Bakiye kaynağı Cari Bakiye raporu, Cari Hareket ekranı ve mobil ile aynıdır (services/rapor/kaynak.ts cariHareketleriSql — eski VODVZ_00_CARI_HAREKET ile
+      // birebir): cari hareket, virman dekontu (yeni sürümü olan eski sürüm hariç), yalnız bankadan ödenen döviz fişi (bankanın carisine), sarraf / perakende /
+      // ticari fişin cari ödemesi. Önceden bu liste müşteri carisi seçilmiş her döviz fişinin TL tutarını cariye yazıyor, dekontu almıyordu; DEMİRTAŞ'ta 7 caride
+      // 2,89 milyon TL farklı görünüyordu (denetim 24.11.2026; 19.11.2026 kararıyla Cari Hareket ekranı zaten rapor kuralına çekilmişti).
+      const belgeler = await belgeTablolari(pool);
+      const bakiyeQuery = `
+        SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+        ;WITH CH (${CARI_HAREKET_KOLONLARI}) AS (${cariHareketleriSql(belgeler)})
+        SELECT CH.cariKartId AS [CARI_KART_ID], CH.paraId AS [PARA_ID], LTRIM(RTRIM(ISNULL(P.[KOD], 'TL'))) AS [PARA_KOD], ISNULL(P.[HAS_ORANI], 0) AS [HAS_ORANI],
+          -- MEBLAG / MIKTAR float: float toplamı satır sırasına (plana) göre son hanelerde değişir; ondalığa çevrilip toplanınca arama ile liste aynı bakiyeyi verir
+          SUM(CASE WHEN CH.tip = 0 THEN CAST(CH.meblag AS decimal(38, 10)) ELSE 0 END) AS [TOPLAM_BORC], SUM(CASE WHEN CH.tip = 1 THEN CAST(CH.meblag AS decimal(38, 10)) ELSE 0 END) AS [TOPLAM_ALACAK]
+        FROM CH LEFT JOIN [dbo].[TODVZ_PARA] P WITH (NOLOCK) ON P.[PARA_ID] = CH.paraId
+        WHERE CH.cariKartId IS NOT NULL${kimlikler ? ` AND CH.cariKartId IN (${kimlikler.join(",")})` : ""}
+        GROUP BY CH.cariKartId, CH.paraId, P.[KOD], P.[HAS_ORANI]
+        ORDER BY CH.cariKartId, CH.paraId; -- sıra sabit: arama ile liste aynı toplamı ve aynı özeti versin (sırasız grup çıktısı plana göre değişiyordu)
+        SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+      `;
+
+      const bakiyeResult = await pool.request().query<any>(bakiyeQuery);
+      const bakiyeByCariId = new Map<number, any[]>();
+
+      for (const r of bakiyeResult.recordset || []) {
+        const cid = Number(r.CARI_KART_ID);
+        if (!bakiyeByCariId.has(cid)) bakiyeByCariId.set(cid, []);
+        bakiyeByCariId.get(cid)!.push(r);
+      }
+
+      for (const item of list) {
+        const rows = bakiyeByCariId.get(item.id) || [];
+        let totalBorc = 0;
+        let totalAlacak = 0;
+        let totalNetHas = 0;
+        const ozetParts: string[] = [];
+
+        for (const r of rows) {
+          const borc = Number(r.TOPLAM_BORC) || 0;
+          const alacak = Number(r.TOPLAM_ALACAK) || 0;
+          const diff = alacak - borc; // > 0 Alacak, < 0 Borç
+          // TL / döviz kartlarında has oranı 0'dır: "|| 1" ile 1 sayılınca TL ve döviz bakiyesi gram has diye ekleniyordu
+          // (1.305 TL alacak → 1.304,08 gr has). Yalnız HAS kodlu kartta oran boşsa 1 sayılır (ortak alan denetimi 20.11.2026).
+          const hasKodlu = (r.PARA_KOD || "").toUpperCase().includes("HAS");
+          const hasOrani = Number(r.HAS_ORANI) || (hasKodlu ? 1 : 0);
+          const isGold = hasOrani > 0;
+
+          if (isGold && Math.abs(diff) > 0.0001) {
+            totalNetHas += diff * hasOrani;
+          }
+
+          totalBorc += borc;
+          totalAlacak += alacak;
+
+          if (Math.abs(diff) > 0.0001) {
+            const yon = diff > 0 ? "A" : "B";
+            const formatted = new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(diff));
+            ozetParts.push(`${formatted} ${r.PARA_KOD} (${yon})`);
+          }
+        }
+
+        const netDiff = totalAlacak - totalBorc;
+        let bakiyeYon: "B" | "A" | "-" = "-";
+        if (netDiff < -0.001) bakiyeYon = "B";
+        else if (netDiff > 0.001) bakiyeYon = "A";
+
+        let hasYon: "B" | "A" | "-" = "-";
+        if (totalNetHas < -0.001) hasYon = "B";
+        else if (totalNetHas > 0.001) hasYon = "A";
+
+        item.borcBakiye = totalBorc;
+        item.alacakBakiye = totalAlacak;
+        item.netBakiye = Math.abs(netDiff);
+        item.bakiyeYon = bakiyeYon;
+        item.hasBakiye = Math.abs(totalNetHas);
+        item.hasYon = hasYon;
+        item.bakiyeOzet = ozetParts.length > 0 ? ozetParts.join(", ") : "0.00 TL";
+      }
+    } catch (bakiyeErr) {
+      logger.warn("CariSqlRepository.findAll bakiye aggregation warning:", bakiyeErr);
     }
   }
 

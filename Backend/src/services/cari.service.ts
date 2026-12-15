@@ -17,6 +17,15 @@ export class CariService {
     return CariSqlRepository.findAll(dbContext, filter);
   }
 
+  /** Dürbün / müşteri seçimi araması: eşleşen ilk `limit` kart (bkz. CariSqlRepository.ara) */
+  public static async araCariKartlar(
+    dbContext: { dbServer?: string; dbName?: string } | undefined,
+    filter: { userId?: number; cariSinirlamaTipi?: number; isSysAdmin?: boolean },
+    secenek: { arama?: string; limit?: number; alan?: "hepsi" | "kod" | "unvan" | "vkn" }
+  ): Promise<{ kayitlar: CariKartModel[]; toplam: number; limit: number }> {
+    return CariSqlRepository.ara(dbContext, filter, secenek);
+  }
+
   public static async getCariKartById(
     id: number | string,
     dbContext?: { dbServer?: string; dbName?: string }

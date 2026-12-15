@@ -16,21 +16,25 @@ const kolonlar: SecimKolon<CariKartItem>[] = [
 ];
 const arama = (c: CariKartItem) => [c.kod, c.ad, c.telefon, c.vergiKimlikNo, c.yetkiliKisi];
 
-/** Cari listesi + kod çözümleri; dürbünü kullanan her alan aynı veriyi paylaşır. */
+/**
+ * Kod çözümleri + sunucuda arama; dürbünü kullanan her alan aynı veriyi paylaşır. Pencere bütün cari listesini (GET /cari) beklemez:
+ * yazdıkça yalnız eşleşen ilk 100 cari sunucudan gelir (GET /cari/ara). RARE'de (18.993 kart, 23 MB) liste 15 sn'yi aşınca pencere
+ * "İstek zaman aşımına uğradı (15000ms)" ile boş kalıyordu; açılışta 19 bin satırı çizmek de ~15 sn donduruyordu (15.12.2026).
+ */
+const cariAra = (metin: string) => CariService.araCariKartlar(metin, { limit: 100 });
 function useCariler() {
-  const [kayitlar, setKayitlar] = useState<CariKartItem[]>([]);
   const [lookups, setLookups] = useState<CariLookups | null>(null);
-  const [yukleniyor, setYukleniyor] = useState(true);
   const [yuklemeHatasi, setYuklemeHatasi] = useState("");
   useEffect(() => {
     let iptal = false;
-    Promise.all([CariService.getCariKartlar(), CariService.getLookups()])
-      .then(([c, l]) => { if (!iptal) { setKayitlar(c); setLookups(l); } })
-      .catch(e => { if (!iptal) setYuklemeHatasi(e?.message || "Cari listesi alınamadı."); })
-      .finally(() => { if (!iptal) setYukleniyor(false); });
+    CariService.getLookups()
+      .then(l => { if (!iptal) setLookups(l); })
+      .catch(e => { if (!iptal) setYuklemeHatasi(e?.message || "Cari tanımları alınamadı."); });
     return () => { iptal = true; };
   }, []);
-  return { kayitlar, lookups, yukleniyor, yuklemeHatasi };
+  /** Seçim anında kod çözümleri henüz gelmemişse beklenir (seçim kaybolmasın) */
+  const lookupsAl = async () => lookups || await CariService.getLookups();
+  return { lookupsAl, yuklemeHatasi };
 }
 
 /**
@@ -43,28 +47,29 @@ export function CariUnvanDurbun({ value, onChange, onSelect, disabled }: {
   onSelect: (cari: CariKartItem, lookups: CariLookups) => void;
   disabled?: boolean;
 }) {
-  const { kayitlar, lookups, yukleniyor, yuklemeHatasi } = useCariler();
+  const { lookupsAl, yuklemeHatasi } = useCariler();
+  const [secimHatasi, setSecimHatasi] = useState("");
   return <>
     <DurbunAlan<CariKartItem> value={value} onChange={onChange} placeholder="Unvan — dürbünle cariden seçebilirsiniz"
-      title="Cari seçimi (yalnızca okuma)" items={kayitlar} yukleniyor={yukleniyor} kolonlar={kolonlar}
+      title="Cari seçimi (yalnızca okuma)" items={[]} sunucuArama={cariAra} kolonlar={kolonlar}
       aramaAlanlari={arama} anahtar={c => String(c.id)} disabled={disabled}
       aramaYerTutucu="Cari kodu, ünvan, telefon veya vergi no ile arayın…"
-      onSelect={c => { if (lookups) onSelect(c, lookups); }} />
-    {yuklemeHatasi && <div className="form-text text-danger mt-0">{yuklemeHatasi}</div>}
+      onSelect={c => { setSecimHatasi(""); lookupsAl().then(l => onSelect(c, l), e => setSecimHatasi(e?.message || "Cari tanımları alınamadı.")); }} />
+    {(secimHatasi || yuklemeHatasi) && <div className="form-text text-danger mt-0">{secimHatasi || yuklemeHatasi}</div>}
   </>;
 }
 
 export default function EBelgeCariDurbun({ onSelect }: {
   onSelect: (cari: CariKartItem, lookups: CariLookups) => void;
 }) {
-  const { kayitlar, lookups, yukleniyor, yuklemeHatasi } = useCariler();
+  const { lookupsAl, yuklemeHatasi } = useCariler();
   const [secili, setSecili] = useState<CariKartItem | null>(null);
   const [hata, setHata] = useState("");
 
   const sec = (c: CariKartItem) => {
     if (!/^\d{10,11}$/.test(c.vergiKimlikNo?.trim() || "")) { setHata(`${c.kod} carisinin VKN/TCKN'si eksik; kartını düzeltip tekrar seçin.`); return; }
     setHata(""); setSecili(c);
-    if (lookups) onSelect(c, lookups);
+    lookupsAl().then(l => onSelect(c, l), e => setHata(e?.message || "Cari tanımları alınamadı."));
   };
 
   const metin = secili ? `${secili.kod} — ${secili.ad}${secili.vergiKimlikNo ? ` (${secili.vergiKimlikNo})` : ""}` : "";
@@ -72,7 +77,7 @@ export default function EBelgeCariDurbun({ onSelect }: {
     <Col xs={12} md={6} lg={5}>
       <Form.Label className="small mb-1">Cari (dürbünden seçin)</Form.Label>
       <DurbunAlan<CariKartItem> value={metin} saltOkunur onChange={() => undefined} placeholder="Cari seçilmedi — dürbünle arayın" title="Alıcı cari seçimi"
-        items={kayitlar} yukleniyor={yukleniyor} kolonlar={kolonlar} aramaAlanlari={arama} anahtar={c => String(c.id)}
+        items={[]} sunucuArama={cariAra} kolonlar={kolonlar} aramaAlanlari={arama} anahtar={c => String(c.id)}
         aramaYerTutucu="Cari kodu, ünvan, telefon veya vergi no ile arayın…" onSelect={sec} />
       {(hata || yuklemeHatasi) ? <div className="form-text text-danger mt-0">{hata || yuklemeHatasi}</div>
         : secili ? <div className="form-text text-success mt-0">Seçildi: {secili.ad}. Bilgiler alıcı alanlarına yazıldı.</div>

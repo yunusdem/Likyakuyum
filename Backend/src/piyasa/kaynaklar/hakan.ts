@@ -40,9 +40,14 @@ const ORTAK: Record<string, string> = {
   "Y.ATA 5'Lİ": "ATA5_YENI",
 };
 
-const ortakKod = (ad: string, ilkOns: boolean): string | undefined => {
+/**
+ * Sitede iki XAU/USD var (15.12.2026): 570 "Altın Ons İstanbul" (Kapalıçarşı onsu, Londra'dan ~%0,5 yukarıda) listede önce,
+ * 471 "Altın Ons Londra" sonra. Diğer sitelerin onsu Londra (spot) → ONS yalnız İstanbul olmayana verilir; yoksa İstanbul
+ * karşılaştırmada "en yüksek alış" diye işaretleniyor ve özet şeridindeki ons aralığını açıyordu.
+ */
+const ortakKod = (ad: string, ilkOns: boolean, aciklama = ""): string | undefined => {
   if (ORTAK[ad]) return ORTAK[ad];
-  if (ad === "XAU/USD") return ilkOns ? "ONS" : undefined;
+  if (ad === "XAU/USD") return ilkOns && !/İSTANBUL|ISTANBUL/.test(aciklama.toLocaleUpperCase("tr-TR")) ? "ONS" : undefined;
   return /^[A-Z]{3}\/[A-Z]{3}$/.test(ad) && !ad.startsWith("ALT") ? ad.replace("/", "") : undefined;
 };
 
@@ -99,9 +104,15 @@ export class HakanKaynak extends TabanKaynak {
         const kat = j.result?.find((k) => k.categoryId === Number(id));
         for (const s of kat?.symbols ?? []) {
           const ad = s.name.trim();
-          if (gorulen.has(s.sourceId) || haricMi(ad)) continue;
+          if (haricMi(ad)) continue;
+          const ok = ortakKod(ad, !onsVar, s.description);
+          if (gorulen.has(s.sourceId)) {
+            // Aynı fiyat iki adla gelebilir (15.12.2026: 500 "BEŞLİ" ve "ATA 5'Lİ", önce BEŞLİ): satır bir kez, ortak kod eşlenen addan
+            const ilk = liste.find((x) => x.sembol.sourceId === s.sourceId);
+            if (ilk && !ilk.ortakKod && ok && ok !== "ONS") ilk.ortakKod = ok;
+            continue;
+          }
           gorulen.add(s.sourceId);
-          const ok = ortakKod(ad, !onsVar);
           if (ok === "ONS") onsVar = true;
           liste.push({ grup, sembol: { ...s, name: ad }, ...(ok ? { ortakKod: ok } : {}) });
         }

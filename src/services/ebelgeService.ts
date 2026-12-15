@@ -781,14 +781,18 @@ export const ebelgeService = {
    * Belge oluşturmaz, mali sonuç doğurmaz.
    */
   async dogrulaGidenBelge(istek: EbelgeDogrulaIstegi): Promise<EbelgeDogrulamaSonucu> {
-    const res = await apiClient.post<EbelgeDogrulamaSonucu>("/e-belge/giden/dogrula", istek);
+    // ICE doğrulaması sunucuda 90 sn'ye kadar bekler (+ oturum açma); varsayılan 15 sn, sunucu yanıt vermeden isteği bırakıyordu
+    const res = await apiClient.post<EbelgeDogrulamaSonucu>("/e-belge/giden/dogrula", istek, { timeoutMs: 120_000 });
     return res.data;
   },
 
-  /** Alıcı e-Fatura mükellefi mi? Değilse e-Arşiv kesilmeli. */
-  async mukellefSorgula(vkn: string): Promise<EbelgeMukellefSonucu> {
+  /**
+   * Alıcı e-Fatura mükellefi mi? Değilse e-Arşiv kesilmeli. Sorgu yapılamazsa (zaman aşımı dahil) e-Arşiv döner; belge türünü
+   * bu sonuçla seçen ekran `timeoutMs` ile sunucunun ICE süresi kadar bekler (GİB listesi: oturum + Detail + düz liste, 30'ar sn).
+   */
+  async mukellefSorgula(vkn: string, secenek: { timeoutMs?: number } = {}): Promise<EbelgeMukellefSonucu> {
     try {
-      const res = await apiClient.get<EbelgeMukellefSonucu>("/e-belge/mukellef", { vkn });
+      const res = await apiClient.get<EbelgeMukellefSonucu>("/e-belge/mukellef", { vkn }, secenek.timeoutMs ? { timeoutMs: secenek.timeoutMs } : undefined);
       return res.data;
     } catch {
       return { mukellefMi: false, kullanicilar: [], mesaj: "e-Arşiv senaryosu uygulandı." };
@@ -1011,7 +1015,8 @@ export const ebelgeService = {
 
   /** Fatura no önerileri: ayarlarda tanımlı her seri için ICE'deki son sıra + 1 (formun en üstündeki seçim) */
   async faturaNoOnerileri(belgeTuru: EbelgeSeriTuru, yil: number): Promise<EbelgeFaturaNoOnerisi[]> {
-    const res = await apiClient.get<EbelgeFaturaNoOnerisi[]>("/e-belge/giden/fatura-no-onerileri", { belgeTuru, yil });
+    // Her seri ICE'ye sorulur (Get_Son_Belge_ID, 30 sn + oturum açma); varsayılan 15 sn sunucudan önce bitiyordu
+    const res = await apiClient.get<EbelgeFaturaNoOnerisi[]>("/e-belge/giden/fatura-no-onerileri", { belgeTuru, yil }, { timeoutMs: 60_000 });
     return res.data || [];
   },
 

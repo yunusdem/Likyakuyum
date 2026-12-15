@@ -2,6 +2,33 @@ import { KAYNAKLAR, panodaMi } from "./kaynaklar/index.js";
 import { DENETIM_TABANI, TABAN_URETIM } from "./denetimTaban.js";
 import { logger } from "../utils/logger.js";
 /**
+ * Piyasa ekranında kaynaklar arası kıyasa giren kalemler: Karşılaştırma tablosu ve üst şerit
+ * (src/pages/piyasa/piyasaBicim.ts ORTAK_KALEMLER / SERIT_KALEMLERI ile AYNI tutulur; tmp/piyasa-genel-test/duzeltme-test.ts denetler).
+ * Kaybolan kalemin etkisi buna göre yazılır; hiçbir yere girmeyen kalem (ör. Kapalıçarşı Dolar Endeksi) yalnız karttan düşer → bilgi.
+ */
+export const KIYAS_KALEMLERI = new Set([
+    "HAS", "GRAM", "ONS", "AYAR22", "AYAR18", "AYAR14", "USDKG", "EURKG",
+    "CEYREK_YENI", "CEYREK_ESKI", "YARIM_YENI", "YARIM_ESKI", "TAM_YENI", "TAM_ESKI", "ATA_YENI", "ATA_ESKI", "ATA5_YENI", "ATA5_ESKI", "GREMSE_YENI", "GREMSE_ESKI",
+    "GUMUS_TL", "GUMUS_ONS",
+    "USDTRY", "EURTRY", "GBPTRY", "CHFTRY", "AUDTRY", "CADTRY", "SARTRY", "JPYTRY", "AEDTRY",
+    "EURUSD", "GBPUSD", "USDCHF", "USDJPY",
+]);
+export const SERIT_KALEMLERI = new Set(["HAS", "GRAM", "ONS", "USDTRY", "EURTRY", "CEYREK_YENI", "GUMUS_TL"]);
+/** Kaybolan ortak kalemin ekrandaki etkisi; null → yalnız o sitenin kartında görünüyordu */
+const eksikEtkisi = (ok) => {
+    const etki = [];
+    if (SERIT_KALEMLERI.has(ok))
+        etki.push("karşılaştırmadan ve üst şeritten düştü");
+    else if (KIYAS_KALEMLERI.has(ok))
+        etki.push("karşılaştırmadan düştü");
+    // Kur Kaynağı (F8) döviz birimlerini …TRY ortak kodundan, HAS'ı HAS'tan alır (services/kur/kurKaynak.service.ts siteHamKurlari)
+    if (ok === "HAS" || /^[A-Z]{3}TRY$/.test(ok))
+        etki.push("bu site Kur Kaynağı seçiliyse birim gelmez");
+    return etki.length ? etki.join("; ") : null;
+};
+/** "2026-12-12T17:54:41Z" → "12.12.2026 20:54" (Türkiye saati) */
+const trTarihSaat = (iso) => new Date(iso).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+/**
  * Ölçek kayması: alış ve satış AYRI AYRI diğer sitelerin aynı tarafının ortancasıyla kıyaslanır; ikisi de AYNI YÖNDE bu orandan
  * fazla saparsa uyarı. Birim değişikliği (×1000) ve yanlış eşleme iki tarafı birlikte kaydırır; makas farkı (gişe fiyatı,
  * 14 ayarda bilezik satışı %34 makas) kaydırmaz — orta fiyat kıyası bu yüzden yanıltıyordu (09.12.2026 canlı deneme).
@@ -54,7 +81,7 @@ export const denetle = (girdiler, taban, secenek) => {
         return { fark: deger / ort - 1, deger, ortanca: ort, diger: digerleri.length };
     };
     const sonuc = new Map();
-    for (const { anlik, bildirilenAralikSn } of girdiler) {
+    for (const { anlik, bildirilenAralikSn, bayat = [] } of girdiler) {
         const b = [];
         const t = taban[anlik.kod];
         const satirlar = anlik.gruplar.flatMap((g) => g.satirlar);
@@ -71,9 +98,18 @@ export const denetle = (girdiler, taban, secenek) => {
             }
             else {
                 const ortaklar = new Set(satirlar.map((s) => s.ortakKod).filter((x) => !!x));
-                for (const ok of t.ortak)
-                    if (!ortaklar.has(ok))
-                        b.push({ tur: "eksik", seviye: "uyari", kalem: ok, mesaj: `Beklenen kalem gelmiyor: ${ok} (karşılaştırmadan ve üst şeritten düştü)` });
+                for (const ok of t.ortak) {
+                    if (ortaklar.has(ok))
+                        continue;
+                    // Site kalemi hâlâ gönderiyor ama günlerdir güncellemiyor: eşleme sağlam, fiyat bilerek gösterilmiyor → bilgi
+                    const by = bayat.find((x) => x.ortakKod === ok);
+                    const etki = eksikEtkisi(ok);
+                    b.push(by
+                        ? { tur: "bayat", seviye: "bilgi", kalem: ok, mesaj: `Site ${by.ad} (${ok}) fiyatını güncellemiyor (son güncelleme ${trTarihSaat(by.sonGuncelleme)}); bayat fiyat gösterilmiyor` }
+                        : etki
+                            ? { tur: "eksik", seviye: "uyari", kalem: ok, mesaj: `Beklenen kalem gelmiyor: ${ok} (${etki})` }
+                            : { tur: "eksik", seviye: "bilgi", kalem: ok, mesaj: `Beklenen kalem gelmiyor: ${ok} (yalnız bu sitenin kartında görünüyordu)` });
+                }
                 const bilinen = new Set(t.satir);
                 const yeniler = new Set();
                 for (const s of satirlar) {
@@ -123,7 +159,11 @@ export const PiyasaDenetim = {
      */
     degerlendir(kaynaklar, neden, secenek = { bekleyenHata: true }, taban = DENETIM_TABANI) {
         const simdi = new Date().toISOString();
-        const girdiler = kaynaklar.map((k) => ({ anlik: k.anlik(), bildirilenAralikSn: k.bildirilenAralikSn ?? null }));
+        const girdiler = kaynaklar.map((k) => ({
+            anlik: k.anlik(),
+            bildirilenAralikSn: k.bildirilenAralikSn ?? null,
+            bayat: k.bayatKalemler?.() ?? [],
+        }));
         const sonuc = denetle(girdiler, taban, secenek);
         for (const { anlik, bildirilenAralikSn } of girdiler) {
             const eski = new Map((durumlar.get(anlik.kod)?.bulgular ?? []).map((x) => [anahtar(x), x]));

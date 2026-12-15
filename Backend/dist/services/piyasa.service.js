@@ -47,6 +47,8 @@ const durdur = () => {
     if (denetim)
         clearInterval(denetim);
     denetim = null;
+    // Yön okları yeni oturumda dakikalar/saatler önceki fiyata göre çizilmesin
+    onceki.clear();
 };
 const yonEkle = (anlik) => ({
     ...anlik,

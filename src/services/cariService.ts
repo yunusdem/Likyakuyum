@@ -305,6 +305,16 @@ export class CariService {
     });
   }
 
+  /**
+   * Sunucuda cari arama (dürbün / seçim pencereleri): yalnız eşleşen ilk `limit` kart (en çok 200) ve toplam eşleşme sayısı.
+   * Boşlukla ayrılmış her parça kod / ünvan / VKN-TCKN / telefon / yetkili / pasaport / adresin birinde aranır (Türkçe i-İ, ı-I).
+   * Bütün liste (getCariKartlar) büyük firmada on MB'larcadır; seçim penceresi onu beklemez (15.12.2026).
+   */
+  public static async araCariKartlar(arama: string, secenek: { limit?: number; alan?: "hepsi" | "kod" | "unvan" | "vkn" } = {}): Promise<{ kayitlar: CariKartItem[]; toplam: number; limit: number }> {
+    const res = await apiClient.get<{ kayitlar: CariKartItem[]; toplam: number; limit: number }>("/cari/ara", { q: arama, limit: secenek.limit, alan: secenek.alan });
+    return res.data || { kayitlar: [], toplam: 0, limit: secenek.limit || 50 };
+  }
+
   public static async getCariKartById(id: number | string): Promise<CariKartItem> {
     const res = await apiClient.get<CariKartItem>(`/cari/${id}`);
     return res.data;

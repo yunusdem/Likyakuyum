@@ -1,7 +1,7 @@
 // Bu dosya Backend/src/scripts/piyasa-taban-uret.ts ile üretilir; elle düzenlemeyin (docs/PIYASA_YOL_HARITASI.md "Kaynak denetimi").
 import type { KaynakTabani } from "./tipler.js";
 
-export const TABAN_URETIM: string | null = "2026-12-09T14:04:22.670Z";
+export const TABAN_URETIM: string | null = "2026-12-15T08:52:46.957Z";
 
 export const DENETIM_TABANI: Record<string, KaynakTabani> = {
   harem: {
@@ -9,8 +9,8 @@ export const DENETIM_TABANI: Record<string, KaynakTabani> = {
     satir: ["ALTIN", "ATA5_ESKI", "ATA5_YENI", "ATA_ESKI", "ATA_YENI", "AUDTRY", "AUDUSD", "AYAR14", "AYAR22", "CADTRY", "CEYREK_ESKI", "CEYREK_YENI", "CHFTRY", "EURKG", "EURTRY", "EURUSD", "GBPTRY", "GBPUSD", "GREMESE_ESKI", "GREMESE_YENI", "GUMUSTRY", "GUMUSUSD", "ISC_ATA", "ISC_ATA5", "ISC_CEYREK", "ISC_GREMESE", "ISC_TEK", "ISC_YARIM", "JODTRY", "JODUSD", "JPYTRY", "KULCEALTIN", "KWDTRY", "KWDUSD", "ONS", "SARTRY", "TEK_ESKI", "TEK_YENI", "USDCAD", "USDCHF", "USDJPY", "USDKG", "USDQAR", "USDSAR", "USDTRY", "XAGUSD", "XAUXAG", "YARIM_ESKI", "YARIM_YENI"],
   },
   kapalicarsi: {
-    ortak: ["ATA5_ESKI", "ATA5_YENI", "ATA_ESKI", "ATA_YENI", "AUDTRY", "AYAR14", "AYAR22", "CADTRY", "CEYREK_ESKI", "CEYREK_YENI", "CHFTRY", "EURKG", "EURTRY", "EURUSD", "GBPTRY", "GBPUSD", "GRAM", "GREMSE_ESKI", "GREMSE_YENI", "GUMUS_ONS", "GUMUS_TL", "GUMUS_USD", "HAS", "JODTRY", "JPYTRY", "KWDTRY", "NOKTRY", "ONS", "SARTRY", "SEKTRY", "TAM_ESKI", "TAM_YENI", "USDCHF", "USDJPY", "USDKG", "USDSEK", "USDTRY", "XAUXAG", "YARIM_ESKI", "YARIM_YENI"],
-    satir: ["ATA", "ATA5", "ATA5_ESKI", "ATA_ESKI", "AUDTRY", "AYAR14", "AYAR22", "CADTRY", "CEYREK", "CEYREK_ESKI", "CHFTRY", "EURKG", "EURTRY", "GBPTRY", "GRAM", "GREMSE", "GREMSE_ESKI", "GUMUSTRY", "GUMUSUSD", "HAS", "JODTRY", "JPYTRY", "KWDTRY", "NOKTRY", "ONS", "P_EURUSD", "P_GBPUSD", "P_USDCHF", "P_USDJPY", "P_USDRUB", "P_USDSEK", "SARTRY", "SEKTRY", "TEK", "TEK_ESKI", "USDKG", "USDTRY", "XAGUSD", "XAUXAG", "YARIM", "YARIM_ESKI"],
+    ortak: ["ATA5_ESKI", "ATA5_YENI", "ATA_ESKI", "ATA_YENI", "AUDTRY", "AYAR14", "AYAR22", "CADTRY", "CEYREK_ESKI", "CEYREK_YENI", "CHFTRY", "DXY", "EURKG", "EURTRY", "EURUSD", "GBPTRY", "GBPUSD", "GRAM", "GREMSE_ESKI", "GREMSE_YENI", "GUMUS_ONS", "GUMUS_TL", "GUMUS_USD", "HAS", "JODTRY", "JPYTRY", "KWDTRY", "NOKTRY", "ONS", "SARTRY", "SEKTRY", "TAM_ESKI", "TAM_YENI", "USDCHF", "USDJPY", "USDKG", "USDRUB", "USDSEK", "USDSGD", "USDTRY", "XAUXAG", "YARIM_ESKI", "YARIM_YENI"],
+    satir: ["ATA", "ATA5", "ATA5_ESKI", "ATA_ESKI", "AUDTRY", "AYAR14", "AYAR22", "CADTRY", "CEYREK", "CEYREK_ESKI", "CHFTRY", "EURKG", "EURTRY", "GBPTRY", "GRAM", "GREMSE", "GREMSE_ESKI", "GUMUSTRY", "GUMUSUSD", "HAS", "JODTRY", "JPYTRY", "KWDTRY", "NOKTRY", "ONS", "P_DXYUSD", "P_EURUSD", "P_GBPUSD", "P_USDCHF", "P_USDJPY", "P_USDRUB", "P_USDSEK", "P_USDSGD", "SARTRY", "SEKTRY", "TEK", "TEK_ESKI", "USDKG", "USDTRY", "XAGUSD", "XAUXAG", "YARIM", "YARIM_ESKI"],
   },
   zile: {
     ortak: ["ATA_ESKI", "ATA_YENI", "AUDTRY", "AYAR14", "AYAR18", "AYAR22", "AYAR8", "CADTRY", "CEYREK_ESKI", "CEYREK_YENI", "CHFTRY", "EURTRY", "EURUSD", "GBPTRY", "GRAM", "GREMSE_ESKI", "GREMSE_YENI", "GUMUS_TL", "HAS", "JPYTRY", "ONS", "SARTRY", "TAM_ESKI", "TAM_YENI", "USDTRY", "YARIM_ESKI", "YARIM_YENI"],
@@ -29,7 +29,7 @@ export const DENETIM_TABANI: Record<string, KaynakTabani> = {
     satir: ["14-ayar-altin", "18-ayar-altin", "22-ayar-bilezik", "EUR", "GBP", "USD", "ata-altin", "besli-altin", "ceyrek-altin", "cumhuriyet-altini", "gram-altin", "gram-has-altin", "gremse-altin", "gumus", "hamit-altin", "ikibucuk-altin", "ons", "resat-altin", "tam-altin", "yarim-altin"],
   },
   hakan: {
-    ortak: ["AEDTRY", "ATA_ESKI", "ATA_YENI", "AUDTRY", "AUDUSD", "CADTRY", "CEYREK_ESKI", "CEYREK_YENI", "CHFTRY", "EURAED", "EURAUD", "EURCAD", "EURCHF", "EURGBP", "EURJPY", "EURQAR", "EURRUB", "EURSAR", "EURTRY", "EURUSD", "GBPTRY", "GBPUSD", "GREMSE_ESKI", "GREMSE_YENI", "HAS", "JPYTRY", "ONS", "QARTRY", "SARTRY", "TAM_ESKI", "TAM_YENI", "USDAED", "USDCAD", "USDCHF", "USDJPY", "USDQAR", "USDRUB", "USDSAR", "USDSGD", "USDTRY", "XAUEUR", "YARIM_ESKI", "YARIM_YENI"],
+    ortak: ["AEDTRY", "ATA5_ESKI", "ATA5_YENI", "ATA_ESKI", "ATA_YENI", "AUDTRY", "AUDUSD", "CADTRY", "CEYREK_ESKI", "CEYREK_YENI", "CHFTRY", "EURAED", "EURAUD", "EURCAD", "EURCHF", "EURGBP", "EURJPY", "EURQAR", "EURRUB", "EURSAR", "EURTRY", "EURUSD", "GBPTRY", "GBPUSD", "GREMSE_ESKI", "GREMSE_YENI", "HAS", "JPYTRY", "ONS", "QARTRY", "SARTRY", "TAM_ESKI", "TAM_YENI", "USDAED", "USDCAD", "USDCHF", "USDJPY", "USDQAR", "USDRUB", "USDSAR", "USDSGD", "USDTRY", "XAUEUR", "YARIM_ESKI", "YARIM_YENI"],
     satir: ["454", "455", "456", "457", "458", "459", "460", "461", "462", "463", "464", "465", "466", "467", "468", "469", "470", "471", "472", "477", "478", "479", "480", "481", "482", "483", "484", "485", "486", "487", "488", "489", "490", "491", "492", "493", "494", "495", "496", "497", "498", "499", "500", "501", "502", "503", "504", "505", "506", "507", "508", "509", "512", "570", "692"],
   },
   ozbag: {

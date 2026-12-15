@@ -63,9 +63,26 @@ export abstract class TabanKaynak implements PiyasaKaynagi {
   protected gruplar: FiyatGrubu[] = [];
   protected sonGuncelleme: Date | null = null;
   protected sonHata: string | null = null;
-  protected calisiyor = false;
   /** Bu süreden eski veri "kopuk" sayılır */
   protected eskimeMs = 90_000;
+  /**
+   * Bağlantının son açılış anı. Pano / Kur Kaynağı boşta kalınca kaynak durur ve verisi bellekte kalır; yeniden açılışta o veri
+   * "kopuk" sayılırsa ilk yanıt yanlış olur (pano "0/8 canlı", F8 "bağlanılamıyor"). Önceki oturumun verisi yeni veri (ya da hata)
+   * gelene kadar "bekliyor" sayılır; servisler "bekliyor"u birkaç saniye bekler.
+   */
+  private oturumBasi = 0;
+  private _calisiyor = false;
+  /** Alt sınıflar baslat/durdur'da yazar; kapalıdan açığa geçiş yeni oturumu başlatır (eski hata da silinir) */
+  protected get calisiyor(): boolean {
+    return this._calisiyor;
+  }
+  protected set calisiyor(acik: boolean) {
+    if (acik && !this._calisiyor) {
+      this.oturumBasi = Date.now();
+      this.sonHata = null;
+    }
+    this._calisiyor = acik;
+  }
 
   abstract baslat(): void;
   abstract durdur(): void;
@@ -84,14 +101,21 @@ export abstract class TabanKaynak implements PiyasaKaynagi {
   }
 
   anlik(): KaynakAnlik {
-    const yas = this.sonGuncelleme ? Date.now() - this.sonGuncelleme.getTime() : Infinity;
+    const simdi = Date.now();
+    const yas = this.sonGuncelleme ? simdi - this.sonGuncelleme.getTime() : Infinity;
+    // Yeniden açılmış bağlantı, henüz yeni veri yok: önceki oturumun fiyatı gösterilmez; hata gelir ya da süre dolarsa kopuk
+    const oncekiOturum = !!this.sonGuncelleme && this._calisiyor && this.sonGuncelleme.getTime() < this.oturumBasi;
     const durum = !this.sonGuncelleme
       ? this.sonHata
         ? "kopuk"
         : "bekliyor"
-      : yas > this.eskimeMs
-        ? "kopuk"
-        : "canli";
+      : oncekiOturum
+        ? this.sonHata || simdi - this.oturumBasi > this.eskimeMs
+          ? "kopuk"
+          : "bekliyor"
+        : yas > this.eskimeMs
+          ? "kopuk"
+          : "canli";
     return {
       kod: this.kod,
       ad: this.ad,
@@ -99,7 +123,7 @@ export abstract class TabanKaynak implements PiyasaKaynagi {
       durum,
       sonGuncelleme: this.sonGuncelleme?.toISOString() ?? null,
       hata: durum === "canli" ? null : this.sonHata,
-      gruplar: this.gruplar,
+      gruplar: oncekiOturum && durum === "bekliyor" ? [] : this.gruplar,
     };
   }
 }
