@@ -50,6 +50,7 @@ import { anaMenuAcik } from "../../../Backend/src/services/yetki/kullaniciYetkiK
 import HeaderThemeSelector from "components/theme/HeaderThemeSelector";
 import { getAppBrand } from "../../utils/brandHelper";
 import { CashDeskService } from "../../services/cashDeskService";
+import { useCalismaTarihi } from "../../services/calismaTarihiService";
 import useSidebarStyle, { isHeaderNavStyle } from "../../hooks/useSidebarStyle";
 
 //import custom hooks
@@ -163,6 +164,7 @@ const Header: React.FC<HeaderProps> = ({ isHeaderNav: isHeaderNavProp }) => {
   const { user } = useAuth();
   const acikModuller = user?.merkez?.moduller;
   const yetki = useKullaniciYetkisi();
+  const calismaTarihi = useCalismaTarihi();
   const sayfaAcik = useSayfaErisimi();
   const gorunenKisayollar = quickActions.filter((a) => {
     const kisayol = UST_KISAYOLLAR.find((k) => k.to === a.to);
@@ -669,6 +671,55 @@ const Header: React.FC<HeaderProps> = ({ isHeaderNav: isHeaderNavProp }) => {
               {/* Bulunulan alan (veritabanı) rozeti: R2026 / A2026 */}
               <ListGroup.Item as="li" className="me-0.5 flex-shrink-0">
                 <AlanRozeti />
+              </ListGroup.Item>
+
+              {/* Çalışma Tarih & Saati (Fişlerde kullanılan aktif tarih/saat + Şu Ana Dön butonu) */}
+              <ListGroup.Item as="li" className="d-none d-md-flex align-items-center me-0.5 flex-shrink-0">
+                <div
+                  className={`d-inline-flex align-items-center gap-1 px-1.5 py-0.5 rounded border ${calismaTarihi.isManual ? "border-warning bg-warning-subtle" : "border-secondary-subtle bg-white"}`}
+                  style={{ height: "30px" }}
+                  title={
+                    !yetki.tarihDegistirme
+                      ? "Fiş çalışma tarih/saati (Değiştirme yetkiniz yok)"
+                      : calismaTarihi.isManual
+                        ? "Özel çalışma tarih/saati aktif — kesilen fişler bu tarih/saatle kaydedilir"
+                        : "Canlı tarih ve saat — değiştirmek için tıklayın"
+                  }
+                >
+                  <input
+                    type="date"
+                    className="form-control form-control-sm border-0 p-0 bg-transparent font-monospace fw-semibold text-dark text-center"
+                    style={{ width: "110px", fontSize: "11.5px", height: "22px", boxShadow: "none" }}
+                    value={calismaTarihi.tarih}
+                    disabled={!yetki.tarihDegistirme}
+                    onChange={(e) => {
+                      if (e.target.value) calismaTarihi.setTarih(e.target.value);
+                    }}
+                    aria-label="Çalışma Tarihi"
+                  />
+                  <span className="text-secondary opacity-50" style={{ fontSize: "11px" }}>|</span>
+                  <input
+                    type="time"
+                    className="form-control form-control-sm border-0 p-0 bg-transparent font-monospace fw-semibold text-dark text-center"
+                    style={{ width: "74px", fontSize: "11.5px", height: "22px", boxShadow: "none" }}
+                    value={calismaTarihi.saat}
+                    disabled={!yetki.tarihDegistirme}
+                    onChange={(e) => {
+                      if (e.target.value) calismaTarihi.setSaat(e.target.value);
+                    }}
+                    aria-label="Çalışma Saati"
+                  />
+                  <button
+                    type="button"
+                    className={`btn btn-sm p-0 d-inline-flex align-items-center justify-content-center border-0 rounded ${calismaTarihi.isManual ? "text-warning-emphasis" : "text-secondary"}`}
+                    style={{ width: "22px", height: "22px", background: "transparent" }}
+                    onClick={() => calismaTarihi.resetToNow()}
+                    title="Şu anki tarih ve saate dön"
+                    aria-label="Şu anki tarih ve saate dön"
+                  >
+                    <IconClock size={14} strokeWidth={2.2} />
+                  </button>
+                </div>
               </ListGroup.Item>
 
               {/* Theme Quick Selector Dropdown & Modal */}

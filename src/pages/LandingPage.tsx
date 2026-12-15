@@ -471,37 +471,43 @@ export const LandingPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="row g-4 justify-content-center">
-            {REFERANSLAR.map((refAd, idx) => (
-              <div key={refAd} className="col-12 col-sm-6 col-lg-4">
-                <div
-                  className="h-100 bg-white rounded-4 border p-4 shadow-sm d-flex flex-column justify-content-between"
-                  style={{ borderColor: "#dce7e1" }}
-                >
-                  <div className="d-flex align-items-center gap-3 mb-3">
-                    <div
-                      className="d-inline-flex align-items-center justify-content-center rounded-3 flex-shrink-0"
-                      style={{
-                        width: "48px",
-                        height: "48px",
-                        background: "linear-gradient(135deg, #2c4c41 0%, #1e352d 100%)",
-                        color: "#f9bf29",
-                      }}
-                    >
-                      <IconBuildingStore size={24} />
+          <div className="furni-ref-marquee" aria-label="Referanslarımız">
+            <div className="furni-ref-marquee-track">
+              {[0, 1].map((dup) => (
+                <React.Fragment key={dup}>
+                  {REFERANSLAR.map((refAd, idx) => (
+                    <div key={`${dup}-${refAd}`} className="furni-ref-card" aria-hidden={dup === 1}>
+                      <div
+                        className="h-100 bg-white rounded-4 border p-4 shadow-sm d-flex flex-column justify-content-between"
+                        style={{ borderColor: "#dce7e1" }}
+                      >
+                        <div className="d-flex align-items-center gap-3 mb-3">
+                          <div
+                            className="d-inline-flex align-items-center justify-content-center rounded-3 flex-shrink-0"
+                            style={{
+                              width: "48px",
+                              height: "48px",
+                              background: "linear-gradient(135deg, #2c4c41 0%, #1e352d 100%)",
+                              color: "#f9bf29",
+                            }}
+                          >
+                            <IconBuildingStore size={24} />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="small fw-semibold" style={{ color: "#64748b" }}>Referans #{idx + 1}</div>
+                            <h3 className="h5 fw-bold mb-0 text-truncate" style={{ color: "#0f172a" }} title={refAd}>{refAd}</h3>
+                          </div>
+                        </div>
+                        <div className="d-flex align-items-center gap-1.5 small fw-semibold" style={{ color: "#047857" }}>
+                          <IconCheck size={16} />
+                          <span>Aktif Likya Kullanıcısı</span>
+                        </div>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <div className="small fw-semibold" style={{ color: "#64748b" }}>Referans #{idx + 1}</div>
-                      <h3 className="h5 fw-bold mb-0" style={{ color: "#0f172a" }}>{refAd}</h3>
-                    </div>
-                  </div>
-                  <div className="d-flex align-items-center gap-1.5 small fw-semibold" style={{ color: "#047857" }}>
-                    <IconCheck size={16} />
-                    <span>Aktif Likya Kullanıcısı</span>
-                  </div>
-                </div>
-              </div>
-            ))}
+                  ))}
+                </React.Fragment>
+              ))}
+            </div>
           </div>
 
           <div className="text-center mt-4 pt-2">

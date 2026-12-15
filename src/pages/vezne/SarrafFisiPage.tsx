@@ -30,6 +30,7 @@ import { CashDeskDefinitionsPage } from "../settings/CashDeskDefinitionsPage";
 import { MusteriSecimModal, SelectedCustomerResult, CustomerSearchField } from "./MusteriSecimModal";
 import { CariService, CariKartItem, CariLookups, DEFAULT_POSTA_KODLARI } from "../../services/cariService";
 import { yerelGun } from "../../utils/fisTarihi";
+import { getCalismaTarihi, useCalismaTarihi } from "../../services/calismaTarihiService";
 import { CariHareketService, CariBakiyeSummary } from "../../services/cariHareketService";
 import { CariCardRegistrationPage } from "../cari/CariCardRegistrationPage";
 import { DovizFisService, KayitsizMusteriItem, IstatistikSecimItem } from "../../services/dovizFisService";
@@ -1577,27 +1578,18 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const tutarEnterCommittedRowRef = useRef<string | null>(null);
   const [seriNo, setSeriNo] = useState("");
   const [cariKod, setCariKod] = useState("");
-  const [tarih, setTarih] = useState(() => yerelGun());
-  const [saat, setSaat] = useState(() => {
-    const d = new Date();
-    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  });
+  const calismaTarihi = useCalismaTarihi();
+  const [tarih, setTarih] = useState(() => getCalismaTarihi().tarih);
+  const [saat, setSaat] = useState(() => getCalismaTarihi().saat);
   const manualTimeEditedRef = useRef<boolean>(false);
 
-  // Kayıt modunda anlık saati canlı güncelle (kullanıcı elle tarih/saat değiştirmediyse)
+  // Üst başlıkta (Header) seçili çalışma tarih ve saatini kayıt modunda senkronize tut
   useEffect(() => {
     if (isDuzeltmeMode) return;
-    const updateTime = () => {
-      if (manualTimeEditedRef.current) return;
-      const now = new Date();
-      const pad = (n: number) => String(n).padStart(2, "0");
-      setTarih((g) => (!g || g === yerelGun(new Date(now.getTime() - 15000)) ? yerelGun(now) : g)); // T1: elle seçilen gün korunur, bugünse gece yarısında ilerler
-      setSaat(`${pad(now.getHours())}:${pad(now.getMinutes())}`);
-    };
-    updateTime();
-    const timer = setInterval(updateTime, 10000);
-    return () => clearInterval(timer);
-  }, [isDuzeltmeMode]);
+    setTarih(calismaTarihi.tarih);
+    setSaat(calismaTarihi.saat);
+    manualTimeEditedRef.current = calismaTarihi.isManual;
+  }, [isDuzeltmeMode, calismaTarihi.tarih, calismaTarihi.saat, calismaTarihi.isManual]);
   const [tip, setTip] = useState<0 | 1>(1);
 
   // Alış / Satış başlığı renk teması
@@ -3549,11 +3541,11 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     setSeriNo("");
     kayitliBelgeNoRef.current = "";
     resetNumbersFlagRef.current = false;
-    manualTimeEditedRef.current = false;
     setCariKod("");
-    setTarih(yerelGun());
-    const d = new Date();
-    setSaat(`${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`);
+    const ct = getCalismaTarihi();
+    setTarih(ct.tarih);
+    setSaat(ct.saat);
+    manualTimeEditedRef.current = ct.isManual;
     setTip(1);
     setBelgeTuru(0);
     setUnvan(DEFAULT_CUSTOMER_NAME);
@@ -10244,8 +10236,8 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         pageTitle={displayTitle}
         onNew={isDuzeltmeMode ? undefined : handleNew}
         hideNew={isDuzeltmeMode}
-        onSave={isRecordLockedByUser || ebelgeKilidi ? undefined : () => handleSave(false, false)}
-        hideSave={isRecordLockedByUser || Boolean(ebelgeKilidi)}
+        onSave={isRecordLockedByUser || ebelgeKilidi || fisIptal ? undefined : () => handleSave(false, false)}
+        saveDisabled={isRecordLockedByUser || Boolean(ebelgeKilidi) || fisIptal}
         onSearch={isDuzeltmeMode ? handleOpenFisModal : undefined}
         onDetailSearch={openDetayModal}
         onDelete={
@@ -10797,41 +10789,43 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                     </InputGroup>
                   </div>
 
-                  {/* Tarih (Ayrı alan — Kayıt ve Düzeltme'de düzenlenebilir) */}
-                  <div className="d-flex align-items-center gap-1">
-                    <label style={{ fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap" }} className="mb-0 text-secondary">Tarih</label>
-                    <Form.Control
-                      type="date"
-                      size="sm"
-                      className="font-monospace text-center fw-semibold text-dark px-1"
-                      style={{ width: "122px", fontSize: "11.5px", height: "28px" }}
-                      value={tarih}
-                      onChange={(e) => {
-                        manualTimeEditedRef.current = true;
-                        setTarih(e.target.value);
-                      }}
-                      disabled={!kYetki.tarihDegistirme}
-                      title={kYetki.tarihDegistirme ? "Fiş Tarihi (Düzenlenebilir)" : "Tarih değiştirme yetkiniz yok"}
-                    />
-                  </div>
-
-                  {/* Saat (Ayrı alan — Kayıt ve Düzeltme'de düzenlenebilir) */}
-                  <div className="d-flex align-items-center gap-1">
-                    <label style={{ fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap" }} className="mb-0 text-secondary">Saat</label>
-                    <Form.Control
-                      type="time"
-                      size="sm"
-                      className="font-monospace text-center fw-semibold text-dark px-1"
-                      style={{ width: "84px", fontSize: "11.5px", height: "28px" }}
-                      value={saat}
-                      onChange={(e) => {
-                        manualTimeEditedRef.current = true;
-                        setSaat(e.target.value);
-                      }}
-                      disabled={!kYetki.tarihDegistirme}
-                      title={kYetki.tarihDegistirme ? "Fiş Saati (Düzenlenebilir)" : "Saat değiştirme yetkiniz yok"}
-                    />
-                  </div>
+                  {/* Düzeltme modunda fişin kendi tarih ve saati görünür ve yetki varsa düzenlenebilir */}
+                  {isDuzeltmeMode && (
+                    <>
+                      <div className="d-flex align-items-center gap-1">
+                        <label style={{ fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap" }} className="mb-0 text-secondary">Tarih</label>
+                        <Form.Control
+                          type="date"
+                          size="sm"
+                          className="font-monospace text-center fw-semibold text-dark px-1"
+                          style={{ width: "122px", fontSize: "11.5px", height: "28px" }}
+                          value={tarih}
+                          onChange={(e) => {
+                            manualTimeEditedRef.current = true;
+                            setTarih(e.target.value);
+                          }}
+                          disabled={!kYetki.tarihDegistirme}
+                          title={kYetki.tarihDegistirme ? "Kayıtlı Fiş Tarihi (Düzenlenebilir)" : "Tarih değiştirme yetkiniz yok"}
+                        />
+                      </div>
+                      <div className="d-flex align-items-center gap-1">
+                        <label style={{ fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap" }} className="mb-0 text-secondary">Saat</label>
+                        <Form.Control
+                          type="time"
+                          size="sm"
+                          className="font-monospace text-center fw-semibold text-dark px-1"
+                          style={{ width: "84px", fontSize: "11.5px", height: "28px" }}
+                          value={saat}
+                          onChange={(e) => {
+                            manualTimeEditedRef.current = true;
+                            setSaat(e.target.value);
+                          }}
+                          disabled={!kYetki.tarihDegistirme}
+                          title={kYetki.tarihDegistirme ? "Kayıtlı Fiş Saati (Düzenlenebilir)" : "Saat değiştirme yetkiniz yok"}
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 {/* Vergi dairesi / il / ilçe (docs/GIB_BUTON_IL_ILCE_YOL_HARITASI.md K8): GİB, e-Fatura listesi ya da cari karttan; F8 Detay'dan değişir */}
@@ -12962,10 +12956,15 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                 {/* Kayıt sürerken düğme pasif (çift kayıt engeli; ortak alan denetimi 19.11.2026, #35) */}
                 <span
                   className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
-                  style={{ fontSize: "11.5px", cursor: isSaving ? "wait" : "pointer", opacity: isSaving ? 0.6 : 1, pointerEvents: isSaving ? "none" : undefined }}
-                  onClick={() => { if (!isSaving) void handleSave(false, false); }}
-                  aria-disabled={isSaving}
-                  title={isSaving ? "Kaydediliyor…" : "Fişi Kaydet (F1)"}
+                  style={{
+                    fontSize: "11.5px",
+                    cursor: isSaving ? "wait" : (isRecordLockedByUser || Boolean(ebelgeKilidi) || fisIptal ? "not-allowed" : "pointer"),
+                    opacity: isSaving ? 0.6 : (isRecordLockedByUser || Boolean(ebelgeKilidi) || fisIptal ? 0.5 : 1),
+                    pointerEvents: isSaving ? "none" : undefined,
+                  }}
+                  onClick={() => { if (!isSaving && !isRecordLockedByUser && !ebelgeKilidi && !fisIptal) void handleSave(false, false); }}
+                  aria-disabled={isSaving || isRecordLockedByUser || Boolean(ebelgeKilidi) || fisIptal}
+                  title={isSaving ? "Kaydediliyor…" : (isRecordLockedByUser || Boolean(ebelgeKilidi) || fisIptal ? "Bu fiş değiştirilemez (Kaydet pasif)" : "Fişi Kaydet (F1)")}
                 >
                   <Badge bg="primary" className="px-1.5 py-0.5" style={{ fontSize: "10.5px" }}>F1</Badge>
                   <span className="fw-bold text-dark">{isSaving ? "Kaydediliyor…" : "Kaydet"}</span>
@@ -13036,6 +13035,46 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                   <Badge bg="success" className="px-1.5 py-0.5" style={{ fontSize: "10.5px" }}>F10</Badge>
                   <span className="fw-bold text-dark">Kaydet / Yazdır</span>
                 </span>
+                {isDuzeltmeMode && (
+                  <>
+                    <span
+                      className="d-inline-flex align-items-center gap-1 px-2 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
+                      style={{ fontSize: "11px", cursor: "pointer" }}
+                      onClick={handleFirst}
+                      title="İlk Kayıt (Ctrl+PageUp)"
+                    >
+                      <Badge bg="secondary" className="px-1.5 py-0.5" style={{ fontSize: "10px" }}>Ctrl+PgUp</Badge>
+                      <span className="fw-semibold text-dark">İlk</span>
+                    </span>
+                    <span
+                      className="d-inline-flex align-items-center gap-1 px-2 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
+                      style={{ fontSize: "11px", cursor: "pointer" }}
+                      onClick={handlePrev}
+                      title="Önceki Kayıt (PageUp)"
+                    >
+                      <Badge bg="secondary" className="px-1.5 py-0.5" style={{ fontSize: "10px" }}>PgUp</Badge>
+                      <span className="fw-semibold text-dark">Önceki</span>
+                    </span>
+                    <span
+                      className="d-inline-flex align-items-center gap-1 px-2 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
+                      style={{ fontSize: "11px", cursor: "pointer" }}
+                      onClick={handleNext}
+                      title="Sonraki Kayıt (PageDown)"
+                    >
+                      <Badge bg="secondary" className="px-1.5 py-0.5" style={{ fontSize: "10px" }}>PgDn</Badge>
+                      <span className="fw-semibold text-dark">Sonraki</span>
+                    </span>
+                    <span
+                      className="d-inline-flex align-items-center gap-1 px-2 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
+                      style={{ fontSize: "11px", cursor: "pointer" }}
+                      onClick={handleLast}
+                      title="Son Kayıt (Ctrl+PageDown)"
+                    >
+                      <Badge bg="secondary" className="px-1.5 py-0.5" style={{ fontSize: "10px" }}>Ctrl+PgDn</Badge>
+                      <span className="fw-semibold text-dark">Son</span>
+                    </span>
+                  </>
+                )}
                 <Button
                   size="sm"
                   variant="primary"

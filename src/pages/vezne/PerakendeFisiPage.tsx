@@ -5,6 +5,7 @@ import { GiseKuru, kurDegistirilebilir, kurDenetle, kurDegeriniSinirla } from ".
 import { kurOnayi } from "../../utils/kurYetkiDenetimi";
 import { useLocation, useNavigate } from "react-router-dom";
 import { yerelGun } from "../../utils/fisTarihi";
+import { getCalismaTarihi, useCalismaTarihi } from "../../services/calismaTarihiService";
 import FisDurbunFiltre from "../../components/common/FisDurbunFiltre";
 import { DURBUN_SINIRI, FisDurbunFiltreDegeri, durbunSorguParametreleri, sinirUygula, varsayilanDurbunFiltresi } from "../../utils/fisDurbunFiltre";
 import {
@@ -589,27 +590,17 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
   const [, setCurrentIndex] = useState<number>(0);
 
   // Header State
+  const calismaTarihi = useCalismaTarihi();
   const [faturaNo, setFaturaNo] = useState<string>("");
-  const [tarih, setTarih] = useState<string>(
-    yerelGun()
-  );
-  const [saat, setSaat] = useState<string>(
-    new Date().toTimeString().substring(0, 5)
-  );
+  const [tarih, setTarih] = useState<string>(() => getCalismaTarihi().tarih);
+  const [saat, setSaat] = useState<string>(() => getCalismaTarihi().saat);
 
-  // Kayıt modunda anlık saati canlı güncelle
+  // Üst başlıkta (Header) seçili çalışma tarih ve saatini kayıt modunda senkronize tut
   useEffect(() => {
     if (isDuzeltmeMode) return;
-    const updateTime = () => {
-      const now = new Date();
-      const pad = (n: number) => String(n).padStart(2, "0");
-      setTarih((g) => (!g || g === yerelGun(new Date(now.getTime() - 15000)) ? yerelGun(now) : g)); // T1: elle seçilen gün korunur, bugünse gece yarısında ilerler
-      setSaat(`${pad(now.getHours())}:${pad(now.getMinutes())}`);
-    };
-    updateTime();
-    const timer = setInterval(updateTime, 10000);
-    return () => clearInterval(timer);
-  }, [isDuzeltmeMode]);
+    setTarih(calismaTarihi.tarih);
+    setSaat(calismaTarihi.saat);
+  }, [isDuzeltmeMode, calismaTarihi.tarih, calismaTarihi.saat]);
 
   const [vezneler, setVezneler] = useState<VezneItem[]>(() => FastLookupCache.getSync<VezneItem[]>("vezneler") || []);
   const [selectedVezne, setSelectedVezne] = useState<VezneItem | null>(null);
@@ -7894,9 +7885,8 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
           </div>
         }
         rightContent={
-          <div className="d-flex align-items-center gap-2">
-            {/* Üstteki kompakt tarih ve saat bölümü (Refresh butonunun hemen solunda) */}
-            {isDuzeltmeMode ? (
+          isDuzeltmeMode ? (
+            <div className="d-flex align-items-center gap-2">
               <div className="d-flex align-items-center gap-1 bg-white px-2 py-0.5 border rounded shadow-2xs font-monospace" style={{ height: "28px" }}>
                 <span className="text-secondary fw-bold" style={{ fontSize: "11px" }}>TARİH</span>
                 <input
@@ -7914,13 +7904,13 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                       saatRef.current?.select();
                     }
                   }}
-                  title="Kayıtlı Fiş Tarihi (Düzenlenebilir)"
+                  title={kYetki.tarihDegistirme ? "Kayıtlı Fiş Tarihi (Düzenlenebilir)" : "Tarih değiştirme yetkiniz yok"}
                 />
                 <input
                   ref={saatRef}
                   type="time"
                   className="form-control form-control-sm border-0 p-0 text-center text-secondary bg-transparent"
-                  style={{ width: "55px", fontSize: "11px", height: "22px" }}
+                  style={{ width: "68px", fontSize: "11px", height: "22px" }}
                   value={saat}
                   onChange={(e) => setSaat(e.target.value)}
                   disabled={!kYetki.tarihDegistirme}
@@ -7931,25 +7921,11 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
                       faturaNoRef.current?.select();
                     }
                   }}
-                  title="Kayıtlı Fiş Saati (Düzenlenebilir)"
+                  title={kYetki.tarihDegistirme ? "Kayıtlı Fiş Saati (Düzenlenebilir)" : "Saat değiştirme yetkiniz yok"}
                 />
               </div>
-            ) : (
-              <div
-                className="d-flex align-items-center gap-1 px-2 py-0.5 rounded border bg-white shadow-2xs font-monospace text-dark"
-                style={{ height: "28px", fontSize: "11px", cursor: "default", color: "#000000" }}
-                title="Fiş Kayıt Tarihi ve Saati (Otomatik / Değiştirilemez)"
-              >
-                <IconClock size={13} className="text-dark" style={{ color: "#000000" }} />
-                <span className="fw-semibold text-dark" style={{ color: "#000000" }}>
-                  {tarih ? tarih.split("-").reverse().join(".") : ""}
-                </span>
-                <strong className="text-dark" style={{ color: "#000000" }}>
-                  {saat}
-                </strong>
-              </div>
-            )}
-          </div>
+            </div>
+          ) : undefined
         }
       />
 

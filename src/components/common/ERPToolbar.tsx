@@ -56,6 +56,7 @@ export interface ERPToolbarProps {
   modeText?: React.ReactNode;
   hideNew?: boolean;
   hideSave?: boolean;
+  saveDisabled?: boolean;
   hideSearch?: boolean;
   hideDelete?: boolean;
   deleteTitle?: string;
@@ -217,6 +218,7 @@ export const ERPToolbar: React.FC<ERPToolbarProps> = ({
   modeText,
   hideNew,
   hideSave,
+  saveDisabled = false,
   hideSearch,
   hideDelete,
   deleteTitle,
@@ -334,7 +336,7 @@ export const ERPToolbar: React.FC<ERPToolbarProps> = ({
       }
 
       if (e.key === "F1") {
-        if (shouldShowSave && onSave) {
+        if (shouldShowSave && !saveDisabled && onSave) {
           e.preventDefault();
           onSave();
         }
@@ -388,7 +390,46 @@ export const ERPToolbar: React.FC<ERPToolbarProps> = ({
 
     window.addEventListener("keydown", handleKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", handleKeyDown, { capture: true });
-  }, [onSave, onDelete, onF2, onSearch, onNew, onClear, onRefresh, onPrint, onDirectPrint, onSaveAndPrint, hidePrint, disabled, disableShortcuts, shouldShowSearch, shouldShowDelete, shouldShowNew, shouldShowSave]);
+  }, [onSave, onDelete, onF2, onSearch, onNew, onClear, onRefresh, onPrint, onDirectPrint, onSaveAndPrint, hidePrint, disabled, disableShortcuts, shouldShowSearch, shouldShowDelete, shouldShowNew, shouldShowSave, saveDisabled]);
+
+  // Kayıt gezinti kısayolları (tüm sayfalarda aktif): Ctrl+PageUp (İlk), PageUp (Önceki), PageDown (Sonraki), Ctrl+PageDown (Son)
+  useEffect(() => {
+    if (disabled || !shouldShowNavigation) return;
+    const handleNavKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "PageUp" && e.key !== "PageDown") return;
+      // Açık bir modal varsa gezintiyi engelle
+      if (document.querySelector(".modal.show")) return;
+      if (e.altKey || e.shiftKey) return;
+
+      if (e.key === "PageUp") {
+        if (e.ctrlKey || e.metaKey) {
+          if (onFirst) {
+            e.preventDefault();
+            e.stopPropagation();
+            onFirst();
+          }
+        } else if (onPrev) {
+          e.preventDefault();
+          e.stopPropagation();
+          onPrev();
+        }
+      } else if (e.key === "PageDown") {
+        if (e.ctrlKey || e.metaKey) {
+          if (onLast) {
+            e.preventDefault();
+            e.stopPropagation();
+            onLast();
+          }
+        } else if (onNext) {
+          e.preventDefault();
+          e.stopPropagation();
+          onNext();
+        }
+      }
+    };
+    window.addEventListener("keydown", handleNavKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", handleNavKeyDown, { capture: true });
+  }, [disabled, shouldShowNavigation, onFirst, onPrev, onNext, onLast]);
 
   const defaultHandler = (actionName: string) => {
     if (actionName === "Yeni Kayıt") {
@@ -464,10 +505,11 @@ export const ERPToolbar: React.FC<ERPToolbarProps> = ({
         {shouldShowSave && (
           <button
             type="button"
-            disabled={disabled}
-            onClick={onSave || (() => defaultHandler("Kaydet"))}
+            disabled={disabled || saveDisabled}
+            onClick={saveDisabled ? undefined : (onSave || (() => defaultHandler("Kaydet")))}
             className="erp-tb-btn"
-            title="Kaydet (F1)"
+            style={saveDisabled ? { opacity: 0.45, cursor: "not-allowed" } : undefined}
+            title={saveDisabled ? "Bu fiş değiştirilemez (Kaydet pasif)" : "Kaydet (F1)"}
             aria-label="Kaydet"
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
@@ -583,7 +625,7 @@ export const ERPToolbar: React.FC<ERPToolbarProps> = ({
               disabled={disabled}
               onClick={onFirst || (() => defaultHandler("İlk Kayıt"))}
               className="erp-tb-btn"
-              title="İlk Kayıt"
+              title="İlk Kayıt (Ctrl+PageUp)"
               aria-label="İlk Kayıt"
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="#000000">
@@ -598,7 +640,7 @@ export const ERPToolbar: React.FC<ERPToolbarProps> = ({
               disabled={disabled}
               onClick={onPrev || (() => defaultHandler("Önceki Kayıt"))}
               className="erp-tb-btn"
-              title="Önceki Kayıt"
+              title="Önceki Kayıt (PageUp)"
               aria-label="Önceki Kayıt"
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="#000000">
@@ -612,7 +654,7 @@ export const ERPToolbar: React.FC<ERPToolbarProps> = ({
               disabled={disabled}
               onClick={onNext || (() => defaultHandler("Sonraki Kayıt"))}
               className="erp-tb-btn"
-              title="Sonraki Kayıt"
+              title="Sonraki Kayıt (PageDown)"
               aria-label="Sonraki Kayıt"
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="#000000">
@@ -626,7 +668,7 @@ export const ERPToolbar: React.FC<ERPToolbarProps> = ({
               disabled={disabled}
               onClick={onLast || (() => defaultHandler("Son Kayıt"))}
               className="erp-tb-btn"
-              title="Son Kayıt"
+              title="Son Kayıt (Ctrl+PageDown)"
               aria-label="Son Kayıt"
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="#000000">

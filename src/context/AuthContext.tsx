@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { AuthService, LoginCredentials } from "../services/authService";
+import { calismaTarihiSifirla } from "../services/calismaTarihiService";
 import { UserProfileDto } from "../services/userService";
 import { SessionExpiredModal } from "../components/auth/SessionExpiredModal";
 import { profiliGorunumeGoreHazirla } from "../config/kullaniciGorunum";
@@ -219,6 +220,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsLoading(true);
     try {
       const res = await AuthService.login(credentials);
+      calismaTarihiSifirla();
       setUser(res.user);
       setIsSessionExpiredModalOpen(false);
       try { localStorage.removeItem(NEDEN_ANAHTARI); } catch { /* yok */ }
@@ -231,6 +233,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsLoading(true);
     try {
       await AuthService.logout();
+      calismaTarihiSifirla();
       setUser(null);
     } finally {
       setIsLoading(false);

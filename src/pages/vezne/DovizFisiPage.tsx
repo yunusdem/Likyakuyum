@@ -42,6 +42,7 @@ import {
 } from "@tabler/icons-react";
 import ERPToolbar from "../../components/common/ERPToolbar";
 import { yerelGun } from "../../utils/fisTarihi";
+import { getCalismaTarihi, useCalismaTarihi } from "../../services/calismaTarihiService";
 import { SayfaCikisUyarisiModal, useSayfaCikisUyarisi } from "../../components/common/SayfaCikisUyarisiModal";
 import { isCtrlNEvent } from "../../utils/keyboardShortcuts";
 import LookupModal, { LookupColumn } from "../../components/common/LookupModal";
@@ -704,12 +705,18 @@ export const DovizFisiPage: React.FC = () => {
       return sellText || "var(--user-sell-header-text, #0f172a)";
     }
   }, [tip, user?.appearance?.buyHeaderTextColor, user?.appearance?.sellHeaderTextColor]);
-  const [tarih, setTarih] = useState<string>(() => yerelGun());
-  const [saat, setSaat] = useState<string>(() => {
-    const d = new Date();
-    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  });
+  const calismaTarihi = useCalismaTarihi();
+  const [tarih, setTarih] = useState<string>(() => getCalismaTarihi().tarih);
+  const [saat, setSaat] = useState<string>(() => getCalismaTarihi().saat);
   const manualTimeEditedRef = useRef<boolean>(false);
+
+  // Üst başlıkta (Header) seçili çalışma tarih ve saatini kayıt modunda senkronize tut
+  useEffect(() => {
+    if (isDuzeltmeMode) return;
+    setTarih(calismaTarihi.tarih);
+    setSaat(calismaTarihi.saat);
+    manualTimeEditedRef.current = calismaTarihi.isManual;
+  }, [isDuzeltmeMode, calismaTarihi.tarih, calismaTarihi.saat, calismaTarihi.isManual]);
 
   // Empty inputs by default
   const [seriNo, setSeriNo] = useState<string>("");
@@ -1325,10 +1332,10 @@ export const DovizFisiPage: React.FC = () => {
     setIptalTarihi(null);
     setEbelgeIptalKilidi(null);
     setIsGonderildi(false);
-    const now = new Date();
-    setTarih(yerelGun(now));
-    setSaat(`${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`);
-    manualTimeEditedRef.current = false;
+    const ct = getCalismaTarihi();
+    setTarih(ct.tarih);
+    setSaat(ct.saat);
+    manualTimeEditedRef.current = ct.isManual;
     setSeriNo("");
     setBelgeNo("");
     resetNumbersFlagRef.current = false;
@@ -7722,8 +7729,8 @@ export const DovizFisiPage: React.FC = () => {
         pageTitle={isDuzeltmeMode ? "F- Döviz Fişi Düzeltme" : "E- Döviz Fişi Kayıt"}
         onNew={!isDuzeltmeMode || isEscYeniFisModu ? handleToolbarNew : undefined}
         hideNew={isDuzeltmeMode && !isEscYeniFisModu}
-        onSave={isRecordLockedByUser ? undefined : () => handleToolbarSave()} // tıklama olayı forceMasakApprove sayılıp MASAK onayı ve kur denetimi atlanıyordu (ortak alan denetimi 19.11.2026)
-        hideSave={isRecordLockedByUser}
+        onSave={isRecordLockedByUser || isLocked ? undefined : () => handleToolbarSave()} // tıklama olayı forceMasakApprove sayılıp MASAK onayı ve kur denetimi atlanıyordu (ortak alan denetimi 19.11.2026)
+        saveDisabled={isRecordLockedByUser || isLocked}
         onSaveAndPrint={isRecordLockedByUser ? undefined : handleTriggerF10}
         onDirectPrint={handleOpenPrintPreview}
         onPreview={handleOpenPrintPreview}
@@ -7963,52 +7970,54 @@ export const DovizFisiPage: React.FC = () => {
                     backgroundColor: activeFisThemeBg,
                   }}
                 >
-                  {/* Tarih ve Saat (Ayrı ayrı alanlar) */}
-                  <div className="d-flex flex-row align-items-center gap-2">
-                    <div className="d-flex flex-row align-items-center gap-1.5">
-                      <label
-                        className="small fw-semibold mb-0 text-nowrap"
-                        style={{ minWidth: "42px", width: "42px", flexShrink: 0, fontSize: "12.5px", color: "#334155" }}
-                      >
-                        Tarih
-                      </label>
-                      <Form.Control
-                        type="date"
-                        size="sm"
-                        disabled={isLocked || !kYetki.tarihDegistirme}
-                        value={tarih}
-                        onChange={(e) => {
-                          manualTimeEditedRef.current = true;
-                          setTarih(e.target.value);
-                        }}
-                        className="font-monospace px-1.5 py-1"
-                        style={{ width: "122px", flexShrink: 0, height: "30px", fontSize: "12px", borderColor: "#cbd5e1" }}
-                        title={kYetki.tarihDegistirme ? "Fiş Tarihi (Düzenlenebilir)" : "Tarih değiştirme yetkiniz yok"}
-                      />
+                  {/* Düzeltme modunda fişin kendi tarih ve saati görünür ve yetki varsa düzenlenebilir */}
+                  {isDuzeltmeMode && (
+                    <div className="d-flex flex-row align-items-center gap-2">
+                      <div className="d-flex flex-row align-items-center gap-1.5">
+                        <label
+                          className="small fw-semibold mb-0 text-nowrap"
+                          style={{ minWidth: "42px", width: "42px", flexShrink: 0, fontSize: "12.5px", color: "#334155" }}
+                        >
+                          Tarih
+                        </label>
+                        <Form.Control
+                          type="date"
+                          size="sm"
+                          disabled={isLocked || !kYetki.tarihDegistirme}
+                          value={tarih}
+                          onChange={(e) => {
+                            manualTimeEditedRef.current = true;
+                            setTarih(e.target.value);
+                          }}
+                          className="font-monospace px-1.5 py-1"
+                          style={{ width: "122px", flexShrink: 0, height: "30px", fontSize: "12px", borderColor: "#cbd5e1" }}
+                          title={kYetki.tarihDegistirme ? "Kayıtlı Fiş Tarihi (Düzenlenebilir)" : "Tarih değiştirme yetkiniz yok"}
+                        />
+                      </div>
+                      <div className="d-flex flex-row align-items-center gap-1.5">
+                        <label
+                          className="small fw-semibold mb-0 text-nowrap"
+                          style={{ fontSize: "12.5px", color: "#334155" }}
+                        >
+                          Saat
+                        </label>
+                        <Form.Control
+                          type="time"
+                          size="sm"
+                          autoComplete="off"
+                          disabled={isLocked || !kYetki.tarihDegistirme}
+                          value={saat ? saat.slice(0, 5) : ""}
+                          onChange={(e) => {
+                            manualTimeEditedRef.current = true;
+                            setSaat(e.target.value);
+                          }}
+                          className="font-monospace text-center px-1 py-1"
+                          style={{ minWidth: "84px", width: "84px", flex: "0 0 84px", height: "30px", fontSize: "12px", borderColor: "#cbd5e1" }}
+                          title={kYetki.tarihDegistirme ? "Kayıtlı Fiş Saati (Düzenlenebilir)" : "Saat değiştirme yetkiniz yok"}
+                        />
+                      </div>
                     </div>
-                    <div className="d-flex flex-row align-items-center gap-1.5">
-                      <label
-                        className="small fw-semibold mb-0 text-nowrap"
-                        style={{ fontSize: "12.5px", color: "#334155" }}
-                      >
-                        Saat
-                      </label>
-                      <Form.Control
-                        type="time"
-                        size="sm"
-                        autoComplete="off"
-                        disabled={isLocked || !kYetki.tarihDegistirme}
-                        value={saat ? saat.slice(0, 5) : ""}
-                        onChange={(e) => {
-                          manualTimeEditedRef.current = true;
-                          setSaat(e.target.value);
-                        }}
-                        className="font-monospace text-center px-1 py-1"
-                        style={{ minWidth: "84px", width: "84px", flex: "0 0 84px", height: "30px", fontSize: "12px", borderColor: "#cbd5e1" }}
-                        title={kYetki.tarihDegistirme ? "İşlem Saati (Tıklayarak saat seçebilirsiniz)" : "Saat değiştirme yetkiniz yok"}
-                      />
-                    </div>
-                  </div>
+                  )}
 
                   <div className="d-flex flex-row align-items-center gap-1.5">
                     <label
@@ -9511,6 +9520,22 @@ export const DovizFisiPage: React.FC = () => {
                 >
                   Ctrl+N) Yeni Kayıt
                 </Button>
+                {isDuzeltmeMode && (
+                  <>
+                    <Button size="sm" variant="light" className="px-2 py-0.5 border text-secondary fw-semibold text-nowrap flex-shrink-0" style={{ fontSize: "11px" }} onClick={handleFirst} title="İlk Kayıt (Ctrl+PageUp)">
+                      Ctrl+PgUp) İlk
+                    </Button>
+                    <Button size="sm" variant="light" className="px-2 py-0.5 border text-secondary fw-semibold text-nowrap flex-shrink-0" style={{ fontSize: "11px" }} onClick={handlePrev} title="Önceki Kayıt (PageUp)">
+                      PgUp) Önceki
+                    </Button>
+                    <Button size="sm" variant="light" className="px-2 py-0.5 border text-secondary fw-semibold text-nowrap flex-shrink-0" style={{ fontSize: "11px" }} onClick={handleNext} title="Sonraki Kayıt (PageDown)">
+                      PgDn) Sonraki
+                    </Button>
+                    <Button size="sm" variant="light" className="px-2 py-0.5 border text-secondary fw-semibold text-nowrap flex-shrink-0" style={{ fontSize: "11px" }} onClick={handleLast} title="Son Kayıt (Ctrl+PageDown)">
+                      Ctrl+PgDn) Son
+                    </Button>
+                  </>
+                )}
                 {isMasakLimitExceeded && (
                   <span
                     className="d-inline-flex align-items-center gap-1 px-2 py-0.5 rounded border border-danger bg-danger-subtle text-danger fw-bold"

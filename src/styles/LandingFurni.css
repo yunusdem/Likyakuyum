@@ -868,3 +868,58 @@
 .furni-float-btn:hover {
   transform: scale(1.08);
 }
+
+/* Referanslar sağdan sola kesintisiz akış (marquee) */
+.furni-ref-marquee {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  padding: 6px 0 12px;
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 6%, #000 94%, transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 6%, #000 94%, transparent 100%);
+}
+
+.furni-ref-marquee-track {
+  display: flex;
+  width: max-content;
+  gap: 20px;
+  animation: furni-ref-scroll-rtl 32s linear infinite;
+  will-change: transform;
+}
+
+.furni-ref-marquee:hover .furni-ref-marquee-track {
+  animation-play-state: paused;
+}
+
+.furni-ref-card {
+  flex: 0 0 310px;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.furni-ref-card:hover {
+  transform: translateY(-3px);
+}
+
+@keyframes furni-ref-scroll-rtl {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@media (max-width: 576px) {
+  .furni-ref-card {
+    flex: 0 0 265px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .furni-ref-marquee-track {
+    animation: none;
+    flex-wrap: wrap;
+    width: 100%;
+    justify-content: center;
+  }
+}
