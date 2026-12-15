@@ -5,11 +5,13 @@ import {
   IconX,
 } from "@tabler/icons-react";
 
+const EXCLUDED_HERO_IMAGE_IDS = new Set([5, 8, 13, 17]);
+
 export const HERO_IMAGES = Array.from({ length: 23 }, (_, i) => ({
   id: i + 1,
   src: `/images/hero/hero-${i + 1}.jpeg`,
   alt: `Likya Kuyumculuk & Sarrafiye ERP`,
-}));
+})).filter((img) => !EXCLUDED_HERO_IMAGE_IDS.has(img.id));
 
 export const HeroCarousel: React.FC = () => {
   const [currentIndex, setCurrentIndex] = useState(0);
