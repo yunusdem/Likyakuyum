@@ -157,9 +157,14 @@ const ODEME_COLS = [
 type OdemeColKey = typeof ODEME_COLS[number];
 
 const makeId = () => `row-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-const createEmptyRow = (satirNo = 1): GridRow => ({
+const getDefaultSarrafIscilikSekli = (): number => {
+  const v = Number(AuthService.getUser()?.sarrafIscilikSekli ?? 0);
+  return Number.isInteger(v) && v >= 0 && v <= 3 ? v : 0;
+};
+const createEmptyRow = (satirNo = 1, defaultIscilikSekli?: number): GridRow => ({
   id: makeId(), satirId: null, satirNo, urunId: 0, urunKodu: "", urunAdi: "",
-  adet: "", miktar: "", milyem: "", refMilyem: "", hasGram: "", iscilikToplam: "", tlTutar: "", iscilikHesaplamaSekli: 0,
+  adet: "", miktar: "", milyem: "", refMilyem: "", hasGram: "", iscilikToplam: "", tlTutar: "",
+  iscilikHesaplamaSekli: defaultIscilikSekli !== undefined ? defaultIscilikSekli : getDefaultSarrafIscilikSekli(),
   iscilikMmCm: "", iscilikiMiktari: "", iscilikGr: "", iscilikHasGram: "", iscilikTutari: "", iscilikKdvOrani: "", iscilikKdvTutari: "", kur: "", tutar: "", urunTipi: 1, karat: "", aciklama: "",
 });
 const createEmptyOdemeRow = (satirNo: number): OdemeRow => ({
@@ -1376,6 +1381,10 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const userIscilikGirisSekli = Number(user?.iscilikGirisSekli ?? AuthService.getUser()?.iscilikGirisSekli ?? 0);
   const userDovizZiynetGirisSekli = Number(user?.dovizZiynetGirisSekli ?? AuthService.getUser()?.dovizZiynetGirisSekli ?? 0);
   const userAltinHesaplamaSekli = Number(user?.altinHesaplamaSekli ?? AuthService.getUser()?.altinHesaplamaSekli ?? 0);
+  const userDefaultIscilikSekli = (() => {
+    const v = Number(user?.sarrafIscilikSekli ?? AuthService.getUser()?.sarrafIscilikSekli ?? 0);
+    return Number.isInteger(v) && v >= 0 && v <= 3 ? v : 0;
+  })();
   const userYeniFisAcmaModu = Number(user?.yeniFisAcmaModu ?? AuthService.getUser()?.yeniFisAcmaModu ?? 0);
   const isEscYeniFisModu = userYeniFisAcmaModu === 1;
   const [escIslemTamamlandi, setEscIslemTamamlandi] = useState<number>(0);
@@ -1885,7 +1894,22 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   }, [cariKartId, loadCariBakiye]);
 
   // Grid State (Kalemler)
-  const [lines, setLines] = useState<GridRow[]>([createEmptyRow(1)]);
+  const [lines, setLines] = useState<GridRow[]>(() => [createEmptyRow(1, userDefaultIscilikSekli)]);
+  useEffect(() => {
+    if (isDuzeltmeMode || fisId) return;
+    setLines((prev) =>
+      prev.map((row) => {
+        const isRowEmpty =
+          !row.urunId &&
+          !String(row.urunKodu || "").trim() &&
+          !String(row.iscilikiMiktari || "").trim() &&
+          !String(row.iscilikMmCm || "").trim();
+        return isRowEmpty && Number(row.iscilikHesaplamaSekli) !== userDefaultIscilikSekli
+          ? { ...row, iscilikHesaplamaSekli: userDefaultIscilikSekli }
+          : row;
+      })
+    );
+  }, [userDefaultIscilikSekli, isDuzeltmeMode, fisId]);
   const linesRef = useRef<GridRow[]>(lines);
   linesRef.current = lines;
   const [activeRowIndex, setActiveRowIndex] = useState(0);

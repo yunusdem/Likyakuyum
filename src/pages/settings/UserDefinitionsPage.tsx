@@ -336,6 +336,7 @@ const defaultNewUserTemplate: UserProfile = {
   dovizZiynetGirisSekli: 0,
   altinHesaplamaSekli: 0,
   yeniFisAcmaModu: 0,
+  sarrafIscilikSekli: 0,
   paraUstuVar: true,
   dovizFisiSatirModu: false,
   dovizFisDizayn: null,
@@ -427,6 +428,7 @@ const ensureUserSidebarStyle = (u: any): UserProfile => {
     dovizZiynetGirisSekli: u.dovizZiynetGirisSekli !== undefined ? Number(u.dovizZiynetGirisSekli) : 0,
     altinHesaplamaSekli: u.altinHesaplamaSekli !== undefined ? Number(u.altinHesaplamaSekli) : 0,
     yeniFisAcmaModu: u.yeniFisAcmaModu !== undefined ? Number(u.yeniFisAcmaModu) : 0,
+    sarrafIscilikSekli: u.sarrafIscilikSekli !== undefined ? Number(u.sarrafIscilikSekli) : 0,
     paraUstuVar: u.paraUstuVar !== undefined ? Boolean(u.paraUstuVar) : true,
     dovizFisiSatirModu: Boolean(u.dovizFisiSatirModu),
     dovizFisDizayn: u.dovizFisDizayn ?? null,
@@ -1154,6 +1156,7 @@ const UserDefinitionsPage: React.FC = () => {
           atananCariIdler: currentUser.atananCariIdler || [],
           altinHesaplamaSekli: currentUser.altinHesaplamaSekli !== undefined ? Number(currentUser.altinHesaplamaSekli) : 0,
           yeniFisAcmaModu: currentUser.yeniFisAcmaModu !== undefined ? Number(currentUser.yeniFisAcmaModu) : 0,
+          sarrafIscilikSekli: currentUser.sarrafIscilikSekli !== undefined ? Number(currentUser.sarrafIscilikSekli) : 0,
           paraUstuVar: currentUser.paraUstuVar !== undefined ? Boolean(currentUser.paraUstuVar) : true,
           dovizFisiSatirModu: Boolean(currentUser.dovizFisiSatirModu),
           dovizFisDizayn: currentUser.dovizFisDizayn ?? null,
@@ -1253,6 +1256,7 @@ const UserDefinitionsPage: React.FC = () => {
           atananCariIdler: currentUser.atananCariIdler || [],
           altinHesaplamaSekli: currentUser.altinHesaplamaSekli !== undefined ? Number(currentUser.altinHesaplamaSekli) : 0,
           yeniFisAcmaModu: currentUser.yeniFisAcmaModu !== undefined ? Number(currentUser.yeniFisAcmaModu) : 0,
+          sarrafIscilikSekli: currentUser.sarrafIscilikSekli !== undefined ? Number(currentUser.sarrafIscilikSekli) : 0,
           paraUstuVar: currentUser.paraUstuVar !== undefined ? Boolean(currentUser.paraUstuVar) : true,
           dovizFisiSatirModu: Boolean(currentUser.dovizFisiSatirModu),
           dovizFisDizayn: currentUser.dovizFisDizayn ?? null,
@@ -2057,6 +2061,31 @@ const UserDefinitionsPage: React.FC = () => {
                                 Milyem
                               </Button>
                             </div>
+                          </div>
+                        </div>
+
+                        {/* Sarraf Fişi Varsayılan İşçilik Şekli (0: Gram, 1: Adet, 2: Toplam, 3: mm/cm) */}
+                        <div className="py-1 px-2 bg-white rounded border">
+                          <div className="d-flex align-items-center justify-content-between gap-2">
+                            <span
+                              className="small text-secondary fw-semibold d-flex align-items-center gap-1 flex-shrink-0"
+                              title="Sarraf fişi açıldığında İşçilik şekli alanında varsayılan olarak seçili gelecek değer."
+                            >
+                              <IconCoins size={16} /> İşçilik Şekli:
+                            </span>
+                            <Form.Select
+                              size="sm"
+                              disabled={!kartYoneticisi}
+                              aria-label="İşçilik Şekli"
+                              value={Number(currentUser.sarrafIscilikSekli ?? 0)}
+                              onChange={(e) => updateField("sarrafIscilikSekli", Number(e.target.value))}
+                              style={{ width: "auto", minWidth: "130px", fontSize: "12px", height: "28px", paddingTop: "2px", paddingBottom: "2px" }}
+                            >
+                              <option value={0}>Gram</option>
+                              <option value={1}>Adet</option>
+                              <option value={2}>Toplam</option>
+                              <option value={3}>mm/cm</option>
+                            </Form.Select>
                           </div>
                         </div>
 
