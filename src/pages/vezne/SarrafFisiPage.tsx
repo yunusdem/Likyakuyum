@@ -9756,6 +9756,8 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     }
   }, [bankaList, altinHasKuru, userDovizZiynetGirisSekli]);
 
+  const pendingShiftF1SaveRef = useRef(false);
+
   // Shift+F1: Ürün tablosunda mm/cm seçili her satırı Ödeme/Tahsilat tablosuna Cari olarak ayrı ayrı ekleyip 0'a 0 kapat
   const triggerMmCmCariKapat = useCallback(() => {
     const mmCmLines = lines.filter((r) => {
@@ -9776,6 +9778,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       return;
     }
 
+    pendingShiftF1SaveRef.current = true;
     setOdemeRows((prev) => {
       const existingNonEmpty = prev.filter((o) => !isOdemeRowCompletelyEmpty(o));
       let sNo = existingNonEmpty.length + 1;
@@ -9842,6 +9845,14 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     setShowIstatistikModal(false);
     setShowFarkConfirmModal({ show: false, andPrint: false });
   }, []);
+
+  // Shift+F1 ile ödeme tablosu doldurulduktan hemen sonra fişi kaydet (yeni kayda geçer veya ESC modunda İŞLEM TAMAMLANDI! gösterir)
+  useEffect(() => {
+    if (!pendingShiftF1SaveRef.current) return;
+    pendingShiftF1SaveRef.current = false;
+    closeAllModals();
+    handleSave(false, false);
+  }, [odemeRows, closeAllModals, handleSave]);
 
   const handleDirectPrintF9 = useCallback(async () => {
     const validLines = lines.filter((l) => (l.urunId > 0 || (l.urunKodu && l.urunKodu.trim() !== "")) && (parseDecimal(l.miktar) > 0 || parseDecimal(l.adet) > 0));

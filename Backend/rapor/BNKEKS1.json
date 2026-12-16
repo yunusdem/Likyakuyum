@@ -1,0 +1,143 @@
+{
+  "kod": "BNKEKS1",
+  "ad": "Banka Hesap Ekstresi",
+  "aciklama": "Seçilen banka hesaplarının tarih aralığındaki hareketleri; banka × para birimi grubu, açılış devri, giriş / çıkış ve yürüyen bakiye.",
+  "kagit": "A4-yatay",
+  "parametreler": [
+    {
+      "ad": "bankaIdler",
+      "etiket": "Banka hesabı (dürbünden seçin)",
+      "tip": "listeCoklu",
+      "kaynak": "banka"
+    },
+    {
+      "ad": "baslangic",
+      "etiket": "Tarih aralığı",
+      "tip": "tarihAralik",
+      "zorunlu": true,
+      "varsayilan": "bugun"
+    },
+    {
+      "ad": "paraIdler",
+      "etiket": "Para birimi (dürbünden seçin)",
+      "tip": "paraCoklu"
+    },
+    {
+      "ad": "islemYonu",
+      "etiket": "İşlem yönü",
+      "tip": "secim",
+      "secenekler": [
+        { "deger": "hepsi", "ad": "Hepsi" },
+        { "deger": "giris", "ad": "Giriş (Alınan)" },
+        { "deger": "cikis", "ad": "Çıkış (Gönderilen)" }
+      ],
+      "varsayilan": "hepsi"
+    },
+    {
+      "ad": "devirGizle",
+      "etiket": "Devir görünmesin",
+      "tip": "onay"
+    }
+  ],
+  "kolonlar": [
+    {
+      "anahtar": "tarih",
+      "baslik": "Tarih",
+      "g": 1.3,
+      "bicim": "tarih"
+    },
+    {
+      "anahtar": "saat",
+      "baslik": "Saat",
+      "g": 0.9,
+      "hiza": "center"
+    },
+    {
+      "anahtar": "belgeNo",
+      "baslik": "Belge No",
+      "g": 1.5
+    },
+    {
+      "anahtar": "islemTuru",
+      "baslik": "İşlem Türü",
+      "g": 2.1
+    },
+    {
+      "anahtar": "cariAd",
+      "baslik": "Cari / Karşı Hesap",
+      "g": 2.6
+    },
+    {
+      "anahtar": "aciklama",
+      "baslik": "Açıklama",
+      "g": 3.0
+    },
+    {
+      "anahtar": "giris",
+      "baslik": "Giriş",
+      "g": 1.7,
+      "bicim": "tutar",
+      "toplam": true
+    },
+    {
+      "anahtar": "cikis",
+      "baslik": "Çıkış",
+      "g": 1.7,
+      "bicim": "tutar",
+      "toplam": true
+    },
+    {
+      "anahtar": "bakiye",
+      "baslik": "Bakiye",
+      "g": 1.8,
+      "bicim": "tutar"
+    }
+  ],
+  "gruplar": [
+    {
+      "anahtar": "bankaAnahtar",
+      "baslik": "{{bankaBaslik}}",
+      "altBaslik": "{{bankaAltBaslik}}",
+      "altToplam": false
+    },
+    {
+      "anahtar": "grupAnahtar",
+      "baslik": "Para birimi: {{paraKod}}",
+      "altToplam": true,
+      "toplamEtiketi": "Toplam",
+      "genelToplam": false
+    }
+  ],
+  "ozetKolonlar": [
+    {
+      "anahtar": "banka",
+      "baslik": "Banka Hesabı",
+      "g": 3.5
+    },
+    {
+      "anahtar": "paraKod",
+      "baslik": "Para",
+      "g": 1.0,
+      "hiza": "center"
+    },
+    {
+      "anahtar": "giris",
+      "baslik": "Toplam Giriş",
+      "g": 1.8,
+      "bicim": "tutar"
+    },
+    {
+      "anahtar": "cikis",
+      "baslik": "Toplam Çıkış",
+      "g": 1.8,
+      "bicim": "tutar"
+    },
+    {
+      "anahtar": "bakiye",
+      "baslik": "Kapanış Bakiyesi",
+      "g": 2.0,
+      "bicim": "tutar"
+    }
+  ],
+  "ozetBaslik": "Banka ve Para Bazında Kapanış Özeti"
+}

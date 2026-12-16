@@ -157,6 +157,7 @@ export const DashboardMenu: MenuItemType[] = [
       { id: uuid(), name: "A- Banka Hesap Kartları", link: "banka/hesap-kartlari" },
       { id: uuid(), name: "B- POS Cihazı Tanımları", link: "banka/pos-tanimlari" },
       { id: uuid(), name: "C- Banka Hesap Hareketleri", link: "banka/hareketler" },
+      { id: uuid(), name: "Banka Hesap Ekstresi", link: raporLinki("BNKEKS1") },
       // Vomsis açık bankacılık (docs/EBANKA_VOMSIS_YOL_HARITASI.md). Grup kodu başlıktan türer: "banka:#d-e-banka" (eski başlıkla
       // "banka:#f-e-banka" idi). Başlığı değiştirmeyin; değişirse Backend modul.service.ts API_MODULLERI["/ebanka"] listesine yeni kodu ekleyin.
       {

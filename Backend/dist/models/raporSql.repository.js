@@ -26,6 +26,7 @@ export const RAPOR_SEED = [
     { kod: "VEZANL1", ad: "Vezne Bakiye Raporu (Anlık)", kagit: "A4" },
     { kod: "KURKON1", ad: "Kur Sapma Raporu", kagit: "A4-yatay" },
     { kod: "POSEKS1", ad: "POS Ekstre", kagit: "A4-yatay" },
+    { kod: "BNKEKS1", ad: "Banka Hesap Ekstresi", kagit: "A4-yatay" },
     { kod: "VADISL1", ad: "Vadeli İşlem Listesi", kagit: "A4-yatay" },
     { kod: "FISLIS1", ad: "Fiş Listeleme", kagit: "A4-yatay" },
     { kod: "GUNFIS1", ad: "Günlük Fiş Detay Raporu", kagit: "A4-yatay" },

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
+import { apiClient } from "../../services/apiClient";
 
 export interface FisKolonTanimi<K extends string> {
   key: K;
@@ -11,27 +12,83 @@ interface StoredKolonState<K extends string> {
   cols: Record<K, boolean>;
 }
 
+const KOLON_SYNC_EVENT = "likya-fis-kolon-updated";
+
+// Oturumdaki kullanıcı için sunucudan gelen kolon tercihlerini bellekte tek seferde tut (sayfa içi çoklu tabloda tek GET)
+let serverCacheOwner = "";
+let serverCacheMap: Record<string, StoredKolonState<string>> | null = null;
+let serverFetchPromise: Promise<Record<string, StoredKolonState<string>>> | null = null;
+
+function extractKeyParts(storageKey: string): { baseKey: string; ownerKey: string } {
+  // Örn: "sarraf_fis_grid_cols_12" -> baseKey: "sarraf_fis_grid_cols", ownerKey: "12"
+  const lastUnderscore = storageKey.lastIndexOf("_");
+  if (lastUnderscore > 0) {
+    return {
+      baseKey: storageKey.slice(0, lastUnderscore),
+      ownerKey: storageKey.slice(lastUnderscore + 1) || "default",
+    };
+  }
+  return { baseKey: storageKey, ownerKey: "default" };
+}
+
+function fetchServerKolonMap(ownerKey: string): Promise<Record<string, StoredKolonState<string>>> {
+  if (serverCacheOwner === ownerKey && serverCacheMap) {
+    return Promise.resolve(serverCacheMap);
+  }
+  if (serverCacheOwner === ownerKey && serverFetchPromise) {
+    return serverFetchPromise;
+  }
+  serverCacheOwner = ownerKey;
+  serverCacheMap = null;
+  serverFetchPromise = apiClient
+    .get<Record<string, StoredKolonState<string>>>("/users/fis-kolon-ayarlari")
+    .then((res) => {
+      const data = (res?.data && typeof res.data === "object") ? res.data : {};
+      if (serverCacheOwner === ownerKey) {
+        serverCacheMap = data;
+      }
+      return data;
+    })
+    .catch(() => {
+      if (serverCacheOwner === ownerKey) {
+        serverFetchPromise = null;
+      }
+      return {};
+    });
+  return serverFetchPromise;
+}
+
+function parseKolonState<K extends string>(
+  raw: any,
+  defaults: Record<K, boolean>
+): StoredKolonState<K> | null {
+  if (!raw || typeof raw !== "object") return null;
+  if ("autoMode" in raw && raw.cols && typeof raw.cols === "object") {
+    return {
+      autoMode: Boolean(raw.autoMode),
+      cols: { ...defaults, ...raw.cols },
+    };
+  }
+  return {
+    autoMode: true,
+    cols: { ...defaults, ...raw },
+  };
+}
+
 function loadKolonState<K extends string>(
   storageKey: string,
   defaults: Record<K, boolean>
 ): StoredKolonState<K> {
+  const { baseKey, ownerKey } = extractKeyParts(storageKey);
+  if (serverCacheOwner === ownerKey && serverCacheMap && serverCacheMap[baseKey]) {
+    const parsedServer = parseKolonState(serverCacheMap[baseKey], defaults);
+    if (parsedServer) return parsedServer;
+  }
   try {
     const raw = localStorage.getItem(storageKey);
     if (!raw) return { autoMode: true, cols: { ...defaults } };
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && "autoMode" in parsed && parsed.cols && typeof parsed.cols === "object") {
-      return {
-        autoMode: Boolean(parsed.autoMode),
-        cols: { ...defaults, ...parsed.cols },
-      };
-    }
-    if (parsed && typeof parsed === "object") {
-      // Eski format uyumluluğu
-      return {
-        autoMode: true,
-        cols: { ...defaults, ...parsed },
-      };
-    }
+    const parsed = parseKolonState(JSON.parse(raw), defaults);
+    if (parsed) return parsed;
   } catch {
     // ignore storage errors
   }
@@ -39,10 +96,26 @@ function loadKolonState<K extends string>(
 }
 
 function saveKolonState<K extends string>(storageKey: string, state: StoredKolonState<K>) {
+  const { baseKey, ownerKey } = extractKeyParts(storageKey);
   try {
     localStorage.setItem(storageKey, JSON.stringify(state));
   } catch {
     // ignore storage errors
+  }
+  if (serverCacheOwner === ownerKey) {
+    serverCacheMap = { ...(serverCacheMap || {}), [baseKey]: state as StoredKolonState<string> };
+  }
+  try {
+    window.dispatchEvent(new CustomEvent(KOLON_SYNC_EVENT, { detail: { storageKey, baseKey, state } }));
+  } catch {
+    // ignore
+  }
+  if (ownerKey && ownerKey !== "default") {
+    apiClient
+      .put("/users/fis-kolon-ayarlari", { key: baseKey, state })
+      .catch(() => {
+        // ağ hatası durumunda yerel kayıt zaten yapıldı
+      });
   }
 }
 
@@ -50,7 +123,8 @@ function saveKolonState<K extends string>(storageKey: string, state: StoredKolon
  * Fiş tabloları (Kalemler & Ödeme / Tahsilat) için kullanıcı bazlı kalıcı kolon görünürlüğü yönetir.
  * - autoMode = true ("Otomatik" işaretli): kullanılmayan kolonlar satır içeriğine göre otomatik gizlenir.
  * - autoMode = false ("Otomatik" işaretli değil): kullanıcının seçtiği kolonlar her zaman sabit görünür.
- * - Tercihler (autoMode + seçili kolonlar) ilgili kullanıcı ve fiş tablosu için localStorage'a kaydedilir.
+ * - Tercihler (autoMode + seçili kolonlar) kullanıcı için veritabanına (ve hızlı açılış için localStorage'a) kaydedilir;
+ *   farklı cihaz veya tarayıcıdan giriş yapıldığında da aynı kullanıcının ayarları korunur.
  */
 export function useFisKolonAyarlari<K extends string>(
   storageKey: string,
@@ -59,9 +133,41 @@ export function useFisKolonAyarlari<K extends string>(
 ) {
   const [state, setState] = useState<StoredKolonState<K>>(() => loadKolonState(storageKey, defaults));
 
-  // Kullanıcı değiştiğinde o kullanıcının kayıtlı kolon ayarlarını yükle
+  // Kullanıcı değiştiğinde yerel + sunucu (veritabanı) kolon ayarlarını yükle
   useEffect(() => {
     setState(loadKolonState(storageKey, defaults));
+    const { baseKey, ownerKey } = extractKeyParts(storageKey);
+    if (!ownerKey || ownerKey === "default") return;
+
+    let cancelled = false;
+    fetchServerKolonMap(ownerKey).then((map) => {
+      if (cancelled) return;
+      const fromServer = map?.[baseKey];
+      if (fromServer) {
+        const parsed = parseKolonState(fromServer, defaults);
+        if (parsed) {
+          setState(parsed);
+          try {
+            localStorage.setItem(storageKey, JSON.stringify(parsed));
+          } catch {
+            // ignore
+          }
+        }
+      }
+    });
+
+    const onSync = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.storageKey === storageKey && detail?.state) {
+        const parsed = parseKolonState(detail.state, defaults);
+        if (parsed) setState(parsed);
+      }
+    };
+    window.addEventListener(KOLON_SYNC_EVENT, onSync);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(KOLON_SYNC_EVENT, onSync);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storageKey]);
 

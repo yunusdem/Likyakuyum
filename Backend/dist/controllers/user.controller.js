@@ -203,4 +203,26 @@ export class UserController {
         const updated = await UserService.updateAppearance(String(userId), appearance, dbContext);
         return ApiResponse.ok(res, "Görünüm ayarları başarıyla veritabanına kaydedildi.", updated);
     });
+    static getMyFisKolonAyarlari = asyncHandler(async (req, res) => {
+        const userId = req.user?.userId;
+        if (!userId) {
+            throw ApiError.unauthorized("Giriş yapmış kullanıcı bulunamadı.");
+        }
+        const dbContext = { dbServer: req.user?.dbServer, dbName: req.user?.dbName };
+        const data = await UserSqlRepository.getFisKolonAyarlari(String(userId), dbContext);
+        return ApiResponse.ok(res, "Fiş kolon ayarları getirildi.", data);
+    });
+    static updateMyFisKolonAyarlari = asyncHandler(async (req, res) => {
+        const userId = req.user?.userId;
+        if (!userId) {
+            throw ApiError.unauthorized("Giriş yapmış kullanıcı bulunamadı.");
+        }
+        const { key, state } = req.body || {};
+        if (!key || !state || typeof state !== "object") {
+            throw ApiError.badRequest("Geçerli bir kolon anahtarı ve durumu gereklidir.");
+        }
+        const dbContext = { dbServer: req.user?.dbServer, dbName: req.user?.dbName };
+        const updated = await UserSqlRepository.updateFisKolonAyarlari(String(userId), String(key), state, dbContext);
+        return ApiResponse.ok(res, "Fiş kolon ayarları kaydedildi.", updated);
+    });
 }

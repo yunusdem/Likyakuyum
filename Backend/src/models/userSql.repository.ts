@@ -1145,6 +1145,62 @@ export class UserSqlRepository {
       EXEC sp_executesql N'UPDATE dbo.TODVZ_KULLANICI SET ${alanlar.join(", ")} WHERE KULLANICI_ID = @id', N'@id INT, @d TINYINT = NULL, @s TINYINT = NULL', @id = @id${g.dovizFisDizayn !== undefined ? ", @d = @d" : ""}${g.sarrafFisDizayn !== undefined ? ", @s = @s" : ""};`);
   }
 
+  private static async ensureFisKolonAyarlariColumn(pool: sql.ConnectionPool): Promise<void> {
+    await pool.request().query(`
+      IF COL_LENGTH('dbo.TODVZ_KULLANICI', 'FIS_KOLON_AYARLARI') IS NULL
+      BEGIN
+        ALTER TABLE [dbo].[TODVZ_KULLANICI] ADD [FIS_KOLON_AYARLARI] NVARCHAR(MAX) NULL;
+      END
+    `);
+  }
+
+  public static async getFisKolonAyarlari(
+    id: string | number,
+    dbContext?: { dbServer?: string; dbName?: string }
+  ): Promise<Record<string, any>> {
+    try {
+      const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+      await UserSqlRepository.ensureFisKolonAyarlariColumn(pool);
+      const res = await pool
+        .request()
+        .input("userId", sql.Int, toInt(id))
+        .query(`SELECT [FIS_KOLON_AYARLARI] FROM [dbo].[TODVZ_KULLANICI] WITH (NOLOCK) WHERE [KULLANICI_ID] = @userId`);
+      const raw = res.recordset?.[0]?.FIS_KOLON_AYARLARI;
+      if (!raw || typeof raw !== "string") return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (error) {
+      logger.warn("[UserSqlRepository.getFisKolonAyarlari] Warning:", error);
+      return {};
+    }
+  }
+
+  public static async updateFisKolonAyarlari(
+    id: string | number,
+    key: string,
+    state: { autoMode: boolean; cols: Record<string, boolean> },
+    dbContext?: { dbServer?: string; dbName?: string }
+  ): Promise<Record<string, any>> {
+    const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+    await UserSqlRepository.ensureFisKolonAyarlariColumn(pool);
+    const current = await UserSqlRepository.getFisKolonAyarlari(id, dbContext);
+    const cleanKey = String(key || "").trim().slice(0, 100);
+    if (!cleanKey) return current;
+    const next = {
+      ...current,
+      [cleanKey]: {
+        autoMode: Boolean(state?.autoMode),
+        cols: state?.cols && typeof state.cols === "object" ? state.cols : {},
+      },
+    };
+    await pool
+      .request()
+      .input("userId", sql.Int, toInt(id))
+      .input("JSON_VAL", sql.NVarChar(sql.MAX), JSON.stringify(next))
+      .query(`UPDATE [dbo].[TODVZ_KULLANICI] SET [FIS_KOLON_AYARLARI] = @JSON_VAL WHERE [KULLANICI_ID] = @userId`);
+    return next;
+  }
+
   public static toDto(user: UserModel): UserResponseDto {
     // Entegratör ve MASAK şifreleri de yanıta konmaz (kullanıcı listesi, kart ve oturum profili hepsi buradan geçer); boş
     // gelen alan kayıtta mevcut değeri korur (UserService.updateUser) (ortak alan denetimi 19.11.2026, #23)

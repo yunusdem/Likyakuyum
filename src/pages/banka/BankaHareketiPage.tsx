@@ -72,6 +72,10 @@ export const BankaHareketiPage: React.FC = () => {
   const [tarih, setTarih] = useState<string>(() => getCalismaTarihi().tarih);
   const [aciklama, setAciklama] = useState<string>("");
   const [meblag, setMeblag] = useState<string>("");
+  const [paraId, setParaId] = useState<number>(1);
+  const [paraKodu, setParaKodu] = useState<string>("TL");
+  const [paraList, setParaList] = useState<{ id: number; kod: string; ad: string }[]>([]);
+  const [showParaLookup, setShowParaLookup] = useState<boolean>(false);
 
   useEffect(() => {
     if (!hareketId && calismaTarihi.tarih) {
@@ -172,7 +176,17 @@ export const BankaHareketiPage: React.FC = () => {
       // Yalnızca I- Banka Hesap Kartları (TODVZ_BANKA) içindeki gerçek kayıtlar listelenir
       setBankaList(combinedBankalar);
       setDurbunBankalar((bankalar || []).map((b: BankaHesapItem) => ({ deger: String(b.bankaId), ad: `${b.hesapNo || ""} - ${b.hesapAdi || b.bankaAdi || ""}` })));
-      setDurbunParalar((lookups?.paralar || []).map((p) => ({ deger: String(p.id), ad: `${p.kod} - ${p.ad}` })));
+      const mappedParalar = (lookups?.paralar || []).map((p: any) => ({
+        id: Number(p.id),
+        kod: String(p.kod || "").trim(),
+        ad: String(p.ad || "").trim(),
+      }));
+      setParaList(mappedParalar);
+      const tlItem = mappedParalar.find((p) => ["TL", "TRY"].includes(p.kod.toUpperCase()));
+      if (tlItem) {
+        setParaId((prev) => (prev === 1 ? tlItem.id : prev));
+      }
+      setDurbunParalar(mappedParalar.map((p) => ({ deger: String(p.id), ad: `${p.kod} - ${p.ad}` })));
       setHareketList(hareketler || []);
       if (lookups?.cariler && lookups.cariler.length > 0) {
         setCariList(lookups.cariler);
@@ -211,8 +225,11 @@ export const BankaHareketiPage: React.FC = () => {
     setTarih(h.tarih ? h.tarih.split("T")[0] : yerelGun());
     setAciklama(h.aciklama || "");
 
-    const tutar = Number(h.toplamMeblag || h.satirlar?.[0]?.meblag || 0);
+    const firstLine = h.satirlar?.[0];
+    const tutar = Number(h.toplamMeblag || firstLine?.meblag || 0);
     setMeblag(tutar > 0 ? formatTutar(tutar, 2) : "");
+    setParaId(Number(firstLine?.paraId) || 1);
+    setParaKodu((firstLine?.paraKodu || "TL").trim());
   }, []);
 
   // ─── Formu Tamamen Temizle (F4 / Yeni Butonu) ──────────────────────────────
@@ -230,8 +247,11 @@ export const BankaHareketiPage: React.FC = () => {
     setTarih(getCalismaTarihi().tarih);
     setAciklama("");
     setMeblag("");
+    const tlItem = paraList.find((p) => ["TL", "TRY"].includes(p.kod.toUpperCase()));
+    setParaId(tlItem ? tlItem.id : 1);
+    setParaKodu(tlItem ? tlItem.kod : "TL");
     hesapNoRef.current?.focus();
-  }, []);
+  }, [paraList]);
 
   // ─── İlk, Önceki, Sonraki, Son Kayıt Dolaşımı ───────────────────────────────
   const currentIndex = bankaFisleri.findIndex((h) => h.bankaHareketId === hareketId);
@@ -257,13 +277,13 @@ export const BankaHareketiPage: React.FC = () => {
   const handleSave = async () => {
     if (isSavingRef.current) return;
     if (!bankaId && !hesapNo.trim()) {
-      showNotif("warning", isVirman ? "Lütfen 1. banka hesabını seçiniz." : "Lütfen bir banka hesabı seçiniz.");
+      showNotif("warning", isVirman ? "Lütfen gönderen banka hesabını seçiniz." : "Lütfen bir banka hesabı seçiniz.");
       hesapNoRef.current?.focus();
       return;
     }
 
     if (isVirman && !hedefBankaId && !hedefHesapNo.trim()) {
-      showNotif("warning", "Lütfen 2. banka hesabını seçiniz.");
+      showNotif("warning", "Lütfen alan banka hesabını seçiniz.");
       hedefHesapNoRef.current?.focus();
       return;
     }
@@ -300,12 +320,12 @@ export const BankaHareketiPage: React.FC = () => {
           if (foundHedef) effectiveHedefBankaId = foundHedef.bankaId || foundHedef.id;
         }
         if (!effectiveHedefBankaId) {
-          showNotif("warning", "Lütfen geçerli bir 2. banka hesabı seçiniz.");
+          showNotif("warning", "Lütfen geçerli bir alan banka hesabı seçiniz.");
           hedefHesapNoRef.current?.focus();
           return;
         }
         if (Number(effectiveHedefBankaId) === Number(effectiveBankaId)) {
-          showNotif("warning", "Virman için 1. ve 2. banka hesabı farklı olmalıdır.");
+          showNotif("warning", "Virman için gönderen ve alan banka hesabı farklı olmalıdır.");
           hedefHesapNoRef.current?.focus();
           return;
         }
@@ -327,11 +347,11 @@ export const BankaHareketiPage: React.FC = () => {
         tarih: tarihSaat,
         aciklama: aciklama.trim() || null,
         meblag: numMeblag,
-        paraId: 1, // TL
+        paraId: paraId || 1,
         satirlar: [
           {
             satirNo: 1,
-            paraId: 1,
+            paraId: paraId || 1,
             meblag: numMeblag,
             kur: 1,
             giseKuru: 1,
@@ -384,7 +404,7 @@ export const BankaHareketiPage: React.FC = () => {
         e.preventDefault();
         setShowHareketLookup(true);
       } else if (e.key === "F4") {
-        if (!showBankaLookup && !showCariLookup && !showHareketLookup) {
+        if (!showBankaLookup && !showCariLookup && !showHareketLookup && !showParaLookup) {
           e.preventDefault();
           handleNew();
         }
@@ -757,18 +777,18 @@ export const BankaHareketiPage: React.FC = () => {
       )}
 
       {/* ─── 2. HAREKET GİRİŞ FORMU (Banka Hesap Kartları UI Düzeninde) ──────── */}
-      <Card className="border shadow-sm mb-3 w-100 bg-white">
-        <Card.Body className="p-3">
-          <Row className="g-3">
+      <Card className="border shadow-sm mb-2 w-100 bg-white">
+        <Card.Body className="p-2">
+          <Row className="g-2">
             {/* ─── SOL SÜTUN ──────────────────────────────────────────────── */}
-            <Col lg={6} md={12}>
+            <Col lg={5} md={12}>
               {/* İşlem Tipi */}
-              <Form.Group as={Row} className="mb-2 align-items-center g-2">
-                <Form.Label column style={{ width: "105px", flex: "0 0 105px", maxWidth: "105px" }} className="small fw-bold text-secondary text-start text-nowrap">
+              <Form.Group as={Row} className="mb-1 align-items-center g-1">
+                <Form.Label column style={{ width: isVirman ? "128px" : "86px", flex: isVirman ? "0 0 128px" : "0 0 86px", maxWidth: isVirman ? "128px" : "86px" }} className="small fw-bold text-secondary text-start text-nowrap py-0 pe-1">
                   İşlem Tipi <span className="text-danger">*</span> :
                 </Form.Label>
                 <Col>
-                  <div style={{ maxWidth: "260px" }}>
+                  <div style={{ maxWidth: "195px" }}>
                     <Form.Select
                       ref={islemTipiRef}
                       size="sm"
@@ -798,10 +818,10 @@ export const BankaHareketiPage: React.FC = () => {
                 </Col>
               </Form.Group>
 
-              {/* Hesap No / 1. Banka No */}
-              <Form.Group as={Row} className="mb-2 align-items-center g-2">
-                <Form.Label column style={{ width: "105px", flex: "0 0 105px", maxWidth: "105px" }} className="small fw-bold text-secondary text-start text-nowrap">
-                  {isVirman ? "1. Banka No" : "Hesap No"} <span className="text-danger">*</span> :
+              {/* Hesap No / Gönderen Banka No */}
+              <Form.Group as={Row} className="mb-1 align-items-center g-1">
+                <Form.Label column style={{ width: isVirman ? "128px" : "86px", flex: isVirman ? "0 0 128px" : "0 0 86px", maxWidth: isVirman ? "128px" : "86px" }} className="small fw-bold text-secondary text-start text-nowrap py-0 pe-1">
+                  {isVirman ? "Gönderen Banka No" : "Hesap No"} <span className="text-danger">*</span> :
                 </Form.Label>
                 <Col>
                   <div style={{ maxWidth: "260px" }}>
@@ -822,7 +842,7 @@ export const BankaHareketiPage: React.FC = () => {
                           setBankaInitialSearch(hesapNo.trim());
                           setShowBankaLookup(true);
                         }}
-                        title="Banka Hesabı Seçimi (F4)"
+                        title={isVirman ? "Gönderen Banka Hesabı Seçimi (F4)" : "Banka Hesabı Seçimi (F4)"}
                       >
                         <IconBinoculars size={15} />
                       </Button>
@@ -831,10 +851,10 @@ export const BankaHareketiPage: React.FC = () => {
                 </Col>
               </Form.Group>
 
-              {/* Hesap Adı / 1. Banka Adı */}
-              <Form.Group as={Row} className="mb-2 align-items-center g-2">
-                <Form.Label column style={{ width: "105px", flex: "0 0 105px", maxWidth: "105px" }} className="small fw-bold text-secondary text-start text-nowrap">
-                  {isVirman ? "1. Banka Adı" : "Hesap Adı"} <span className="text-danger">*</span> :
+              {/* Hesap Adı / Gönderen Banka Adı */}
+              <Form.Group as={Row} className="mb-1 align-items-center g-1">
+                <Form.Label column style={{ width: isVirman ? "128px" : "86px", flex: isVirman ? "0 0 128px" : "0 0 86px", maxWidth: isVirman ? "128px" : "86px" }} className="small fw-bold text-secondary text-start text-nowrap py-0 pe-1">
+                  {isVirman ? "Gönderen Banka Adı" : "Hesap Adı"} <span className="text-danger">*</span> :
                 </Form.Label>
                 <Col>
                   <div style={{ maxWidth: "260px" }}>
@@ -855,7 +875,7 @@ export const BankaHareketiPage: React.FC = () => {
                           setBankaInitialSearch(hesapAdi.trim());
                           setShowBankaLookup(true);
                         }}
-                        title="Banka Hesabı Seçimi (F4)"
+                        title={isVirman ? "Gönderen Banka Hesabı Seçimi (F4)" : "Banka Hesabı Seçimi (F4)"}
                       >
                         <IconBinoculars size={15} />
                       </Button>
@@ -864,12 +884,12 @@ export const BankaHareketiPage: React.FC = () => {
                 </Col>
               </Form.Group>
 
-              {/* Virman ise: 2. Banka (Cari seçilmez); değilse: Cari Adı */}
+              {/* Virman ise: Alan Banka (Cari seçilmez); değilse: Cari Adı */}
               {isVirman ? (
                 <>
-                  <Form.Group as={Row} className="mb-2 align-items-center g-2">
-                    <Form.Label column style={{ width: "105px", flex: "0 0 105px", maxWidth: "105px" }} className="small fw-bold text-secondary text-start text-nowrap">
-                      2. Banka No <span className="text-danger">*</span> :
+                  <Form.Group as={Row} className="mb-1 align-items-center g-1">
+                    <Form.Label column style={{ width: "128px", flex: "0 0 128px", maxWidth: "128px" }} className="small fw-bold text-secondary text-start text-nowrap py-0 pe-1">
+                      Alan Banka No <span className="text-danger">*</span> :
                     </Form.Label>
                     <Col>
                       <div style={{ maxWidth: "260px" }}>
@@ -893,7 +913,7 @@ export const BankaHareketiPage: React.FC = () => {
                               setBankaInitialSearch(hedefHesapNo.trim());
                               setShowBankaLookup(true);
                             }}
-                            title="2. Banka Hesabı Seçimi (F4)"
+                            title="Alan Banka Hesabı Seçimi (F4)"
                           >
                             <IconBinoculars size={15} />
                           </Button>
@@ -901,9 +921,9 @@ export const BankaHareketiPage: React.FC = () => {
                       </div>
                     </Col>
                   </Form.Group>
-                  <Form.Group as={Row} className="mb-2 align-items-center g-2">
-                    <Form.Label column style={{ width: "105px", flex: "0 0 105px", maxWidth: "105px" }} className="small fw-bold text-secondary text-start text-nowrap">
-                      2. Banka Adı <span className="text-danger">*</span> :
+                  <Form.Group as={Row} className="mb-1 align-items-center g-1">
+                    <Form.Label column style={{ width: "128px", flex: "0 0 128px", maxWidth: "128px" }} className="small fw-bold text-secondary text-start text-nowrap py-0 pe-1">
+                      Alan Banka Adı <span className="text-danger">*</span> :
                     </Form.Label>
                     <Col>
                       <div style={{ maxWidth: "260px" }}>
@@ -927,7 +947,7 @@ export const BankaHareketiPage: React.FC = () => {
                               setBankaInitialSearch(hedefHesapAdi.trim());
                               setShowBankaLookup(true);
                             }}
-                            title="2. Banka Hesabı Seçimi (F4)"
+                            title="Alan Banka Hesabı Seçimi (F4)"
                           >
                             <IconBinoculars size={15} />
                           </Button>
@@ -937,8 +957,8 @@ export const BankaHareketiPage: React.FC = () => {
                   </Form.Group>
                 </>
               ) : (
-                <Form.Group as={Row} className="mb-2 align-items-center g-2">
-                  <Form.Label column style={{ width: "105px", flex: "0 0 105px", maxWidth: "105px" }} className="small fw-bold text-secondary text-start text-nowrap">
+                <Form.Group as={Row} className="mb-1 align-items-center g-1">
+                  <Form.Label column style={{ width: "86px", flex: "0 0 86px", maxWidth: "86px" }} className="small fw-bold text-secondary text-start text-nowrap py-0 pe-1">
                     Cari Adı :
                   </Form.Label>
                   <Col>
@@ -974,14 +994,14 @@ export const BankaHareketiPage: React.FC = () => {
             </Col>
 
             {/* ─── SAĞ SÜTUN ──────────────────────────────────────────────── */}
-            <Col lg={6} md={12}>
+            <Col lg={5} md={12}>
               {/* Tarih */}
-              <Form.Group as={Row} className="mb-2 align-items-center g-2">
-                <Form.Label column style={{ width: "105px", flex: "0 0 105px", maxWidth: "105px" }} className="small fw-bold text-secondary text-start text-nowrap">
+              <Form.Group as={Row} className="mb-1 align-items-center g-1">
+                <Form.Label column style={{ width: "78px", flex: "0 0 78px", maxWidth: "78px" }} className="small fw-bold text-secondary text-start text-nowrap py-0 pe-1">
                   Tarih <span className="text-danger">*</span> :
                 </Form.Label>
                 <Col>
-                  <div style={{ maxWidth: "260px" }}>
+                  <div style={{ maxWidth: "165px" }}>
                     <Form.Control
                       ref={tarihRef}
                       type="date"
@@ -998,12 +1018,12 @@ export const BankaHareketiPage: React.FC = () => {
               </Form.Group>
 
               {/* Meblağ */}
-              <Form.Group as={Row} className="mb-2 align-items-center g-2">
-                <Form.Label column style={{ width: "105px", flex: "0 0 105px", maxWidth: "105px" }} className="small fw-bold text-secondary text-start text-nowrap">
+              <Form.Group as={Row} className="mb-1 align-items-center g-1">
+                <Form.Label column style={{ width: "78px", flex: "0 0 78px", maxWidth: "78px" }} className="small fw-bold text-secondary text-start text-nowrap py-0 pe-1">
                   Meblağ <span className="text-danger">*</span> :
                 </Form.Label>
                 <Col>
-                  <div style={{ maxWidth: "260px" }}>
+                  <div style={{ maxWidth: "200px" }}>
                     <InputGroup size="sm">
                       <Form.Control
                         ref={meblagRef}
@@ -1054,6 +1074,12 @@ export const BankaHareketiPage: React.FC = () => {
                           }
                         }}
                         onKeyDown={(e) => {
+                          if (e.key === "F4") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setShowParaLookup(true);
+                            return;
+                          }
                           blockNonNumericKeys(e, true);
                           if (e.key === "Enter") {
                             const val = meblag.trim();
@@ -1068,15 +1094,22 @@ export const BankaHareketiPage: React.FC = () => {
                         }}
                         className="text-end fw-bold font-monospace shadow-none"
                       />
-                      <InputGroup.Text className="small">TL</InputGroup.Text>
+                      <InputGroup.Text className="small fw-bold font-monospace px-2">{paraKodu || "TL"}</InputGroup.Text>
+                      <Button
+                        variant="outline-primary"
+                        onClick={() => setShowParaLookup(true)}
+                        title="Para Birimi / Döviz Seçimi (F4)"
+                      >
+                        <IconBinoculars size={15} />
+                      </Button>
                     </InputGroup>
                   </div>
                 </Col>
               </Form.Group>
 
               {/* Açıklama */}
-              <Form.Group as={Row} className="mb-2 align-items-center g-2">
-                <Form.Label column style={{ width: "105px", flex: "0 0 105px", maxWidth: "105px" }} className="small fw-bold text-secondary text-start text-nowrap">
+              <Form.Group as={Row} className="mb-1 align-items-center g-1">
+                <Form.Label column style={{ width: "78px", flex: "0 0 78px", maxWidth: "78px" }} className="small fw-bold text-secondary text-start text-nowrap py-0 pe-1">
                   Açıklama :
                 </Form.Label>
                 <Col>
@@ -1170,6 +1203,28 @@ export const BankaHareketiPage: React.FC = () => {
           tarihRef.current?.focus();
         }}
         onHide={() => setShowCariLookup(false)}
+      />
+
+      {/* 2b. Para Birimi / Döviz Seçimi */}
+      <LookupModal<{ id: number; kod: string; ad: string }>
+        show={showParaLookup}
+        title="Para Birimi / Döviz Seçimi (F4)"
+        columns={[
+          { header: "Kod", width: "110px", render: (p) => <span className="fw-bold font-monospace text-primary">{p.kod}</span> },
+          { header: "Para / Döviz Adı", render: (p) => <span className="fw-semibold">{p.ad}</span> },
+        ]}
+        items={paraList}
+        filterFn={(it, term) => {
+          const t = term.toLowerCase();
+          return it.kod.toLowerCase().includes(t) || it.ad.toLowerCase().includes(t);
+        }}
+        onSelect={(selected) => {
+          setParaId(selected.id);
+          setParaKodu(selected.kod || "TL");
+          setShowParaLookup(false);
+          meblagRef.current?.focus();
+        }}
+        onHide={() => setShowParaLookup(false)}
       />
 
       {/* 3. Banka Hareketi Arama (F3 Dürbün - Mevcut Kayıtlar) */}

@@ -16,6 +16,9 @@ router.post("/verify-password", UserController.verifyPassword);
 // Direct Appearance Update for Authenticated User
 router.put("/appearance", UserController.updateMyAppearance);
 router.patch("/appearance", UserController.updateMyAppearance);
+// Kullanıcı bazlı fiş kolon ayarları (Otomatik / Manuel + görünür kolonlar)
+router.get("/fis-kolon-ayarlari", UserController.getMyFisKolonAyarlari);
+router.put("/fis-kolon-ayarlari", UserController.updateMyFisKolonAyarlari);
 // Single User CRUD
 router.get("/:id", validate(getUserByIdSchema), UserController.getUserById);
 router.put("/:id", validate(updateUserSchema), UserController.updateUser);
