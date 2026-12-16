@@ -115,11 +115,17 @@ export const EK_TURLERI = ["image/png", "image/jpeg", "image/webp"];
 
 const iki = (n: number) => String(n).padStart(2, "0");
 
+/**
+ * Destek tarihleri veritabanına Türkiye duvar saatiyle (GETDATE) yazılır; sürücü bunları UTC etiketiyle döndürür.
+ * Bu yüzden saat yazıldığı gibi (UTC alanlarından) gösterilir; "şimdi" de aynı duvar saatine (UTC+3) çekilir.
+ */
+const TR_FARK_MS = 3 * 60 * 60 * 1000;
+
 export const zamanYaz = (z: string | null | undefined): string => {
   if (!z) return "-";
   const d = new Date(z);
   if (isNaN(d.getTime())) return z;
-  return `${iki(d.getDate())}.${iki(d.getMonth() + 1)}.${d.getFullYear()} ${iki(d.getHours())}:${iki(d.getMinutes())}`;
+  return `${iki(d.getUTCDate())}.${iki(d.getUTCMonth() + 1)}.${d.getUTCFullYear()} ${iki(d.getUTCHours())}:${iki(d.getUTCMinutes())}`;
 };
 
 /** "az önce", "5 dk önce", "3 saat önce", "dün", "12.03.2026" */
@@ -127,7 +133,7 @@ export const zamanOnce = (z: string | null | undefined): string => {
   if (!z) return "";
   const d = new Date(z);
   if (isNaN(d.getTime())) return z;
-  const fark = Math.max(0, Date.now() - d.getTime());
+  const fark = Math.max(0, Date.now() + TR_FARK_MS - d.getTime());
   const dk = Math.floor(fark / 60_000);
   if (dk < 1) return "az önce";
   if (dk < 60) return `${dk} dk önce`;
@@ -136,7 +142,7 @@ export const zamanOnce = (z: string | null | undefined): string => {
   const gun = Math.floor(saat / 24);
   if (gun === 1) return "dün";
   if (gun < 7) return `${gun} gün önce`;
-  return `${iki(d.getDate())}.${iki(d.getMonth() + 1)}.${d.getFullYear()}`;
+  return `${iki(d.getUTCDate())}.${iki(d.getUTCMonth() + 1)}.${d.getUTCFullYear()}`;
 };
 
 /** Konunun liste etiketi: talepte tür, bildirimde bildirim türü, sistemde olay adı */
