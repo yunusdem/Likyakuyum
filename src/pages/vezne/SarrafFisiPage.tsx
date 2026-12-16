@@ -101,7 +101,9 @@ interface GridRow {
   iscilikToplam?: number | string;
   tlTutar?: number | string;
   iscilikHesaplamaSekli: number | string;
+  iscilikMmCm?: number | string;
   iscilikiMiktari: number | string;
+  iscilikGr?: number | string;
   iscilikHasGram: number | string;
   iscilikTutari?: number | string;
   iscilikKdvOrani?: number | string;
@@ -144,7 +146,7 @@ interface OdemeRow {
 const GRID_COLS = [
   "urunKodu", "urunAdi", "adet", "miktar", "milyem", "hasGram",
   "tlTutar",
-  "iscilikHesaplamaSekli", "iscilikiMiktari", "iscilikHasGram", "iscilikTutari", "iscilikKdvOrani", "iscilikKdvTutari", "iscilikToplam",
+  "iscilikHesaplamaSekli", "iscilikMmCm", "iscilikiMiktari", "iscilikHasGram", "iscilikTutari", "iscilikKdvOrani", "iscilikKdvTutari", "iscilikToplam", "iscilikGr",
   "hasKuru", "urunKuru", "kur", "tutar",
 ] as const;
 type GridColKey = typeof GRID_COLS[number];
@@ -158,7 +160,7 @@ const makeId = () => `row-${Date.now()}-${Math.random().toString(36).slice(2, 7)
 const createEmptyRow = (satirNo = 1): GridRow => ({
   id: makeId(), satirId: null, satirNo, urunId: 0, urunKodu: "", urunAdi: "",
   adet: "", miktar: "", milyem: "", refMilyem: "", hasGram: "", iscilikToplam: "", tlTutar: "", iscilikHesaplamaSekli: 0,
-  iscilikiMiktari: "", iscilikHasGram: "", iscilikTutari: "", iscilikKdvOrani: "", iscilikKdvTutari: "", kur: "", tutar: "", urunTipi: 1, karat: "", aciklama: "",
+  iscilikMmCm: "", iscilikiMiktari: "", iscilikGr: "", iscilikHasGram: "", iscilikTutari: "", iscilikKdvOrani: "", iscilikKdvTutari: "", kur: "", tutar: "", urunTipi: 1, karat: "", aciklama: "",
 });
 const createEmptyOdemeRow = (satirNo: number): OdemeRow => ({
   id: makeId(), satirNo, odemeAraciTuru: 0, cariKartId: null, cariKod: "", cariUnvan: "", bankaId: null, posCihaziId: null, iskontoId: null, paraId: null, paraKodu: "", paraAdi: "", aciklama: "",
@@ -830,9 +832,13 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
   const effectiveKur = parseDecimal(kur);
   const hasFiyati = defaultKur > 0 ? defaultKur : effectiveKur;
 
-  // İşçilik hesabı: 0: Gram, 1: Adet, 2: Toplam
+  // İşçilik hesabı: 0: Gram, 1: Adet, 2: Toplam, 3: mm/cm
   const iscilikSekli = Number(r.iscilikHesaplamaSekli) || 0;
+  let iscilikMmCm: number | string = r.iscilikMmCm !== undefined && r.iscilikMmCm !== null ? r.iscilikMmCm : "";
   let iscilikiMiktari: number | string = r.iscilikiMiktari;
+  const rawMilyemForIsc = parseDecimal(r.milyem);
+  const milyem1000ForIsc = rawMilyemForIsc > 0 ? (rawMilyemForIsc > 1 ? rawMilyemForIsc : rawMilyemForIsc * 1000) : 0;
+  const milyemRatioForIsc = milyem1000ForIsc > 0 ? milyem1000ForIsc / 1000 : 0;
   let iscilikHasGram: number | string = r.iscilikHasGram;
   let iscilikTutari: number | string = r.iscilikTutari;
   let iscilikKdvOrani: number | string = isKdvDisabled ? "" : (r.iscilikKdvOrani !== undefined && r.iscilikKdvOrani !== null ? r.iscilikKdvOrani : "");
@@ -860,7 +866,7 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
         const calcHas = parseFloat((parseDecimal(iscilikTutari) / hasFiyati).toFixed(4));
         iscilikHasGram = calcHas;
         let effIsc = 0;
-        if (iscilikSekli === 0 && gramVal > 0) effIsc = calcHas / gramVal;
+        if ((iscilikSekli === 0 || iscilikSekli === 3) && gramVal > 0) effIsc = calcHas / gramVal;
         else if (iscilikSekli === 1 && adetVal > 0) effIsc = calcHas / adetVal;
         else if (iscilikSekli === 2) effIsc = calcHas;
         if (effIsc > 0) {
@@ -884,7 +890,7 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
       iscilikHasGram = calcHas;
 
       let effIsc = 0;
-      if (iscilikSekli === 0 && gramVal > 0) {
+      if ((iscilikSekli === 0 || iscilikSekli === 3) && gramVal > 0) {
         effIsc = calcHas / gramVal;
       } else if (iscilikSekli === 1 && adetVal > 0) {
         effIsc = calcHas / adetVal;
@@ -958,12 +964,29 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
       iscilikToplam = netIsc > 0 ? netIsc : "";
     }
   } else if (changedField !== "tutar") {
-    // Default recalculation (e.g. iscilikiMiktari, miktar, adet, kur vb.)
-    const rawIscilik = parseDecimal(r.iscilikiMiktari);
+    // mm/cm modunda İşçilik/M girildiğinde İşçilik/T = İşçilik/M - Milyem olarak eşitlenir
+    if (changedField === "iscilikMmCm") {
+      iscilikMmCm = r.iscilikMmCm !== undefined && r.iscilikMmCm !== null ? r.iscilikMmCm : "";
+      const rawMmCm = parseDecimal(iscilikMmCm);
+      if (rawMmCm > 0 && milyem1000ForIsc > 0) {
+        const mmCm1000 = rawMmCm > 1 ? rawMmCm : rawMmCm * 1000;
+        const diff1000 = mmCm1000 > milyem1000ForIsc ? parseFloat((mmCm1000 - milyem1000ForIsc).toFixed(4)) : 0;
+        if (diff1000 > 0) {
+          iscilikiMiktari = iscilikGirisSekli === 0 ? diff1000 : parseFloat((diff1000 / 1000).toFixed(4));
+        } else {
+          iscilikiMiktari = "";
+        }
+      } else {
+        iscilikiMiktari = "";
+      }
+    }
+
+    // Default recalculation (e.g. iscilikiMiktari, iscilikMmCm, miktar, adet, kur vb.)
+    const rawIscilik = parseDecimal(iscilikiMiktari);
     const effectiveIscilik = (iscilikGirisSekli === 0) ? (rawIscilik / 1000) : rawIscilik;
 
     if (effectiveIscilik > 0) {
-      if (iscilikSekli === 0) {
+      if (iscilikSekli === 0 || iscilikSekli === 3) {
         iscilikHasGram = parseFloat((gramVal * effectiveIscilik).toFixed(4));
       } else if (iscilikSekli === 1) {
         iscilikHasGram = parseFloat((adetVal * effectiveIscilik).toFixed(4));
@@ -976,7 +999,7 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
       } else {
         iscilikTutari = "";
       }
-    } else if (changedField === "iscilikiMiktari") {
+    } else if (changedField === "iscilikiMiktari" || changedField === "iscilikMmCm") {
       iscilikHasGram = "";
       iscilikTutari = "";
     }
@@ -1121,9 +1144,34 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
     tutar = sabitTutariKoru(r, kur, tutar);
   }
 
+  if (changedField !== "iscilikMmCm") {
+    if (iscilikSekli === 3) {
+      const iscVal = parseDecimal(iscilikiMiktari);
+      const isc1000 = iscilikGirisSekli === 0 ? iscVal : iscVal * 1000;
+      if (milyem1000ForIsc > 0 && isc1000 > 0) {
+        const sum1000 = parseFloat((milyem1000ForIsc + isc1000).toFixed(4));
+        const milyemDecimalMi = rawMilyemForIsc > 0 && rawMilyemForIsc <= 1;
+        iscilikMmCm = milyemDecimalMi
+          ? (sum1000 / 1000).toFixed(3).replace(".", ",")
+          : sum1000;
+      } else {
+        iscilikMmCm = "";
+      }
+    } else {
+      iscilikMmCm = "";
+    }
+  }
+  const iscHasForGr = parseDecimal(iscilikHasGram);
+  const iscilikGr: number | string =
+    iscHasForGr > 0 && milyemRatioForIsc > 0
+      ? parseFloat((iscHasForGr / milyemRatioForIsc).toFixed(4))
+      : "";
+
   return {
     ...r,
+    iscilikMmCm,
     iscilikiMiktari,
+    iscilikGr,
     hasGram,
     tlTutar: tlTutar !== "" ? tlTutar : "",
     iscilikHasGram,
@@ -1553,7 +1601,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     iscilikToplam: true,
     tlTutar: true,
     iscilikHesaplamaSekli: true,
+    iscilikMmCm: true,
     iscilikiMiktari: true,
+    iscilikGr: true,
     iscilikHasGram: true,
     iscilikTutari: true,
     iscilikKdvOrani: true,
@@ -2172,6 +2222,14 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const totalTLTutar = lines.reduce((s, r) => s + (parseDecimal(r.tlTutar) || 0), 0);
   const totalIscilikTutari = lines.reduce((s, r) => s + (parseDecimal(r.iscilikTutari) || 0), 0);
   const totalIscilikToplam = lines.reduce((s, r) => s + (parseDecimal(r.iscilikToplam) || 0), 0);
+  const totalIscilikGr = lines.reduce((s, r) => {
+    const direct = parseDecimal(r.iscilikGr);
+    if (direct > 0) return s + direct;
+    const ih = parseDecimal(r.iscilikHasGram);
+    const rm = parseDecimal(r.milyem);
+    const mr = rm > 0 ? (rm > 1 ? rm / 1000 : rm) : 0;
+    return ih > 0 && mr > 0 ? s + parseFloat((ih / mr).toFixed(4)) : s;
+  }, 0);
   const totalIscilikKdvTutari = lines.reduce((s, r) => {
     const rowKdv = parseDecimal(r.iscilikKdvTutari);
     if (rowKdv > 0) return s + rowKdv;
@@ -2408,6 +2466,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     });
     const hasTlTutarData = lines.some((r) => parseDecimal(r.tlTutar) > 0);
     const hasIscilikActive = targetRows.some((r) => !getFlags(r).isParaOrZiynet);
+    const hasMmCmActive = targetRows.some((r) => !getFlags(r).isParaOrZiynet && Number(r.iscilikHesaplamaSekli) === 3);
     const hasIscilikHasGramData = targetRows.some((r) => !getFlags(r).isParaOrZiynet && parseDecimal(r.iscilikHasGram) > 0);
     const hasIscilikKdvOrani = targetRows.some(
       (r) => !getFlags(r).isParaOrZiynet && (!isKdvDisabled || parseDecimal(r.iscilikKdvOrani) > 0)
@@ -2431,12 +2490,14 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       hasGram: hasHasGramData,
       tlTutar: hasTlTutarData,
       iscilikHesaplamaSekli: hasIscilikActive,
+      iscilikMmCm: hasMmCmActive,
       iscilikiMiktari: hasIscilikActive,
       iscilikHasGram: hasIscilikHasGramData,
       iscilikTutari: hasIscilikActive,
       iscilikKdvOrani: hasIscilikKdvOrani,
       iscilikKdvTutari: hasIscilikKdvTutari,
       iscilikToplam: hasIscilikActive,
+      iscilikGr: hasMmCmActive || hasIscilikHasGramData,
       kur: true,
       tutar: true,
     };
@@ -7276,6 +7337,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     } else if (
       field === "milyem" ||
       field === "hasGram" ||
+      field === "iscilikMmCm" ||
       field === "iscilikiMiktari" ||
       field === "iscilikHasGram" ||
       field === "iscilikTutari" ||
@@ -8529,7 +8591,11 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
     const isColPassive = (col: GridColKey, rIdx: number = rowIndex) => {
       if (col !== "urunKodu" && col in effectiveColVisibility && !effectiveColVisibility[col as keyof typeof effectiveColVisibility]) return true;
-      if (col === "urunAdi" || col === "hasGram" || col === "tlTutar" || col === "iscilikHasGram" || col === "hasKuru" || col === "urunKuru") return true;
+      if (col === "urunAdi" || col === "hasGram" || col === "tlTutar" || col === "iscilikHasGram" || col === "iscilikGr" || col === "hasKuru" || col === "urunKuru") return true;
+      if (col === "iscilikMmCm") {
+        const targetR = lines[rIdx];
+        if (!targetR || Number(targetR.iscilikHesaplamaSekli) !== 3) return true;
+      }
       const isKurAllowed = kurDegistirilebilir(kYetkiRef.current);
       if (col === "kur" && !isKurAllowed) return true;
       // Tutar kuru türetir: kur yetkisi yoksa Tutar da kilitli (Döviz'deki gibi; ortak alan denetimi 19.11.2026, #7)
@@ -11254,12 +11320,14 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                   { key: "hasGram", label: "Has" },
                   { key: "tlTutar", label: "TL Tutar" },
                   { key: "iscilikHesaplamaSekli", label: "İşçilik Şekli" },
+                  { key: "iscilikMmCm", label: "İşçilik/M" },
                   { key: "iscilikiMiktari", label: userIscilikGirisSekli === 0 ? "İşçilik/T" : "İşçilik/M" },
                   { key: "iscilikHasGram", label: "İşçilik (Has)" },
                   { key: "iscilikTutari", label: "İşçilik (TL)" },
                   { key: "iscilikKdvOrani", label: "İşçilik KDV (%)" },
                   { key: "iscilikKdvTutari", label: "İşçilik KDV Tutar" },
                   { key: "iscilikToplam", label: "İşçilik Toplam" },
+                  { key: "iscilikGr", label: "İşçilik Gr" },
                   { key: "kur", label: userAltinHesaplamaSekli === 1 ? "Ürün Kuru" : "Has Kuru" },
                   { key: "tutar", label: "Toplam Tutar" },
                 ]}
@@ -11279,12 +11347,14 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                     {effectiveColVisibility.hasGram && <th style={{ width: 85 }} className="text-center">Has</th>}
                     {effectiveColVisibility.tlTutar && <th style={{ width: 95 }} className="text-center">TL Tutar</th>}
                     {effectiveColVisibility.iscilikHesaplamaSekli && <th style={{ width: 85 }} className="text-center">İşçilik şekli</th>}
+                    {effectiveColVisibility.iscilikMmCm && <th style={{ width: 85 }} className="text-center">İşçilik/M</th>}
                     {effectiveColVisibility.iscilikiMiktari && <th style={{ width: 85 }} className="text-center">{userIscilikGirisSekli === 0 ? "İşçilik/T" : "İşçilik/M"}</th>}
                     {effectiveColVisibility.iscilikHasGram && <th style={{ width: 85 }} className="text-center">İşçilik (Has)</th>}
                     {effectiveColVisibility.iscilikTutari && <th style={{ width: 90 }} className="text-center">İşçilik (TL)</th>}
                     {effectiveColVisibility.iscilikKdvOrani && <th style={{ width: 80 }} className="text-center">İşçilik KDV (%)</th>}
                     {effectiveColVisibility.iscilikKdvTutari && <th style={{ width: 95 }} className="text-center">İşçilik KDV Tutar</th>}
                     {effectiveColVisibility.iscilikToplam && <th style={{ width: 95 }} className="text-center">İşçilik Toplam</th>}
+                    {effectiveColVisibility.iscilikGr && <th style={{ width: 85 }} className="text-center">İşçilik Gr</th>}
                     {effectiveColVisibility.kur && (
                       <th style={{ width: 105 }} className="text-center">
                         {userAltinHesaplamaSekli === 1 ? "Ürün Kuru" : "Has Kuru"}
@@ -11649,9 +11719,60 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                               <option value={0}>Gram</option>
                               <option value={1}>Adet</option>
                               <option value={2}>Toplam</option>
+                              <option value={3}>mm/cm</option>
                             </Form.Select>
                           </td>
                         )}
+
+                        {/* İşçilik/M (mm/cm: Milyem + İşçilik/T) */}
+                        {effectiveColVisibility.iscilikMmCm && (() => {
+                          const isMmCmRow = !isParaOrZiynet && Number(row.iscilikHesaplamaSekli) === 3;
+                          const displayMmCm = (() => {
+                            if (!isMmCmRow) return "";
+                            if (row.iscilikMmCm !== undefined && row.iscilikMmCm !== null && row.iscilikMmCm !== "") {
+                              return row.iscilikMmCm;
+                            }
+                            const rm = parseDecimal(row.milyem);
+                            const m1000 = rm > 0 ? (rm > 1 ? rm : rm * 1000) : 0;
+                            const iscV = parseDecimal(row.iscilikiMiktari);
+                            const isc1000 = userIscilikGirisSekli === 0 ? iscV : iscV * 1000;
+                            if (m1000 > 0 && isc1000 > 0) {
+                              const sum = parseFloat((m1000 + isc1000).toFixed(4));
+                              const milyemDecimalMi = rm > 0 && rm <= 1;
+                              return milyemDecimalMi ? (sum / 1000).toFixed(3).replace(".", ",") : sum;
+                            }
+                            return "";
+                          })();
+                          return (
+                            <td>
+                              <Form.Control
+                                ref={(el) => { rowInputRefs.current[`${row.id}_iscilikMmCm`] = el; }}
+                                inputMode="decimal"
+                                data-decimal="true"
+                                size="sm"
+                                readOnly={!isMmCmRow}
+                                tabIndex={!isMmCmRow ? -1 : undefined}
+                                className={`text-end font-monospace ${!isMmCmRow ? "text-muted" : ""}`}
+                                value={displayMmCm}
+                                onChange={(e) => isMmCmRow && updateRow(row.id, "iscilikMmCm", e.target.value)}
+                                onKeyDown={(e) => handleGridKeyDown(e, rowIndex, "iscilikMmCm", row.id)}
+                                onBlur={() => isMmCmRow && normalizeRowOnBlur(row.id, "iscilikMmCm")}
+                                onFocus={handleKalemRowFocus}
+                                style={{
+                                  fontSize: "11px",
+                                  padding: "1px 4px",
+                                  backgroundColor: !isMmCmRow ? "#e9ecef" : undefined,
+                                  cursor: !isMmCmRow ? "not-allowed" : undefined,
+                                }}
+                                title={
+                                  !isMmCmRow
+                                    ? "İşçilik şekli mm/cm seçildiğinde aktif olur"
+                                    : "İşçilik/M (Milyem + İşçilik/T — girilen değerden Milyem düşülerek İşçilik/T hesaplanır)"
+                                }
+                              />
+                            </td>
+                          );
+                        })()}
 
                         {/* İşçilik miktarı */}
                         {effectiveColVisibility.iscilikiMiktari && (
@@ -11825,6 +11946,39 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                           </td>
                         )}
 
+                        {/* İşçilik Gr (İşçilik Has / Milyem, 4 hane) */}
+                        {effectiveColVisibility.iscilikGr && (() => {
+                          const computedGr = (() => {
+                            if (isParaOrZiynet) return "";
+                            const direct = parseDecimal(row.iscilikGr);
+                            if (direct > 0) return direct;
+                            const ih = parseDecimal(row.iscilikHasGram);
+                            const rm = parseDecimal(row.milyem);
+                            const mr = rm > 0 ? (rm > 1 ? rm / 1000 : rm) : 0;
+                            return ih > 0 && mr > 0 ? parseFloat((ih / mr).toFixed(4)) : "";
+                          })();
+                          return (
+                            <td>
+                              <Form.Control
+                                ref={(el) => { rowInputRefs.current[`${row.id}_iscilikGr`] = el; }}
+                                readOnly
+                                tabIndex={-1}
+                                size="sm"
+                                className="text-end font-monospace text-muted"
+                                value={
+                                  computedGr !== ""
+                                    ? Number(computedGr).toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 })
+                                    : ""
+                                }
+                                onFocus={handleKalemRowFocus}
+                                onKeyDown={(e) => handleGridKeyDown(e, rowIndex, "iscilikGr", row.id)}
+                                style={{ fontSize: "11px", padding: "1px 4px", backgroundColor: "#e9ecef", cursor: "not-allowed" }}
+                                title={isParaOrZiynet ? "Döviz ve Ziynet işlemlerinde işçilik uygulanmaz" : "İşçilik Gramı (İşçilik Has / Milyem, 4 hane)"}
+                              />
+                            </td>
+                          );
+                        })()}
+
                         {/* Kur */}
                         {effectiveColVisibility.kur && (
                           <td>
@@ -11970,12 +12124,14 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                     {effectiveColVisibility.hasGram && <td style={{ textAlign: "right" }}>{totalHasGram ? totalHasGram.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 }) : ""}</td>}
                     {effectiveColVisibility.tlTutar && <td style={{ textAlign: "right" }}>{totalTLTutar ? totalTLTutar.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ""}</td>}
                     {effectiveColVisibility.iscilikHesaplamaSekli && <td></td>}
+                    {effectiveColVisibility.iscilikMmCm && <td></td>}
                     {effectiveColVisibility.iscilikiMiktari && <td></td>}
                     {effectiveColVisibility.iscilikHasGram && <td style={{ textAlign: "right" }}>{totalIscilikHasGram ? totalIscilikHasGram.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 }) : ""}</td>}
                     {effectiveColVisibility.iscilikTutari && <td style={{ textAlign: "right" }}>{totalIscilikTutari ? totalIscilikTutari.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ""}</td>}
                     {effectiveColVisibility.iscilikKdvOrani && <td></td>}
                     {effectiveColVisibility.iscilikKdvTutari && <td style={{ textAlign: "right" }}>{totalIscilikKdvTutari ? totalIscilikKdvTutari.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ""}</td>}
                     {effectiveColVisibility.iscilikToplam && <td style={{ textAlign: "right" }}>{totalIscilikToplam ? totalIscilikToplam.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ""}</td>}
+                    {effectiveColVisibility.iscilikGr && <td style={{ textAlign: "right" }}>{totalIscilikGr ? totalIscilikGr.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 }) : ""}</td>}
                     {effectiveColVisibility.kur && <td></td>}
                     {effectiveColVisibility.tutar && (
                       <td style={{ textAlign: "right" }}>

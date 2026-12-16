@@ -38,8 +38,8 @@ export function maliyetYurut<T extends MaliyetHareketi>(hareketler: T[]): (T & {
   });
 }
 
-/** Sarraf fişi ISCILIK_HESAPLAMA_SEKLI: 0 Gram, 1 Adet, 2 Toplam (kaydeden ekran: src/pages/vezne/SarrafFisiPage.tsx satır hesabı ve seçenek listesi) */
-export const ISCILIK_SEKLI: Record<number, string> = { 0: "Gram başına", 1: "Adet başına", 2: "Toplam" };
+/** Sarraf fişi ISCILIK_HESAPLAMA_SEKLI: 0 Gram, 1 Adet, 2 Toplam, 3 mm/cm (kaydeden ekran: src/pages/vezne/SarrafFisiPage.tsx satır hesabı ve seçenek listesi) */
+export const ISCILIK_SEKLI: Record<number, string> = { 0: "Gram başına", 1: "Adet başına", 2: "Toplam", 3: "mm/cm" };
 const PARA_GRUP_SIRASI: Record<ParaGrubu, number> = { doviz: 0, kuyum: 1, ticari: 2 };
 
 /* ------------------------------------------------------------------ Kârlılık (KARLIL1) — saf hesaplar */
