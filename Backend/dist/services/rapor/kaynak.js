@@ -51,14 +51,15 @@ export async function belgeTablolari(pool) {
     CASE WHEN COL_LENGTH('dbo.TODVZ_SARRAF_FISI','IPTAL') IS NULL THEN 0 ELSE 1 END sarrafIptal,
     CASE WHEN COL_LENGTH('dbo.TODVZ_FATURA','IPTAL') IS NULL THEN 0 ELSE 1 END faturaIptal,
     CASE WHEN OBJECT_ID('dbo.TODVZ_FIS_ARBITRAJ','U') IS NULL THEN 0 ELSE 1 END arbitraj,
-    CASE WHEN OBJECT_ID('dbo.LKY_DEVIR_ACILIS','U') IS NULL THEN 0 ELSE 1 END devirAcilis`)).recordset[0] || {};
+    CASE WHEN OBJECT_ID('dbo.LKY_DEVIR_ACILIS','U') IS NULL THEN 0 ELSE 1 END devirAcilis,
+    CASE WHEN OBJECT_ID('dbo.TODVZ_BANKA_HAREKET','U') IS NULL OR OBJECT_ID('dbo.TODVZ_BANKA_HAREKET_SATIRI','U') IS NULL THEN 0 ELSE 1 END bankaHareket`)).recordset[0] || {};
     return { kasa: !!r.kasa, transfer: !!r.transfer, dekont: !!r.dekont, sarraf: !!r.sarraf, odemeCari: !!r.sarraf && !!r.odemeCari, pos: !!r.pos,
         perakende: !!r.perakende, perakendeStok: !!r.perakende && !!r.perakendeStok, ticariSatir: !!r.perakende && !!r.ticariSatir, altinUrun: !!r.altinUrun, altinStok: !!r.altinUrun && !!r.altinStok,
         ozelUrun: !!r.ozelUrun, ozelStok: !!r.ozelUrun && !!r.ozelStok, ayar: !!r.ayar, duzeltme: !!r.duzeltme, fisKaynagi: !!r.perakende && !!r.fisKaynagi,
         fisBankaAciklama: !!r.fisBankaAciklama, sarrafBankaAciklama: !!r.sarrafBankaAciklama, odemeAciklama: !!r.odemeAciklama,
         faturaBankaAciklama: !!r.faturaBankaAciklama, faturaAciklama: !!r.faturaAciklama, dekontOnceki: !!r.dekont && !!r.dekontOnceki, satirSeri: !!r.satirSeri,
         sarrafIptal: !!r.sarraf && !!r.sarrafIptal, faturaIptal: !!r.perakende && !!r.faturaIptal, arbitraj: !!r.arbitraj,
-        devirAcilis: !!r.devirAcilis };
+        devirAcilis: !!r.devirAcilis, bankaHareket: !!r.bankaHareket };
 }
 /**
  * Döviz / sarraf / perakende fişinin işçiliği için uygulamanın işçilik hesabına doğrudan yazdığı kasa hareketi (ör. "Sarraf Fişi İşçilik - Fiş No: …").
@@ -294,7 +295,7 @@ export function vezneHareketleriSql(d, tipFiltresi = false) {
 /** vezneHareketleriSql kolon listesi — CTE tanımında kullanılır */
 export const VEZNE_HAREKET_KOLONLARI = "belgeTipi, belgeId, satirNo, ayak, vezneId, tarih, zaman, paraId, giris, cikis, kur, aciklama, bankaHesabiId, fisTip, belgeNo, unvan, tutar, komisyon, bmv";
 /** Cari hareket evrak tipleri — eski EVRAK_TIPI kodlarıyla aynı */
-export const CARI_EVRAK = { 1: "Virman dekontu", 2: "Döviz fişi (banka)", 3: "Sarraf fişi", 4: "Perakende fişi", 5: "Ticari fiş" };
+export const CARI_EVRAK = { 1: "Virman dekontu", 2: "Döviz fişi (banka)", 3: "Sarraf fişi", 4: "Perakende fişi", 5: "Ticari fiş", 6: "Havale / EFT Alma", 7: "Havale / EFT Gönderme" };
 /**
  * Cari hareketleri: her satır bir cari × para borç / alacak kaydı. Kolonlar: evrakTipi, hareketId, satirNo, cariKartId, tarih, eklemeZamani, vezneId, paraId,
  * hareketTipi (cari hareket için HAREKET_TIPI; belgelerde eski görünümdeki gibi 0), tip (0 borç / 1 alacak), meblag, aciklama, belgeNo.
@@ -343,6 +344,17 @@ export function cariHareketleriSql(d) {
        ${FATURA_ODEME_MIKTARI}, ${faturaAciklama}, RTRIM(ISNULL(F.FATURA_NO,''))
      FROM dbo.TODVZ_FATURA F JOIN dbo.TODVZ_FATURA_ODEME O ON O.FATURA_ID=F.FATURA_ID JOIN dbo.TODVZ_PARA OP ON OP.PARA_ID=O.PARA_ID
      WHERE O.ODEME_ARACI_TURU=1 AND O.CARI_KART_ID IS NOT NULL${faturaIptalsiz(d)}`);
+    // Banka hesap hareketleri (Havale / EFT Alma = 0 -> caride Alacak (1); Havale / EFT Gönderme = 1 -> caride Borç (0))
+    if (d.bankaHareket)
+        parcalar.push(`SELECT CASE WHEN BH.ISLEM_TIPI=0 THEN 6 ELSE 7 END, BH.BANKA_HAREKET_ID, BS.SATIR_NO, BH.CARI_KART_ID, BH.TARIH, BH.EKLEME_ZAMANI, BH.VEZNE_ID, BS.PARA_ID, 1,
+       CASE WHEN BH.ISLEM_TIPI=0 THEN 1 ELSE 0 END, BS.MEBLAG,
+       CASE WHEN NULLIF(RTRIM(ISNULL(BH.ACIKLAMA,'')),'') IS NOT NULL THEN RTRIM(BH.ACIKLAMA)
+         ELSE (CASE WHEN BH.ISLEM_TIPI=0 THEN 'Havale / EFT Alma' ELSE 'Havale / EFT Gönderme' END)
+           + CASE WHEN NULLIF(RTRIM(ISNULL(B.HESAP_ADI,'')),'') IS NOT NULL THEN ' - ' + RTRIM(B.HESAP_ADI) ELSE '' END END,
+       COALESCE(NULLIF(RTRIM(BH.BELGE_NO),''), 'BH-' + CAST(BH.BANKA_HAREKET_ID AS varchar(20)))
+     FROM dbo.TODVZ_BANKA_HAREKET BH JOIN dbo.TODVZ_BANKA_HAREKET_SATIRI BS ON BS.BANKA_HAREKET_ID=BH.BANKA_HAREKET_ID
+     LEFT JOIN dbo.TODVZ_BANKA B ON B.BANKA_ID=BH.BANKA_ID
+     WHERE ISNULL(BH.IPTAL,0)=0 AND BH.ISLEM_TIPI IN (0,1) AND ISNULL(BH.CARI_KART_ID,0)>0`);
     return parcalar.join("\n     UNION ALL\n     ");
 }
 export const CARI_HAREKET_KOLONLARI = "evrakTipi, hareketId, satirNo, cariKartId, tarih, eklemeZamani, vezneId, paraId, hareketTipi, tip, meblag, aciklama, belgeNo";

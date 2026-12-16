@@ -195,10 +195,10 @@ export const CariHareketListPage: React.FC = () => {
       setError(`Bu kayıt işlem gösterme sınırınızın (son ${kYetki.gosterimGunu} gün) dışında; silinemez.`);
       return;
     }
-    // Sarraf / döviz / perakende / ticari / restoran fişinden gelen satırın numarası fişin numarasıdır; cari hareket silme ucu aynı numaralı başka bir cari hareketi siler
-    if (item.hareketTipi >= 10 && item.hareketTipi <= 14) {
-      const belge = ({ 10: "sarraf fişinden", 11: "döviz fişinden", 12: "perakende fişinden", 13: "ticari satış fişinden", 14: "restoran fişinden" } as Record<number, string>)[item.hareketTipi];
-      setError(`Bu satır ${belge} geliyor; silmek için fişi kendi ekranında açıp oradan silin.`);
+    // Sarraf / döviz / perakende / ticari / restoran fişinden veya banka hareketinden gelen satırın numarası ilgili belgenin numarasıdır
+    if (item.hareketTipi >= 10 && item.hareketTipi <= 15) {
+      const belge = ({ 10: "sarraf fişinden", 11: "döviz fişinden", 12: "perakende fişinden", 13: "ticari satış fişinden", 14: "restoran fişinden", 15: "banka hesap hareketinden" } as Record<number, string>)[item.hareketTipi];
+      setError(`Bu satır ${belge} geliyor; silmek/iptal etmek için ilgili ekranda açıp oradan işlem yapın.`);
       return;
     }
     setItemToDelete(item);
@@ -224,6 +224,7 @@ export const CariHareketListPage: React.FC = () => {
     if (item.hareketTipi === 12) return `/vezne/perakende-fisi-duzeltme?id=${item.id}`;
     // Ticari / Restoran fişi Ticari Satış Fişi Düzeltme'de açılır; iade fişi Satış İadesi ekranında (Ticari Satış Listesi ile aynı)
     if (item.hareketTipi === 13 || item.hareketTipi === 14) return item.tip === 1 ? `/ticari/iade-fisi?iade=${item.id}` : `/ticari/satis-fisi-duzeltme?id=${item.id}`;
+    if (item.hareketTipi === 15) return `/banka/hareketler`;
     return `/cari/hareket-duzeltme?id=${item.id}`;
   };
   // Düzeltme ekranı lisansta / kullanıcı yetkisinde kapalıysa satır yalnız listelenir, açılmaz (örn. yalnız Restoran lisansında
@@ -449,6 +450,7 @@ export const CariHareketListPage: React.FC = () => {
                 {ozellik.perakende && <option value="12">12 - Perakende Faturası</option>}
                 {ozellik.ticari && <option value="13">13 - Ticari Satış Fişi</option>}
                 {restoranAcik && <option value="14">14 - Restoran Fişi</option>}
+                <option value="15">15 - Banka Hareketi</option>
               </Form.Select>
             </Col>
 
@@ -664,6 +666,7 @@ export const CariHareketListPage: React.FC = () => {
                     const isFatura = item.hareketTipi === 12;
                     const isTicari = item.hareketTipi === 13;
                     const isRestoran = item.hareketTipi === 14;
+                    const isBanka = item.hareketTipi === 15;
                     const islemRengi = item.bilgi ? "secondary" : item.tip === 0 ? "danger" : "success";
 
                     return (
@@ -703,6 +706,8 @@ export const CariHareketListPage: React.FC = () => {
                                   ? "success-subtle"
                                   : isRestoran
                                   ? "danger-subtle"
+                                  : isBanka
+                                  ? "secondary-subtle"
                                   : "light"
                               }
                               className={`border px-2 py-1 ${
@@ -716,6 +721,8 @@ export const CariHareketListPage: React.FC = () => {
                                   ? "text-success-emphasis border-success-subtle"
                                   : isRestoran
                                   ? "text-danger-emphasis border-danger-subtle"
+                                  : isBanka
+                                  ? "text-secondary-emphasis border-secondary-subtle"
                                   : "text-dark"
                               }`}
                             >

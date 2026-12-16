@@ -57,6 +57,9 @@ export interface BankaHareketItem {
   bankaHesapNo?: string;
   bankaHesapAdi?: string;
   bankaIban?: string;
+  hedefBankaId?: number | null;
+  hedefBankaHesapNo?: string | null;
+  hedefBankaHesapAdi?: string | null;
   cariKartId?: number | null;
   cariKod?: string | null;
   cariUnvan?: string | null;
@@ -86,6 +89,7 @@ export interface SaveBankaHareketPayload {
   bankaId: number;
   bankaHesapNo?: string;
   bankaHesapAdi?: string;
+  hedefBankaId?: number | null;
   cariKartId?: number | null;
   vezneId?: number | null;
   tarih: string;

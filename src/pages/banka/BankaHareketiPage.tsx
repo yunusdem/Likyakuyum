@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useKullaniciYetkisi } from "../../hooks/useKullaniciYetkisi";
 import { fisGunu, yerelGun } from "../../utils/fisTarihi";
+import { getCalismaTarihi, useCalismaTarihi } from "../../services/calismaTarihiService";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Container, Row, Col, Card, Form, Button, Badge, Alert, Modal, InputGroup } from "react-bootstrap";
 import {
@@ -20,7 +21,7 @@ import {
   BankaHesapItem,
 } from "../../services/bankaService";
 import { CariService } from "../../services/cariService";
-import { onlyDecimal, onlyDigits, blockNonNumericKeys } from "../../utils/numericInput";
+import { onlyDecimal, onlyDigits, blockNonNumericKeys, parseDecimal, formatTutar } from "../../utils/numericInput";
 import useERPAutoFocus from "../../hooks/useERPAutoFocus";
 
 // Varsayılan Standart Bankalar (DovizFisiPage eşleniği)
@@ -43,7 +44,7 @@ const DEFAULT_BANKALAR = [
 ];
 
 const ISLEM_TIPLERI = [
-  { value: 0, label: "0- Havale Alma" },
+  { value: 0, label: "0- Havale / EFT Alma" },
   { value: 1, label: "1- Havale / EFT Gönderme" },
   { value: 4, label: "4- Virman" },
 ];
@@ -60,16 +61,30 @@ export const BankaHareketiPage: React.FC = () => {
   const [hesapNo, setHesapNo] = useState<string>("");
   const [hesapAdi, setHesapAdi] = useState<string>("");
   const [bankaId, setBankaId] = useState<number | null>(null);
+  const [hedefBankaId, setHedefBankaId] = useState<number | null>(null);
+  const [hedefHesapNo, setHedefHesapNo] = useState<string>("");
+  const [hedefHesapAdi, setHedefHesapAdi] = useState<string>("");
+  const [bankaLookupTarget, setBankaLookupTarget] = useState<"kaynak" | "hedef">("kaynak");
+  const isVirman = islemTipi === 4;
   const [cariAdi, setCariAdi] = useState<string>("");
   const [cariKartId, setCariKartId] = useState<number | null>(null);
-  const [tarih, setTarih] = useState<string>(() => yerelGun());
+  const calismaTarihi = useCalismaTarihi();
+  const [tarih, setTarih] = useState<string>(() => getCalismaTarihi().tarih);
   const [aciklama, setAciklama] = useState<string>("");
   const [meblag, setMeblag] = useState<string>("");
+
+  useEffect(() => {
+    if (!hareketId && calismaTarihi.tarih) {
+      setTarih(calismaTarihi.tarih);
+    }
+  }, [calismaTarihi.tarih, hareketId]);
 
   // ─── Input Refs (Enter İle Gezinme) ─────────────────────────────────────────
   const islemTipiRef = useRef<HTMLSelectElement | null>(null);
   const hesapNoRef = useRef<HTMLInputElement | null>(null);
   const hesapAdiRef = useRef<HTMLInputElement | null>(null);
+  const hedefHesapNoRef = useRef<HTMLInputElement | null>(null);
+  const hedefHesapAdiRef = useRef<HTMLInputElement | null>(null);
   const cariAdiRef = useRef<HTMLInputElement | null>(null);
   const tarihRef = useRef<HTMLInputElement | null>(null);
   const meblagRef = useRef<HTMLInputElement | null>(null);
@@ -87,6 +102,7 @@ export const BankaHareketiPage: React.FC = () => {
   const bankaFisleri = useMemo(() => hareketList.filter((h) => !h.kaynak), [hareketList]);
   const navigate = useNavigate();
   const [isSaving, setIsSaving] = useState(false);
+  const isSavingRef = useRef(false);
   const [notification, setNotification] = useState<{ type: "success" | "danger" | "warning"; message: string } | null>(null);
 
   // Canlı Tarih & Saat
@@ -187,13 +203,16 @@ export const BankaHareketiPage: React.FC = () => {
     setBankaId(h.bankaId);
     setHesapNo(h.bankaHesapNo || "");
     setHesapAdi(h.bankaHesapAdi || "");
-    setCariKartId(h.cariKartId || null);
-    setCariAdi(h.cariUnvan || "");
+    setHedefBankaId(h.hedefBankaId || null);
+    setHedefHesapNo(h.hedefBankaHesapNo || "");
+    setHedefHesapAdi(h.hedefBankaHesapAdi || "");
+    setCariKartId(h.islemTipi === 4 ? null : (h.cariKartId || null));
+    setCariAdi(h.islemTipi === 4 ? "" : (h.cariUnvan || ""));
     setTarih(h.tarih ? h.tarih.split("T")[0] : yerelGun());
     setAciklama(h.aciklama || "");
 
     const tutar = Number(h.toplamMeblag || h.satirlar?.[0]?.meblag || 0);
-    setMeblag(tutar > 0 ? String(tutar) : "");
+    setMeblag(tutar > 0 ? formatTutar(tutar, 2) : "");
   }, []);
 
   // ─── Formu Tamamen Temizle (F4 / Yeni Butonu) ──────────────────────────────
@@ -203,9 +222,12 @@ export const BankaHareketiPage: React.FC = () => {
     setHesapNo("");
     setHesapAdi("");
     setBankaId(null);
+    setHedefHesapNo("");
+    setHedefHesapAdi("");
+    setHedefBankaId(null);
     setCariAdi("");
     setCariKartId(null);
-    setTarih(yerelGun());
+    setTarih(getCalismaTarihi().tarih);
     setAciklama("");
     setMeblag("");
     hesapNoRef.current?.focus();
@@ -233,19 +255,27 @@ export const BankaHareketiPage: React.FC = () => {
 
   // ─── Kaydet / Güncelle ─────────────────────────────────────────────────────
   const handleSave = async () => {
+    if (isSavingRef.current) return;
     if (!bankaId && !hesapNo.trim()) {
-      showNotif("warning", "Lütfen bir banka hesabı seçiniz.");
+      showNotif("warning", isVirman ? "Lütfen 1. banka hesabını seçiniz." : "Lütfen bir banka hesabı seçiniz.");
       hesapNoRef.current?.focus();
       return;
     }
 
-    const numMeblag = parseFloat(String(meblag).replace(",", "."));
+    if (isVirman && !hedefBankaId && !hedefHesapNo.trim()) {
+      showNotif("warning", "Lütfen 2. banka hesabını seçiniz.");
+      hedefHesapNoRef.current?.focus();
+      return;
+    }
+
+    const numMeblag = parseDecimal(meblag);
     if (isNaN(numMeblag) || numMeblag <= 0) {
       showNotif("warning", "Lütfen geçerli bir meblağ giriniz.");
       meblagRef.current?.focus();
       return;
     }
 
+    isSavingRef.current = true;
     setIsSaving(true);
     try {
       let effectiveBankaId = bankaId;
@@ -260,14 +290,41 @@ export const BankaHareketiPage: React.FC = () => {
         effectiveBankaId = bankaList[0]?.bankaId || bankaList[0]?.id || 1;
       }
 
+      let effectiveHedefBankaId: number | null = null;
+      if (isVirman) {
+        effectiveHedefBankaId = hedefBankaId;
+        if (!effectiveHedefBankaId) {
+          const foundHedef = bankaList.find(
+            (b) => String(b.kod || "").trim() === hedefHesapNo.trim() || String(b.hesapNo || "").trim() === hedefHesapNo.trim()
+          );
+          if (foundHedef) effectiveHedefBankaId = foundHedef.bankaId || foundHedef.id;
+        }
+        if (!effectiveHedefBankaId) {
+          showNotif("warning", "Lütfen geçerli bir 2. banka hesabı seçiniz.");
+          hedefHesapNoRef.current?.focus();
+          return;
+        }
+        if (Number(effectiveHedefBankaId) === Number(effectiveBankaId)) {
+          showNotif("warning", "Virman için 1. ve 2. banka hesabı farklı olmalıdır.");
+          hedefHesapNoRef.current?.focus();
+          return;
+        }
+      }
+
+      const ct = getCalismaTarihi();
+      const gun = fisGunu(tarih, !hareketId, tarihYetkisi);
+      const saatStr = (ct.saat || "").trim().slice(0, 5);
+      const tarihSaat = saatStr ? `${gun} ${saatStr}:00` : gun;
+
       const payload: SaveBankaHareketPayload = {
         bankaHareketId: hareketId,
         islemTipi,
         bankaId: effectiveBankaId,
         bankaHesapNo: hesapNo.trim() || undefined,
         bankaHesapAdi: hesapAdi.trim() || undefined,
-        cariKartId: cariKartId || null,
-        tarih: fisGunu(tarih, !hareketId, tarihYetkisi),
+        hedefBankaId: isVirman ? effectiveHedefBankaId : null,
+        cariKartId: isVirman ? null : (cariKartId || null),
+        tarih: tarihSaat,
         aciklama: aciklama.trim() || null,
         meblag: numMeblag,
         paraId: 1, // TL
@@ -284,14 +341,17 @@ export const BankaHareketiPage: React.FC = () => {
         ],
       };
 
-      const saved = await BankaService.saveHareket(payload);
+      const isUpdate = Boolean(hareketId);
+      await BankaService.saveHareket(payload);
       handleNew();
+      showNotif("success", isUpdate ? "Banka hareketi güncellendi." : "Banka hareketi başarıyla kaydedildi.");
 
       const updatedList = await BankaService.getHareketler({ fisSatirlari: true });
       setHareketList(updatedList);
     } catch (err: any) {
       showNotif("danger", err?.message || "Banka hareketi kaydedilemedi.");
     } finally {
+      isSavingRef.current = false;
       setIsSaving(false);
     }
   };
@@ -342,6 +402,7 @@ export const BankaHareketiPage: React.FC = () => {
       e.preventDefault();
       const val = hesapNo.trim().toLowerCase();
       if (!val) {
+        setBankaLookupTarget("kaynak");
         setBankaInitialSearch("");
         setShowBankaLookup(true);
         return;
@@ -358,13 +419,15 @@ export const BankaHareketiPage: React.FC = () => {
         setBankaId(selected.bankaId || selected.id);
         setHesapNo(selected.hesapNo || selected.kod || "");
         setHesapAdi(selected.ad || selected.unvan || selected.bankaAdi || "");
-        cariAdiRef.current?.focus();
+        (isVirman ? hedefHesapNoRef : cariAdiRef).current?.focus();
       } else {
+        setBankaLookupTarget("kaynak");
         setBankaInitialSearch(hesapNo.trim());
         setShowBankaLookup(true);
       }
     } else if (e.key === "F4") {
       e.preventDefault();
+      setBankaLookupTarget("kaynak");
       setBankaInitialSearch(hesapNo.trim());
       setShowBankaLookup(true);
     } else if (e.key === "ArrowUp") {
@@ -395,13 +458,15 @@ export const BankaHareketiPage: React.FC = () => {
         setBankaId(selected.bankaId || selected.id);
         setHesapNo(selected.hesapNo || selected.kod || "");
         setHesapAdi(selected.ad || selected.unvan || selected.bankaAdi || "");
-        cariAdiRef.current?.focus();
+        (isVirman ? hedefHesapNoRef : cariAdiRef).current?.focus();
       } else {
+        setBankaLookupTarget("kaynak");
         setBankaInitialSearch(hesapAdi.trim());
         setShowBankaLookup(true);
       }
     } else if (e.key === "F4") {
       e.preventDefault();
+      setBankaLookupTarget("kaynak");
       setBankaInitialSearch(hesapAdi.trim());
       setShowBankaLookup(true);
     } else if (e.key === "ArrowUp") {
@@ -409,7 +474,70 @@ export const BankaHareketiPage: React.FC = () => {
       hesapNoRef.current?.focus();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      cariAdiRef.current?.focus();
+      (isVirman ? hedefHesapNoRef : cariAdiRef).current?.focus();
+    }
+  };
+
+  const handleHedefHesapNoKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter" || e.key === "F4") {
+      e.preventDefault();
+      const val = hedefHesapNo.trim().toLowerCase();
+      if (e.key === "Enter" && val) {
+        const matches = bankaList.filter((b) => {
+          const k = String(b.kod || "").toLowerCase();
+          const hn = String(b.hesapNo || "").toLowerCase();
+          const ad = String(b.ad || b.unvan || b.bankaAdi || "").toLowerCase();
+          return k.includes(val) || hn.includes(val) || ad.includes(val);
+        });
+        if (matches.length === 1) {
+          const selected = matches[0];
+          setHedefBankaId(selected.bankaId || selected.id);
+          setHedefHesapNo(selected.hesapNo || selected.kod || "");
+          setHedefHesapAdi(selected.ad || selected.unvan || selected.bankaAdi || "");
+          tarihRef.current?.focus();
+          return;
+        }
+      }
+      setBankaLookupTarget("hedef");
+      setBankaInitialSearch(hedefHesapNo.trim());
+      setShowBankaLookup(true);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      hesapAdiRef.current?.focus();
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      hedefHesapAdiRef.current?.focus();
+    }
+  };
+
+  const handleHedefHesapAdiKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter" || e.key === "F4") {
+      e.preventDefault();
+      const val = hedefHesapAdi.trim().toLowerCase();
+      if (e.key === "Enter" && val) {
+        const matches = bankaList.filter((b) => {
+          const ad = String(b.ad || b.unvan || b.bankaAdi || "").toLowerCase();
+          const k = String(b.kod || "").toLowerCase();
+          return ad.includes(val) || k.includes(val);
+        });
+        if (matches.length === 1) {
+          const selected = matches[0];
+          setHedefBankaId(selected.bankaId || selected.id);
+          setHedefHesapNo(selected.hesapNo || selected.kod || "");
+          setHedefHesapAdi(selected.ad || selected.unvan || selected.bankaAdi || "");
+          tarihRef.current?.focus();
+          return;
+        }
+      }
+      setBankaLookupTarget("hedef");
+      setBankaInitialSearch(hedefHesapAdi.trim());
+      setShowBankaLookup(true);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      hedefHesapNoRef.current?.focus();
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      tarihRef.current?.focus();
     }
   };
 
@@ -580,9 +708,11 @@ export const BankaHareketiPage: React.FC = () => {
     <div className="banka-hareketi-page w-100 pb-3" style={{ overflowX: "hidden" }}>
       {/* ─── 1. ÜST ERP AKSİYON ŞERİDİ (Banka Hesap Kartları İle Birebir Aynı) ── */}
       <ERPToolbar
-        pageTitle="D- Banka Hesap Hareketleri"
+        pageTitle="K- Banka Hesap Hareketleri"
         hideSearch={false}
         hideDelete={false}
+        disableShortcuts={true}
+        saveDisabled={isSaving}
         onSave={handleSave}
         onDelete={() => {
           if (hareketId) setShowDeleteConfirm(true);
@@ -643,7 +773,18 @@ export const BankaHareketiPage: React.FC = () => {
                       ref={islemTipiRef}
                       size="sm"
                       value={islemTipi}
-                      onChange={(e) => setIslemTipi(Number(e.target.value))}
+                      onChange={(e) => {
+                        const nextTip = Number(e.target.value);
+                        setIslemTipi(nextTip);
+                        if (nextTip === 4) {
+                          setCariKartId(null);
+                          setCariAdi("");
+                        } else {
+                          setHedefBankaId(null);
+                          setHedefHesapNo("");
+                          setHedefHesapAdi("");
+                        }
+                      }}
                       onKeyDown={(e) => handleInputKeyDown(e, hesapNoRef, undefined)}
                       className="fw-semibold bg-white text-dark shadow-none"
                     >
@@ -657,10 +798,10 @@ export const BankaHareketiPage: React.FC = () => {
                 </Col>
               </Form.Group>
 
-              {/* Hesap No */}
+              {/* Hesap No / 1. Banka No */}
               <Form.Group as={Row} className="mb-2 align-items-center g-2">
                 <Form.Label column style={{ width: "105px", flex: "0 0 105px", maxWidth: "105px" }} className="small fw-bold text-secondary text-start text-nowrap">
-                  Hesap No <span className="text-danger">*</span> :
+                  {isVirman ? "1. Banka No" : "Hesap No"} <span className="text-danger">*</span> :
                 </Form.Label>
                 <Col>
                   <div style={{ maxWidth: "260px" }}>
@@ -677,10 +818,11 @@ export const BankaHareketiPage: React.FC = () => {
                       <Button
                         variant="outline-primary"
                         onClick={() => {
+                          setBankaLookupTarget("kaynak");
                           setBankaInitialSearch(hesapNo.trim());
                           setShowBankaLookup(true);
                         }}
-                        title="Banka Hesabı Seçimi (TODVZ_BANKA_HESABI) (F4)"
+                        title="Banka Hesabı Seçimi (F4)"
                       >
                         <IconBinoculars size={15} />
                       </Button>
@@ -689,10 +831,10 @@ export const BankaHareketiPage: React.FC = () => {
                 </Col>
               </Form.Group>
 
-              {/* Hesap Adı */}
+              {/* Hesap Adı / 1. Banka Adı */}
               <Form.Group as={Row} className="mb-2 align-items-center g-2">
                 <Form.Label column style={{ width: "105px", flex: "0 0 105px", maxWidth: "105px" }} className="small fw-bold text-secondary text-start text-nowrap">
-                  Hesap Adı <span className="text-danger">*</span> :
+                  {isVirman ? "1. Banka Adı" : "Hesap Adı"} <span className="text-danger">*</span> :
                 </Form.Label>
                 <Col>
                   <div style={{ maxWidth: "260px" }}>
@@ -709,10 +851,11 @@ export const BankaHareketiPage: React.FC = () => {
                       <Button
                         variant="outline-primary"
                         onClick={() => {
+                          setBankaLookupTarget("kaynak");
                           setBankaInitialSearch(hesapAdi.trim());
                           setShowBankaLookup(true);
                         }}
-                        title="Banka Hesabı Seçimi (TODVZ_BANKA_HESABI) (F4)"
+                        title="Banka Hesabı Seçimi (F4)"
                       >
                         <IconBinoculars size={15} />
                       </Button>
@@ -721,40 +864,113 @@ export const BankaHareketiPage: React.FC = () => {
                 </Col>
               </Form.Group>
 
-              {/* Cari Adı */}
-              <Form.Group as={Row} className="mb-2 align-items-center g-2">
-                <Form.Label column style={{ width: "105px", flex: "0 0 105px", maxWidth: "105px" }} className="small fw-bold text-secondary text-start text-nowrap">
-                  Cari Adı :
-                </Form.Label>
-                <Col>
-                  <div style={{ maxWidth: "260px" }}>
-                    <InputGroup size="sm">
-                      <Form.Control
-                        ref={cariAdiRef}
-                        type="text"
-                        size="sm"
-                        value={cariAdi}
-                        onChange={(e) => {
-                          setCariAdi(e.target.value);
-                          if (!e.target.value.trim()) setCariKartId(null);
-                        }}
-                        onKeyDown={handleCariAdiKeyDown}
-                        className="fw-semibold shadow-none"
-                      />
-                      <Button
-                        variant="outline-primary"
-                        onClick={() => {
-                          setCariInitialSearch(cariAdi.trim());
-                          setShowCariLookup(true);
-                        }}
-                        title="Cari Kart Seçimi (TODVZ_CARI_KART) (F4)"
-                      >
-                        <IconBinoculars size={15} />
-                      </Button>
-                    </InputGroup>
-                  </div>
-                </Col>
-              </Form.Group>
+              {/* Virman ise: 2. Banka (Cari seçilmez); değilse: Cari Adı */}
+              {isVirman ? (
+                <>
+                  <Form.Group as={Row} className="mb-2 align-items-center g-2">
+                    <Form.Label column style={{ width: "105px", flex: "0 0 105px", maxWidth: "105px" }} className="small fw-bold text-secondary text-start text-nowrap">
+                      2. Banka No <span className="text-danger">*</span> :
+                    </Form.Label>
+                    <Col>
+                      <div style={{ maxWidth: "260px" }}>
+                        <InputGroup size="sm">
+                          <Form.Control
+                            ref={hedefHesapNoRef}
+                            type="text"
+                            size="sm"
+                            value={hedefHesapNo}
+                            onChange={(e) => {
+                              setHedefHesapNo(e.target.value);
+                              if (!e.target.value.trim()) setHedefBankaId(null);
+                            }}
+                            onKeyDown={handleHedefHesapNoKeyDown}
+                            className="fw-bold text-success font-monospace shadow-none"
+                          />
+                          <Button
+                            variant="outline-success"
+                            onClick={() => {
+                              setBankaLookupTarget("hedef");
+                              setBankaInitialSearch(hedefHesapNo.trim());
+                              setShowBankaLookup(true);
+                            }}
+                            title="2. Banka Hesabı Seçimi (F4)"
+                          >
+                            <IconBinoculars size={15} />
+                          </Button>
+                        </InputGroup>
+                      </div>
+                    </Col>
+                  </Form.Group>
+                  <Form.Group as={Row} className="mb-2 align-items-center g-2">
+                    <Form.Label column style={{ width: "105px", flex: "0 0 105px", maxWidth: "105px" }} className="small fw-bold text-secondary text-start text-nowrap">
+                      2. Banka Adı <span className="text-danger">*</span> :
+                    </Form.Label>
+                    <Col>
+                      <div style={{ maxWidth: "260px" }}>
+                        <InputGroup size="sm">
+                          <Form.Control
+                            ref={hedefHesapAdiRef}
+                            type="text"
+                            size="sm"
+                            value={hedefHesapAdi}
+                            onChange={(e) => {
+                              setHedefHesapAdi(e.target.value);
+                              if (!e.target.value.trim()) setHedefBankaId(null);
+                            }}
+                            onKeyDown={handleHedefHesapAdiKeyDown}
+                            className="fw-semibold shadow-none"
+                          />
+                          <Button
+                            variant="outline-success"
+                            onClick={() => {
+                              setBankaLookupTarget("hedef");
+                              setBankaInitialSearch(hedefHesapAdi.trim());
+                              setShowBankaLookup(true);
+                            }}
+                            title="2. Banka Hesabı Seçimi (F4)"
+                          >
+                            <IconBinoculars size={15} />
+                          </Button>
+                        </InputGroup>
+                      </div>
+                    </Col>
+                  </Form.Group>
+                </>
+              ) : (
+                <Form.Group as={Row} className="mb-2 align-items-center g-2">
+                  <Form.Label column style={{ width: "105px", flex: "0 0 105px", maxWidth: "105px" }} className="small fw-bold text-secondary text-start text-nowrap">
+                    Cari Adı :
+                  </Form.Label>
+                  <Col>
+                    <div style={{ maxWidth: "260px" }}>
+                      <InputGroup size="sm">
+                        <Form.Control
+                          ref={cariAdiRef}
+                          type="text"
+                          size="sm"
+                          value={cariAdi}
+                          onChange={(e) => {
+                            setCariAdi(e.target.value);
+                            if (!e.target.value.trim()) setCariKartId(null);
+                          }}
+                          onKeyDown={handleCariAdiKeyDown}
+                          className="fw-semibold shadow-none"
+                        />
+                        <Button
+                          variant="outline-primary"
+                          onClick={() => {
+                            setCariInitialSearch(cariAdi.trim());
+                            setShowCariLookup(true);
+                          }}
+                          title="Cari Kart Seçimi (F4)"
+                        >
+                          <IconBinoculars size={15} />
+                        </Button>
+                      </InputGroup>
+                    </div>
+                  </Col>
+                </Form.Group>
+              )}
             </Col>
 
             {/* ─── SAĞ SÜTUN ──────────────────────────────────────────────── */}
@@ -791,15 +1007,63 @@ export const BankaHareketiPage: React.FC = () => {
                     <InputGroup size="sm">
                       <Form.Control
                         ref={meblagRef}
-                        type="number"
+                        type="text"
                         inputMode="decimal"
                         data-decimal="true"
-                        step="0.01"
                         size="sm"
                         value={meblag}
-                        onChange={(e) => setMeblag(onlyDecimal(e.target.value))}
+                        onFocus={(e) => {
+                          const el = e.currentTarget;
+                          const prevVal = el.value;
+                          const selStart = el.selectionStart;
+                          const selEnd = el.selectionEnd;
+                          const rawStr = prevVal.replace(/\./g, "");
+                          if (rawStr !== prevVal) {
+                            setMeblag(rawStr);
+                            if (selStart !== null && selEnd !== null) {
+                              const dotsBeforeStart = (prevVal.slice(0, selStart).match(/\./g) || []).length;
+                              const dotsBeforeEnd = (prevVal.slice(0, selEnd).match(/\./g) || []).length;
+                              const nextStart = Math.max(0, selStart - dotsBeforeStart);
+                              const nextEnd = Math.max(0, selEnd - dotsBeforeEnd);
+                              requestAnimationFrame(() => {
+                                if (document.activeElement === el) {
+                                  el.setSelectionRange(nextStart, nextEnd);
+                                }
+                              });
+                            }
+                          }
+                        }}
+                        onChange={(e) => {
+                          let s = String(e.target.value ?? "").replace(/[^0-9,]/g, "");
+                          const firstComma = s.indexOf(",");
+                          if (firstComma !== -1) {
+                            s = s.slice(0, firstComma + 1) + s.slice(firstComma + 1).replace(/,/g, "");
+                          }
+                          if (s.length > 1 && s.startsWith("0") && !s.startsWith("0,")) {
+                            s = s.replace(/^0+/, "") || "0";
+                          }
+                          setMeblag(s);
+                        }}
+                        onBlur={() => {
+                          const val = meblag.trim();
+                          if (val !== "") {
+                            const num = parseDecimal(val);
+                            if (!isNaN(num) && num > 0) {
+                              setMeblag(formatTutar(num, 2));
+                            }
+                          }
+                        }}
                         onKeyDown={(e) => {
                           blockNonNumericKeys(e, true);
+                          if (e.key === "Enter") {
+                            const val = meblag.trim();
+                            if (val !== "") {
+                              const num = parseDecimal(val);
+                              if (!isNaN(num) && num > 0) {
+                                setMeblag(formatTutar(num, 2));
+                              }
+                            }
+                          }
                           handleInputKeyDown(e, aciklamaRef, tarihRef);
                         }}
                         className="text-end fw-bold font-monospace shadow-none"
@@ -847,7 +1111,7 @@ export const BankaHareketiPage: React.FC = () => {
       {/* 1. Banka Hesabı Seçimi (DovizFisiPage ile Birebir Aynı) */}
       <LookupModal<any>
         show={showBankaLookup}
-        title="Banka Hesabı Seçimi (TODVZ_BANKA_HESABI) (F4)"
+        title="Banka Hesabı Seçimi (F4)"
         initialSearchTerm={bankaInitialSearch}
         columns={bankaLookupColumns}
         items={bankaList}
@@ -864,11 +1128,19 @@ export const BankaHareketiPage: React.FC = () => {
           );
         }}
         onSelect={(selected: any) => {
-          setBankaId(selected.bankaId || selected.id);
-          setHesapNo(selected.hesapNo || selected.kod || "");
-          setHesapAdi(selected.ad || selected.unvan || selected.bankaAdi || "");
-          setShowBankaLookup(false);
-          cariAdiRef.current?.focus();
+          if (bankaLookupTarget === "hedef") {
+            setHedefBankaId(selected.bankaId || selected.id);
+            setHedefHesapNo(selected.hesapNo || selected.kod || "");
+            setHedefHesapAdi(selected.ad || selected.unvan || selected.bankaAdi || "");
+            setShowBankaLookup(false);
+            tarihRef.current?.focus();
+          } else {
+            setBankaId(selected.bankaId || selected.id);
+            setHesapNo(selected.hesapNo || selected.kod || "");
+            setHesapAdi(selected.ad || selected.unvan || selected.bankaAdi || "");
+            setShowBankaLookup(false);
+            (isVirman ? hedefHesapNoRef : cariAdiRef).current?.focus();
+          }
         }}
         onHide={() => setShowBankaLookup(false)}
       />
@@ -876,7 +1148,7 @@ export const BankaHareketiPage: React.FC = () => {
       {/* 2. Cari Kart Seçimi (TODVZ_CARI_KART) */}
       <LookupModal<any>
         show={showCariLookup}
-        title="Cari Kart Seçimi (TODVZ_CARI_KART) (F4)"
+        title="Cari Kart Seçimi (F4)"
         initialSearchTerm={cariInitialSearch}
         columns={cariLookupColumns}
         items={cariList}

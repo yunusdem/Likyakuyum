@@ -589,7 +589,7 @@ export const BankaHesapKartiPage: React.FC<BankaHesapKartiPageProps> = ({
                           setBankNameSearchTerm(bankaAdiText.trim());
                           setShowBankNameModal(true);
                         }}
-                        title="Banka Seçimi (TODVZ_CARI_KART) (F4)"
+                        title="Banka Seçimi (F4)"
                       >
                         <IconBinoculars size={15} />
                       </Button>
@@ -729,7 +729,7 @@ export const BankaHesapKartiPage: React.FC<BankaHesapKartiPageProps> = ({
       {/* Banka Seçimi LookupModal (TODVZ_CARI_KART) */}
       <LookupModal<any>
         show={showBankNameModal}
-        title="Banka / Cari Seçimi (TODVZ_CARI_KART)"
+        title="Banka / Cari Seçimi"
         selectOnDoubleClick={true}
         initialSearchTerm={bankNameSearchTerm}
         columns={bankNameLookupColumns}

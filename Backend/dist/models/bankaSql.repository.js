@@ -76,6 +76,11 @@ export class BankaSqlRepository {
             CONSTRAINT [PK_TODVZ_BANKA_HAREKET_SATIRI] PRIMARY KEY CLUSTERED ([BANKA_HAREKET_ID] ASC, [SATIR_NO] ASC)
           );
         END;
+
+        IF COL_LENGTH('dbo.TODVZ_BANKA_HAREKET', 'HEDEF_BANKA_ID') IS NULL
+        BEGIN
+          ALTER TABLE [dbo].[TODVZ_BANKA_HAREKET] ADD [HEDEF_BANKA_ID] INT NULL;
+        END;
       `);
         }
         catch (err) {
@@ -122,7 +127,7 @@ export class BankaSqlRepository {
           SELECT SUM(s.TUTAR_TL)
           FROM TODVZ_BANKA_HAREKET h
           JOIN TODVZ_BANKA_HAREKET_SATIRI s ON s.BANKA_HAREKET_ID = h.BANKA_HAREKET_ID
-          WHERE h.BANKA_ID = b.BANKA_ID AND h.IPTAL = 0 AND h.ISLEM_TIPI IN (0, 2)
+          WHERE h.IPTAL = 0 AND ((h.BANKA_ID = b.BANKA_ID AND h.ISLEM_TIPI IN (0, 2)) OR (h.HEDEF_BANKA_ID = b.BANKA_ID AND h.ISLEM_TIPI = 4))
         ), 0) + ${sarrafBanka(1)} + ISNULL((
           SELECT SUM(fo.TUTAR)
           FROM TODVZ_FATURA_ODEME fo
@@ -133,7 +138,7 @@ export class BankaSqlRepository {
           SELECT SUM(s.TUTAR_TL)
           FROM TODVZ_BANKA_HAREKET h
           JOIN TODVZ_BANKA_HAREKET_SATIRI s ON s.BANKA_HAREKET_ID = h.BANKA_HAREKET_ID
-          WHERE h.BANKA_ID = b.BANKA_ID AND h.IPTAL = 0 AND h.ISLEM_TIPI IN (1, 3)
+          WHERE h.BANKA_ID = b.BANKA_ID AND h.IPTAL = 0 AND h.ISLEM_TIPI IN (1, 3, 4)
         ), 0) + ${sarrafBanka(0)} + ISNULL((
           SELECT SUM(fo.TUTAR)
           FROM TODVZ_FATURA_ODEME fo
@@ -324,6 +329,9 @@ export class BankaSqlRepository {
         b.HESAP_NO AS BANKA_HESAP_NO,
         b.HESAP_ADI AS BANKA_HESAP_ADI,
         b.IBAN AS BANKA_IBAN,
+        h.HEDEF_BANKA_ID,
+        b2.HESAP_NO AS HEDEF_BANKA_HESAP_NO,
+        b2.HESAP_ADI AS HEDEF_BANKA_HESAP_ADI,
         h.CARI_KART_ID,
         c.KOD AS CARI_KOD,
         c.AD AS CARI_UNVAN,
@@ -347,6 +355,7 @@ export class BankaSqlRepository {
         ), 0) AS TOPLAM_MEBLAG
       FROM TODVZ_BANKA_HAREKET h
       LEFT JOIN TODVZ_BANKA b ON b.BANKA_ID = h.BANKA_ID
+      LEFT JOIN TODVZ_BANKA b2 ON b2.BANKA_ID = h.HEDEF_BANKA_ID
       LEFT JOIN TODVZ_CARI_KART c ON c.CARI_KART_ID = h.CARI_KART_ID
       LEFT JOIN TODVZ_VEZNE v ON v.VEZNE_ID = h.VEZNE_ID
       WHERE 1=1
@@ -443,6 +452,9 @@ export class BankaSqlRepository {
             bankaHesapNo: h.BANKA_HESAP_NO ? h.BANKA_HESAP_NO.trim() : "",
             bankaHesapAdi: h.BANKA_HESAP_ADI ? h.BANKA_HESAP_ADI.trim() : "",
             bankaIban: h.BANKA_IBAN ? h.BANKA_IBAN.trim() : "",
+            hedefBankaId: h.HEDEF_BANKA_ID || null,
+            hedefBankaHesapNo: h.HEDEF_BANKA_HESAP_NO ? h.HEDEF_BANKA_HESAP_NO.trim() : null,
+            hedefBankaHesapAdi: h.HEDEF_BANKA_HESAP_ADI ? h.HEDEF_BANKA_HESAP_ADI.trim() : null,
             cariKartId: h.CARI_KART_ID || null,
             cariKod: h.CARI_KOD ? h.CARI_KOD.trim() : null,
             cariUnvan: h.CARI_UNVAN ? h.CARI_UNVAN.trim() : null,
@@ -573,12 +585,14 @@ export class BankaSqlRepository {
         const exactQuery = await pool.request().input("ID", sql.Int, bankaHareketId).query(`
       SELECT 
         h.BANKA_HAREKET_ID, h.ISLEM_TIPI, h.BANKA_ID, b.HESAP_NO AS BANKA_HESAP_NO,
-        b.HESAP_ADI AS BANKA_HESAP_ADI, b.IBAN AS BANKA_IBAN, h.CARI_KART_ID,
+        b.HESAP_ADI AS BANKA_HESAP_ADI, b.IBAN AS BANKA_IBAN, h.HEDEF_BANKA_ID,
+        b2.HESAP_NO AS HEDEF_BANKA_HESAP_NO, b2.HESAP_ADI AS HEDEF_BANKA_HESAP_ADI, h.CARI_KART_ID,
         c.KOD AS CARI_KOD, c.AD AS CARI_UNVAN, h.VEZNE_ID, v.KOD AS VEZNE_KOD,
         v.AD AS VEZNE_AD, h.TARIH, h.BELGE_NO, h.ACIKLAMA, h.IPTAL, h.IPTAL_TARIHI,
         h.EKLEYEN_ID, h.EKLEME_ZAMANI, h.GUNCELLEYEN_ID, h.GUNCELLEME_ZAMANI
       FROM TODVZ_BANKA_HAREKET h
       LEFT JOIN TODVZ_BANKA b ON b.BANKA_ID = h.BANKA_ID
+      LEFT JOIN TODVZ_BANKA b2 ON b2.BANKA_ID = h.HEDEF_BANKA_ID
       LEFT JOIN TODVZ_CARI_KART c ON c.CARI_KART_ID = h.CARI_KART_ID
       LEFT JOIN TODVZ_VEZNE v ON v.VEZNE_ID = h.VEZNE_ID
       WHERE h.BANKA_HAREKET_ID = @ID
@@ -614,6 +628,9 @@ export class BankaSqlRepository {
             bankaHesapNo: h.BANKA_HESAP_NO ? h.BANKA_HESAP_NO.trim() : "",
             bankaHesapAdi: h.BANKA_HESAP_ADI ? h.BANKA_HESAP_ADI.trim() : "",
             bankaIban: h.BANKA_IBAN ? h.BANKA_IBAN.trim() : "",
+            hedefBankaId: h.HEDEF_BANKA_ID || null,
+            hedefBankaHesapNo: h.HEDEF_BANKA_HESAP_NO ? h.HEDEF_BANKA_HESAP_NO.trim() : null,
+            hedefBankaHesapAdi: h.HEDEF_BANKA_HESAP_ADI ? h.HEDEF_BANKA_HESAP_ADI.trim() : null,
             cariKartId: h.CARI_KART_ID || null,
             cariKod: h.CARI_KOD ? h.CARI_KOD.trim() : null,
             cariUnvan: h.CARI_UNVAN ? h.CARI_UNVAN.trim() : null,
@@ -763,11 +780,28 @@ export class BankaSqlRepository {
                     effectiveVezneId = null;
                 }
             }
+            const isVirmanTip = Number(dto.islemTipi) === 4;
+            const effectiveHedefBankaId = isVirmanTip && dto.hedefBankaId && Number(dto.hedefBankaId) > 0 ? Number(dto.hedefBankaId) : null;
             headerReq.input("ISLEM_TIPI", sql.TinyInt, Number(dto.islemTipi) || 0);
             headerReq.input("BANKA_ID", sql.Int, effectiveBankaId);
-            headerReq.input("CARI_KART_ID", sql.Int, effectiveCariId);
+            headerReq.input("HEDEF_BANKA_ID", sql.Int, effectiveHedefBankaId);
+            headerReq.input("CARI_KART_ID", sql.Int, isVirmanTip ? null : effectiveCariId);
             headerReq.input("VEZNE_ID", sql.Int, effectiveVezneId);
-            headerReq.input("TARIH", sql.DateTime, dto.tarih ? new Date(dto.tarih) : new Date());
+            const parseDuvarTarih = (raw) => {
+                if (!raw) {
+                    const now = new Date();
+                    const tr = new Date(now.toLocaleString("en-US", { timeZone: "Europe/Istanbul" }));
+                    return new Date(Date.UTC(tr.getFullYear(), tr.getMonth(), tr.getDate(), tr.getHours(), tr.getMinutes(), tr.getSeconds()));
+                }
+                const s = String(raw).trim();
+                const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(s);
+                if (m) {
+                    return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)));
+                }
+                const d = new Date(s);
+                return Number.isNaN(d.getTime()) ? new Date() : d;
+            };
+            headerReq.input("TARIH", sql.DateTime, parseDuvarTarih(dto.tarih));
             headerReq.input("BELGE_NO", sql.VarChar(50), dto.belgeNo ? dto.belgeNo.trim() : null);
             headerReq.input("ACIKLAMA", sql.VarChar(250), dto.aciklama ? dto.aciklama.trim() : null);
             headerReq.input("KULLANICI_ID", sql.Int, kullaniciId || 1);
@@ -779,6 +813,7 @@ export class BankaSqlRepository {
           SET
             ISLEM_TIPI = @ISLEM_TIPI,
             BANKA_ID = @BANKA_ID,
+            HEDEF_BANKA_ID = @HEDEF_BANKA_ID,
             CARI_KART_ID = @CARI_KART_ID,
             VEZNE_ID = @VEZNE_ID,
             TARIH = @TARIH,
@@ -801,12 +836,12 @@ export class BankaSqlRepository {
                 if (isIdentity) {
                     const insertRes = await headerReq.query(`
             INSERT INTO TODVZ_BANKA_HAREKET (
-              ISLEM_TIPI, BANKA_ID, CARI_KART_ID, VEZNE_ID,
+              ISLEM_TIPI, BANKA_ID, HEDEF_BANKA_ID, CARI_KART_ID, VEZNE_ID,
               TARIH, BELGE_NO, ACIKLAMA, IPTAL,
               EKLEYEN_ID, EKLEME_ZAMANI
             )
             VALUES (
-              @ISLEM_TIPI, @BANKA_ID, @CARI_KART_ID, @VEZNE_ID,
+              @ISLEM_TIPI, @BANKA_ID, @HEDEF_BANKA_ID, @CARI_KART_ID, @VEZNE_ID,
               @TARIH, @BELGE_NO, @ACIKLAMA, 0,
               @KULLANICI_ID, GETDATE()
             );
@@ -822,12 +857,12 @@ export class BankaSqlRepository {
                     headerReq.input("NEW_HAREKET_ID", sql.Int, savedId);
                     await headerReq.query(`
             INSERT INTO TODVZ_BANKA_HAREKET (
-              BANKA_HAREKET_ID, ISLEM_TIPI, BANKA_ID, CARI_KART_ID, VEZNE_ID,
+              BANKA_HAREKET_ID, ISLEM_TIPI, BANKA_ID, HEDEF_BANKA_ID, CARI_KART_ID, VEZNE_ID,
               TARIH, BELGE_NO, ACIKLAMA, IPTAL,
               EKLEYEN_ID, EKLEME_ZAMANI
             )
             VALUES (
-              @NEW_HAREKET_ID, @ISLEM_TIPI, @BANKA_ID, @CARI_KART_ID, @VEZNE_ID,
+              @NEW_HAREKET_ID, @ISLEM_TIPI, @BANKA_ID, @HEDEF_BANKA_ID, @CARI_KART_ID, @VEZNE_ID,
               @TARIH, @BELGE_NO, @ACIKLAMA, 0,
               @KULLANICI_ID, GETDATE()
             );

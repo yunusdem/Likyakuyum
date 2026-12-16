@@ -106,7 +106,8 @@ export class CariHareketSqlRepository {
           CASE WHEN COL_LENGTH('dbo.TODVZ_FATURA', 'FIS_KAYNAGI') IS NULL THEN 0 ELSE 1 END AS [FIS_KAYNAGI],
           CASE WHEN OBJECT_ID('dbo.TODVZ_ADISYON_FIS', 'U') IS NOT NULL AND OBJECT_ID('dbo.TODVZ_ADISYON', 'U') IS NOT NULL
             AND OBJECT_ID('dbo.TODVZ_ADISYON_MASA', 'U') IS NOT NULL THEN 1 ELSE 0 END AS [ADISYON],
-          CASE WHEN OBJECT_ID('dbo.TODVZ_TICARI_IADE', 'U') IS NULL THEN 0 ELSE 1 END AS [IADE];
+          CASE WHEN OBJECT_ID('dbo.TODVZ_TICARI_IADE', 'U') IS NULL THEN 0 ELSE 1 END AS [IADE],
+          CASE WHEN OBJECT_ID('dbo.TODVZ_BANKA_HAREKET', 'U') IS NOT NULL AND OBJECT_ID('dbo.TODVZ_BANKA_HAREKET_SATIRI', 'U') IS NOT NULL THEN 1 ELSE 0 END AS [BANKA_HAREKET];
       `)).recordset[0] || {};
             const request = pool.request();
             let startParam = null;
@@ -435,6 +436,70 @@ export class CariHareketSqlRepository {
         WHERE ${fatWhere.join(" AND ")}
       `);
                 }
+                // 5. TODVZ_BANKA_HAREKET (Havale/EFT Alma = 0 -> Alacak (1), Havale/EFT Gönderme = 1 -> Borç (0))
+                if (fatYapi.BANKA_HAREKET) {
+                    let bhWhere = ["ISNULL(BH.[IPTAL], 0) = 0", "BH.[ISLEM_TIPI] IN (0, 1)", "ISNULL(BH.[CARI_KART_ID], 0) > 0"];
+                    if (startParam)
+                        bhWhere.push("BH.[TARIH] >= @startDate");
+                    if (endParam)
+                        bhWhere.push("BH.[TARIH] <= @endDate");
+                    if (filters?.cariKartId)
+                        bhWhere.push("BH.[CARI_KART_ID] = @cariKartId");
+                    if (filters?.vezneId)
+                        bhWhere.push("BH.[VEZNE_ID] = @vezneId");
+                    if (filters?.tip !== undefined && filters?.tip !== null && String(filters?.tip) !== "-1") {
+                        bhWhere.push("(CASE WHEN BH.[ISLEM_TIPI] = 0 THEN 1 ELSE 0 END) = @tip");
+                    }
+                    if (filters?.hareketTipi !== undefined && filters?.hareketTipi !== null && String(filters?.hareketTipi) !== "-1") {
+                        const ht = Number(filters.hareketTipi);
+                        if (ht !== 15 && ht !== 1)
+                            bhWhere.push("1=0");
+                    }
+                    if (filters?.search && filters.search.trim()) {
+                        bhWhere.push("(C.[KOD] LIKE @search OR C.[AD] LIKE @search OR BH.[ACIKLAMA] LIKE @search OR BH.[BELGE_NO] LIKE @search OR B.[HESAP_ADI] LIKE @search)");
+                    }
+                    if (filters?.onlyOwnRecords && filters?.userId) {
+                        bhWhere.push("(BH.[EKLEYEN_ID] = @ownUserId OR BH.[GUNCELLEYEN_ID] = @ownUserId OR (@ownVezneId > 0 AND BH.[VEZNE_ID] = @ownVezneId))");
+                    }
+                    if (filters?.cariSinirlamaTipi && filters?.userId) {
+                        if (filters.cariSinirlamaTipi === 1) {
+                            bhWhere.push("BH.[CARI_KART_ID] IN (SELECT CARI_KART_ID FROM [dbo].[TODVZ_KULLANICI_CARI] WITH (NOLOCK) WHERE KULLANICI_ID = @cariLimitUserId)");
+                        }
+                        else if (filters.cariSinirlamaTipi === 2) {
+                            bhWhere.push("BH.[CARI_KART_ID] NOT IN (SELECT CARI_KART_ID FROM [dbo].[TODVZ_KULLANICI_CARI] WITH (NOLOCK) WHERE KULLANICI_ID = @cariLimitUserId)");
+                        }
+                    }
+                    queries.push(`
+          SELECT
+            BH.[BANKA_HAREKET_ID] AS [ID],
+            'BANKA_HAREKET' AS [KAYNAK],
+            BH.[CARI_KART_ID],
+            BH.[TARIH],
+            15 AS [HAREKET_TIPI],
+            CASE
+              WHEN NULLIF(RTRIM(ISNULL(BH.[ACIKLAMA], '')), '') IS NOT NULL THEN RTRIM(BH.[ACIKLAMA])
+              ELSE (CASE WHEN BH.[ISLEM_TIPI] = 0 THEN 'Havale / EFT Alma' ELSE 'Havale / EFT Gönderme' END)
+                + CASE WHEN NULLIF(RTRIM(ISNULL(B.[HESAP_ADI], '')), '') IS NOT NULL THEN ' - ' + RTRIM(B.[HESAP_ADI]) ELSE '' END
+            END AS [ACIKLAMA],
+            CASE WHEN BH.[ISLEM_TIPI] = 0 THEN 1 ELSE 0 END AS [TIP],
+            ISNULL(BH.[EKLEYEN_ID], 1) AS [EKLEYEN_ID],
+            ISNULL(BH.[EKLEME_ZAMANI], BH.[TARIH]) AS [EKLEME_ZAMANI],
+            ISNULL(BH.[GUNCELLEYEN_ID], 1) AS [GUNCELLEYEN_ID],
+            ISNULL(BH.[GUNCELLEME_ZAMANI], BH.[TARIH]) AS [GUNCELLEME_ZAMANI],
+            ISNULL(BH.[VEZNE_ID], 1) AS [VEZNE_ID],
+            NULL AS [POS_CIHAZI_ID],
+            LTRIM(RTRIM(ISNULL(C.[KOD], ''))) AS [CARI_KOD],
+            LTRIM(RTRIM(ISNULL(C.[AD], ''))) AS [CARI_AD],
+            LTRIM(RTRIM(ISNULL(V.[KOD], ''))) AS [VEZNE_KOD],
+            LTRIM(RTRIM(ISNULL(V.[AD], ''))) AS [VEZNE_AD],
+            0 AS [BILGI]
+          FROM [dbo].[TODVZ_BANKA_HAREKET] BH WITH (NOLOCK)
+          LEFT JOIN [dbo].[TODVZ_BANKA] B WITH (NOLOCK) ON B.[BANKA_ID] = BH.[BANKA_ID]
+          LEFT JOIN [dbo].[TODVZ_CARI_KART] C WITH (NOLOCK) ON C.[CARI_KART_ID] = BH.[CARI_KART_ID]
+          LEFT JOIN [dbo].[TODVZ_VEZNE] V WITH (NOLOCK) ON V.[VEZNE_ID] = BH.[VEZNE_ID]
+          WHERE ${bhWhere.join(" AND ")}
+        `);
+                }
             }
             const finalUnionQuery = `
         WITH CombinedMovements AS (
@@ -619,6 +684,39 @@ export class CariHareketSqlRepository {
                     }
                 }
             }
+            // Fetch lines for Banka Hareketi
+            const bhIds = Array.from(new Set(headers.filter((h) => h.KAYNAK === "BANKA_HAREKET").map((h) => Number(h.CARI_HAREKET_ID))));
+            const bhLinesMap = new Map();
+            if (bhIds.length > 0) {
+                const bhQuery = `
+          SELECT
+            BS.[BANKA_HAREKET_ID],
+            BS.[SATIR_NO],
+            BS.[PARA_ID],
+            BS.[MEBLAG],
+            LTRIM(RTRIM(ISNULL(P.[KOD], ''))) AS [PARA_KOD],
+            LTRIM(RTRIM(ISNULL(P.[AD], ''))) AS [PARA_AD],
+            ISNULL(P.[HAS_ORANI], 0) AS [HAS_ORANI]
+          FROM [dbo].[TODVZ_BANKA_HAREKET_SATIRI] BS WITH (NOLOCK)
+          LEFT JOIN [dbo].[TODVZ_PARA] P WITH (NOLOCK) ON BS.[PARA_ID] = P.[PARA_ID]
+          WHERE BS.[BANKA_HAREKET_ID] IN (${bhIds.join(",")})
+          ORDER BY BS.[BANKA_HAREKET_ID] ASC, BS.[SATIR_NO] ASC;
+        `;
+                const bhRes = await pool.request().query(bhQuery);
+                for (const line of bhRes.recordset || []) {
+                    const hid = Number(line.BANKA_HAREKET_ID);
+                    if (!bhLinesMap.has(hid))
+                        bhLinesMap.set(hid, []);
+                    bhLinesMap.get(hid).push({
+                        satirNo: Number(line.SATIR_NO) || 1,
+                        paraId: Number(line.PARA_ID) || 1,
+                        paraKodu: line.PARA_KOD || "TL",
+                        paraAdi: line.PARA_AD || "",
+                        meblag: Number(line.MEBLAG) || 0,
+                        hasOrani: Number(line.HAS_ORANI) || 0,
+                    });
+                }
+            }
             const HAREKET_TIPI_ALL_LABELS = {
                 0: "Nakit",
                 1: "Banka / Havale",
@@ -633,6 +731,7 @@ export class CariHareketSqlRepository {
                 12: "Perakende Faturası",
                 13: "Ticari Satış Fişi",
                 14: "Restoran Fişi",
+                15: "Banka Hareketi",
             };
             const uniqueHeaders = [];
             const seenHeaders = new Set();
@@ -654,6 +753,9 @@ export class CariHareketSqlRepository {
                 else if (h.KAYNAK === "FATURA") {
                     const k = `${h.CARI_HAREKET_ID}_${h.CARI_KART_ID}`;
                     lines = (Number(h.BILGI) === 1 ? fatLinesMap.get(`bilgi_${k}`) : fatLinesMap.get(k)) || [];
+                }
+                else if (h.KAYNAK === "BANKA_HAREKET") {
+                    lines = bhLinesMap.get(Number(h.CARI_HAREKET_ID)) || [];
                 }
                 const bilgi = Number(h.BILGI) === 1;
                 const ozet = lines
@@ -1456,7 +1558,8 @@ export class CariHareketSqlRepository {
           CASE WHEN COL_LENGTH('dbo.TODVZ_ODEME_SATIRI', 'ADET') IS NULL THEN 0 ELSE 1 END AS [ADET],
           CASE WHEN COL_LENGTH('dbo.TODVZ_ODEME_SATIRI', 'CARI_KART_ID') IS NULL THEN 0 ELSE 1 END AS [OS_CARI],
           CASE WHEN OBJECT_ID('dbo.TODVZ_FATURA', 'U') IS NOT NULL AND COL_LENGTH('dbo.TODVZ_FATURA_ODEME', 'CARI_KART_ID') IS NOT NULL
-            AND COL_LENGTH('dbo.TODVZ_FATURA_ODEME', 'ODEME_ARACI_TURU') IS NOT NULL THEN 1 ELSE 0 END AS [FATURA];
+            AND COL_LENGTH('dbo.TODVZ_FATURA_ODEME', 'ODEME_ARACI_TURU') IS NOT NULL THEN 1 ELSE 0 END AS [FATURA],
+          CASE WHEN OBJECT_ID('dbo.TODVZ_BANKA_HAREKET', 'U') IS NOT NULL AND OBJECT_ID('dbo.TODVZ_BANKA_HAREKET_SATIRI', 'U') IS NOT NULL THEN 1 ELSE 0 END AS [BANKA_HAREKET];
       `)).recordset[0] || {};
             const osKolon = (ad, var_) => (var_ ? `S.[${ad}]` : "NULL");
             const osParaKodu = osKolon("PARA_KODU", yapi.PARA_KODU);
@@ -1493,6 +1596,17 @@ export class CariHareketSqlRepository {
           FROM [dbo].[TODVZ_FATURA] FT WITH (NOLOCK)
             INNER JOIN [dbo].[TODVZ_FATURA_ODEME] O WITH (NOLOCK) ON O.[FATURA_ID] = FT.[FATURA_ID]
           WHERE O.[ODEME_ARACI_TURU] = 1 AND O.[CARI_KART_ID] = @id${iptalsizVe(iptalKolonu.fatura, "FT")}` : "";
+            // 8. Banka hesap hareketleri: Havale/EFT Alma (0) -> caride Alacak, Havale/EFT Gönderme (1) -> caride Borç
+            const bankaParca = yapi.BANKA_HAREKET ? `
+          UNION ALL
+
+          SELECT
+            BS.[PARA_ID],
+            CASE WHEN BH.[ISLEM_TIPI] = 1 THEN BS.[MEBLAG] ELSE 0.0 END AS [BORC],
+            CASE WHEN BH.[ISLEM_TIPI] = 0 THEN BS.[MEBLAG] ELSE 0.0 END AS [ALACAK]
+          FROM [dbo].[TODVZ_BANKA_HAREKET] BH WITH (NOLOCK)
+            INNER JOIN [dbo].[TODVZ_BANKA_HAREKET_SATIRI] BS WITH (NOLOCK) ON BS.[BANKA_HAREKET_ID] = BH.[BANKA_HAREKET_ID]
+          WHERE BH.[CARI_KART_ID] = @id AND ISNULL(BH.[IPTAL], 0) = 0 AND BH.[ISLEM_TIPI] IN (0, 1)` : "";
             // Calculate real-time balance for Cari across movements (Sarraf Fişi sadece Ödeme / Tahsilat satırları yansıtılır)
             const bakiyeQuery = `
         SET NOCOUNT ON;
@@ -1556,6 +1670,7 @@ export class CariHareketSqlRepository {
           WHERE F.[BANKA_HESABI_ID] = @id AND ISNULL(F.[IPTAL], 0) = 0 AND ISNULL(F.[ODEME_TUTARI], 0) <> 0
           ${sarrafParca}
           ${faturaParca}
+          ${bankaParca}
         )
         SELECT 
           PR.[PARA_ID],

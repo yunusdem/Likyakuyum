@@ -534,7 +534,7 @@ const Sidebar: React.FC<SidebarProps> = ({ hideLogo = false, containerId }) => {
       return true;
     }
 
-    const bankaHareketlerAliases = ["/banka/hareketler", "/banka/hesap-hareketleri", "/ebanka/hareketler"];
+    const bankaHareketlerAliases = ["/banka/hareketler", "/banka/hesap-hareketleri"];
     if (bankaHareketlerAliases.includes(curNorm) && bankaHareketlerAliases.includes(linkNorm)) {
       return true;
     }
