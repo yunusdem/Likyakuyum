@@ -39,6 +39,7 @@ import {
   IconArrowsLeftRight,
   IconCash,
   IconBan,
+  IconHistory,
 } from "@tabler/icons-react";
 import ERPToolbar from "../../components/common/ERPToolbar";
 import { yerelGun } from "../../utils/fisTarihi";
@@ -1027,6 +1028,32 @@ export const DovizFisiPage: React.FC = () => {
   const [showVezneBakiyeModal, setShowVezneBakiyeModal] = useState<boolean>(false);
   const [showVezneTransferModal, setShowVezneTransferModal] = useState<boolean>(false);
   const [showBankaTlHesabiModal, setShowBankaTlHesabiModal] = useState<boolean>(false);
+  const [showSonIslemlerModal, setShowSonIslemlerModal] = useState<boolean>(false);
+  const [sonIslemlerList, setSonIslemlerList] = useState<DovizFisListItem[]>([]);
+  const [sonIslemlerLoading, setSonIslemlerLoading] = useState<boolean>(false);
+  const [sonIslemlerSearch, setSonIslemlerSearch] = useState<string>("");
+
+  const openSonIslemlerModal = useCallback(async () => {
+    setShowSonIslemlerModal(true);
+    setSonIslemlerSearch("");
+    setSonIslemlerLoading(true);
+    try {
+      const targetVezneId = Number(user?.vezneId || vezneId || 0);
+      const raw = await DovizFisService.getFisList({
+        vezneId: targetVezneId > 0 ? targetVezneId : undefined,
+        limit: 50,
+      });
+      const filtered = targetVezneId > 0
+        ? raw.filter((f: any) => !f.vezneId || Number(f.vezneId) === targetVezneId)
+        : raw;
+      const sorted = [...filtered].sort(dovizDurbunSirasi).slice(0, 50);
+      setSonIslemlerList(sorted);
+    } catch {
+      setSonIslemlerList([]);
+    } finally {
+      setSonIslemlerLoading(false);
+    }
+  }, [user?.vezneId, vezneId]);
 
   const refreshBankaList = useCallback(async () => {
     try {
@@ -1419,6 +1446,7 @@ export const DovizFisiPage: React.FC = () => {
     setShowVezneBakiyeModal(false);
     setShowTlHesabiModal(false);
     setShowBankaTlHesabiModal(false);
+    setShowSonIslemlerModal(false);
     setBankaAciklama("");
     setBankaDagitimSatirlari([]);
     setVezneNakitTutari(null);
@@ -7069,6 +7097,15 @@ export const DovizFisiPage: React.FC = () => {
   // Keyboard shortcut listener (F1..F10, ESC)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const isShiftF3 = (e.key === "F3" || e.code === "F3" || e.keyCode === 114 || e.which === 114) && e.shiftKey;
+      if (isShiftF3) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeAllModals();
+        void openSonIslemlerModal();
+        return;
+      }
+
       const isShiftF5 = (e.key === "F5" || e.code === "F5" || e.keyCode === 116 || e.which === 116) && e.shiftKey;
       if (isShiftF5) {
         e.preventDefault();
@@ -7139,6 +7176,11 @@ export const DovizFisiPage: React.FC = () => {
         if (showVezneBakiyeModal) {
           e.preventDefault();
           setShowVezneBakiyeModal(false);
+          return;
+        }
+        if (showSonIslemlerModal) {
+          e.preventDefault();
+          setShowSonIslemlerModal(false);
           return;
         }
         if (showBankaTlHesabiModal) {
@@ -7307,6 +7349,9 @@ export const DovizFisiPage: React.FC = () => {
     showVezneBakiyeModal,
     showTlHesabiModal,
     showBankaTlHesabiModal,
+    showSonIslemlerModal,
+    openSonIslemlerModal,
+    closeAllModals,
     handleOpenTlHesabi,
     showParaSaymaModal,
     showIstatistikModal,
@@ -9517,6 +9562,16 @@ export const DovizFisiPage: React.FC = () => {
                 >
                   <IconFileText size={14} /> Shift+F10) Müşteri Tanı Formu
                 </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="px-2.5 py-0.5 border text-white fw-bold shadow-xs d-inline-flex align-items-center gap-1 text-nowrap flex-shrink-0"
+                  style={{ fontSize: "11.5px", backgroundColor: "#475569", borderColor: "#334155" }}
+                  onClick={() => void openSonIslemlerModal()}
+                  title="Bu veznenin son 50 işlemi (Shift+F3)"
+                >
+                  <IconHistory size={14} /> Shift+F3) Son İşlemler
+                </Button>
                 {Boolean(cariKartId && Number(cariKartId) > 0) && (
                   <Button
                     size="sm"
@@ -11691,6 +11746,174 @@ export const DovizFisiPage: React.FC = () => {
         onHide={() => setMasakManagementOpen(false)}
       />
       )}
+      {/* SON İŞLEMLER MODALI (Shift+F3 — Aktif Veznenin Son 50 İşlemi) */}
+      {showSonIslemlerModal && (
+        <Modal
+          show={showSonIslemlerModal}
+          onHide={() => setShowSonIslemlerModal(false)}
+          size="xl"
+          centered
+        >
+          <Modal.Header closeButton className="py-2 bg-light">
+            <Modal.Title className="fs-6 fw-bold d-flex align-items-center gap-2">
+              <IconHistory size={18} className="text-primary" />
+              <span>Son İşlemler (Shift+F3)</span>
+              <Badge bg="primary" className="fw-semibold" style={{ fontSize: "11px" }}>
+                {vezneList.find((v) => v.id === Number(user?.vezneId || vezneId))?.ad ||
+                  vezneList.find((v) => v.id === Number(user?.vezneId || vezneId))?.kod ||
+                  vezneKod ||
+                  ("Vezne #" + Number(user?.vezneId || vezneId))}
+              </Badge>
+              <Badge bg="secondary" className="fw-normal" style={{ fontSize: "11px" }}>
+                Son {sonIslemlerList.length} / 50 işlem
+              </Badge>
+            </Modal.Title>
+          </Modal.Header>
+          <Modal.Body className="p-2">
+            <div className="d-flex align-items-center justify-content-between gap-2 mb-2">
+              <InputGroup size="sm" style={{ maxWidth: "340px" }}>
+                <InputGroup.Text className="bg-white">
+                  <IconSearch size={14} className="text-muted" />
+                </InputGroup.Text>
+                <Form.Control
+                  placeholder="Seri no, belge no, ünvan, tarih ara..."
+                  value={sonIslemlerSearch}
+                  onChange={(e) => setSonIslemlerSearch(e.target.value)}
+                  autoFocus
+                />
+              </InputGroup>
+              <div className="d-flex align-items-center gap-2">
+                {isDuzeltmeMode && (
+                  <span className="small text-muted">Fişi açmak için satıra çift tıklayın</span>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline-primary"
+                  disabled={sonIslemlerLoading}
+                  onClick={() => void openSonIslemlerModal()}
+                >
+                  Yenile
+                </Button>
+              </div>
+            </div>
+            <div style={{ maxHeight: "62vh", overflowY: "auto" }} className="border rounded">
+              {sonIslemlerLoading ? (
+                <div className="p-4 text-center text-muted small d-flex align-items-center justify-content-center gap-2">
+                  <Spinner size="sm" /> Son işlemler yükleniyor...
+                </div>
+              ) : (
+                <Table hover bordered size="sm" className="mb-0 align-middle" style={{ fontSize: "12px" }}>
+                  <thead className="table-light sticky-top">
+                    <tr>
+                      <th style={{ width: "38px" }} className="text-center">#</th>
+                      <th style={{ width: "130px" }}>Tarih / Saat</th>
+                      <th style={{ width: "120px" }}>Seri No</th>
+                      <th style={{ width: "155px" }}>Belge No</th>
+                      <th style={{ width: "110px" }}>İşlem</th>
+                      <th>Ünvan</th>
+                      <th style={{ width: "135px" }} className="text-end">Toplam Tutar</th>
+                      {isDuzeltmeMode && <th style={{ width: "60px" }} className="text-center">Aç</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(() => {
+                      const q = sonIslemlerSearch.trim().toLocaleLowerCase("tr-TR");
+                      const rows = sonIslemlerList.filter((item) => {
+                        if (!q) return true;
+                        const hay = [
+                          item.seriNo,
+                          item.belgeNo,
+                          item.unvan,
+                          item.tarih,
+                          item.zaman,
+                          item.tipLabel,
+                          item.vergiKimlikNo,
+                        ]
+                          .filter(Boolean)
+                          .join(" ")
+                          .toLocaleLowerCase("tr-TR");
+                        return hay.includes(q);
+                      });
+                      if (rows.length === 0) {
+                        return (
+                          <tr>
+                            <td colSpan={isDuzeltmeMode ? 8 : 7} className="text-center text-muted py-4">
+                              Bu vezneye ait işlem kaydı bulunamadı.
+                            </td>
+                          </tr>
+                        );
+                      }
+                      return rows.map((item, i) => {
+                        const isAlis = Number(item.tip) === 0;
+                        const isIptal = Boolean(item.iptal);
+                        return (
+                          <tr
+                            key={String(item.fisId) + "-" + i}
+                            className={isIptal ? "table-danger text-decoration-line-through" : ""}
+                            style={{ cursor: isDuzeltmeMode ? "pointer" : "default" }}
+                            onDoubleClick={() => {
+                              if (isDuzeltmeMode && item.fisId) {
+                                setShowSonIslemlerModal(false);
+                                void loadFisById(item.fisId);
+                              }
+                            }}
+                          >
+                            <td className="text-center text-muted">{i + 1}</td>
+                            <td className="font-monospace text-nowrap">
+                              {item.tarih ? String(item.tarih).split("T")[0].split("-").reverse().join(".") : "-"}
+                              {item.zaman ? (" " + String(item.zaman).slice(0, 5)) : ""}
+                            </td>
+                            <td className="font-monospace">{item.seriNo || "-"}</td>
+                            <td className="font-monospace">{item.belgeNo || "-"}</td>
+                            <td className="text-nowrap">
+                              <Badge bg={item.isArbitraj ? "info" : isAlis ? "success" : "danger"} className="me-1">
+                                {item.isArbitraj ? "Arbitraj" : isAlis ? "Alış" : "Satış"}
+                              </Badge>
+                              {isIptal && <Badge bg="dark">İPTAL</Badge>}
+                            </td>
+                            <td className="text-truncate" style={{ maxWidth: "240px" }} title={item.unvan || ""}>
+                              {item.unvan || "-"}
+                            </td>
+                            <td className="text-end font-monospace fw-semibold text-nowrap">
+                              {Number(item.toplamTutar || 0).toLocaleString("tr-TR", {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}{" "}
+                              TL
+                            </td>
+                            {isDuzeltmeMode && (
+                              <td className="text-center">
+                                <Button
+                                  size="sm"
+                                  variant="outline-primary"
+                                  className="py-0 px-2"
+                                  style={{ fontSize: "11px" }}
+                                  onClick={() => {
+                                    setShowSonIslemlerModal(false);
+                                    void loadFisById(item.fisId);
+                                  }}
+                                >
+                                  Aç
+                                </Button>
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      });
+                    })()}
+                  </tbody>
+                </Table>
+              )}
+            </div>
+          </Modal.Body>
+          <Modal.Footer className="py-1 px-2 bg-light">
+            <Button size="sm" variant="secondary" onClick={() => setShowSonIslemlerModal(false)}>
+              Kapat (ESC)
+            </Button>
+          </Modal.Footer>
+        </Modal>
+      )}
+
       <SayfaCikisUyarisiModal
         acik={cikisUyarisi.acik}
         vazgec={cikisUyarisi.vazgec}
