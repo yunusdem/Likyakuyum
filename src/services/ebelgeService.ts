@@ -452,7 +452,9 @@ export interface EbelgeKaynakTopluSatir extends EbelgeKaynakKimlik {
   durum: 'GONDERILDI' | 'KUYRUKTA' | 'HATA' | 'ONAY_GEREKLI' | 'BEKLETILDI' | 'DURDURULDU' | 'IPTAL' | 'IPTAL_EDILIYOR';
   mesaj: string; uyari?: string; asama: 'HAZIRLA' | 'GONDER' | 'ICE';
 }
-export interface EbelgeKaynakTopluSonuc { toplam: number; sureMs: number; ozet: Record<string, number>; sonuclar: EbelgeKaynakTopluSatir[] }
+/** Seride durulan yer (docs/EBELGE_HATADA_DURMA_VE_NUMARA.md D1): ilk gönderilemeyen belge + sebep; sonrakiler gönderilmedi, numara harcanmadı */
+export interface EbelgeKaynakSeriDurmasi { seri: string | null; belgeNo: string | null; sebep: string; asama: 'HAZIRLA' | 'GONDER' | 'ICE'; belirsiz: boolean; bekletilen: number }
+export interface EbelgeKaynakTopluSonuc { toplam: number; sureMs: number; ozet: Record<string, number>; sonuclar: EbelgeKaynakTopluSatir[]; duranSeriler?: EbelgeKaynakSeriDurmasi[] }
 export interface EbelgeMustahsilIstegi {
   belgeNo:string; tarih:string; saat?:string; paraBirimi:"TRY"; smsKodu:string; smsSaglayiciAdi:string; smsSaglayiciVkn:string;
   uretici:EbelgeTaraf; gonderici?:Partial<EbelgeTaraf>;
@@ -697,7 +699,8 @@ export const ebelgeService = {
   async kaynakHazirla(k: EbelgeKaynakKimlik) { return (await apiClient.post<EbelgeKaynakHazir>("/e-belge/kaynak/hazirla",k,{ timeoutMs: 180_000 })).data; },
   async kaynakGonder(k: EbelgeKaynakHazir) { return (await apiClient.post<{ durum: string; mesaj: string }>("/e-belge/kaynak/gonder",k,{ timeoutMs: 300_000 })).data; },
   /** Toplu gönderim: en çok 500 belge; seçim parçalara bölünerek (ör. 100'er) çağrılmalı. siraKorunsun varsayılan açık */
-  async kaynakTopluGonder(belgeler: (EbelgeKaynakKimlik & { kdvSifir?: boolean; listeNo?: string })[], secenek: { siraKorunsun?: boolean } = {}) {
+  async kaynakTopluGonder(belgeler: (EbelgeKaynakKimlik & { kdvSifir?: boolean; listeNo?: string })[],
+    secenek: { siraKorunsun?: boolean; onceDuranlar?: { seri: string; belgeNo: string; sebep: string; belirsiz?: boolean }[] } = {}) {
     return (await apiClient.post<EbelgeKaynakTopluSonuc>("/e-belge/kaynak/toplu-gonder", { belgeler, ...secenek }, { timeoutMs: 600_000 })).data;
   },
   async dovizDurum(uuid: string) { return (await apiClient.get<any>(`/e-belge/doviz/${encodeURIComponent(uuid)}/durum`)).data; },

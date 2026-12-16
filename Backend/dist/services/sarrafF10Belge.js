@@ -1,5 +1,6 @@
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
+import { ApiError } from "../utils/ApiError.js";
 import { GAYRI_RESMI_DIZAYN_TIPI } from "../models/ebelgeKaynak.repository.js";
 import { sarrafNumarasiAyir, sarrafNumarasiGeriVer } from "../models/ebelgeNumarator.js";
 import { EbelgeSeriRepository } from "../models/ebelgeSeri.repository.js";
@@ -43,14 +44,24 @@ export async function sirayla(ctx, is) {
             siralar.delete(anahtar);
     }
 }
-async function gayriResmiMi(dto, ctx) {
+/**
+ * Sarraf'ta gayri resmi fiş kapalı (docs/EBELGE_HATADA_DURMA_VE_NUMARA.md G-S, 16.12): kayıt yordamı Fiş Dizayn Tipi 1 fişe de e-Arşiv
+ * (satış) / e-Gider (alış) numaratöründen numara veriyor, fiş GİB'e gitmediği için seride numara atlıyordu (N1). Sarraf fişi ekranının
+ * F1 / F10'u, Hızlı Satış (Sarraf) ve mobil onay bu iki kayıt işlevinden geçer; Döviz / Perakende / Ticari'nin gayri resmi fişi değişmez.
+ * Kayıtlı gayri resmi fiş açılır, silinir, iptal edilir; yeniden kaydı için resmi istatistik seçilmelidir.
+ */
+async function sarrafGayriResmiEngeli(dto, ctx) {
     const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
     const r = await pool.request()
         .input("id", sql.Int, Number(dto.istatistikId) || null)
         .input("kod", sql.VarChar(50), String(dto.istatistikKodu || "").trim() || null)
-        .query(`SELECT TOP 1 ISNULL(FIS_DIZAYN_TIPI,0) D FROM dbo.TODVZ_ISTATISTIK
+        .query(`SELECT TOP 1 ISNULL(FIS_DIZAYN_TIPI,0) D, RTRIM(KOD) KOD FROM dbo.TODVZ_ISTATISTIK
       WHERE ISTATISTIK_ID=@id OR (@id IS NULL AND LTRIM(RTRIM(KOD))=@kod)`);
-    return Number(r.recordset[0]?.D) === GAYRI_RESMI_DIZAYN_TIPI;
+    const ist = r.recordset[0];
+    if (Number(ist?.D) !== GAYRI_RESMI_DIZAYN_TIPI)
+        return;
+    throw ApiError.badRequest(`Sarraf fişinde gayri resmi istatistik kullanılamaz (${String(ist?.KOD || dto.istatistikKodu || "").trim() || "seçilen istatistik"}: Fiş Dizayn Tipi 1). `
+        + "Resmi bir istatistik kodu seçip yeniden kaydedin; fiş kaydedilmedi, numara harcanmadı.");
 }
 /** Türün geçerli serisi (Numaratörler → e-Belge Ayarları → varsayılan ön ek) */
 async function seriBul(tur, ctx) {
@@ -76,7 +87,7 @@ const fisYili = (tarih) => {
 /**
  * F1 kaydı (e-Belge sorgusuz): belge no'yu eski numaratör yordamından alır ve fişi ayrı adımda yazar; arada Shift+F2 silmesi numaraları
  * kaydırırsa aynı numara iki fişe düşebilir. F10 ve silmeyle aynı sırada çalışır (docs/NUMARATOR_YOL_HARITASI.md §5d).
- * Mobil onay bunu kullanır; Sarraf fişi ekranının F1'i ve Hızlı Satış sarrafF1BelgeTuruKaydet'i.
+ * Sarraf fişi ekranının F1'i, Hızlı Satış ve mobil onay sarrafF1BelgeTuruKaydet'i kullanır; bu yalnız onun eski yoludur.
  */
 export function sarrafF1Kaydet(dto, ctx) {
     return sirayla(ctx, () => SarrafFisSqlRepository.saveFis(dto, ctx));
@@ -112,15 +123,14 @@ const kaydedici = (dto, ctx) => async (ek, eBelge) => {
 };
 const BOS_NUMARA = { belgeNo: null, irsaliyeNo: null, fisNo: null };
 /**
- * Sarraf fişi ekranının F1'i ve Hızlı Satış (docs/KAYNAK_BELGE_TURU_FILTRE.md B6): belge no, fişteki Belge Türü'ne göre (GİB sorgusunun
+ * Sarraf fişi ekranının F1'i, Hızlı Satış ve mobil onay (docs/KAYNAK_BELGE_TURU_FILTRE.md B6): belge no, fişteki Belge Türü'ne göre (GİB sorgusunun
  * kayıtlı sonucu) F10 ile aynı seriden ve aynı numara ayırmayla verilir; canlı mükellef sorgusu yapılmaz. Kaynak listesinde görünen numara
- * gönderimde değişmez. Eski yol (kayıt yordamının numarası) kalır: gayri resmi istatistik, e-Belge bağlantısı olmayan ya da entegratörü
+ * gönderimde değişmez. Eski yol (kayıt yordamının numarası) kalır: e-Belge bağlantısı olmayan ya da entegratörü
  * kurulu olmayan firma, belge no'su boş kaydedilmiş fişin düzeltmesi (saveFis boş bırakır).
  */
 export async function sarrafF1BelgeTuruKaydet(dto, ctx) {
     const verilen = verilenNo(dto);
-    if (await gayriResmiMi(dto, ctx))
-        return sarrafF1Kaydet(dto, ctx);
+    await sarrafGayriResmiEngeli(dto, ctx);
     const baglanti = await EbelgeSqlRepository.getConnectionConfig(ctx).catch(() => null);
     if (!baglanti)
         return sarrafF1Kaydet(dto, ctx);
@@ -137,10 +147,7 @@ export async function sarrafF10Kaydet(dto, kullanici, ctx) {
     const verilen = verilenNo(dto);
     const kaydet = kaydedici(dto, ctx);
     const bos = BOS_NUMARA;
-    if (await gayriResmiMi(dto, ctx)) {
-        const eNumara = verilen && (await kendiSerimizden(verilen, ["EFatura", "EArsiv", "EGider", "EIrsaliye"], ctx));
-        return kaydet({ ...(eNumara ? bos : {}), gayriResmiNumara: true }, { tur: null });
-    }
+    await sarrafGayriResmiEngeli(dto, ctx);
     // e-Belge bağlantısı olmayan firma: mükellef sorulamaz, kayıt F1 ile aynı
     const baglanti = await EbelgeSqlRepository.getConnectionConfig(ctx).catch(() => null);
     if (!baglanti)

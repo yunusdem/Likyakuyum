@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { EbelgeKaynakBelgeTuru, EbelgeKaynakDetay, EbelgeKaynakSatiri, ebelgeService, ebelgeTutar } from "../../services/ebelgeService";
 import { BelgeService } from "../../services/belgeService";
 import { useUrunOzellikleri } from "../../hooks/useUrunOzellikleri";
+import { useSayfaErisimi } from "../../hooks/useSayfaErisimi";
 import { kaynakGonderimSirasi, onceMetni, siraEngelleri } from "./kaynakSira";
 import './ebelgeKaynak.css';
 
@@ -26,6 +27,12 @@ const BELGE_TURU_SECENEKLERI: { deger: EbelgeKaynakBelgeTuru; ad: string; grupla
 ];
 /** Satırın belge numarası; numarası olmayan (gönderimde verilecek) satırda "—" (B5) */
 const noYaz = (k: { belgeNo?: string | null }) => String(k.belgeNo || '').trim() || '—';
+/** Belge no'ya basınca açılan fiş düzeltme ekranı (docs/EBELGE_RAPOR_ONIZLEME.md Ö2; Cari Hareket listesiyle aynı yollar); yoksa boş → fiş detayı */
+const duzeltmeYolu = (k: { kaynak?: string; belgeId: number }) =>
+  k.kaynak === 'DOVIZ' ? `/vezne/doviz-fisi-duzeltme?id=${k.belgeId}`
+    : k.kaynak === 'SARRAF' ? `/vezne/sarraf-fisi-duzeltme?id=${k.belgeId}`
+    : k.kaynak === 'PERAKENDE' ? `/vezne/perakende-fisi-duzeltme?id=${k.belgeId}`
+    : k.kaynak === 'TICARI' ? `/ticari/satis-fisi-duzeltme?id=${k.belgeId}` : '';
 
 const key = (k: { evrakTuru: number; belgeId: number; belgeTuru: number; belgeNo?: string }) => `${k.evrakTuru}:${k.belgeId}:${k.belgeTuru}${k.evrakTuru === 99 && k.belgeNo ? ':' + k.belgeNo.trim() : ''}`;
 // Aynı belge listede birden çok satırla gelebilir (döviz fişinin para satırları aynı belge no'yu taşır): belge bir kez sayılır ve gönderilir
@@ -106,8 +113,11 @@ const grupla = <T,>(dizi: T[], anahtar: (x: T) => string) => {
 /** Toplu gönderim sonucunun ekran yazısı: kuyrukta olan belge "Gönderildi" (sonuç arka planda kesinleşir, Q1) */
 const topluSonucu = (durum: string) => durum === 'IPTAL' ? 'İptal edildi' : durum === 'IPTAL_EDILIYOR' ? 'İptal ediliyor'
   : durum === 'GONDERILDI' || durum === 'KUYRUKTA' ? 'Gönderildi' : durum === 'HATA' ? 'Hatalı' : durum === 'ONAY_GEREKLI' ? 'Atlandı' : 'Gönderilmedi';
+/** Toplu gönderimde duran seri (docs/EBELGE_HATADA_DURMA_VE_NUMARA.md D1–D3): ilk gönderilemeyen belge, sebebi, gönderilmeyen sonrakiler */
+type SeriDurmasi = { seri: string | null; belgeNo: string | null; sebep: string; belirsiz: boolean; bekletilen: number };
 export default function EBelgeKaynakPage({ raporModu = false }: { raporModu?: boolean } = {}) {
   const ozellik = useUrunOzellikleri();
+  const sayfaAcik = useSayfaErisimi();
   const secenekler = KAYNAK_SECENEKLERI.filter(s => ozellik[s.grup]);
   const turSecenekleri = BELGE_TURU_SECENEKLERI.filter(s => s.gruplar.some(g => ozellik[g]));
   const [eBelgeTuru, setEBelgeTuru] = useState<'' | EbelgeKaynakBelgeTuru>('');
@@ -134,6 +144,8 @@ export default function EBelgeKaynakPage({ raporModu = false }: { raporModu?: bo
   const [faturaNoSira, setFaturaNoSira] = useState<'yok' | 'asc' | 'desc'>('yok');
   // Gönder'e basıldığında seçilenlerde numara / tarih sırası çakışanlar (S1): gönderim başlamadı
   const [siraEngeli, setSiraEngeli] = useState<{ no: string; metin: string }[]>([]);
+  // Son Gönder'de hata çıkan seriler: o seride durulan belge ve sebebi (sonrakiler gönderilmedi, numara harcanmadı)
+  const [duranSeriler, setDuranSeriler] = useState<SeriDurmasi[]>([]);
   const [detay, setDetay] = useState<EbelgeKaynakDetay | null>(null);
   const [pdf, setPdf] = useState<{ url: string; no: string; baslik?: string; html?: string | null } | null>(null);
   const requestId = useRef(0);
@@ -182,7 +194,7 @@ export default function EBelgeKaynakPage({ raporModu = false }: { raporModu?: bo
   // Tek adım: her belge arka planda önce test edilir (mükellefiyet + doğrulama + parmak izi),
   // test geçerse aynı parmak iziyle gönderilir. Kullanıcıya ara adım gösterilmez.
   const gonder = async () => {
-    setHata(''); setSonuclar({}); setSiraEngeli([]);
+    setHata(''); setSonuclar({}); setSiraEngeli([]); setDuranSeriler([]);
     // Liste sırasıyla (docs/EBELGE_SIRA_VE_HIZ.md S2): gün eski → yeni, gün içinde belge no küçükten büyüğe, numarasız fiş günün sonunda.
     // Çakışma yoksa bir serinin numaraları bu sırada küçükten büyüğe gider (ICE büyük numaradan sonra küçüğü kabul etmez)
     const gidecekler = kaynakGonderimSirasi(tekil(kayitlar.filter(r => r.secilebilir && secili.includes(key(r)))));
@@ -204,14 +216,16 @@ export default function EBelgeKaynakPage({ raporModu = false }: { raporModu?: bo
       const onayli = new Set<string>();
       if (uyarili.length) {
         const gruplu = grupla(uyarili, x => x.uyari).map(g => `${g.metin}\n  ${uyarili.filter(x => x.uyari === g.metin).map(x => x.no).join(', ')}`);
-        if (window.confirm(`${uyarili.length} belgede uyarı var:\n\n${gruplu.join('\n\n')}\n\nBu belgeler de gönderilsin mi? (İptal: bunlar gönderilmez, öteki belgeler gider)`)) uyarili.forEach(x => onayli.add(key(x.k)));
+        if (window.confirm(`${uyarili.length} belgede uyarı var:\n\n${gruplu.join('\n\n')}\n\nBu belgeler de gönderilsin mi? (İptal: bunlar gönderilmez; öteki belgeler gider, ama aynı seride bunlardan büyük numaralılar sıra korunarak gönderilmez)`)) uyarili.forEach(x => onayli.add(key(x.k)));
       }
       const atlanan = new Set(uyarili.filter(x => !onayli.has(key(x.k))).map(x => key(x.k)));
       if (atlanan.size) setSonuclar(o => { const n = { ...o }; for (const x of uyarili) if (atlanan.has(key(x.k))) n[key(x.k)] = { no: x.no, durum: 'Atlandı', mesaj: 'Gönderilmedi (KDV uyarısı onaylanmadı).' }; return n; });
       const gonderilecek = gidecekler.filter(k => !atlanan.has(key(k)));
       // Toplu gönderim (docs/EBELGE_SIRA_VE_HIZ.md S3): sunucu seri başına numara sırasıyla kuyruğa yazar, ICE'ye sınırlı paralel gönderir,
       // son numara / mükellef / kontör sorgularını bir kez yapar. Parçalar liste sırasıyla gider: küçük numaralar önceki parçada.
+      // Bir seride hata çıkınca o seri durur (D1); duran seri sonraki parçalara da bildirilir, orada da o serinin belgesi gönderilmez (D3)
       const PARCA = 100;
+      const duranlar: SeriDurmasi[] = [];
       for (let i = 0; i < gonderilecek.length; i += PARCA) {
         const parca = gonderilecek.slice(i, i + PARCA);
         setIlerleme({ islem: 'Gönderiliyor', bitti: i, toplam: gonderilecek.length });
@@ -219,13 +233,20 @@ export default function EBelgeKaynakPage({ raporModu = false }: { raporModu?: bo
         let cevap;
         try {
           cevap = await ebelgeService.kaynakTopluGonder(parca.map(k => ({ evrakTuru: k.evrakTuru, belgeId: k.belgeId, belgeTuru: k.belgeTuru,
-            ...(k.evrakTuru === 99 && k.belgeNo ? { belgeNo: k.belgeNo } : {}), ...(k.belgeNo ? { listeNo: k.belgeNo } : {}), ...(onayli.has(key(k)) ? { kdvSifir: true } : {}) })));
+            ...(k.evrakTuru === 99 && k.belgeNo ? { belgeNo: k.belgeNo } : {}), ...(k.belgeNo ? { listeNo: k.belgeNo } : {}), ...(onayli.has(key(k)) ? { kdvSifir: true } : {}) })),
+            { onceDuranlar: duranlar.filter(d => d.seri).map(d => ({ seri: d.seri!, belgeNo: d.belgeNo || '', sebep: d.sebep.slice(0, 2000), belirsiz: d.belirsiz })) });
         } catch (e: any) {
           // Cevap alınamadı: bu parçanın bir kısmı gitmiş olabilir; kalan parçalar başlatılmaz (numara harcanmaz), liste yenilenince durum görünür
           const mesaj = e.message || 'Gönderim sonucu alınamadı; giden kutusunu kontrol edin.';
           setSonuclar(o => { const n = { ...o }; for (const k of parca) n[key(k)] = { no: noYaz(k), durum: 'Hatalı', mesaj }; for (const k of gonderilecek.slice(i + PARCA)) n[key(k)] = { no: noYaz(k), durum: 'Gönderilmedi', mesaj: 'Önceki belgelerin sonucu alınamadığı için başlatılmadı.' }; return n; });
           break;
         }
+        for (const d of cevap.duranSeriler || []) {
+          const onceki = d.seri ? duranlar.find(x => x.seri === d.seri) : undefined;
+          if (onceki) onceki.bekletilen += d.bekletilen;
+          else duranlar.push({ seri: d.seri, belgeNo: d.belgeNo, sebep: d.sebep, belirsiz: d.belirsiz, bekletilen: d.bekletilen });
+        }
+        setDuranSeriler(duranlar.map(d => ({ ...d })));
         // Sonuçlar gönderilen sırayla döner (döviz arbitraj bacakları aynı fiş kimliğini taşır: sıra + kimlik birlikte eşlenir)
         const satirlar = cevap.sonuclar;
         setSonuclar(o => { const n = { ...o }; parca.forEach((k, j) => { const s = satirlar[j]?.evrakTuru === k.evrakTuru && satirlar[j]?.belgeId === k.belgeId && satirlar[j]?.belgeTuru === k.belgeTuru ? satirlar[j]
@@ -323,6 +344,10 @@ export default function EBelgeKaynakPage({ raporModu = false }: { raporModu?: bo
       {kesildi && <Alert variant="warning" className="py-2 small">Süzgece uyan {toplam.toLocaleString('tr-TR')} kayıt var; en yeni {kayitlar.length.toLocaleString('tr-TR')} kayıt gösteriliyor. Hepsini görmek için tarih aralığını daraltın.</Alert>}
       {siraEngeli.length > 0 && <div className="kaynak-ozet kaynak-sira-engeli mb-2" role="alert"><div className="fw-semibold">Gönderim başlamadı: seçilen {new Set(siraEngeli.map(x => x.no)).size} belgede numara sırası uygun değil (numara / tarih çakışması ya da önce gönderilmesi gereken küçük numara). Hiçbir belge gönderilmedi, numara kullanılmadı.</div>
         <ul>{siraEngeli.map(x => <li key={x.no + x.metin}><strong>{x.no}:</strong> {x.metin}</li>)}</ul></div>}
+      {duranSeriler.length > 0 && <div className="kaynak-ozet kaynak-sira-engeli mb-2" role="alert"><div className="fw-semibold">Gönderim {duranSeriler.length === 1 ? 'bir seride' : `${duranSeriler.length} seride`} durdu: durulan belgeden sonraki belgeler gönderilmedi, numaraları harcanmadı. Öteki seriler etkilenmedi.</div>
+        <ul>{duranSeriler.map(d => <li key={`${d.seri}|${d.belgeNo}`}><strong>{d.belgeNo}</strong>{d.seri ? ` (${d.seri} serisi)` : ''}: {d.belirsiz
+          ? 'entegratörden sonuç alınamadı; belge giden kutusunda kontrol ediliyor. Sonuç kesinleşince kalanları yeniden gönderin.'
+          : <>gönderilemedi. <strong>Sebep:</strong> {d.sebep.trim()}{/[.!?]$/.test(d.sebep.trim()) ? '' : '.'}</>}{d.bekletilen > 0 ? ` Bu seride sonraki ${d.bekletilen} belge gönderilmedi.` : ''}</li>)}</ul></div>}
       {(sonucGruplari.length > 0 || nedenGruplari.length > 0) && <div className="kaynak-ozet mb-2">
         {sonucGruplari.length > 0 && <div><div className="fw-semibold">Son işlem</div><ul>{sonucGruplari.map(g => <li key={`${g.durum}|${g.mesaj}`}><strong>{g.durum}</strong> · {g.adet} belge{g.mesaj ? (nedenGruplari.some(n => n.metin.includes(g.mesaj)) ? ' (nedeni aşağıda)' : `: ${g.mesaj}`) : ''}</li>)}</ul></div>}
         {nedenGruplari.length > 0 && <div><div className="fw-semibold">Gönderilmeyen {gonderilmeyenler.length} belgenin nedeni</div><ul>{nedenGruplari.map(g => <li key={g.metin}><strong>{g.adet} belge:</strong> {g.metin}</li>)}</ul></div>}
@@ -336,7 +361,11 @@ export default function EBelgeKaynakPage({ raporModu = false }: { raporModu?: bo
           const cakisma = String(k.siraCakismasi || '').trim(); return <tr key={satirAnahtari[sira]} className={cakisma ? 'table-danger kaynak-sira-cakisma' : undefined}>
           {!raporModu && <td title={k.engel || undefined}><Form.Check aria-label={`${noYaz(k)} seç`} disabled={busy || !k.secilebilir} checked={secili.includes(key(k))} onChange={e => {
             setSecili(o => e.target.checked ? [...o,key(k)] : o.filter(id => id!==key(k)));
-          }} /></td>}<td>{k.kaynak === 'DOVIZ' ? <Link to={`/vezne/doviz-fisi-duzeltme?id=${k.belgeId}`} title="Döviz fişini aç">{noYaz(k)}</Link> : <Button className="p-0 text-start" variant="link" disabled={busy} title={k.belgeNo ? undefined : 'Belge no gönderimde verilir'} onClick={() => detayAc(k)}>{noYaz(k)}</Button>}</td><td><Button className="p-0 text-nowrap" variant="link" disabled={busy} title="PDF önizlemesini aç" onClick={() => pdfAc(k)}>{tarihYaz(k.tarih)}</Button></td><td>{k.unvan}</td><td className="text-nowrap">{ebelgeTutar(k.tutar,k.paraBirimi)}</td>
+          }} /></td>}<td>{(() => { const yol = duzeltmeYolu(k);
+            // Düzeltme ekranı lisansta / kullanıcı yetkisinde kapalıysa eskisi gibi fiş detayı açılır
+            return yol && sayfaAcik(yol.split('?')[0])
+              ? <Link to={yol} title={k.kaynak === 'DOVIZ' ? 'Döviz fişini aç' : 'Fişi düzeltme ekranında aç'}>{noYaz(k)}</Link>
+              : <Button className="p-0 text-start" variant="link" disabled={busy} title={k.belgeNo ? undefined : 'Belge no gönderimde verilir'} onClick={() => detayAc(k)}>{noYaz(k)}</Button>; })()}</td><td><Button className="p-0 text-nowrap" variant="link" disabled={busy} title="PDF önizlemesini aç" onClick={() => pdfAc(k)}>{tarihYaz(k.tarih)}</Button></td><td>{k.unvan}</td><td className="text-nowrap">{ebelgeTutar(k.tutar,k.paraBirimi)}</td>
           <td>{turAdi(k)}{(k.eBelgeTuru === 'EFATURA' || k.eBelgeTuru === 'EARSIV') && <div className="small text-muted">{k.eBelgeTuru === 'EFATURA' ? 'e-Fatura' : 'e-Arşiv'}</div>}</td>
           <td className="kaynak-aciklama"><div className="d-flex flex-wrap align-items-center column-gap-2">
               <Badge bg={rozet.bg} text={rozet.text}>{rozet.etiket}</Badge>{ayrinti && <span className="small text-muted">{ayrinti}</span>}

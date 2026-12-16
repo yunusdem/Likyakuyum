@@ -509,6 +509,13 @@ export const ebelgeKaynakTopluGonderSchema = z.object({
   belgeler: z.array(z.intersection(ebelgeKaynakKimlikSchema, z.object({ kdvSifir: z.boolean().optional(), listeNo: z.string().trim().max(40).optional() }))).min(1).max(500),
   // Varsayılan açık: seride gönderilemeyen belgeden sonraki numaralar gönderilmez (seride boşluk kalmasın)
   siraKorunsun: z.boolean().optional(),
+  // Önceki parçada duran seriler (docs/EBELGE_HATADA_DURMA_VE_NUMARA.md D3): bu parçada o serilerin belgeleri gönderilmez
+  onceDuranlar: z.array(z.object({
+    seri: z.string().trim().regex(/^[A-Z0-9]{3}\d{4}$/),
+    belgeNo: z.string().trim().max(40),
+    sebep: z.string().max(2000),
+    belirsiz: z.boolean().optional(),
+  })).max(100).optional(),
 });
 const kaynakTarih = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v => Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0,10) === v, "Geçersiz tarih");
 export const ebelgeKaynakListeSchema = z.object({

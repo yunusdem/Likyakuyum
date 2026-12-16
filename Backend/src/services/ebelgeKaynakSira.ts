@@ -158,11 +158,13 @@ export const ONCE_KUCUK_KAYNAKLARI = ["SARRAF", "PERAKENDE", "TICARI"];
  * Koordinatör kuralı (15.12): gönderilecek B'den küçük numaralı, aynı seri + yılda gitmemiş (bekleyen) Sarraf / Perakende / Ticari fişleri,
  * küçükten büyüğe. Bunlar seçimde B'den önce değilse B gönderilmez: B gidince entegratörün son sırası B olur, küçükler kendi numarasıyla
  * gidemez (Sarraf'ta siradakiBelgeNo seri sonundan sessizce yeni numara verir, tarih ters düşer).
+ * sarrafDegisecek: numarası zaten kullanılmış (gönderimde seri sonundan yeni numara alacak) Sarraf fişleri sayılmaz — kendi numarasıyla
+ * gidemeyeceği için büyükleri beklemesi kilitlenmeye yol açar (docs/EBELGE_HATADA_DURMA_VE_NUMARA.md D4).
  */
-export function oncekiBekleyenler(b: SiraBekleyen, g: SiraGrubu | undefined): string[] {
+export function oncekiBekleyenler(b: SiraBekleyen, g: SiraGrubu | undefined, sarrafDegisecek: Set<string> = new Set()): string[] {
   const p = siraParcala(b.no);
   if (!p || !g || !ONCE_KUCUK_KAYNAKLARI.includes(String(b.kaynak))) return [];
-  return g.sirali.filter((k) => k.bekleyen && !k.gonderildi && k.sira < p.sira).map((k) => k.no);
+  return g.sirali.filter((k) => k.bekleyen && !k.gonderildi && k.sira < p.sira && !sarrafDegisecek.has(k.no)).map((k) => k.no);
 }
 /** "Önce EFA2026000005589, 5590, 5591 gönderilmeli": ilk numara tam, sonrakiler yalnız sıra; çoksa kısaltılır */
 export function onceMetni(nolar: string[], enCok = 12): string {
@@ -326,7 +328,7 @@ export async function kaynakSiraIsaretle<T extends { kayitlar: any[] }>(liste: T
       const metin = cakismaMetni(b, siraCakismalari(b, g, degisecek), g);
       if (metin) k.siraCakismasi = metin;
       // Önce küçük numara (koordinatör kuralı): ön yüz seçimde bunların bu satırdan önce olduğunu denetler
-      const once = oncekiBekleyenler(b, g);
+      const once = oncekiBekleyenler(b, g, degisecek);
       if (once.length) { k.oncekiBekleyenler = once.slice(0, ONCEKI_LISTE_SINIRI); k.oncekiBekleyenSayisi = once.length; }
       const uyari = sonSiraUyarisi(b, g);
       if (uyari) k.siraUyarisi = uyari;
@@ -373,6 +375,6 @@ export async function kaynakSiraDenetle(k: KaynakKimlik, ctx?: DbContext): Promi
   if (metin) throw ApiError.conflict(metin);
   // Önce küçük numara: aynı seri + yılda daha küçük numaralı gitmemiş Sarraf / Perakende / Ticari fişi varsa bu belge gitmez. Toplu gönderimde
   // küçükler önce gittiği (kaynak kaydı Gönderiliyor / Gönderildi olduğu) için engel kalkar; biri reddedilirse sonrakiler burada durur.
-  const once = oncekiBekleyenler(b, g);
+  const once = oncekiBekleyenler(b, g, degisecek);
   if (once.length) throw ApiError.conflict(`${onceMetni(once)} (${b.no} bunlardan büyük; ${b.no} gidince entegratör küçük numaraları kabul etmez). Küçük numaralıları birlikte seçip gönderin; gönderilmedi.`);
 }

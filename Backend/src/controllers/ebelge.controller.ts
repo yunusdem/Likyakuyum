@@ -93,7 +93,7 @@ export class EbelgeController {
     const parsed = ebelgeKaynakTopluGonderSchema.safeParse(req.body);
     if (!parsed.success) throw ApiError.badRequest("Toplu gönderim bilgileri geçersiz.");
     const sonuc = await EbelgeTopluGonderimService.gonderTopluca(parsed.data.belgeler, EbelgeController.getKullanici(req),
-      EbelgeController.getDbContext(req), { siraKorunsun: parsed.data.siraKorunsun });
+      EbelgeController.getDbContext(req), { siraKorunsun: parsed.data.siraKorunsun, onceDuranlar: parsed.data.onceDuranlar });
     return ApiResponse.ok(res, "Toplu gönderim tamamlandı.", sonuc);
   });
   public static dovizDurum = asyncHandler(async (req: Request, res: Response) => {

@@ -14,6 +14,7 @@ import { DbContext, EbelgeSqlRepository } from "../models/ebelgeSql.repository.j
 import { EbelgeService } from "./ebelge.service.js";
 import { hesapla, UblFaturaGirdi } from "./ice/ubl/invoiceBuilder.js";
 import { ApiError } from "../utils/ApiError.js";
+import { FATURA_NO_BICIMI } from "../utils/faturaNo.utils.js";
 import { KaynakFisDetay, kaynakFisPdf, eDovizBelgePdf } from './ebelgeKaynakPdf.js';
 import { gibKiymetliMadenKodu, isKiymetliMadenIslem, isKiymetliMadenXmlKodu } from "./belge/kiymetliMaden.js";
 import { belgeTlKuru, edovizMusteriKimligi, usdKarsilikKuru } from "./belge/edovizMusteri.js";
@@ -114,15 +115,14 @@ export class EbelgeKaynakService {
 
   /**
    * Kaynak listesinde tarihe basınca açılan önizleme. Sarraf ve Perakende satışı: faturanın kendisi (ICE'nin GİB düzenindeki
-   * görüntüsü, Giden kutusundaki gibi); numara seriden önerilen sıradaki numaradır. ICE görüntüsü alınamazsa (gider pusulası,
-   * eksik bilgi, bağlantı) fişin sade önizlemesi verilir.
+   * görüntüsü, Giden kutusundaki gibi). ICE görüntüsü alınamazsa (gider pusulası, eksik bilgi, bağlantı) fişin sade önizlemesi verilir.
+   * Entegratöre yalnız çizim için gidilir (docs/EBELGE_RAPOR_ONIZLEME.md): numara fişin kendi numarası, tür listedeki kuraldan;
+   * canlı GİB mükellef sorgusu ve son numara sorgusu önizlemede yapılmaz (bir tıklama ICE'ye sırayla dört tur gidiyordu, ~2 dk).
    */
   static async goruntu(k: KaynakKimlik, kullanici: string, ctx?: DbContext): Promise<IceGoruntu> {
     if (sarrafMi(k) || (perakendeMi(k) && k.belgeTuru === 1)) {
       try {
-        const girdi = sarrafMi(k)
-          ? await this.sarrafGirdisi(k, kullanici, ctx).then((x) => (x.alis ? null : (x.girdi as UblFaturaGirdi)))
-          : await this.perakendeOnizlemeGirdisi(k, kullanici, ctx);
+        const girdi = sarrafMi(k) ? await this.sarrafOnizlemeGirdisi(k, ctx) : await this.perakendeOnizlemeGirdisi(k, ctx);
         if (girdi) return await EbelgeService.faturaOnizlemeGoruntusu(girdi, kullanici, ctx);
       } catch (e: any) {
         logger.warn(`[e-Belge] Kaynak önizlemesi ICE'den alınamadı (${kaynakAnahtar(k)}), sade önizleme verildi: ${e?.message}`);
@@ -131,9 +131,31 @@ export class EbelgeKaynakService {
     return { tur: "pdf", veri: await this.pdf(k, ctx) } as IceGoruntu;
   }
 
-  private static async perakendeOnizlemeGirdisi(k: KaynakKimlik, kullanici: string, ctx?: DbContext): Promise<UblFaturaGirdi> {
+  /** Önizlemenin senaryosu listedeki "Tür" kolonundan (Ö3); gönderimdeki canlı GİB sorgusu (perakendeSenaryo) değişmez */
+  private static async onizlemeSenaryosu(k: KaynakKimlik, ctx?: DbContext): Promise<"TICARIFATURA" | "EARSIVFATURA"> {
+    return (await EbelgeKaynakRepository.onizlemeTuru(k, ctx)) === "EFATURA" ? "TICARIFATURA" : "EARSIVFATURA";
+  }
+
+  private static async perakendeOnizlemeGirdisi(k: KaynakKimlik, ctx?: DbContext): Promise<UblFaturaGirdi> {
     const girdi = await this.aliciAdresiniTamamla(perakendeSatisGirdisi(await EbelgeKaynakRepository.perakendeDetay(k, ctx)), ctx);
-    girdi.senaryo = await this.perakendeSenaryo(girdi.alici.vknTckn, kullanici, ctx);
+    girdi.senaryo = await this.onizlemeSenaryosu(k, ctx);
+    return girdi as UblFaturaGirdi;
+  }
+
+  /**
+   * Sarraf satış önizlemesi (Ö1): numara fişin kendi Belge No'su, listedeki numarayla aynı. Numara seri sonunun altında kalmış olsa da
+   * (gönderimde kendi numarasıyla gidemeyecek, listede kırmızı) yanıltmasın, elle düzeltmede o numara görülsün. Fişte geçerli numara
+   * yoksa gönderimde verilecek sıradaki numara. Alışta (e-Gider) null: sade önizleme.
+   */
+  private static async sarrafOnizlemeGirdisi(k: KaynakKimlik, ctx?: DbContext): Promise<UblFaturaGirdi | null> {
+    const { kaynak, alis, yil } = await this.sarrafOku(k, ctx);
+    if (alis) return null;
+    const senaryo = await this.onizlemeSenaryosu(k, ctx);
+    const kendi = temiz(kaynak.baslik.SARRAF_BELGE_NO).toUpperCase();
+    const belgeNo = FATURA_NO_BICIMI.test(kendi) ? kendi
+      : await EbelgeService.siradakiBelgeNo(senaryo === "TICARIFATURA" ? "EFatura" : "EArsiv", yil, ctx, kendi);
+    const girdi = await this.aliciAdresiniTamamla(sarrafFaturaGirdisi(kaynak, belgeNo), ctx);
+    girdi.senaryo = senaryo;
     return girdi as UblFaturaGirdi;
   }
 

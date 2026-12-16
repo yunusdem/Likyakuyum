@@ -12,29 +12,28 @@ import { belgeBaglaminda, topluBaglamda, type TopluBelge } from "./ebelgeTopluBa
  * Ön yüzün belge belge yaptığı "hazırla → gönder" döngüsü sunucuda, tek istekte:
  *  1. Hazırlama (doğrulama) en çok HAZIRLA_ESZAMANLI belge birlikte. Son belge no / GİB mükellef / kontör okumaları toplu
  *     bağlamda bir kez sorulur (ebelgeTopluBaglam.ts); hazırlamada doğrulanan XML gönderimde aynen kullanılır.
- *  2. Gönderim seri (+ yıl) gruplarında, grup içinde numara sırasıyla: numara denetimi ve giden kaydı (numara kilidi) birbiri ardına,
- *     ICE'ye çıkış kuyrukta seri başına SERI_ICI_ESZAMANLI paralel (ebelgeKuyruk.service.ts topluSirayaAl). Kuyruk kuralları
- *     aynı: belirsiz sonuçta ETTN sorgusu, kör yeniden gönderim yok, açık ret → deneme yok.
- *  3. Sonuç belge başına döner; gönderim sonucu bekleme süresinde kesinleşmeyen belge "KUYRUKTA" (ekranda "Gönderildi", Q1).
+ *  2. Gönderim seri (+ yıl) gruplarında, grup içinde numara sırasıyla ve birer birer: bir belgenin entegratör sonucu kesinleşmeden
+ *     (gönderildi / reddedildi / sonuç alınamadı) aynı serinin sonraki belgesine numara kilidi (giden kaydı) yazılmaz
+ *     (docs/EBELGE_HATADA_DURMA_VE_NUMARA.md D1). Farklı seriler (EFA / EAR / gider …) birlikte gider. Kuyruk kuralları aynı:
+ *     belirsiz sonuçta ETTN sorgusu, kör yeniden gönderim yok, açık ret → deneme yok.
+ *  3. Sonuç belge başına döner; durulan seriler (`duranSeriler`) ilk gönderilemeyen belge ve sebebiyle ayrıca döner.
  *
  * Güvenlik kuralları tek belgelik uçlarla aynı yoldan geçer (EbelgeKaynakService.hazirla / gonder, iptal ve gayri resmi fiş engeli,
  * hazırlık hatasının kaynak kaydına yazılması — EbelgeController.kaynakHazirla / kaynakGonder ile aynı sıra).
  *
- * Sıra koruması (`siraKorunsun`, varsayılan açık): seride bir belge gönderilemezse (hazırlama hatası, KDV onayı bekliyor, gönderim
- * öncesi ret) aynı serinin sonraki numaraları gönderilmez — büyük numara gidince küçüğü bizim sıra denetimimizden (seriSonSira)
- * bir daha geçemez, seride kalıcı boşluk kalır. Entegratör art arda ARDISIK_AG_SINIRI belgede sonuç vermezse (zaman aşımı /
- * belirsiz) kalan belgeler hiç başlatılmaz (numara harcanmaz).
+ * Sıra koruması (`siraKorunsun`, varsayılan açık): seride bir belge gönderilemezse — hazırlama hatası, KDV onayı bekliyor, gönderim
+ * öncesi ret, entegratörün reddi ya da sonucun alınamaması — o seri orada durur: sonraki numaralar gönderilmez, numaraları harcanmaz.
+ * Büyük numara gidince küçüğü bizim sıra denetimimizden (seriSonSira) bir daha geçemez, seride kalıcı boşluk kalırdı. Entegratör art
+ * arda ARDISIK_AG_SINIRI belgede sonuç vermezse (zaman aşımı / belirsiz) öteki serilerin kalanı da başlatılmaz.
  */
 
 export const TOPLU_EN_FAZLA = 500;
 const HAZIRLA_ESZAMANLI = 6;
-/** Aynı anda gönderilen seri grubu (her grupta kuyruk SERI_ICI_ESZAMANLI paralel; toplam ICE gönderimi ≤ 2 × 4 = 8) */
+/** Aynı anda gönderilen seri grubu (seri içinde belgeler birer birer) */
 const GRUP_ESZAMANLI = 2;
-/** Seride giden kaydına yazılıp ICE'ye çıkmayı bekleyen belge sınırı (numara kilidi gönderimin çok önüne geçmesin) */
-const ONDE_BEKLEYEN = 6;
 const ARDISIK_AG_SINIRI = 3;
-/** Son belgeyi kuyruğa aldıktan sonra sonuçların kesinleşmesi için en çok bekleme */
-const SONUC_BEKLEME_MS = 120_000;
+/** Entegratör sonucu henüz kesinleşmemiş giden durumları (zaman aşımı / belirsiz / ulaşılamadı → yeniden sırada) */
+const SONUCSUZ = ["BELIRSIZ", "KUYRUKTA", "GONDERILIYOR"];
 
 /** listeNo: listedeki belge no — yalnız sıralama için (hazırlaması geçmeyen belge serisindeki yerinde kalır); kimliğe girmez */
 export type TopluGirdi = KaynakKimlik & { kdvSifir?: boolean; listeNo?: string };
@@ -55,15 +54,33 @@ export interface TopluSatirSonucu {
   asama: "HAZIRLA" | "GONDER" | "ICE";
 }
 
+/** Seride durulan yer (D1): ilk gönderilemeyen belge, sebebi ve sıra korunarak gönderilmeyen belge sayısı */
+export interface SeriDurmasi {
+  /** Seri + yıl öneki (EAR2026); numarası olmayan belgede null */
+  seri: string | null;
+  belgeNo: string | null;
+  sebep: string;
+  asama: TopluSatirSonucu["asama"];
+  /** Entegratörden sonuç alınamadı (reddedilmedi; sonuç giden kutusunda kesinleşir) */
+  belirsiz: boolean;
+  bekletilen: number;
+}
+
 export interface TopluSonuc {
   toplam: number;
   sureMs: number;
   ozet: Partial<Record<TopluDurum, number>>;
   sonuclar: TopluSatirSonucu[];
+  duranSeriler: SeriDurmasi[];
 }
 
-const bekle = (ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.());
 const hataMetni = (e: any) => String(e?.message || e || "İşlem tamamlanamadı.");
+const kisalt = (m: string, n = 160) => (m.length > n ? `${m.slice(0, n - 1)}…` : m);
+/** Durulan seride sonraki belgenin yazısı */
+export const bekletmeMetni = (d: Pick<SeriDurmasi, "belgeNo" | "sebep" | "belirsiz">) =>
+  d.belirsiz
+    ? `Seride ${d.belgeNo} belgesinin sonucu entegratörden alınamadı; sıra korunarak bu belge gönderilmedi, numarası harcanmadı. Sonuç giden kutusunda kesinleşince yeniden gönderin.`
+    : `Seride ${d.belgeNo} gönderilemedi (${kisalt(d.sebep)}); sıra korunarak bu belge gönderilmedi, numarası harcanmadı. Önce ${d.belgeNo} düzeltilip yeniden gönderilmeli.`;
 
 /** Sınırlı eşzamanlılıkla sırayı koruyarak eşler */
 const sinirliEsle = async <T, S>(dizi: T[], sinir: number, is: (x: T, i: number) => Promise<S>): Promise<S[]> => {
@@ -115,7 +132,7 @@ export class EbelgeTopluGonderimService {
     belgeler: TopluGirdi[],
     kullanici: string,
     ctx?: DbContext,
-    secenek: { siraKorunsun?: boolean } = {}
+    secenek: { siraKorunsun?: boolean; onceDuranlar?: { seri: string; belgeNo: string; sebep: string; belirsiz?: boolean }[] } = {}
   ): Promise<TopluSonuc> {
     const bas = Date.now();
     if (belgeler.length > TOPLU_EN_FAZLA) throw ApiError.badRequest(`Bir seferde en çok ${TOPLU_EN_FAZLA} belge gönderilebilir.`);
@@ -157,28 +174,39 @@ export class EbelgeTopluGonderimService {
       const sonuclar = new Map<string, TopluSatirSonucu>();
       const yaz = (h: Hazirlanan, s: Omit<TopluSatirSonucu, "evrakTuru" | "belgeId" | "belgeTuru">) =>
         sonuclar.set(h.anahtar, { evrakTuru: h.girdi.evrakTuru, belgeId: h.girdi.belgeId, belgeTuru: h.girdi.belgeTuru, ...s });
-      const gonderimler: { h: Hazirlanan; belge: TopluBelge; belgeNo: string | null }[] = [];
+      const duranSeriler: SeriDurmasi[] = [];
       let ardisikAg = 0;
       let durduruldu = false;
 
-      const grupGonder = async (liste: Hazirlanan[]) => {
-        let bekletenNo: string | null = null;
-        const bekleyenler = new Set<Promise<void>>();
+      const grupGonder = async ([grup, liste]: [string, Hazirlanan[]]) => {
+        // Seride ilk gönderilemeyen belge: sonrakiler gönderilmez (numara kilidi yazılmaz)
+        const seri = { durma: null as SeriDurmasi | null };
+        // Önceki parçada bu seri durduysa bu parçada da gönderilmez (ön yüz 100'lük parçalarla gönderir)
+        const once = siraKorunsun ? secenek.onceDuranlar?.find((d) => d.seri === grup) : undefined;
+        if (once) {
+          seri.durma = { seri: grup, belgeNo: once.belgeNo, sebep: once.sebep, asama: "ICE", belirsiz: once.belirsiz === true, bekletilen: 0 };
+          duranSeriler.push(seri.durma);
+        }
+        const dur = (no: string | null, sebep: string, asama: SeriDurmasi["asama"], belirsiz = false) => {
+          if (!siraKorunsun || seri.durma) return;
+          seri.durma = { seri: grup.startsWith("-") ? null : grup, belgeNo: no || "numarasız belge", sebep, asama, belirsiz, bekletilen: 0 };
+          duranSeriler.push(seri.durma);
+        };
         for (const h of liste) {
           const no = sirasi(h) ? String(sirasi(h)) : null;
           if (h.hata) {
             yaz(h, { belgeNo: no, uuid: null, durum: "HATA", mesaj: hataMetni(h.hata), asama: "HAZIRLA" });
-            if (siraKorunsun && !bekletenNo) bekletenNo = no || "numarasız belge";
+            dur(no, hataMetni(h.hata), "HAZIRLA");
             continue;
           }
-          if (bekletenNo) {
-            yaz(h, { belgeNo: no, uuid: null, durum: "BEKLETILDI", asama: "HAZIRLA", uyari: h.hazir?.uyari,
-              mesaj: `Seride önceki belge (${bekletenNo}) gönderilemediği için sıra korunarak gönderilmedi; önce onu düzeltip yeniden gönderin.` });
+          if (seri.durma) {
+            seri.durma.bekletilen++;
+            yaz(h, { belgeNo: no, uuid: null, durum: "BEKLETILDI", asama: "HAZIRLA", uyari: h.hazir?.uyari, mesaj: bekletmeMetni(seri.durma) });
             continue;
           }
           if (h.hazir?.uyari && h.girdi.kdvSifir !== true) {
             yaz(h, { belgeNo: no, uuid: null, durum: "ONAY_GEREKLI", mesaj: String(h.hazir.uyari), uyari: String(h.hazir.uyari), asama: "HAZIRLA" });
-            if (siraKorunsun) bekletenNo = no || "onay bekleyen belge";
+            dur(no, `KDV uyarısı onaylanmadı: ${String(h.hazir.uyari)}`, "HAZIRLA");
             continue;
           }
           if (durduruldu || ardisikAg >= ARDISIK_AG_SINIRI) {
@@ -187,8 +215,6 @@ export class EbelgeTopluGonderimService {
               mesaj: "Entegratör art arda yanıt vermedi; bu belge gönderilmedi, numarası harcanmadı. Biraz sonra yeniden gönderin." });
             continue;
           }
-          // Numara kilidi ICE gönderiminin çok önüne geçmesin
-          while (bekleyenler.size >= ONDE_BEKLEYEN) await Promise.race(bekleyenler);
 
           let coz!: () => void;
           const belge: TopluBelge = { anahtar: h.anahtar, sira: siraGrubu(no, h.anahtar), hazir: new Promise<void>((r) => (coz = r)) };
@@ -201,47 +227,44 @@ export class EbelgeTopluGonderimService {
               mesaj: String(sonuc?.mesaj || "Gönderildi."), asama: "GONDER", uyari: h.hazir?.uyari });
           } catch (e: any) {
             yaz(h, { belgeNo: no, uuid: belge.uuid ?? null, durum: "HATA", mesaj: hataMetni(e), asama: "GONDER" });
-            // Kuyruğa girmeden durduysa seride boşluk kalabilir: sonrakiler bekletilir. Kuyruğa girdiyse numara zaten kilitli.
-            if (siraKorunsun && !belge.gonderim) bekletenNo = no || "numarasız belge";
+            // Kuyruğa girmeden durdu: numara harcanmadı, seri burada durur. Kuyruğa girdiyse sonucu aşağıda beklenir.
+            if (!belge.gonderim) dur(no, hataMetni(e), "GONDER");
           } finally {
             coz();
           }
-          if (belge.gonderim) {
-            const izle = belge.gonderim.then(async () => {
-              const g = belge.uuid ? await EbelgeSqlRepository.getGiden(belge.uuid, ctx).catch(() => null) : null;
-              const durum = String(g?.gonderimDurumu || "");
-              // Entegratörden sonuç alınamadı (zaman aşımı / belirsiz / ulaşılamadı → yeniden sırada): ardışık sayılır
-              ardisikAg = ["BELIRSIZ", "KUYRUKTA", "GONDERILIYOR"].includes(durum) ? ardisikAg + 1 : 0;
-            });
-            bekleyenler.add(izle);
-            void izle.finally(() => bekleyenler.delete(izle));
-            gonderimler.push({ h, belge, belgeNo: sonuclar.get(h.anahtar)?.belgeNo ?? no });
+          if (!belge.gonderim) continue;
+          // D1: entegratörün sonucu kesinleşmeden serinin sonraki belgesine geçilmez (ret gelirse sonrakilerin numarası harcanmaz)
+          await belge.gonderim;
+          const g = belge.uuid ? await EbelgeSqlRepository.getGiden(belge.uuid, ctx).catch(() => null) : null;
+          const durum = String(g?.gonderimDurumu || "");
+          const mesaj = String(g?.ICE_RESPONSE_MESAJ || "").trim();
+          const onceki = sonuclar.get(h.anahtar)!;
+          const gonderilenNo = onceki.belgeNo ?? no;
+          // Entegratörden sonuç alınamadı (zaman aşımı / belirsiz / ulaşılamadı → yeniden sırada): ardışık sayılır
+          ardisikAg = SONUCSUZ.includes(durum) || !durum ? ardisikAg + 1 : 0;
+          if (durum === "GONDERILDI") sonuclar.set(h.anahtar, { ...onceki, durum: "GONDERILDI", mesaj: mesaj || "Gönderildi.", asama: "ICE" });
+          // Belge GİB'e ulaştı, ardından iptali sürüyor ya da kesinleşti: sıra bozulmadı
+          else if (["IPTAL", "IPTAL_EDILIYOR", "IPTAL_BELIRSIZ"].includes(durum)) {
+            sonuclar.set(h.anahtar, { ...onceki, durum: durum === "IPTAL" ? "IPTAL" : "IPTAL_EDILIYOR", mesaj: mesaj || onceki.mesaj, asama: "ICE" });
+          } else if (durum === "HATA") {
+            const sebep = mesaj || "Entegratör belgeyi reddetti.";
+            sonuclar.set(h.anahtar, { ...onceki, durum: "HATA", mesaj: sebep, asama: "ICE" });
+            dur(gonderilenNo, sebep, "ICE");
+          } else {
+            // Ekranda "Gönderildi" (Q1): sonuç kuyrukta kesinleşir; seri yine de durur
+            dur(gonderilenNo, "Entegratörden sonuç alınamadı; belge kontrol ediliyor.", "ICE", true);
           }
         }
       };
-      await sinirliEsle([...gruplar.values()], GRUP_ESZAMANLI, grupGonder);
-
-      // 3) Sonuçların kesinleşmesi (en çok SONUC_BEKLEME_MS); kesinleşmeyen arka planda sürer
-      const hepsi = Promise.all(gonderimler.map((x) => x.belge.gonderim));
-      await Promise.race([hepsi, bekle(SONUC_BEKLEME_MS)]);
-      await sinirliEsle(gonderimler, 8, async ({ h, belge }) => {
-        const onceki = sonuclar.get(h.anahtar)!;
-        if (!belge.uuid) return;
-        const g = await EbelgeSqlRepository.getGiden(belge.uuid, ctx).catch(() => null);
-        const durum = String(g?.gonderimDurumu || "");
-        const mesaj = String(g?.ICE_RESPONSE_MESAJ || "").trim();
-        if (durum === "GONDERILDI") sonuclar.set(h.anahtar, { ...onceki, durum: "GONDERILDI", mesaj: mesaj || "Gönderildi.", asama: "ICE" });
-        else if (durum === "HATA") sonuclar.set(h.anahtar, { ...onceki, durum: "HATA", mesaj: mesaj || "Gönderilemedi.", asama: "ICE" });
-        else if (durum === "IPTAL" || durum === "IPTAL_EDILIYOR") sonuclar.set(h.anahtar, { ...onceki, durum, mesaj: mesaj || onceki.mesaj, asama: "ICE" });
-        // KUYRUKTA / GONDERILIYOR / BELIRSIZ: ekranda "Gönderildi" (Q1), sonuç kuyrukta kesinleşir
-      });
+      await sinirliEsle([...gruplar.entries()], GRUP_ESZAMANLI, grupGonder);
 
       const liste = hazirlanan.map((h) => sonuclar.get(h.anahtar)!).filter(Boolean);
       const ozet: TopluSonuc["ozet"] = {};
       for (const s of liste) ozet[s.durum] = (ozet[s.durum] ?? 0) + 1;
       const sureMs = Date.now() - bas;
-      logger.info(`e-Belge toplu gönderim: ${liste.length} belge, ${Math.round(sureMs / 1000)} sn — ${JSON.stringify(ozet)}`);
-      return { toplam: liste.length, sureMs, ozet, sonuclar: liste };
+      logger.info(`e-Belge toplu gönderim: ${liste.length} belge, ${Math.round(sureMs / 1000)} sn — ${JSON.stringify(ozet)}`
+        + (duranSeriler.length ? ` — duran seri: ${duranSeriler.map((d) => `${d.belgeNo} (${d.asama}: ${kisalt(d.sebep, 80)})`).join("; ")}` : ""));
+      return { toplam: liste.length, sureMs, ozet, sonuclar: liste, duranSeriler };
     });
   }
 }

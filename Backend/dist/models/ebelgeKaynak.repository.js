@@ -129,6 +129,19 @@ const listedeKalirSql = (istatistikKolonu) => `(NOT ${gayriResmiSql(istatistikKo
 const gidenTuruSql = `CASE WHEN G.UUID IS NULL OR ISNULL(G.GONDERIM_DURUMU,'')='HATA' THEN NULL
           WHEN UPPER(RTRIM(G.BELGE_TURU)) LIKE 'EGIDER%' THEN 'EGIDER'
           WHEN UPPER(RTRIM(G.BELGE_TURU)) IN ('EFATURA','EARSIV','EIRSALIYE','EDOVIZ') THEN UPPER(RTRIM(G.BELGE_TURU)) END`;
+/**
+ * Giden kaydı yokken Sarraf satırının türü (B2, B3): alış e-Gider, irsaliye satırı e-İrsaliye, satışta fişin Belge Türü (GİB sorgusunun
+ * sonucu): nihai tüketici e-Arşiv, 1 e-Fatura, 2 (e-İrsaliye) cari kartta e-Fatura posta kutusu varsa e-Fatura. S: kaynakTuru'lu sarraf fişi.
+ * Liste ve önizleme (onizlemeTuru) aynı kuralı kullanır.
+ */
+const sarrafTurSql = `CASE WHEN S.kaynakTuru=3 THEN 'EGIDER' WHEN S.kaynakTuru=2 THEN 'EIRSALIYE'
+          WHEN ISNULL(NULLIF(RTRIM(S.VERGI_KIMLIK_NO),''),'${NIHAI_TUKETICI}')='${NIHAI_TUKETICI}' THEN 'EARSIV'
+          WHEN S.BELGE_TURU=1 THEN 'EFATURA'
+          WHEN S.BELGE_TURU=2 AND EXISTS (SELECT 1 FROM dbo.TODVZ_CARI_KART CK WHERE CK.CARI_KART_ID=S.CARI_KART_ID AND NULLIF(RTRIM(CK.E_FATURA_POSTA_KUTUSU),'') IS NOT NULL) THEN 'EFATURA'
+          ELSE 'EARSIV' END`;
+/** Giden kaydı yokken Perakende / Ticari satırının türü (B2): alış e-Gider, satışta fişe kayıtta yazılan senaryo. F: TODVZ_FATURA. */
+const perakendeTurSql = `CASE WHEN F.FATURA_TIPI=0 THEN 'EGIDER'
+          WHEN ISNULL(NULLIF(UPPER(RTRIM(F.SENARYO)),''),'EARSIVFATURA')='EARSIVFATURA' THEN 'EARSIV' ELSE 'EFATURA' END`;
 /** Gönderilmeden (hazırlıkta) duran fişin kaynak kaydına yazılan hatanın öneki; hazırlık geçince bu kayıt silinir */
 export const ON_KONTROL_ONEKI = 'Ön kontrol: ';
 export class EbelgeKaynakRepository {
@@ -261,11 +274,7 @@ export class EbelgeKaynakRepository {
         CASE WHEN G.GONDERIM_DURUMU='HATA' THEN NULL ELSE G.UUID END, RTRIM(S.VERGI_KIMLIK_NO),
         CASE WHEN EXISTS (SELECT 1 FROM dbo.TODVZ_POS_ISLEM I WHERE I.BELGE_TURU='sarraf' AND I.BELGE_ID=S.SARRAF_FISI_ID AND I.DURUM IN ('BEKLIYOR','BELIRSIZ'))
           THEN 1 ELSE 0 END, CAST(ISNULL(S.IPTAL,0) AS int),
-        COALESCE(${gidenTuruSql}, CASE WHEN S.kaynakTuru=3 THEN 'EGIDER' WHEN S.kaynakTuru=2 THEN 'EIRSALIYE'
-          WHEN ISNULL(NULLIF(RTRIM(S.VERGI_KIMLIK_NO),''),'${NIHAI_TUKETICI}')='${NIHAI_TUKETICI}' THEN 'EARSIV'
-          WHEN S.BELGE_TURU=1 THEN 'EFATURA'
-          WHEN S.BELGE_TURU=2 AND EXISTS (SELECT 1 FROM dbo.TODVZ_CARI_KART CK WHERE CK.CARI_KART_ID=S.CARI_KART_ID AND NULLIF(RTRIM(CK.E_FATURA_POSTA_KUTUSU),'') IS NOT NULL) THEN 'EFATURA'
-          ELSE 'EARSIV' END)
+        COALESCE(${gidenTuruSql}, ${sarrafTurSql})
       FROM (SELECT X.*, K.kaynakTuru FROM dbo.TODVZ_SARRAF_FISI X
         CROSS APPLY (SELECT CASE WHEN X.TIP=0 THEN 3 ELSE 1 END kaynakTuru UNION ALL SELECT 2 WHERE ISNULL(X.TIP,1)<>0 AND X.BELGE_TURU=2) K) S
       OUTER APPLY (SELECT TOP 1 R.* FROM dbo.TODVZ_EBELGE_KAYNAK R WHERE R.ANAHTAR=CONCAT('0:',S.SARRAF_FISI_ID,':',S.kaynakTuru)
@@ -303,8 +312,7 @@ export class EbelgeKaynakRepository {
             OR ISNULL((SELECT SUM(O.TUTAR) FROM dbo.TODVZ_FATURA_ODEME O WHERE O.FATURA_ID=F.FATURA_ID AND O.ODEME_ARACI_TURU=2),0)
              > ISNULL((SELECT SUM(I.TUTAR) FROM dbo.TODVZ_POS_ISLEM I WHERE I.BELGE_TURU='perakende' AND I.BELGE_ID=F.FATURA_ID AND I.DURUM='ONAY' AND I.IADE_DURUMU=0),0) + 0.005)
           THEN 1 ELSE 0 END, CAST(ISNULL(F.IPTAL,0) AS int),
-        COALESCE(${gidenTuruSql}, CASE WHEN F.FATURA_TIPI=0 THEN 'EGIDER'
-          WHEN ISNULL(NULLIF(UPPER(RTRIM(F.SENARYO)),''),'EARSIVFATURA')='EARSIVFATURA' THEN 'EARSIV' ELSE 'EFATURA' END)
+        COALESCE(${gidenTuruSql}, ${perakendeTurSql})
       FROM dbo.TODVZ_FATURA F
       LEFT JOIN dbo.TODVZ_PARA PB ON PB.PARA_ID=F.PARA_ID
       OUTER APPLY (SELECT TOP 1 R.* FROM dbo.TODVZ_EBELGE_KAYNAK R WHERE R.ANAHTAR=CONCAT('${PERAKENDE_EVRAK_TURU}:',F.FATURA_ID,':',F.FATURA_TIPI)
@@ -449,6 +457,29 @@ export class EbelgeKaynakRepository {
         if (sets[0].length !== 1)
             throw ApiError.notFound("Sarraf fişi bulunamadı veya tekil değil.");
         return { baslik: sets[0][0], satirlar: sets[1] };
+    }
+    /**
+     * Önizlemenin belge türü (docs/EBELGE_RAPOR_ONIZLEME.md Ö3): listedeki "Tür" kolonuyla aynı kural (giden kaydının türü, yoksa fişe kayıtta
+     * yazılan tür); entegratöre sorulmaz. Sarraf ve Perakende / Ticari fişi; diğerinde ya da fiş yoksa null.
+     */
+    static async onizlemeTuru(k, ctx) {
+        const sorgu = sarrafMi(k) ? `
+      SELECT COALESCE(${gidenTuruSql}, ${sarrafTurSql}) tur
+      FROM (SELECT X.*, @kt kaynakTuru FROM dbo.TODVZ_SARRAF_FISI X WHERE X.SARRAF_FISI_ID=@id) S
+      OUTER APPLY (SELECT TOP 1 * FROM dbo.TODVZ_EBELGE_GIDEN G WHERE G.KAYNAK_FIS_ID=CONCAT('0:',S.SARRAF_FISI_ID,':',S.kaynakTuru)
+        ORDER BY G.OLUSTURMA_TARIHI DESC) G;`
+            : perakendeMi(k) ? `
+      SELECT COALESCE(${gidenTuruSql}, ${perakendeTurSql}) tur
+      FROM dbo.TODVZ_FATURA F
+      OUTER APPLY (SELECT TOP 1 * FROM dbo.TODVZ_EBELGE_GIDEN G WHERE G.BELGE_NO=RTRIM(F.FATURA_NO) OR G.UUID=CAST(F.ETTN AS varchar(40))
+        ORDER BY G.OLUSTURMA_TARIHI DESC) G
+      WHERE F.FATURA_ID=@id AND F.FATURA_TIPI=@kt;` : "";
+        if (!sorgu)
+            return null;
+        const pool = await this.pool(ctx);
+        const res = await pool.request().input("id", sql.Int, k.belgeId).input("kt", sql.Int, k.belgeTuru).query(sorgu);
+        const tur = String(res.recordset[0]?.tur ?? "").trim().toUpperCase();
+        return ["EFATURA", "EARSIV", "EIRSALIYE", "EGIDER", "EDOVIZ"].find((t) => t === tur) ?? null;
     }
     /** Perakende fişi başlık + satırlar; firma e-Belge tanımındaki KDV muafiyet kodu Sarraf'taki gibi başlığa eklenir (P2). */
     static async perakendeDetay(k, ctx) {
