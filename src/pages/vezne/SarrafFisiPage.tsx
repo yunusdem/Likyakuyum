@@ -9756,6 +9756,71 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     }
   }, [bankaList, altinHasKuru, userDovizZiynetGirisSekli]);
 
+  // Shift+F1: Ürün tablosunda mm/cm seçili her satırı Ödeme/Tahsilat tablosuna Cari olarak ayrı ayrı ekleyip 0'a 0 kapat
+  const triggerMmCmCariKapat = useCallback(() => {
+    const mmCmLines = lines.filter((r) => {
+      if (Number(r.iscilikHesaplamaSekli) !== 3) return false;
+      const hasProduct = Boolean((r.urunId && Number(r.urunId) > 0) || (r.urunKodu || "").trim() !== "");
+      const hasAmount = (parseDecimal(r.miktar) || 0) > 0 || (parseDecimal(r.tutar) || 0) > 0 || (parseDecimal(r.hasGram) || 0) > 0;
+      return hasProduct && hasAmount;
+    });
+    if (mmCmLines.length === 0) {
+      showNotif("warning", "Ürün tablosunda mm/cm seçili dolu satır bulunamadı.");
+      return;
+    }
+    const isRegisteredCari = Boolean(cariKartId && unvan && !isAnonymousCustomerName(unvan) && unvan !== "NİHAİ TÜKETİCİ");
+    const effectiveCariKod = isRegisteredCari ? ((cariKod && cariKod.trim() && cariKod !== "00000") ? cariKod.trim() : "") : (cariKod && cariKod.trim() && cariKod !== "00000" ? cariKod.trim() : "");
+    const effectiveCariUnvan = isRegisteredCari ? unvan.trim() : (unvan && !isAnonymousCustomerName(unvan) && unvan !== "NİHAİ TÜKETİCİ" ? unvan.trim() : "");
+    if (!cariKartId && !effectiveCariKod) {
+      showNotif("warning", "Cari kapatma için önce fiş üstünden Cari seçiniz.");
+      return;
+    }
+
+    setOdemeRows((prev) => {
+      const existingNonEmpty = prev.filter((o) => !isOdemeRowCompletelyEmpty(o));
+      let sNo = existingNonEmpty.length + 1;
+      const generated: OdemeRow[] = mmCmLines.map((r) => {
+        const miktarVal = parseDecimal(r.miktar) || 0;
+        const hasVal = parseDecimal(r.hasGram) || 0;
+        const iscilikHasVal = parseDecimal(r.iscilikHasGram) || 0;
+        const milyemRaw = parseDecimal(r.milyem) || 0;
+        const milyemOran = milyemRaw > 0 ? (milyemRaw > 1 ? milyemRaw / 1000 : milyemRaw) : 0;
+        const directGr = parseDecimal(r.iscilikGr) || 0;
+        const iscilikGrVal = directGr > 0
+          ? directGr
+          : (iscilikHasVal > 0 && milyemOran > 0 ? parseFloat((iscilikHasVal / milyemOran).toFixed(4)) : 0);
+
+        const odemeMiktar = parseFloat((miktarVal + iscilikGrVal).toFixed(4));
+        const odemeHas = parseFloat((hasVal + iscilikHasVal).toFixed(4));
+        const odemeKur = parseDecimal(r.kur) || Number(altinHasKuru) || 0;
+        const odemeTutar = parseFloat((parseDecimal(r.tutar) || 0).toFixed(2));
+
+        return {
+          ...createEmptyOdemeRow(sNo++),
+          odemeAraciTuru: 1, // Cari
+          cariKartId: cariKartId || null,
+          cariKod: effectiveCariKod,
+          cariUnvan: effectiveCariUnvan,
+          paraId: r.urunId || null,
+          paraKodu: (r.urunKodu || "").trim(),
+          paraAdi: effectiveCariUnvan || (r.urunAdi || "").trim(),
+          aciklama: effectiveCariUnvan,
+          adet: "",
+          miktar: odemeMiktar > 0 ? odemeMiktar.toFixed(4).replace(".", ",") : "",
+          milyem: r.milyem,
+          refMilyem: r.refMilyem || r.milyem,
+          hasGram: odemeHas > 0 ? odemeHas : "",
+          kur: odemeKur > 0 ? odemeKur : "",
+          tutar: odemeTutar > 0 ? odemeTutar : "",
+          urunTipi: r.urunTipi ?? 1,
+        };
+      });
+
+      const merged = [...existingNonEmpty, ...generated].map((row, idx) => ({ ...row, satirNo: idx + 1 }));
+      return merged.length > 0 ? merged : [createEmptyOdemeRow(1)];
+    });
+  }, [lines, cariKartId, cariKod, unvan, altinHasKuru, isOdemeRowCompletelyEmpty, showNotif]);
+
   const closeAllModals = useCallback(() => {
     setShowCariModal(false);
     setShowOdemeCariModal(false);
@@ -9987,6 +10052,15 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         }
       }
 
+      // Shift+F1: mm/cm satırlarını Ödeme/Tahsilat tablosuna Cari olarak 0'a 0 kapat
+      if (e.shiftKey && (e.key === "F1" || e.code === "F1" || e.keyCode === 112)) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        triggerMmCmCariKapat();
+        return;
+      }
+
       // Shift+F2: fişi kalıcı sil (yalnız GİB'e gitmemiş fiş; docs/NUMARATOR_YOL_HARITASI.md §5d) — imleç bir kutudayken de çalışır
       if (e.shiftKey && (e.key === "F2" || e.code === "F2" || e.keyCode === 113)) {
         e.preventDefault();
@@ -10023,7 +10097,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         !["F1", "F3", "F4", "F5", "F7", "F8", "F9", "F10", "F12"].includes(e.key)) {
         return;
       }
-      if (e.key === "F1") { e.preventDefault(); e.stopPropagation(); closeAllModals(); handleSave(false, false); }
+      if (!e.shiftKey && e.key === "F1") { e.preventDefault(); e.stopPropagation(); closeAllModals(); handleSave(false, false); }
       else if (e.key === "F3") { e.preventDefault(); e.stopPropagation(); closeAllModals(); setShowIstatistikModal(true); }
       else if (e.key === "F4") { e.preventDefault(); e.stopPropagation(); closeAllModals(); handleNew(); }
       else if (e.key === "F5" && e.shiftKey) { e.preventDefault(); e.stopPropagation(); closeAllModals(); setShowBankaTlHesabiModal(true); }
@@ -10058,7 +10132,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     };
     window.addEventListener("keydown", h, true);
     return () => window.removeEventListener("keydown", h, true);
-  }, [handleSave, handleNew, openDetayModal, openPrintPreview, closeAllModals, handleTriggerF10, setShowTeklifTaniModal, triggerKalaniKapat, showBankaTlHesabiModal, kaliciSilmeyiAc, isDuzeltmeMode, fisId, isRecordLockedByUser, fisIptal, showNotif]);
+  }, [handleSave, handleNew, openDetayModal, openPrintPreview, closeAllModals, handleTriggerF10, setShowTeklifTaniModal, triggerKalaniKapat, triggerMmCmCariKapat, showBankaTlHesabiModal, kaliciSilmeyiAc, isDuzeltmeMode, fisId, isRecordLockedByUser, fisIptal, showNotif]);
 
   // LookupModal columns
   const fisColumns: LookupColumn<SarrafFisListItem>[] = [
@@ -13355,6 +13429,15 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                 >
                   <Badge bg="warning" text="dark" className="px-1.5 py-0.5" style={{ fontSize: "10.5px" }}>Ctrl+K</Badge>
                   <span className="fw-bold text-dark">Kalanı Kapat</span>
+                </span>
+                <span
+                  className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border bg-light shadow-2xs text-nowrap flex-shrink-0"
+                  style={{ fontSize: "11.5px", cursor: "pointer" }}
+                  onClick={triggerMmCmCariKapat}
+                  title="mm/cm Satırlarını Cari Olarak Kapat (Shift+F1)"
+                >
+                  <Badge bg="info" text="dark" className="px-1.5 py-0.5" style={{ fontSize: "10.5px" }}>Shift+F1</Badge>
+                  <span className="fw-bold text-dark">mm/cm Cari Kapat</span>
                 </span>
 
                 {isMasakLimitExceeded && (
