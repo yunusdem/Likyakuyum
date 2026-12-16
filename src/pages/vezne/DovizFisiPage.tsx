@@ -2814,6 +2814,18 @@ export const DovizFisiPage: React.FC = () => {
   };
 
   const tutarEditBaseKurRef = useRef<{ rowId: string; kur: number } | null>(null);
+  const [editingTutar, setEditingTutar] = useState<{ rowId: string; value: string } | null>(null);
+  const sanitizeRawTutarInput = (val: string): string => {
+    let s = String(val ?? "").replace(/[^0-9,]/g, "");
+    const firstComma = s.indexOf(",");
+    if (firstComma !== -1) {
+      s = s.slice(0, firstComma + 1) + s.slice(firstComma + 1).replace(/,/g, "");
+    }
+    if (s.length > 1 && s.startsWith("0") && !s.startsWith("0,")) {
+      s = s.replace(/^0+/, "") || "0";
+    }
+    return s;
+  };
 
   const handleLineFieldChange = (
     id: string,
@@ -4586,6 +4598,7 @@ export const DovizFisiPage: React.FC = () => {
           const inputElem = document.getElementById(`grid-input-${rowIndex}-tutar`) as HTMLInputElement | null;
           const rawVal = inputElem ? inputElem.value : String(row.tutar || "");
           const val = rawVal.trim();
+          setEditingTutar((prev) => (prev?.rowId === row.id ? null : prev));
           if (val !== "") {
             const num = parseDecimal(val);
             if (!isNaN(num) && num > 0) {
@@ -4714,6 +4727,7 @@ export const DovizFisiPage: React.FC = () => {
           const inputElem = document.getElementById(`grid-input-${rowIndex}-tutar`) as HTMLInputElement | null;
           const rawVal = inputElem ? inputElem.value : String(row.tutar || "");
           const val = rawVal.trim();
+          setEditingTutar((prev) => (prev?.rowId === row.id ? null : prev));
           if (val !== "") {
             const num = parseDecimal(val);
             if (!isNaN(num) && num > 0) {
@@ -9328,41 +9342,59 @@ export const DovizFisiPage: React.FC = () => {
                               cursor: (isLocked || !kurAcik) ? "not-allowed" : undefined,
                             }}
                             value={
-                              row.tutar !== "" && row.tutar !== undefined && row.tutar !== null
-                                ? (typeof row.tutar === "number" ? formatTutar(row.tutar, tlKurusSayisi) : row.tutar)
-                                : ""
+                              editingTutar?.rowId === row.id
+                                ? editingTutar.value
+                                : row.tutar !== "" && row.tutar !== undefined && row.tutar !== null
+                                  ? (typeof row.tutar === "number" ? formatTutar(row.tutar, tlKurusSayisi) : row.tutar)
+                                  : ""
                             }
-                            onFocus={() => {
+                            onFocus={(e) => {
                               setActiveRowIndex(idx);
                               cleanupEmptyRows(idx);
                               const curKur = parseKur(row.kur);
                               tutarEditBaseKurRef.current = curKur > 0 ? { rowId: row.id, kur: curKur } : null;
+                              if (kurAcik) {
+                                const el = e.currentTarget;
+                                const prevVal = el.value;
+                                const selStart = el.selectionStart;
+                                const selEnd = el.selectionEnd;
+                                // Düzenlemeye girerken binlik noktaları kaldır; yazma bitince (blur/Enter/Tab) basamaklama yapılır
+                                const rawStr = sanitizeRawTutarInput(prevVal);
+                                setEditingTutar({ rowId: row.id, value: rawStr });
+                                if (rawStr !== prevVal && selStart !== null && selEnd !== null) {
+                                  const dotsBeforeStart = (prevVal.slice(0, selStart).match(/\./g) || []).length;
+                                  const dotsBeforeEnd = (prevVal.slice(0, selEnd).match(/\./g) || []).length;
+                                  const nextStart = Math.max(0, selStart - dotsBeforeStart);
+                                  const nextEnd = Math.max(0, selEnd - dotsBeforeEnd);
+                                  requestAnimationFrame(() => {
+                                    if (document.activeElement === el) {
+                                      el.setSelectionRange(nextStart, nextEnd);
+                                    }
+                                  });
+                                }
+                              }
                             }}
                             onChange={(e) => {
                               if (kurAcik) {
                                 const input = e.target;
-                                const selStart = input.selectionStart ?? input.value.length;
-                                let rawVal = input.value;
-                                let rawBeforeCursor = rawVal.slice(0, selStart);
-                                if (rawVal.length > 1 && rawVal.startsWith("0") && !rawVal.startsWith("0,") && !rawVal.startsWith("0.")) {
-                                  const stripped = rawVal.replace(/^0+/, "") || "0";
-                                  const removedCount = rawVal.length - stripped.length;
-                                  rawVal = stripped;
-                                  rawBeforeCursor = rawVal.slice(0, Math.max(0, selStart - removedCount));
+                                const rawVal = input.value;
+                                const selStart = input.selectionStart ?? rawVal.length;
+                                const cleaned = sanitizeRawTutarInput(rawVal);
+                                setEditingTutar({ rowId: row.id, value: cleaned });
+                                handleLineFieldChange(row.id, "tutar", cleaned);
+                                if (cleaned !== rawVal) {
+                                  const diff = rawVal.length - cleaned.length;
+                                  const nextPos = Math.max(0, selStart - diff);
+                                  requestAnimationFrame(() => {
+                                    if (document.activeElement === input) {
+                                      input.setSelectionRange(nextPos, nextPos);
+                                    }
+                                  });
                                 }
-                                // Kullanıcı sonda nokta yazdıysa ondalık virgül olarak imleç hesabına dahil et
-                                const normalizedBefore = rawVal.endsWith(".") && selStart === rawVal.length
-                                  ? rawBeforeCursor.slice(0, -1) + ","
-                                  : rawBeforeCursor;
-                                const formatted = formatTutarInput(rawVal);
-                                const nextCursor = findFormattedCursorPos(normalizedBefore, formatted);
-                                handleLineFieldChange(row.id, "tutar", formatted);
-                                requestAnimationFrame(() => {
-                                  input.setSelectionRange(nextCursor, nextCursor);
-                                });
                               }
                             }}
                             onBlur={(e) => {
+                              setEditingTutar((prev) => (prev?.rowId === row.id ? null : prev));
                               if (!kurAcik) return;
                               const val = e.target.value.trim();
                               if (val !== "") {
@@ -9374,37 +9406,6 @@ export const DovizFisiPage: React.FC = () => {
                               tutarEditBaseKurRef.current = null;
                             }}
                             onKeyDown={(e) => {
-                              if (kurAcik && (e.key === "Backspace" || e.key === "Delete")) {
-                                const input = e.currentTarget;
-                                const start = input.selectionStart;
-                                const end = input.selectionEnd;
-                                const val = input.value;
-                                if (start !== null && end !== null && start === end) {
-                                  if (e.key === "Backspace" && start > 0 && val[start - 1] === ".") {
-                                    // Binlik noktanın hemen sağında Backspace: noktadan önceki rakamı sil
-                                    e.preventDefault();
-                                    const delPos = start - 2;
-                                    if (delPos >= 0) {
-                                      const nextRaw = val.slice(0, delPos) + val.slice(start);
-                                      const formatted = formatTutarInput(nextRaw);
-                                      const nextCursor = findFormattedCursorPos(val.slice(0, delPos), formatted);
-                                      handleLineFieldChange(row.id, "tutar", formatted);
-                                      requestAnimationFrame(() => input.setSelectionRange(nextCursor, nextCursor));
-                                    }
-                                    return;
-                                  }
-                                  if (e.key === "Delete" && start < val.length && val[start] === ".") {
-                                    // Binlik noktanın hemen solunda Delete: noktadan sonraki rakamı sil
-                                    e.preventDefault();
-                                    const nextRaw = val.slice(0, start) + val.slice(start + 2);
-                                    const formatted = formatTutarInput(nextRaw);
-                                    const nextCursor = findFormattedCursorPos(val.slice(0, start), formatted);
-                                    handleLineFieldChange(row.id, "tutar", formatted);
-                                    requestAnimationFrame(() => input.setSelectionRange(nextCursor, nextCursor));
-                                    return;
-                                  }
-                                }
-                              }
                               handleCellKeyDown(e, idx, "tutar");
                             }}
                             title={!kurAcik ? "Kur değiştirme yetkiniz yok" : undefined}

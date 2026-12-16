@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Badge, Button, ButtonGroup, Card, Col, Dropdown, ListGroup, Modal, Row, Spinner } from "react-bootstrap";
+import { Alert, Badge, Button, ButtonGroup, Card, Col, Dropdown, Form, ListGroup, Modal, Row, Spinner } from "react-bootstrap";
 import {
   IconArrowBackUp, IconDownload, IconEdit, IconFileText, IconHelp, IconHistory, IconLayout, IconPhoto, IconRefresh, IconTemplate, IconUpload,
 } from "@tabler/icons-react";
@@ -24,6 +24,12 @@ const surumEtiketi = (ad: string) => {
   return m ? `${m[3]}.${m[2]}.${m[1]} ${m[4]}:${m[5]}:${m[6]}${m[7] ? ` (${m[7]})` : ""}` : ad;
 };
 const satimSecenekli = (tur: string) => tur.startsWith("DOVIZ") || tur.startsWith("SARRAF");
+const KOYULUK_SECENEKLERI = [
+  { deger: 0, etiket: "Normal" },
+  { deger: 1, etiket: "Koyu (+1)" },
+  { deger: 2, etiket: "Çok Koyu (+2)" },
+  { deger: 3, etiket: "Ekstra Koyu (+3)" },
+] as const;
 
 /**
  * Belge Tasarımı (docs/FIS_TASARIM_YOL_HARITASI.md): firmanın fiş / belge düzenleri.
@@ -157,6 +163,20 @@ const BelgeTasarimiPage: React.FC = () => {
     return `"${yuklenen.ad}" kaydedildi; ${seciliTur?.ad || "belge"} artık bu düzenle basılacak. Önceki düzen "Önceki Sürüm" listesinde.`;
   });
 
+  const koyulukDegistir = (yeniKoyuluk: number) => {
+    if (!etkin?.sablon || !secili) return;
+    const mevcut = Number(etkin.sablon.koyuluk || 0);
+    if (mevcut === yeniKoyuluk) return;
+    const yeniSablon: any = { ...etkin.sablon };
+    if (yeniKoyuluk > 0) yeniSablon.koyuluk = yeniKoyuluk;
+    else delete yeniSablon.koyuluk;
+    const etiket = KOYULUK_SECENEKLERI.find((k) => k.deger === yeniKoyuluk)?.etiket || "Normal";
+    void isle("koyuluk", async () => {
+      await BelgeService.sablonKaydet(secili, { sablon: yeniSablon });
+      return `${seciliTur?.ad || "Belge"} baskı koyuluğu "${etiket}" olarak kaydedildi.`;
+    });
+  };
+
   if (!yetkili) {
     return (
       <div className="w-100 pb-3">
@@ -229,6 +249,22 @@ const BelgeTasarimiPage: React.FC = () => {
                   </span>
                 )}
               </div>
+              {etkin?.sablon && (
+                <div className="d-flex align-items-center gap-1" title="Termal yazıcıda silik çıkan fişler için yerleşimi bozmadan baskı koyuluğunu artırır">
+                  <span className="small fw-semibold text-secondary text-nowrap">Koyuluk:</span>
+                  <Form.Select
+                    size="sm"
+                    style={{ width: "auto", minWidth: 130 }}
+                    disabled={!!islem || !secili}
+                    value={Number(etkin.sablon.koyuluk || 0)}
+                    onChange={(e) => koyulukDegistir(Number(e.target.value))}
+                  >
+                    {KOYULUK_SECENEKLERI.map((k) => (
+                      <option key={k.deger} value={k.deger}>{k.etiket}</option>
+                    ))}
+                  </Form.Select>
+                </div>
+              )}
               {satimSecenekli(secili) && (
                 <ButtonGroup size="sm">
                   <Button variant={satim ? "primary" : "outline-secondary"} onClick={() => setSatim(true)}>Satış</Button>

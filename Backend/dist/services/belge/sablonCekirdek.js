@@ -595,7 +595,8 @@ export function sahneKur(sablon, veri) {
             enAlt = Math.max(enAlt, altKenar(h, sira));
     });
     const yukseklik = kh > 0 ? kh : Math.ceil(enAlt + 2 * kenar + 4);
-    return { genislik: kg, yukseklik, kenar, yaziTipi: yt, ...(sablon.yaziGorunumu === "standart" ? { standart: true } : {}), cizimler, ogeKutulari, cizimOgesi };
+    const koyuluk = typeof sablon.koyuluk === "number" && Number.isInteger(sablon.koyuluk) && sablon.koyuluk >= 1 && sablon.koyuluk <= 3 ? sablon.koyuluk : 0;
+    return { genislik: kg, yukseklik, kenar, yaziTipi: yt, ...(sablon.yaziGorunumu === "standart" ? { standart: true } : {}), ...(koyuluk > 0 ? { koyuluk } : {}), cizimler, ogeKutulari, cizimOgesi };
 }
 /**
  * Üst üste binen öğe çiftleri (bölüm 11, K17): farklı öğelerin basılan içerikleri (yazının gerçek genişliği,

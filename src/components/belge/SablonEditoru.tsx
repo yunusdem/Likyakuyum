@@ -38,6 +38,12 @@ const GECMIS_AZAMI = 60;
 const kopya = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
 const AZAMI_GORSEL = 1024 * 1024;
 const EKLENEBILIR: EklenebilirTip[] = ["metin", "satirlar", "tablo", "kutu", "cizgi", "qr", "logo", "imza"];
+const KOYULUK_SECENEKLERI = [
+  { deger: 0, etiket: "Normal" },
+  { deger: 1, etiket: "Koyu (+1)" },
+  { deger: 2, etiket: "Çok Koyu (+2)" },
+  { deger: 3, etiket: "Ekstra Koyu (+3)" },
+] as const;
 
 type Surukleme = { i: number; mod: "tasi" | "boyut"; x0: number; y0: number; dx: number; dy: number };
 
@@ -263,6 +269,25 @@ export const SablonEditoru: React.FC<Props> = ({ tur, turAdi, baslangic, kayitsi
           <Button variant="outline-secondary" title="Yakınlaştır" onClick={() => setZoom((z) => Math.min(3, +(z + 0.1).toFixed(2)))}><IconZoomIn size={15} /></Button>
           <Button variant="outline-secondary" title="Sığdır" onClick={sigdir}><IconArrowsMaximize size={15} /></Button>
         </ButtonGroup>
+        <div className="d-flex align-items-center gap-1" title="Yerleşimi bozmadan termal yazıcı baskı koyuluğunu artırır">
+          <span className="small fw-semibold text-secondary text-nowrap">Koyuluk:</span>
+          <Form.Select
+            size="sm"
+            style={{ width: "auto", minWidth: 130 }}
+            value={Number(sablon.koyuluk || 0)}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              const yeni: BelgeSablon = kopya(sablon);
+              if (v > 0) yeni.koyuluk = v;
+              else delete yeni.koyuluk;
+              degistir(yeni, "koyuluk");
+            }}
+          >
+            {KOYULUK_SECENEKLERI.map((k) => (
+              <option key={k.deger} value={k.deger}>{k.etiket}</option>
+            ))}
+          </Form.Select>
+        </div>
         <div className="ms-auto d-flex gap-2">
           <Button size="sm" variant="outline-primary" disabled={!!islem} onClick={() => void denetle()}>
             {islem === "denetle" ? <Spinner size="sm" className="me-1" /> : <IconCheck size={15} className="me-1" />}Denetle

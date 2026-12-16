@@ -89,6 +89,8 @@ export interface BelgeSablon {
    * kalınlığında — A4 e-Fatura görünümü (Kütükçü düzeni, EF36); PDF ve tarayıcı aynı basar.
    */
   yaziGorunumu?: "termal" | "standart";
+  /** Baskı koyuluğu (0: Normal, 1: Koyu, 2: Çok Koyu, 3: Ekstra Koyu) — yerleşimi bozmadan termal yazıcı koyuluğunu artırır. */
+  koyuluk?: number;
   ogeler: BelgeOge[];
 }
 
@@ -116,6 +118,8 @@ export interface Sahne {
   yaziTipi: "sans" | "mono";
   /** Şablonun `yaziGorunumu` "standart" mı */
   standart?: boolean;
+  /** Baskı koyuluğu kademesi (0..3) */
+  koyuluk?: number;
   cizimler: Cizim[];
   /**
    * Her şablon öğesinin (ogeler dizisindeki sırayla) kayma sonrası kapladığı alan — editörde seçim kutuları için.
@@ -684,7 +688,8 @@ export function sahneKur(sablon: BelgeSablon, veri: Record<string, any>): Sahne 
     if (h.gorunur) enAlt = Math.max(enAlt, altKenar(h, sira));
   });
   const yukseklik = kh > 0 ? kh : Math.ceil(enAlt + 2 * kenar + 4);
-  return { genislik: kg, yukseklik, kenar, yaziTipi: yt, ...(sablon.yaziGorunumu === "standart" ? { standart: true } : {}), cizimler, ogeKutulari, cizimOgesi };
+  const koyuluk = typeof sablon.koyuluk === "number" && Number.isInteger(sablon.koyuluk) && sablon.koyuluk >= 1 && sablon.koyuluk <= 3 ? sablon.koyuluk : 0;
+  return { genislik: kg, yukseklik, kenar, yaziTipi: yt, ...(sablon.yaziGorunumu === "standart" ? { standart: true } : {}), ...(koyuluk > 0 ? { koyuluk } : {}), cizimler, ogeKutulari, cizimOgesi };
 }
 
 /**

@@ -50,10 +50,11 @@ const YAZI_YUKSEKLIGI: Record<string, number> = { "Tahoma": 1.207, "Arial": 1.11
  * `standart` (şablonun yaziGorunumu "standart"): normal 400 / kalın 700, öğenin rengi, kerning yok — PDF ile aynı.
  * Değilse termal görünüm: 600 / 800, hep siyah.
  */
-function metinHtml(c: Extract<Cizim, { tip: "metin" }>, sol: number, ust: number, standart = false): string {
+function metinHtml(c: Extract<Cizim, { tip: "metin" }>, sol: number, ust: number, standart = false, koyuluk = 0): string {
   const hiza = c.hiza === "center" || c.hiza === "right" ? c.hiza : "left";
-  const kalinAgirlik = standart ? 700 : 800;
-  const yaziRengi = standart ? renk(c.renk, "#000000") : "#000000";
+  const kalinAgirlik = koyuluk >= 2 ? 900 : koyuluk === 1 ? 800 : standart ? 700 : 800;
+  const normalAgirlik = koyuluk >= 3 ? 900 : koyuluk >= 1 ? 700 : standart ? 400 : 600;
+  const yaziRengi = koyuluk > 0 ? "#000000" : standart ? renk(c.renk, "#000000") : "#000000";
   const parcalar = kalinParcala(c.metin)
     .map(p => (p.kalin && !c.kalin ? `<b style="font-weight:${kalinAgirlik};color:${yaziRengi}">${kacis(p.metin)}</b>` : kacis(p.metin))).join("");
   const rawBoyut = say(c.boyut);
@@ -62,13 +63,21 @@ function metinHtml(c: Extract<Cizim, { tip: "metin" }>, sol: number, ust: number
   const wrapStyle = c.tekSatir
     ? `white-space:${standart ? "pre" : "nowrap"};overflow:hidden;text-overflow:ellipsis;max-width:${pt(c.g)};height:${pt(etkinBoyut * SATIR_ORANI)}`
     : `white-space:pre-wrap;word-break:break-word;overflow-wrap:break-word;max-width:${pt(c.g)}`;
+  const golge = koyuluk === 1
+    ? "text-shadow:0.25px 0 0 #000000"
+    : koyuluk === 2
+      ? "text-shadow:0.45px 0 0 #000000,-0.2px 0 0 #000000,0 0.25px 0 #000000"
+      : koyuluk >= 3
+        ? "text-shadow:0.7px 0 0 #000000,-0.4px 0 0 #000000,0 0.4px 0 #000000,0 -0.25px 0 #000000"
+        : "";
   const stil = [
     "position:absolute", `left:${pt(sol + say(c.x))}`, `top:${pt(ust + say(c.y))}`, `width:${pt(c.g)}`,
-    `font-size:${pt(etkinBoyut)}`, `line-height:${pt(etkinBoyut * SATIR_ORANI)}`, `font-weight:${c.kalin ? kalinAgirlik : standart ? 400 : 600}`,
+    `font-size:${pt(etkinBoyut)}`, `line-height:${pt(etkinBoyut * SATIR_ORANI)}`, `font-weight:${c.kalin ? kalinAgirlik : normalAgirlik}`,
     `text-align:${hiza}`, `color:${yaziRengi}`, "margin:0", "padding:0",
     standart ? "font-kerning:none" : "",
     kayma ? `transform:translateY(${pt(kayma)})` : "",
-    "-webkit-font-smoothing:antialiased",
+    koyuluk > 0 ? "-webkit-font-smoothing:none;text-rendering:geometricPrecision" : "-webkit-font-smoothing:antialiased",
+    golge,
     wrapStyle,
     c.font && YAZI_TIPLERI[c.font] ? `font-family:${YAZI_TIPLERI[c.font].css}` : "",
     c.italik ? "font-style:italic" : "",
@@ -87,19 +96,22 @@ export async function sablonHtml(sablon: BelgeSablon, veri: Record<string, any>,
   const cizgiler: string[] = [];
   const ustKatman: string[] = [];
   const standart = !!sahne.standart;
+  const koyuluk = typeof sahne.koyuluk === "number" && sahne.koyuluk >= 1 && sahne.koyuluk <= 3 ? sahne.koyuluk : 0;
+  const cizgiArtis = koyuluk === 1 ? 0.35 : koyuluk === 2 ? 0.7 : koyuluk >= 3 ? 1.1 : 0;
   // Termal görünümde çizgi en az 1 pt (ruloda kaybolmasın); standart görünümde kendi kalınlığı
-  const kalinlik = (n: unknown) => (standart ? Math.max(0.1, say(n)) : Math.max(1, say(n)));
+  const kalinlik = (n: unknown) => Math.round(((standart ? Math.max(0.1, say(n)) : Math.max(1, say(n))) + cizgiArtis) * 100) / 100;
+  const cizgiRengi = (r?: string) => (koyuluk > 0 ? "#000000" : renk(r ?? "", "#000"));
 
   for (const c of sahne.cizimler) {
     switch (c.tip) {
       case "kutu":
-        cizgiler.push(`<rect x="${say(k + say(c.x))}" y="${say(k + say(c.y))}" width="${Math.max(0, say(c.g))}" height="${Math.max(0, say(c.h))}" fill="${c.zemin ? renk(c.zemin, "none") : "none"}"${say(c.kalinlik) > 0 ? ` stroke="${renk(c.renk ?? "", "#000")}" stroke-width="${kalinlik(c.kalinlik)}"` : ""}/>`);
+        cizgiler.push(`<rect x="${say(k + say(c.x))}" y="${say(k + say(c.y))}" width="${Math.max(0, say(c.g))}" height="${Math.max(0, say(c.h))}" fill="${c.zemin ? renk(c.zemin, "none") : "none"}"${say(c.kalinlik) > 0 ? ` stroke="${cizgiRengi(c.renk)}" stroke-width="${kalinlik(c.kalinlik)}"` : ""}/>`);
         break;
       case "cizgi":
-        cizgiler.push(`<line x1="${say(k + say(c.x1))}" y1="${say(k + say(c.y1))}" x2="${say(k + say(c.x2))}" y2="${say(k + say(c.y2))}" stroke="${renk(c.renk ?? "", "#000")}" stroke-width="${kalinlik(c.kalinlik)}"${c.noktali ? ' stroke-dasharray="1 1.5"' : c.kesikli ? ' stroke-dasharray="3 2"' : ""}/>`);
+        cizgiler.push(`<line x1="${say(k + say(c.x1))}" y1="${say(k + say(c.y1))}" x2="${say(k + say(c.x2))}" y2="${say(k + say(c.y2))}" stroke="${cizgiRengi(c.renk)}" stroke-width="${kalinlik(c.kalinlik)}"${c.noktali ? ' stroke-dasharray="1 1.5"' : c.kesikli ? ' stroke-dasharray="3 2"' : ""}/>`);
         break;
       case "metin":
-        ustKatman.push(metinHtml(c, k, k, standart));
+        ustKatman.push(metinHtml(c, k, k, standart, koyuluk));
         break;
       case "resim": {
         let src = gorselAdresi(gorseller[c.dosya]);
@@ -108,7 +120,9 @@ export async function sablonHtml(sablon: BelgeSablon, veri: Record<string, any>,
         }
         // Termal ruloda firma görseli siyah-beyaz (yazıcı gri tonu noktalarla basar, eşikleme daha net çıkar; FIS_TASARIM 4.3).
         // Çekirdek bayrağı yalnız 80 mm'de firma görseline koyar (ortak alan denetimi 19.11.2026, #53)
-        const sb = c.siyahBeyaz ? ";filter:grayscale(100%) contrast(500%)" : "";
+        const sb = koyuluk > 0
+          ? `;filter:grayscale(100%) contrast(${koyuluk === 1 ? 300 : koyuluk === 2 ? 450 : 650}%) brightness(${koyuluk === 1 ? 0.88 : koyuluk === 2 ? 0.78 : 0.68})`
+          : c.siyahBeyaz ? ";filter:grayscale(100%) contrast(500%)" : "";
         if (src) {
           ustKatman.push(`<img alt="" src="${src}" loading="eager" decoding="sync" style="position:absolute;left:${pt(k + say(c.x))};top:${pt(k + say(c.y))};width:${pt(c.g)};height:${pt(c.h)};object-fit:contain;image-rendering:-webkit-optimize-contrast;-webkit-print-color-adjust:exact;print-color-adjust:exact${sb}"/>`);
         }
@@ -141,7 +155,7 @@ export async function sablonHtml(sablon: BelgeSablon, veri: Record<string, any>,
   }
 
   const svg = cizgiler.length
-    ? `<svg xmlns="http://www.w3.org/2000/svg" width="${pt(W)}" height="${pt(H)}" viewBox="0 0 ${W} ${H}" style="position:absolute;left:0;top:0">${cizgiler.join("")}</svg>`
+    ? `<svg xmlns="http://www.w3.org/2000/svg" width="${pt(W)}" height="${pt(H)}" viewBox="0 0 ${W} ${H}"${koyuluk > 0 ? ' shape-rendering="crispEdges"' : ""} style="position:absolute;left:0;top:0">${cizgiler.join("")}</svg>`
     : "";
   const html = `<div class="belge-sablon" style="position:relative;width:${pt(W)};height:${pt(H)};background:#fff;color:#000000;font-family:${YAZI_AILESI[sahne.yaziTipi]};overflow:hidden;box-sizing:border-box;margin:0;padding:0">${svg}${ustKatman.join("")}</div>`;
   return { html, genislik: W, yukseklik: H, sahne };

@@ -1576,6 +1576,18 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const resetNumbersFlagRef = useRef<boolean>(false);
   const tutarEditMiktarEmptyRowRef = useRef<string | null>(null);
   const tutarEnterCommittedRowRef = useRef<string | null>(null);
+  const [editingTutar, setEditingTutar] = useState<{ rowId: string; value: string } | null>(null);
+  const sanitizeRawTutarInput = useCallback((val: string): string => {
+    let s = String(val ?? "").replace(/[^0-9,]/g, "");
+    const firstComma = s.indexOf(",");
+    if (firstComma !== -1) {
+      s = s.slice(0, firstComma + 1) + s.slice(firstComma + 1).replace(/,/g, "");
+    }
+    if (s.length > 1 && s.startsWith("0") && !s.startsWith("0,")) {
+      s = s.replace(/^0+/, "") || "0";
+    }
+    return s;
+  }, []);
   const [seriNo, setSeriNo] = useState("");
   const [cariKod, setCariKod] = useState("");
   const calismaTarihi = useCalismaTarihi();
@@ -7113,6 +7125,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   }, [urunList, getMilyemForProduct, tip]);
 
   const normalizeRowOnBlur = useCallback((rowId: string, field: keyof GridRow) => {
+    if (field === "tutar") {
+      setEditingTutar((prev) => (prev?.rowId === rowId ? null : prev));
+    }
     const solveMiktarOnBlur = field === "tutar" && tutarEditMiktarEmptyRowRef.current === rowId;
     if (milyemTypingTimerRef.current[`kalem_${rowId}`]) {
       clearTimeout(milyemTypingTimerRef.current[`kalem_${rowId}`]);
@@ -7239,7 +7254,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     if (field === "adet" || field === "miktar" || field === "kur") {
       sanitizedValue = formatMiktar(value);
     } else if (field === "tutar") {
-      sanitizedValue = formatTutarInput(value);
+      sanitizedValue = sanitizeRawTutarInput(String(value ?? ""));
     } else if (
       field === "milyem" ||
       field === "hasGram" ||
@@ -11814,37 +11829,36 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                               size="sm"
                               className="text-end font-monospace"
                               value={
-                                row.tutar !== "" && row.tutar !== null && row.tutar !== undefined
-                                  ? (typeof row.tutar === "number" ? formatTutar(row.tutar, 2) : row.tutar)
-                                  : ""
+                                editingTutar?.rowId === row.id
+                                  ? editingTutar.value
+                                  : row.tutar !== "" && row.tutar !== null && row.tutar !== undefined
+                                    ? (typeof row.tutar === "number" ? formatTutar(row.tutar, 2) : row.tutar)
+                                    : ""
                               }
                               onChange={(e) => {
                                 // Tutar kuru türettiği için kur yetkisi yoksa değişmez (Döviz'deki kilit; ortak alan denetimi 19.11.2026, #7)
                                 if (!kurAcik) return;
                                 const input = e.target;
-                                const selStart = input.selectionStart ?? input.value.length;
-                                let rawVal = input.value;
-                                let rawBeforeCursor = rawVal.slice(0, selStart);
-                                if (rawVal.length > 1 && rawVal.startsWith("0") && !rawVal.startsWith("0,") && !rawVal.startsWith("0.")) {
-                                  const stripped = rawVal.replace(/^0+/, "") || "0";
-                                  const removedCount = rawVal.length - stripped.length;
-                                  rawVal = stripped;
-                                  rawBeforeCursor = rawVal.slice(0, Math.max(0, selStart - removedCount));
+                                const rawVal = input.value;
+                                const selStart = input.selectionStart ?? rawVal.length;
+                                const cleaned = sanitizeRawTutarInput(rawVal);
+                                setEditingTutar({ rowId: row.id, value: cleaned });
+                                updateRow(row.id, "tutar", cleaned);
+                                if (cleaned !== rawVal) {
+                                  const diff = rawVal.length - cleaned.length;
+                                  const nextPos = Math.max(0, selStart - diff);
+                                  requestAnimationFrame(() => {
+                                    if (document.activeElement === input) {
+                                      input.setSelectionRange(nextPos, nextPos);
+                                    }
+                                  });
                                 }
-                                const normalizedBefore = rawVal.endsWith(".") && selStart === rawVal.length
-                                  ? rawBeforeCursor.slice(0, -1) + ","
-                                  : rawBeforeCursor;
-                                const formatted = formatTutarInput(rawVal);
-                                const nextCursor = findFormattedCursorPos(normalizedBefore, formatted);
-                                updateRow(row.id, "tutar", formatted);
-                                requestAnimationFrame(() => {
-                                  input.setSelectionRange(nextCursor, nextCursor);
-                                });
                               }}
                               disabled={!kurAcik}
                               readOnly={!kurAcik}
                               tabIndex={!kurAcik ? -1 : undefined}
                               onBlur={() => {
+                                setEditingTutar((prev) => (prev?.rowId === row.id ? null : prev));
                                 if (tutarEnterCommittedRowRef.current === row.id) {
                                   tutarEnterCommittedRowRef.current = null;
                                   if (tutarEditMiktarEmptyRowRef.current === row.id) {
@@ -11857,43 +11871,33 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                                   tutarEditMiktarEmptyRowRef.current = null;
                                 }
                               }}
-                              onFocus={() => {
+                              onFocus={(e) => {
                                 handleKalemRowFocus();
                                 const hasActiveQty = isParaOrZiynet
                                   ? (userDovizZiynetGirisSekli === 1 ? parseDecimal(row.miktar) > 0 : parseDecimal(row.adet) > 0)
                                   : parseDecimal(row.miktar) > 0;
                                 tutarEditMiktarEmptyRowRef.current = !hasActiveQty ? row.id : null;
-                              }}
-                              onKeyDown={(e) => {
-                                if (kurAcik && (e.key === "Backspace" || e.key === "Delete")) {
-                                  const input = e.currentTarget;
-                                  const start = input.selectionStart;
-                                  const end = input.selectionEnd;
-                                  const val = input.value;
-                                  if (start !== null && end !== null && start === end) {
-                                    if (e.key === "Backspace" && start > 0 && val[start - 1] === ".") {
-                                      e.preventDefault();
-                                      const delPos = start - 2;
-                                      if (delPos >= 0) {
-                                        const nextRaw = val.slice(0, delPos) + val.slice(start);
-                                        const formatted = formatTutarInput(nextRaw);
-                                        const nextCursor = findFormattedCursorPos(val.slice(0, delPos), formatted);
-                                        updateRow(row.id, "tutar", formatted);
-                                        requestAnimationFrame(() => input.setSelectionRange(nextCursor, nextCursor));
+                                if (kurAcik) {
+                                  const el = e.currentTarget;
+                                  const prevVal = el.value;
+                                  const selStart = el.selectionStart;
+                                  const selEnd = el.selectionEnd;
+                                  const rawStr = sanitizeRawTutarInput(prevVal);
+                                  setEditingTutar({ rowId: row.id, value: rawStr });
+                                  if (rawStr !== prevVal && selStart !== null && selEnd !== null) {
+                                    const dotsBeforeStart = (prevVal.slice(0, selStart).match(/\./g) || []).length;
+                                    const dotsBeforeEnd = (prevVal.slice(0, selEnd).match(/\./g) || []).length;
+                                    const nextStart = Math.max(0, selStart - dotsBeforeStart);
+                                    const nextEnd = Math.max(0, selEnd - dotsBeforeEnd);
+                                    requestAnimationFrame(() => {
+                                      if (document.activeElement === el) {
+                                        el.setSelectionRange(nextStart, nextEnd);
                                       }
-                                      return;
-                                    }
-                                    if (e.key === "Delete" && start < val.length && val[start] === ".") {
-                                      e.preventDefault();
-                                      const nextRaw = val.slice(0, start) + val.slice(start + 2);
-                                      const formatted = formatTutarInput(nextRaw);
-                                      const nextCursor = findFormattedCursorPos(val.slice(0, start), formatted);
-                                      updateRow(row.id, "tutar", formatted);
-                                      requestAnimationFrame(() => input.setSelectionRange(nextCursor, nextCursor));
-                                      return;
-                                    }
+                                    });
                                   }
                                 }
+                              }}
+                              onKeyDown={(e) => {
                                 handleGridKeyDown(e, rowIndex, "tutar", row.id);
                               }}
                               style={{

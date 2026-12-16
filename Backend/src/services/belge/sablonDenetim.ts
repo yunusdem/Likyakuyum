@@ -74,6 +74,7 @@ export function sablonDenetle(ham: unknown, tur: FisTuru, varsayilan: BelgeSablo
   if (sablon.yaziBoyutu !== undefined && !(sayiMi(sablon.yaziBoyutu) && sablon.yaziBoyutu >= 3 && sablon.yaziBoyutu <= 72)) hata("\"yaziBoyutu\" 3–72 arası olmalı.", undefined, "yaziBoyutu");
   if (sablon.yaziTipi !== undefined && !["sans", "mono"].includes(sablon.yaziTipi)) hata("\"yaziTipi\" \"sans\" ya da \"mono\" olmalı.", undefined, "yaziTipi");
   if (sablon.yaziGorunumu !== undefined && !["termal", "standart"].includes(sablon.yaziGorunumu)) hata("\"yaziGorunumu\" \"termal\" ya da \"standart\" olmalı.", undefined, "yaziGorunumu");
+  if (sablon.koyuluk !== undefined && !(Number.isInteger(sablon.koyuluk) && sablon.koyuluk >= 0 && sablon.koyuluk <= 3)) hata("\"koyuluk\" 0–3 arası tam sayı olmalı (0: Normal, 1: Koyu, 2: Çok Koyu, 3: Ekstra Koyu).", undefined, "koyuluk");
   const kenar = sayiMi(sablon.kenar) ? sablon.kenar : 28;
   const icG = kg - 2 * kenar;
   const icH = kh > 0 ? kh - 2 * kenar : Infinity;
@@ -205,6 +206,7 @@ export function sablonDenetle(ham: unknown, tur: FisTuru, varsayilan: BelgeSablo
     kod: varsayilan.kod, ad: typeof sablon.ad === "string" && sablon.ad.trim() ? sablon.ad.trim().slice(0, 120) : varsayilan.ad,
     kagit: sablon.kagit ?? varsayilan.kagit, kenar, yaziBoyutu: sablon.yaziBoyutu ?? varsayilan.yaziBoyutu, yaziTipi: sablon.yaziTipi ?? varsayilan.yaziTipi,
     ...((sablon.yaziGorunumu ?? varsayilan.yaziGorunumu) ? { yaziGorunumu: sablon.yaziGorunumu ?? varsayilan.yaziGorunumu } : {}),
+    ...((sablon.koyuluk ?? varsayilan.koyuluk) ? { koyuluk: sablon.koyuluk ?? varsayilan.koyuluk } : {}),
     ogeler,
   };
   return { gecerli: true, hatalar: [], sablon: temiz };
