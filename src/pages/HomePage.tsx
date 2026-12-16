@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Spinner } from "react-bootstrap";
-import { IconBuildingBank, IconCash, IconChevronRight, IconRefresh } from "@tabler/icons-react";
+import { Modal, Spinner } from "react-bootstrap";
+import { IconBuildingBank, IconCash, IconChevronRight, IconFileInvoice, IconRefresh } from "@tabler/icons-react";
 import { VezneIzlemeService, type VezneIzlemeDataResponse } from "../services/vezneIzlemeService";
 import { EBankaService, type EBankaOzet } from "../services/ebankaService";
 import { paraYaz, zamanYaz } from "./ebanka/ebankaOrtak";
@@ -11,6 +11,7 @@ import { useAuth } from "../context/AuthContext";
 import { ANA_EKRAN_KODU } from "../config/kullaniciGorunum";
 import { urunleriAc } from "../config/urunPaketleri";
 import AdisyonMasalarPage from "./adisyon/AdisyonMasalarPage";
+import EBelgeKaynakPage from "./ebelge/EBelgeKaynakPage";
 
 // Dashboard: solda vezne, sağda banka bakiyeleri. Yalnızca bakiyesi olan birimler görünür;
 // ayrıntı için asıl ekrana gidilir. Yenileme elle. Renkler kullanıcı temasından (menü başlığı) gelir.
@@ -36,6 +37,7 @@ const STIL = `
 .lk-dash .lk-eksi { color: #b42318; }
 .lk-dash .lk-alt { font-size: 11.5px; color: #64748b; display: flex; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
 .lk-dash .lk-bos { color: #94a3b8; font-size: 13px; padding: 24px 18px; text-align: center; }
+.lk-ebelge-modal .modal-dialog { max-width: 95vw; }
 `;
 
 /**
@@ -63,6 +65,8 @@ const HomePage: React.FC = () => {
   const masalarAnaEkran = urunleriAc(user?.merkez?.urunler).includes("adisyon") && sayfaAcik("/adisyon/masalar");
   const vezneAcik = !masalarAnaEkran && anaEkranAcik && sayfaAcik("/vezne/izleme");
   const bankaAcik = !masalarAnaEkran && anaEkranAcik && sayfaAcik("/ebanka/hesaplar");
+  const ebelgeRaporAcik = !masalarAnaEkran && (sayfaAcik("/e-belge/kaynak") || sayfaAcik("/e-belge"));
+  const [ebelgeRaporModal, setEbelgeRaporModal] = useState(false);
   const [vezne, setVezne] = useState<VezneIzlemeDataResponse | null>(null);
   const [vezneHata, setVezneHata] = useState("");
   const [banka, setBanka] = useState<EBankaOzet | null>(null);
@@ -130,6 +134,16 @@ const HomePage: React.FC = () => {
         <div style={{ fontSize: 13, letterSpacing: ".12em", color: ALTIN, fontWeight: 700 }}>GENEL DURUM</div>
         <div className="ms-auto d-flex align-items-center gap-2">
           {saat && <span style={{ fontSize: 11, opacity: 0.8 }}>Son güncelleme {saat.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })}</span>}
+          {ebelgeRaporAcik && (
+            <button
+              type="button"
+              className="lk-hero-btn btn btn-sm py-0 px-2"
+              style={{ fontSize: 12 }}
+              onClick={() => setEbelgeRaporModal(true)}
+            >
+              <IconFileInvoice size={14} /> <span className="ms-1">e-Belge Raporu</span>
+            </button>
+          )}
           <button type="button" className="lk-hero-btn btn btn-sm py-0 px-2" style={{ fontSize: 12 }} disabled={yukleniyor} onClick={yenile}>
             {yukleniyor ? <Spinner size="sm" /> : <IconRefresh size={14} />} <span className="ms-1">Yenile</span>
           </button>
@@ -201,6 +215,26 @@ const HomePage: React.FC = () => {
         </div>
         )}
       </div>
+
+      {ebelgeRaporModal && (
+        <Modal
+          show={ebelgeRaporModal}
+          onHide={() => setEbelgeRaporModal(false)}
+          size="xl"
+          centered
+          className="lk-ebelge-modal"
+        >
+          <Modal.Header closeButton className="py-2 bg-light">
+            <Modal.Title className="fs-6 fw-bold d-flex align-items-center gap-2">
+              <IconFileInvoice size={18} className="text-primary" />
+              <span>e-Belge Raporu</span>
+            </Modal.Title>
+          </Modal.Header>
+          <Modal.Body className="p-3" style={{ maxHeight: "82vh", overflowY: "auto" }}>
+            <EBelgeKaynakPage raporModu />
+          </Modal.Body>
+        </Modal>
+      )}
     </div>
   );
 };

@@ -106,7 +106,7 @@ const grupla = <T,>(dizi: T[], anahtar: (x: T) => string) => {
 /** Toplu gönderim sonucunun ekran yazısı: kuyrukta olan belge "Gönderildi" (sonuç arka planda kesinleşir, Q1) */
 const topluSonucu = (durum: string) => durum === 'IPTAL' ? 'İptal edildi' : durum === 'IPTAL_EDILIYOR' ? 'İptal ediliyor'
   : durum === 'GONDERILDI' || durum === 'KUYRUKTA' ? 'Gönderildi' : durum === 'HATA' ? 'Hatalı' : durum === 'ONAY_GEREKLI' ? 'Atlandı' : 'Gönderilmedi';
-export default function EBelgeKaynakPage() {
+export default function EBelgeKaynakPage({ raporModu = false }: { raporModu?: boolean } = {}) {
   const ozellik = useUrunOzellikleri();
   const secenekler = KAYNAK_SECENEKLERI.filter(s => ozellik[s.grup]);
   const turSecenekleri = BELGE_TURU_SECENEKLERI.filter(s => s.gruplar.some(g => ozellik[g]));
@@ -131,6 +131,7 @@ export default function EBelgeKaynakPage() {
   const [secili, setSecili] = useState<string[]>([]);
   const [dovizTipi, setDovizTipi] = useState(''); const [listelendi, setListelendi] = useState(false);
   const [sonuclar, setSonuclar] = useState<Record<string, { no: string; durum: string; mesaj: string }>>({});
+  const [faturaNoSira, setFaturaNoSira] = useState<'yok' | 'asc' | 'desc'>('yok');
   // Gönder'e basıldığında seçilenlerde numara / tarih sırası çakışanlar (S1): gönderim başlamadı
   const [siraEngeli, setSiraEngeli] = useState<{ no: string; metin: string }[]>([]);
   const [detay, setDetay] = useState<EbelgeKaynakDetay | null>(null);
@@ -140,8 +141,8 @@ export default function EBelgeKaynakPage() {
   const pSec = /^\d+:\d+$/.test(parametreler.get('sec') || '') ? parametreler.get('sec')! : '';
   const secUygulandi = useRef(false); const [secBilgi, setSecBilgi] = useState<{ tur: 'info' | 'warning'; metin: string } | null>(null);
   useEffect(() => () => { if (pdf) URL.revokeObjectURL(pdf.url); }, [pdf]);
-  // Dışarıdan süzgeçle açıldıysa liste kendiliğinden gelir
-  useEffect(() => { if (pKaynak || pTarih || parametreler.get('ara')) void yukle(); /* yalnızca açılışta */ }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Dışarıdan süzgeçle açıldıysa veya ana sayfa rapor modalından açıldıysa liste kendiliğinden gelir
+  useEffect(() => { if (raporModu || pKaynak || pTarih || parametreler.get('ara')) void yukle(); /* yalnızca açılışta */ }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const yukle = async () => {
     const id = ++requestId.current;
     setSecili([]); setAcik({}); setSiraEngeli([]);
@@ -240,17 +241,37 @@ export default function EBelgeKaynakPage() {
   // "Seçilenleri sil" kaldırıldı (docs/KAYNAK_GAYRI_RESMI.md G5): fiş silme / iptal fişin kendi ekranından; burada yalnız gönderilebilir fiş seçilir
   const secilebilir = kayitlar.filter(k => k.secilebilir);
   const seciliGidecek = tekil(secilebilir.filter(k => secili.includes(key(k)))).length;
+  const gorunenKayitlar = useMemo(() => {
+    if (!raporModu || faturaNoSira === 'yok') return kayitlar;
+    return [...kayitlar].sort((a, b) => {
+      const na = String(a.belgeNo || '').trim();
+      const nb = String(b.belgeNo || '').trim();
+      if (!na && !nb) return 0;
+      if (!na) return 1;
+      if (!nb) return -1;
+      const cmp = na.localeCompare(nb, 'tr-TR', { numeric: true, sensitivity: 'base' });
+      return faturaNoSira === 'asc' ? cmp : -cmp;
+    });
+  }, [kayitlar, raporModu, faturaNoSira]);
   // Satır anahtarı: aynı belgenin ikinci satırı sırasıyla ayrılır (aynı anahtar React'te eski satırı ekranda bırakıyordu)
   const satirAnahtari = useMemo(() => { const say = new Map<string, number>();
-    return kayitlar.map(k => { const a = key(k); const n = say.get(a) ?? 0; say.set(a, n + 1); return n ? `${a}#${n}` : a; }); }, [kayitlar]);
+    return gorunenKayitlar.map(k => { const a = key(k); const n = say.get(a) ?? 0; say.set(a, n + 1); return n ? `${a}#${n}` : a; }); }, [gorunenKayitlar]);
   // Üstteki özet (K3): son Gönder sonuçları ve gönderilmeyen fişlerin nedenleri, aynı yazılar bir kez ve sayısıyla
   const sonucGruplari = useMemo(() => grupla(Object.values(sonuclar).filter(x => x.durum !== 'Gönderiliyor'),
     // Başarılı sonuçların yazısı belgeye göre değişebilir: yalnız sonuca göre sayılır
     x => ['Gönderildi', 'İptal edildi', 'İptal ediliyor'].includes(x.durum) ? `${x.durum}\u0001` : `${x.durum}\u0001${x.mesaj}`)
     .map(g => { const [durum, mesaj] = g.metin.split('\u0001'); return { durum, mesaj, adet: g.adet }; }), [sonuclar]);
   const gonderilmeyenler = useMemo(() => kayitlar.filter(k => gorunenDurum(k) === 'GONDERILMEDI'), [kayitlar]);
+  const durumSayilari = useMemo(() => {
+    const s = { HAZIR: 0, GONDERILDI: 0, GONDERILMEDI: 0, IPTAL: 0, ESKI_DONEM: 0 };
+    for (const k of kayitlar) {
+      const g = gorunenDurum(k);
+      if (g in s) s[g as keyof typeof s]++;
+    }
+    return s;
+  }, [kayitlar]);
   const nedenGruplari = useMemo(() => grupla(gonderilmeyenler, k => satirNedeni(k, 'GONDERILMEDI')), [gonderilmeyenler]);
-  const liste = useOnSatirYuksekligi([kayitlar, sonuclar]);
+  const liste = useOnSatirYuksekligi([gorunenKayitlar, sonuclar]);
   const sonucTablosu = useOnSatirYuksekligi([sonuclar]);
   const ac = (a: string) => setAcik(o => ({ ...o, [a]: !o[a] }));
   const neden = (a: string, metin: string, ek?: ReactNode) => <div className={`kaynak-neden${acik[a] ? ' acik' : ''}`} role="button" tabIndex={0}
@@ -266,16 +287,39 @@ export default function EBelgeKaynakPage() {
       <Form.Group controlId="kaynak-durum"><Form.Label>Durum</Form.Label><Form.Select size="sm" value={durum} onChange={e => setDurum(e.target.value)}><option value="">Tümü</option><option value="HAZIR">Hazır</option><option value="GONDERILMEDI">Gönderilmedi</option><option value="GONDERILDI">Gönderildi</option><option value="IPTAL">İptal</option><option value="ESKI_DONEM">Eski program dönemi</option></Form.Select></Form.Group>
       <Form.Group controlId="kaynak-belge-turu"><Form.Label>Belge türü</Form.Label><Form.Select size="sm" value={eBelgeTuru} onChange={e => setEBelgeTuru(e.target.value as '' | EbelgeKaynakBelgeTuru)}><option value="">Tümü</option>{turSecenekleri.map(s => <option key={s.deger} value={s.deger}>{s.ad}</option>)}</Form.Select></Form.Group>
       {kaynak === 'DOVIZ' && <Form.Group controlId="kaynak-doviz-tipi"><Form.Label>Alış / Satış</Form.Label><Form.Select size="sm" value={dovizTipi} onChange={e => setDovizTipi(e.target.value)}><option value="">Tümü</option><option value="0">Alış</option><option value="1">Satış</option></Form.Select></Form.Group>}
-      <Button size="sm" type="submit">{busy ? 'Bekleyin…' : 'Listele'}</Button><Link className="text-nowrap pb-1" to="/e-belge/giden">Giden Kutusu</Link>
+      <Button size="sm" type="submit">{busy ? 'Bekleyin…' : 'Listele'}</Button>
+      {raporModu
+        ? <Link className="text-nowrap pb-1" to="/e-belge/kaynak">Gönderim Ekranı</Link>
+        : <Link className="text-nowrap pb-1" to="/e-belge/giden">Giden Kutusu</Link>}
     </fieldset></Form></Card.Body></Card>
     <Card><Card.Body>
-      <div className="d-flex flex-wrap gap-2 align-items-center mb-2">
-        <Button size="sm" disabled={busy || !secilebilir.length} onClick={() => setSecili(tekil(secilebilir).map(key))}>Tümünü seç</Button>
-        <Button size="sm" variant="outline-secondary" disabled={busy || !secili.length} onClick={() => setSecili([])}>Seçimi kaldır</Button>
-        <Button size="sm" disabled={busy || !seciliGidecek} onClick={gonder}>Gönder</Button>
-        <span className="small">{secili.length} seçili</span>
-        {ilerleme && <span className="small fw-semibold kaynak-ilerleme" role="status">{ilerleme.islem}… {ilerleme.bitti} / {ilerleme.toplam}</span>}
-      </div>
+      {raporModu ? (
+        <div className="d-flex flex-wrap gap-2 align-items-center mb-2 small">
+          <Badge bg="dark">Toplam: {kayitlar.length}</Badge>
+          <Badge bg="info-subtle" text="info">Gönderildi: {durumSayilari.GONDERILDI}</Badge>
+          <Badge bg="primary-subtle" text="primary">Hazır: {durumSayilari.HAZIR}</Badge>
+          <Badge bg="danger-subtle" text="danger">Gönderilmedi: {durumSayilari.GONDERILMEDI}</Badge>
+          {durumSayilari.IPTAL > 0 && <Badge bg="secondary-subtle" text="secondary">İptal: {durumSayilari.IPTAL}</Badge>}
+          <Button
+            size="sm"
+            variant={faturaNoSira === 'yok' ? 'outline-secondary' : 'primary'}
+            className="ms-auto py-0 px-2"
+            disabled={busy || kayitlar.length < 2}
+            onClick={() => setFaturaNoSira(s => (s === 'yok' ? 'asc' : s === 'asc' ? 'desc' : 'yok'))}
+            title="Fatura / Belge numarasına göre sırala (Artan / Azalan / Varsayılan)"
+          >
+            {faturaNoSira === 'asc' ? 'Fatura No Sırala ↑' : faturaNoSira === 'desc' ? 'Fatura No Sırala ↓' : 'Fatura No Sırala'}
+          </Button>
+        </div>
+      ) : (
+        <div className="d-flex flex-wrap gap-2 align-items-center mb-2">
+          <Button size="sm" disabled={busy || !secilebilir.length} onClick={() => setSecili(tekil(secilebilir).map(key))}>Tümünü seç</Button>
+          <Button size="sm" variant="outline-secondary" disabled={busy || !secili.length} onClick={() => setSecili([])}>Seçimi kaldır</Button>
+          <Button size="sm" disabled={busy || !seciliGidecek} onClick={gonder}>Gönder</Button>
+          <span className="small">{secili.length} seçili</span>
+          {ilerleme && <span className="small fw-semibold kaynak-ilerleme" role="status">{ilerleme.islem}… {ilerleme.bitti} / {ilerleme.toplam}</span>}
+        </div>
+      )}
       {kesildi && <Alert variant="warning" className="py-2 small">Süzgece uyan {toplam.toLocaleString('tr-TR')} kayıt var; en yeni {kayitlar.length.toLocaleString('tr-TR')} kayıt gösteriliyor. Hepsini görmek için tarih aralığını daraltın.</Alert>}
       {siraEngeli.length > 0 && <div className="kaynak-ozet kaynak-sira-engeli mb-2" role="alert"><div className="fw-semibold">Gönderim başlamadı: seçilen {new Set(siraEngeli.map(x => x.no)).size} belgede numara sırası uygun değil (numara / tarih çakışması ya da önce gönderilmesi gereken küçük numara). Hiçbir belge gönderilmedi, numara kullanılmadı.</div>
         <ul>{siraEngeli.map(x => <li key={x.no + x.metin}><strong>{x.no}:</strong> {x.metin}</li>)}</ul></div>}
@@ -284,15 +328,15 @@ export default function EBelgeKaynakPage() {
         {nedenGruplari.length > 0 && <div><div className="fw-semibold">Gönderilmeyen {gonderilmeyenler.length} belgenin nedeni</div><ul>{nedenGruplari.map(g => <li key={g.metin}><strong>{g.adet} belge:</strong> {g.metin}</li>)}</ul></div>}
       </div>}
       <div ref={liste.ref} style={liste.style} className="kaynak-kaydir">
-      <Table size="sm" hover className="kaynak-tablo mb-0"><thead><tr><th>Seç</th><th>Belge no</th><th>Tarih</th><th>Ünvan</th><th>Tutar</th><th>Tür</th><th>Durum / açıklama</th></tr></thead>
-        <tbody>{kayitlar.map((k, sira) => { const g = gorunenDurum(k); const rozet = GORUNEN_ROZET[g]; const ayrinti = g === 'IPTAL' ? iptalAyrinti(k) : ''; const metin = satirNedeni(k, g); const sonuc = sonuclar[key(k)];
+      <Table size="sm" hover className="kaynak-tablo mb-0"><thead><tr>{!raporModu && <th>Seç</th>}<th>Belge no</th><th>Tarih</th><th>Ünvan</th><th>Tutar</th><th>Tür</th><th>Durum / açıklama</th></tr></thead>
+        <tbody>{gorunenKayitlar.map((k, sira) => { const g = gorunenDurum(k); const rozet = GORUNEN_ROZET[g]; const ayrinti = g === 'IPTAL' ? iptalAyrinti(k) : ''; const metin = satirNedeni(k, g); const sonuc = sonuclar[key(k)];
           // Son işlemin yazısı satırın kalıcı nedeninde zaten varsa (ön kontrol hatası) ikinci kez yazılmaz
           const sonucMesaji = sonuc && sonuc.mesaj && !metin.includes(sonuc.mesaj) ? sonuc.mesaj : '';
           // Numara / tarih sırası çakışan gitmemiş satır kırmızı (S1)
           const cakisma = String(k.siraCakismasi || '').trim(); return <tr key={satirAnahtari[sira]} className={cakisma ? 'table-danger kaynak-sira-cakisma' : undefined}>
-          <td title={k.engel || undefined}><Form.Check aria-label={`${noYaz(k)} seç`} disabled={busy || !k.secilebilir} checked={secili.includes(key(k))} onChange={e => {
+          {!raporModu && <td title={k.engel || undefined}><Form.Check aria-label={`${noYaz(k)} seç`} disabled={busy || !k.secilebilir} checked={secili.includes(key(k))} onChange={e => {
             setSecili(o => e.target.checked ? [...o,key(k)] : o.filter(id => id!==key(k)));
-          }} /></td><td>{k.kaynak === 'DOVIZ' ? <Link to={`/vezne/doviz-fisi-duzeltme?id=${k.belgeId}`} title="Döviz fişini aç">{noYaz(k)}</Link> : <Button className="p-0 text-start" variant="link" disabled={busy} title={k.belgeNo ? undefined : 'Belge no gönderimde verilir'} onClick={() => detayAc(k)}>{noYaz(k)}</Button>}</td><td><Button className="p-0 text-nowrap" variant="link" disabled={busy} title="PDF önizlemesini aç" onClick={() => pdfAc(k)}>{tarihYaz(k.tarih)}</Button></td><td>{k.unvan}</td><td className="text-nowrap">{ebelgeTutar(k.tutar,k.paraBirimi)}</td>
+          }} /></td>}<td>{k.kaynak === 'DOVIZ' ? <Link to={`/vezne/doviz-fisi-duzeltme?id=${k.belgeId}`} title="Döviz fişini aç">{noYaz(k)}</Link> : <Button className="p-0 text-start" variant="link" disabled={busy} title={k.belgeNo ? undefined : 'Belge no gönderimde verilir'} onClick={() => detayAc(k)}>{noYaz(k)}</Button>}</td><td><Button className="p-0 text-nowrap" variant="link" disabled={busy} title="PDF önizlemesini aç" onClick={() => pdfAc(k)}>{tarihYaz(k.tarih)}</Button></td><td>{k.unvan}</td><td className="text-nowrap">{ebelgeTutar(k.tutar,k.paraBirimi)}</td>
           <td>{turAdi(k)}{(k.eBelgeTuru === 'EFATURA' || k.eBelgeTuru === 'EARSIV') && <div className="small text-muted">{k.eBelgeTuru === 'EFATURA' ? 'e-Fatura' : 'e-Arşiv'}</div>}</td>
           <td className="kaynak-aciklama"><div className="d-flex flex-wrap align-items-center column-gap-2">
               <Badge bg={rozet.bg} text={rozet.text}>{rozet.etiket}</Badge>{ayrinti && <span className="small text-muted">{ayrinti}</span>}
@@ -307,7 +351,7 @@ export default function EBelgeKaynakPage() {
             {k.siraBoslugu && <div className="small text-muted kaynak-bosluk" title="Aynı seride bir önceki numaradan atlanan sıralar (bilgi amaçlı)">boşluk: {k.siraBoslugu}</div>}
             {k.irsaliyeBekliyor && <Link className="btn btn-sm btn-outline-primary py-0 mt-1" to={`/e-belge/irsaliye?sarraf=${k.belgeId}`}>e-İrsaliye oluştur</Link>}
             {sonuc && neden(`s:${key(k)}`, sonucMesaji, <strong>{sonuc.durum}{sonucMesaji ? ': ' : ''}</strong>)}</td>
-        </tr>; })}{!kayitlar.length && <tr><td colSpan={7}>{busy ? 'Yükleniyor…' : listelendi ? 'Seçilen tarih ve filtrelerde kayıt bulunamadı.' : 'Filtreleri seçip Listele düğmesine basın.'}</td></tr>}</tbody>
+        </tr>; })}{!kayitlar.length && <tr><td colSpan={raporModu ? 6 : 7}>{busy ? 'Yükleniyor…' : listelendi ? 'Seçilen tarih ve filtrelerde kayıt bulunamadı.' : 'Filtreleri seçip Listele düğmesine basın.'}</td></tr>}</tbody>
       </Table>
       </div>
       {listelendi && <div className="small mt-2">{kesildi ? `${kayitlar.length.toLocaleString('tr-TR')} / ${toplam.toLocaleString('tr-TR')}` : toplam.toLocaleString('tr-TR')} kayıt</div>}
