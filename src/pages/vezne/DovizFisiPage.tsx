@@ -435,6 +435,12 @@ export const DovizFisiPage: React.FC = () => {
   // Yeni Fiş Açma modu: 0 = Devam Et (kayıttan sonra otomatik yeni fiş), 1 = ESC (kayıttan sonra ekranda kal, ESC / Ctrl+N ile yeni fişe geç)
   const userYeniFisAcmaModu = Number(user?.yeniFisAcmaModu ?? AuthService.getUser()?.yeniFisAcmaModu ?? 0);
   const isEscYeniFisModu = userYeniFisAcmaModu === 1;
+  const [escIslemTamamlandi, setEscIslemTamamlandi] = useState<number>(0);
+  useEffect(() => {
+    if (!escIslemTamamlandi) return;
+    const timer = setTimeout(() => setEscIslemTamamlandi(0), 6000);
+    return () => clearTimeout(timer);
+  }, [escIslemTamamlandi]);
   // Kullanıcı kartı yetkileri: tarih, seri/belge no, kur, komisyon, banka hesabı, MASAK uyarısı
   // (docs/YETKI_VE_VEZNE_YOL_HARITASI.md §4.2; sunucu da denetler). Geri çağrılarda güncel değer için ref.
   const kYetki = useKullaniciYetkisi();
@@ -1324,6 +1330,7 @@ export const DovizFisiPage: React.FC = () => {
 
   // Clear form for fresh new entry (Registration mode)
   const resetForm = useCallback((lookupsParam?: typeof lookupData, compDefParam?: TodvzTanimDto | null) => {
+    setEscIslemTamamlandi(0);
     setIsRecordLockedByUser(false);
     setFisId(null);
     setIsLocked(false);
@@ -1704,6 +1711,7 @@ export const DovizFisiPage: React.FC = () => {
 
   // Load single Doviz Fis into form
   const loadFisById = async (id: number) => {
+    setEscIslemTamamlandi(0);
     try {
       const fis = await DovizFisService.getFisById(id);
       if (!fis) return;
@@ -5734,6 +5742,9 @@ export const DovizFisiPage: React.FC = () => {
       if (await ebFis.kaydedildi(saved.fisId)) return;
       if (isEscYeniFisModu || (isDuzeltmeMode && andDirectPrint)) {
         // ESC modunda veya düzeltme sayfasında F10 ile kaydedilip yazdırılınca aynı fişte kalınır, sayfa sıfırlanmaz
+        if (isEscYeniFisModu) {
+          setEscIslemTamamlandi(Date.now());
+        }
         if (saved.fisId) {
           setFisId(saved.fisId);
         }
@@ -8827,7 +8838,14 @@ export const DovizFisiPage: React.FC = () => {
       <Card className="shadow-sm rounded-2 mb-2 border fis-theme-card" data-fis-theme="active" style={{ borderColor: "#cbd5e1", backgroundColor: activeFisThemeBg }}>
         <Card.Body className="px-2 pt-1 pb-2 fis-theme-card-body" data-fis-theme="active" style={{ backgroundColor: activeFisThemeBg }}>
           {/* Kolon Görünürlük Kontrol Şeridi */}
-          <div className="d-flex align-items-center justify-content-end gap-1" style={{ marginBottom: "2px", lineHeight: 1 }}>
+          <div className="d-flex align-items-center justify-content-between gap-1" style={{ marginBottom: "2px", lineHeight: 1 }}>
+            <div>
+              {isEscYeniFisModu && escIslemTamamlandi > 0 && (
+                <span className="text-danger fw-bold" style={{ fontSize: "13px" }}>
+                  İŞLEM TAMAMLANDI!
+                </span>
+              )}
+            </div>
             <FisKolonDropdown
               id="grid-col-toggle"
               autoMode={gridColAutoMode}

@@ -1328,6 +1328,14 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const userIscilikGirisSekli = Number(user?.iscilikGirisSekli ?? AuthService.getUser()?.iscilikGirisSekli ?? 0);
   const userDovizZiynetGirisSekli = Number(user?.dovizZiynetGirisSekli ?? AuthService.getUser()?.dovizZiynetGirisSekli ?? 0);
   const userAltinHesaplamaSekli = Number(user?.altinHesaplamaSekli ?? AuthService.getUser()?.altinHesaplamaSekli ?? 0);
+  const userYeniFisAcmaModu = Number(user?.yeniFisAcmaModu ?? AuthService.getUser()?.yeniFisAcmaModu ?? 0);
+  const isEscYeniFisModu = userYeniFisAcmaModu === 1;
+  const [escIslemTamamlandi, setEscIslemTamamlandi] = useState<number>(0);
+  useEffect(() => {
+    if (!escIslemTamamlandi) return;
+    const timer = setTimeout(() => setEscIslemTamamlandi(0), 6000);
+    return () => clearTimeout(timer);
+  }, [escIslemTamamlandi]);
   const [lastActiveTable, setLastActiveTable] = useState<"kalem" | "odeme">("kalem");
   // Kullanıcı kartı yetkileri: tarih, fiş no, kur, milyem, banka hesabı, cari bakiye, MASAK uyarısı (docs/YETKI_VE_VEZNE_YOL_HARITASI.md §4.2;
   // sunucu da denetler). Geri çağrılarda güncel değer için ref.
@@ -3123,6 +3131,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   // Load by ID
   const loadFisById = useCallback(async (id: number) => {
     try {
+      setEscIslemTamamlandi(0);
       const data = await SarrafFisService.getFisById(id);
       if (!data) return;
 
@@ -3539,6 +3548,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
   // Reset form (keeps cashier's vezne intact, clears all inputs)
   const resetForm = useCallback(() => {
+    setEscIslemTamamlandi(0);
     tcZinciriBirak();
     lastFocusedVknRef.current = "";
     lastFocusedCariKodRef.current = "";
@@ -4744,6 +4754,19 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           if (kayitliBelgeNo) setFisNo(kayitliBelgeNo);
           kayitliBelgeNoRef.current = kayitliBelgeNo || "";
         }
+        if (isEscYeniFisModu) {
+          setEscIslemTamamlandi(Date.now());
+        }
+      } else if (isEscYeniFisModu) {
+        // Yeni Fiş Açma = ESC modunda kayıt sonrası fiş ekranda kalır, ESC / Ctrl+N ile yeni fişe geçilir
+        const savedId = result.sarrafFisiId || fisId;
+        if (savedId) setFisId(savedId);
+        if (kayitliSeriNo) setSeriNo(kayitliSeriNo);
+        if (kayitliBelgeNo) {
+          setFisNo(kayitliBelgeNo);
+          kayitliBelgeNoRef.current = kayitliBelgeNo;
+        }
+        setEscIslemTamamlandi(Date.now());
       } else {
         // Kayıt sayfasında sayfa sıfırlansın / temizlensin
         resetForm();
@@ -9863,6 +9886,12 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         return;
       }
 
+      if (e.key === "Escape" && isEscYeniFisModu) {
+        e.preventDefault();
+        resetForm();
+        return;
+      }
+
       const activeEl = document.activeElement as HTMLElement | null;
       const isF12 = e.key === "F12" || e.code === "F12" || e.keyCode === 123;
       if (isF12) {
@@ -11193,7 +11222,14 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         <Card className="shadow-sm mb-2 border rounded-2 fis-theme-card" data-fis-theme="active" style={{ backgroundColor: activeFisThemeBg }}>
           <Card.Body className="p-2 fis-theme-card-body" data-fis-theme="active" style={{ backgroundColor: activeFisThemeBg }}>
             {/* Kolon Görünürlük Kontrol Şeridi */}
-            <div className="d-flex align-items-center justify-content-end gap-1" style={{ marginBottom: "2px", lineHeight: 1 }}>
+            <div className="d-flex align-items-center justify-content-between gap-1" style={{ marginBottom: "2px", lineHeight: 1 }}>
+              <div>
+                {isEscYeniFisModu && escIslemTamamlandi > 0 && (
+                  <span className="text-danger fw-bold" style={{ fontSize: "13px" }}>
+                    İŞLEM TAMAMLANDI!
+                  </span>
+                )}
+              </div>
               <FisKolonDropdown
                 id="sarraf-grid-col-toggle"
                 autoMode={gridColAutoMode}
