@@ -1331,11 +1331,6 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const userYeniFisAcmaModu = Number(user?.yeniFisAcmaModu ?? AuthService.getUser()?.yeniFisAcmaModu ?? 0);
   const isEscYeniFisModu = userYeniFisAcmaModu === 1;
   const [escIslemTamamlandi, setEscIslemTamamlandi] = useState<number>(0);
-  useEffect(() => {
-    if (!escIslemTamamlandi) return;
-    const timer = setTimeout(() => setEscIslemTamamlandi(0), 6000);
-    return () => clearTimeout(timer);
-  }, [escIslemTamamlandi]);
   const [lastActiveTable, setLastActiveTable] = useState<"kalem" | "odeme">("kalem");
   // Kullanıcı kartı yetkileri: tarih, fiş no, kur, milyem, banka hesabı, cari bakiye, MASAK uyarısı (docs/YETKI_VE_VEZNE_YOL_HARITASI.md §4.2;
   // sunucu da denetler). Geri çağrılarda güncel değer için ref.
@@ -11222,14 +11217,29 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         <Card className="shadow-sm mb-2 border rounded-2 fis-theme-card" data-fis-theme="active" style={{ backgroundColor: activeFisThemeBg }}>
           <Card.Body className="p-2 fis-theme-card-body" data-fis-theme="active" style={{ backgroundColor: activeFisThemeBg }}>
             {/* Kolon Görünürlük Kontrol Şeridi */}
-            <div className="d-flex align-items-center justify-content-between gap-1" style={{ marginBottom: "2px", lineHeight: 1 }}>
-              <div>
+            <div className="d-flex align-items-center justify-content-between gap-1" style={{ marginBottom: "2px", lineHeight: 1, minHeight: "24px" }}>
+              <div style={{ flex: 1 }} />
+              <div className="text-center" style={{ flex: 1 }}>
                 {isEscYeniFisModu && escIslemTamamlandi > 0 && (
-                  <span className="text-danger fw-bold" style={{ fontSize: "13px" }}>
-                    İŞLEM TAMAMLANDI!
-                  </span>
+                  <>
+                    <style>{`@keyframes escIslemBlink { 0%, 100% { opacity: 1; } 50% { opacity: 0.15; } }`}</style>
+                    <span
+                      className="fw-bold"
+                      style={{
+                        color: "#ff0000",
+                        fontSize: "15px",
+                        fontWeight: 900,
+                        letterSpacing: "0.6px",
+                        animation: "escIslemBlink 0.85s ease-in-out infinite",
+                        display: "inline-block",
+                      }}
+                    >
+                      İŞLEM TAMAMLANDI!
+                    </span>
+                  </>
                 )}
               </div>
+              <div className="d-flex align-items-center justify-content-end gap-1" style={{ flex: 1 }}>
               <FisKolonDropdown
                 id="sarraf-grid-col-toggle"
                 autoMode={gridColAutoMode}
@@ -11254,6 +11264,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                   { key: "tutar", label: "Toplam Tutar" },
                 ]}
               />
+              </div>
             </div>
             <div style={{ overflowX: "auto" }}>
               <Table bordered size="sm" hover data-table-type="kalemler" className="mb-0" style={{ fontSize: "11.5px", width: "100%" }}>

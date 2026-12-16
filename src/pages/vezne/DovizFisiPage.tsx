@@ -437,11 +437,6 @@ export const DovizFisiPage: React.FC = () => {
   const userYeniFisAcmaModu = Number(user?.yeniFisAcmaModu ?? AuthService.getUser()?.yeniFisAcmaModu ?? 0);
   const isEscYeniFisModu = userYeniFisAcmaModu === 1;
   const [escIslemTamamlandi, setEscIslemTamamlandi] = useState<number>(0);
-  useEffect(() => {
-    if (!escIslemTamamlandi) return;
-    const timer = setTimeout(() => setEscIslemTamamlandi(0), 6000);
-    return () => clearTimeout(timer);
-  }, [escIslemTamamlandi]);
   // Kullanıcı kartı yetkileri: tarih, seri/belge no, kur, komisyon, banka hesabı, MASAK uyarısı
   // (docs/YETKI_VE_VEZNE_YOL_HARITASI.md §4.2; sunucu da denetler). Geri çağrılarda güncel değer için ref.
   const kYetki = useKullaniciYetkisi();
@@ -8883,14 +8878,29 @@ export const DovizFisiPage: React.FC = () => {
       <Card className="shadow-sm rounded-2 mb-2 border fis-theme-card" data-fis-theme="active" style={{ borderColor: "#cbd5e1", backgroundColor: activeFisThemeBg }}>
         <Card.Body className="px-2 pt-1 pb-2 fis-theme-card-body" data-fis-theme="active" style={{ backgroundColor: activeFisThemeBg }}>
           {/* Kolon Görünürlük Kontrol Şeridi */}
-          <div className="d-flex align-items-center justify-content-between gap-1" style={{ marginBottom: "2px", lineHeight: 1 }}>
-            <div>
+          <div className="d-flex align-items-center justify-content-between gap-1" style={{ marginBottom: "2px", lineHeight: 1, minHeight: "24px" }}>
+            <div style={{ flex: 1 }} />
+            <div className="text-center" style={{ flex: 1 }}>
               {isEscYeniFisModu && escIslemTamamlandi > 0 && (
-                <span className="text-danger fw-bold" style={{ fontSize: "13px" }}>
-                  İŞLEM TAMAMLANDI!
-                </span>
+                <>
+                  <style>{`@keyframes escIslemBlink { 0%, 100% { opacity: 1; } 50% { opacity: 0.15; } }`}</style>
+                  <span
+                    className="fw-bold"
+                    style={{
+                      color: "#ff0000",
+                      fontSize: "15px",
+                      fontWeight: 900,
+                      letterSpacing: "0.6px",
+                      animation: "escIslemBlink 0.85s ease-in-out infinite",
+                      display: "inline-block",
+                    }}
+                  >
+                    İŞLEM TAMAMLANDI!
+                  </span>
+                </>
               )}
             </div>
+            <div className="d-flex align-items-center justify-content-end gap-1" style={{ flex: 1 }}>
             <FisKolonDropdown
               id="grid-col-toggle"
               autoMode={gridColAutoMode}
@@ -8911,6 +8921,7 @@ export const DovizFisiPage: React.FC = () => {
                 { key: "tutar", label: "Tutar" },
               ]}
             />
+            </div>
           </div>
 
           <div
