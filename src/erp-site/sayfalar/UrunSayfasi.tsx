@@ -9,7 +9,7 @@ import { TemsiliEkran } from "../bilesenler/TemsiliEkran";
 import { Belir, CagriBolumu, SSS, Yorumlar } from "../bilesenler/Ortak";
 import { Bulunamadi } from "./Bulunamadi";
 
-/** Altı ürünün ortak sayfa şablonu; içerik veri/urunler.ts'den gelir (K3). */
+/** Yedi ürünün ortak sayfa şablonu; içerik veri/urunler.ts'den gelir (K3). */
 export const UrunSayfasi: React.FC = () => {
   const { slug } = useParams();
   const urun = urunBul(slug);

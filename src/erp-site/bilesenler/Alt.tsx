@@ -12,7 +12,7 @@ export const Alt: React.FC = () => (
         <div>
           <Logo acik />
           <p className="alt-tanim">
-            Kuyumcudan döviz bürosuna, ticari işletmeden çok şubeli gruplara: GİB e-Belge, e-Banka, POS ve terazi
+            Kuyumcudan döviz bürosuna, ticari işletmeden restorana ve çok şubeli gruplara: GİB e-Belge, e-Banka, POS ve terazi
             entegrasyonlu, bulut ve yerel çalışan yönetim yazılımları.
           </p>
           <div className="alt-iletisim">

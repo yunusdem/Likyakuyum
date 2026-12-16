@@ -20,7 +20,7 @@ const ANA_SSS = [
   {
     soru: "Likya ürünlerini ayrı ayrı alabilir miyim?",
     cevap:
-      "Evet. Likya.Kuyum, Gümüş, Döviz ve Ticari tek başına çalışır. Birden fazla iş kolunuz ya da şubeniz varsa Likya.ERP hepsini tek merkezde birleştirir; ürünleri ihtiyacınıza göre açarsınız.",
+      "Evet. Likya.Kuyum, Gümüş, Döviz, Ticari ve Restoran tek başına çalışır. Birden fazla iş kolunuz ya da şubeniz varsa Likya.ERP hepsini tek merkezde birleştirir; ürünleri ihtiyacınıza göre açarsınız.",
   },
   {
     soru: "Program bulutta mı çalışıyor, bilgisayara mı kuruluyor?",
@@ -46,8 +46,8 @@ const ADIMLAR = [
 
 export const AnaSayfa: React.FC = () => {
   useSayfa(
-    "Likya ERP — Kuyum, Gümüş, Döviz ve Ticari İşletmeler İçin Yönetim Yazılımı",
-    "Likya ürün ailesi: Likya.ERP, Likya.Kuyum, Likya.Gümüş, Likya.Döviz, Likya.Ticari ve Likya.Connector. GİB e-Belge, e-Banka, POS ve terazi entegrasyonlu, bulut ve yerel çalışan yönetim yazılımları.",
+    "Likya ERP — Kuyum, Gümüş, Döviz, Ticari ve Restoran İşletmeleri İçin Yönetim Yazılımı",
+    "Likya ürün ailesi: Likya.ERP, Likya.Kuyum, Likya.Gümüş, Likya.Döviz, Likya.Ticari, Likya.Restoran ve Likya.Connector. GİB e-Belge, e-Banka, POS ve terazi entegrasyonlu, bulut ve yerel çalışan yönetim yazılımları.",
     "/"
   );
   const [secili, setSecili] = useState(0);
@@ -57,6 +57,8 @@ export const AnaSayfa: React.FC = () => {
   const ErpIkon = erp.ikon;
   const ConnectorIkon = connector.ikon;
   const SektorUrunleri = URUNLER.filter((u) => u.kod !== "erp" && u.kod !== "connector");
+  // Şemada iki sütun var; sektör ürünü sayısı tekse sonuncusu tam satır olur (boş hücre kalmasın)
+  const tekKalan = SektorUrunleri.length % 2 === 1;
 
   return (
     <>
@@ -66,14 +68,14 @@ export const AnaSayfa: React.FC = () => {
           <div className="hero-izgara">
             <div>
               <span className="rozet">
-                <i>6 ürün</i> Likya ürün ailesi
+                <i>{URUNLER.length} ürün</i> Likya ürün ailesi
               </span>
               <h1 id="hero-baslik">
                 İşletmenize göre şekillenen <em>yönetim yazılımı</em>
               </h1>
               <p className="giris">
-                Kuyumcudan döviz bürosuna, gümüş atölyesinden ticari işletmeye: Likya ürün ailesi GİB e-Belge, e-Banka, POS ve
-                terazi entegrasyonuyla birlikte gelir. İster tek ürünle başlayın, ister hepsini Likya.ERP'de birleştirin.
+                Kuyumcudan döviz bürosuna, gümüş atölyesinden ticari işletmeye ve restorana: Likya ürün ailesi GİB e-Belge, e-Banka,
+                POS ve terazi entegrasyonuyla birlikte gelir. İster tek ürünle başlayın, ister hepsini Likya.ERP'de birleştirin.
               </p>
               <div className="hero-dugmeler">
                 <a href="#demo" className="dugme dugme-altin">
@@ -107,10 +109,11 @@ export const AnaSayfa: React.FC = () => {
                   <small>Hepsini tek merkezde birleştiren çatı</small>
                 </span>
               </Link>
-              {SektorUrunleri.map((u) => {
+              {SektorUrunleri.map((u, i) => {
                 const Ikon = u.ikon;
+                const tam = tekKalan && i === SektorUrunleri.length - 1;
                 return (
-                  <Link key={u.kod} to={`/urunler/${u.slug}`} className="eko-oge" style={urunStili(u)}>
+                  <Link key={u.kod} to={`/urunler/${u.slug}`} className={`eko-oge${tam ? " eko-tam" : ""}`} style={urunStili(u)}>
                     <span className="ikon-kutu">
                       <Ikon size={22} aria-hidden="true" />
                     </span>
@@ -161,9 +164,10 @@ export const AnaSayfa: React.FC = () => {
             </div>
           </Belir>
           <div className="izgara izgara-3">
+            {/* 7 ürün: çatı ürün Likya.ERP tam satır, altında 3'erli iki satır (yetim kart kalmasın) */}
             {URUNLER.map((u) => (
-              <Belir key={u.kod}>
-                <UrunKarti urun={u} />
+              <Belir key={u.kod} className={u.kod === "erp" ? "izgara-tam" : undefined}>
+                <UrunKarti urun={u} genis={u.kod === "erp"} maddeSayisi={u.kod === "erp" ? 4 : 3} />
               </Belir>
             ))}
           </div>

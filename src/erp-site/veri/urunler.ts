@@ -8,25 +8,31 @@ import {
   IconBuildingSkyscraper,
   IconBuildingStore,
   IconChartBar,
+  IconChefHat,
   IconCloudComputing,
   IconCoins,
   IconCpu,
   IconCreditCard,
   IconCurrencyDollar,
   IconDatabase,
+  IconDeviceMobile,
   IconDeviceTv,
   IconDiamond,
   IconFileInvoice,
   IconHierarchy2,
   IconId,
+  IconLayoutGrid,
   IconLock,
+  IconMotorbike,
   IconPackage,
   IconPlugConnected,
+  IconQrcode,
   IconReceipt,
   IconRefresh,
   IconScale,
   IconShieldCheck,
   IconTags,
+  IconToolsKitchen2,
   IconUsers,
 } from "@tabler/icons-react";
 
@@ -36,7 +42,7 @@ import {
  * Ekran verileri temsilidir (gerçek müşteri verisi değildir).
  */
 
-export type UrunKodu = "erp" | "kuyum" | "gumus" | "doviz" | "ticari" | "connector";
+export type UrunKodu = "erp" | "kuyum" | "gumus" | "doviz" | "ticari" | "restoran" | "connector";
 
 export interface Ozellik {
   ikon: Icon;
@@ -84,7 +90,7 @@ export const URUNLER: Urun[] = [
     renk: "#4f46e5",
     renkAcik: "#eef2ff",
     etiket: "Çatı Çözüm",
-    kisa: "Kuyum, Gümüş, Döviz ve Ticari modüllerini tek merkezde birleştiren çok şubeli işletme çözümü.",
+    kisa: "Kuyum, Gümüş, Döviz, Ticari ve Restoran modüllerini tek merkezde birleştiren çok şubeli işletme çözümü.",
     baslik: "Tüm işletmeniz tek merkezde, ister birlikte ister ayrı",
     aciklama:
       "Likya.ERP, ürün ailesinin tamamını tek veritabanında buluşturur. Kuyum mağazanızı, döviz büronuzu ve toptan satışınızı aynı ekrandan yönetin; ihtiyacınız olmayan ürünü açmayın, büyüdükçe ekleyin.",
@@ -96,7 +102,7 @@ export const URUNLER: Urun[] = [
     ],
     oneCikanlar: [
       { ikon: IconHierarchy2, baslik: "Tek merkez, çok şube", metin: "Şubeler arası virman ve transfer, merkezden anlık stok, kasa ve ciro izleme." },
-      { ikon: IconBox, baslik: "Modüler lisans", metin: "Likya.Kuyum, Gümüş, Döviz ve Ticari'yi birlikte ya da ayrı ayrı açın; veriler hep aynı yerde." },
+      { ikon: IconBox, baslik: "Modüler lisans", metin: "Likya.Kuyum, Gümüş, Döviz, Ticari ve Restoran'ı birlikte ya da ayrı ayrı açın; veriler hep aynı yerde." },
       { ikon: IconChartBar, baslik: "Konsolide raporlama", metin: "Has, döviz ve TL bazında tüm şubelerin kâr/zarar, stok ve pozisyon raporları tek tabloda." },
       { ikon: IconLock, baslik: "Rol bazlı yetki", metin: "Şube, kasa ve kullanıcı bazında menü, iskonto tavanı ve maliyet görme kısıtları." },
       { ikon: IconCloudComputing, baslik: "Hibrit çalışma", metin: "Bulut ve yerel SQL birlikte çalışır; internet kesilse de satış sürer, bağlantı gelince eşitlenir." },
@@ -110,7 +116,7 @@ export const URUNLER: Urun[] = [
     ],
     entegrasyonlar: ["GİB e-Fatura / e-Arşiv", "e-Döviz", "e-Banka", "Sanal POS", "ÖKC / POS cihazları", "Terazi", "Etiket yazıcı", "TV panosu"],
     rakamlar: [
-      { deger: "6", etiket: "Ürün tek altyapıda" },
+      { deger: "7", etiket: "Ürün tek altyapıda" },
       { deger: "Sınırsız", etiket: "Şube ve kasa" },
       { deger: "Anlık", etiket: "Merkezden izleme" },
       { deger: "Hibrit", etiket: "Bulut + yerel SQL" },
@@ -143,7 +149,8 @@ export const URUNLER: Urun[] = [
     ad: "Likya.Kuyum",
     slug: "likya-kuyum",
     ikon: IconDiamond,
-    renk: "#b7791f",
+    // 16.12.2026: #b7791f beyaz/açık zeminde yazı ve düğmede WCAG AA'nın altındaydı (3,4–3,6:1); aynı altın tonu koyulaştırıldı (4,5:1+)
+    renk: "#9d6510",
     renkAcik: "#fdf6e7",
     etiket: "Kuyumcu & Sarraf",
     kisa: "Kuyumcu, sarraf ve atölyeler için vezne, has/milyem, etiket, canlı pano ve 3065 KDV uyumlu e-Belge.",
@@ -370,6 +377,67 @@ export const URUNLER: Urun[] = [
     },
   },
   {
+    // Özellikler uygulamadaki Restorant modülünden (adisyon, garson, mutfak, QR menü, paket, Hızlı Satış) alındı — 16.12.2026
+    kod: "restoran",
+    ad: "Likya.Restoran",
+    slug: "likya-restoran",
+    ikon: IconToolsKitchen2,
+    renk: "#be123c",
+    renkAcik: "#fdecef",
+    etiket: "Restoran & Kafe",
+    kisa: "Restoran ve kafeler için masa planı, adisyon, garson telefonu, mutfak ekranı, QR menü, paket servis ve e-Arşiv.",
+    baslik: "Masadan mutfağa, siparişten faturaya tek akış",
+    aciklama:
+      "Masa planından adisyonu açın, garson siparişi kendi telefonundan girsin, sipariş mutfak ekranına ve yazıcısına anında düşsün. Hesabı bölün, kartı POS cihazından çekin, e-Arşiv ya da e-Fatura kapanışta kesilsin; QR menü ve paket servis aynı programda.",
+    kimIcin: ["Restoran ve lokantalar", "Kafe ve pastaneler", "Bar ve bistrolar", "Paket servis yapan işletmeler"],
+    oneCikanlar: [
+      { ikon: IconLayoutGrid, baslik: "Masa planı ve adisyon", metin: "Salon ve bölgelere göre masalar, sürükle-bırak masa planı; masa taşıma, adisyon birleştirme ve ürün taşıma." },
+      { ikon: IconDeviceMobile, baslik: "Garson telefonu", metin: "Telefona yüklenen garson uygulamasıyla masa açma, sipariş, ikram, iptal ve hesap isteme; ek cihaz gerekmez." },
+      { ikon: IconChefHat, baslik: "Mutfak ekranı ve yazıcısı", metin: "Sipariş, hazırlık yerine (mutfak, bar) göre kendi yazıcısından basılır, mutfak ekranına ya da telefonuna düşer; hazır olan işaretlenir." },
+      { ikon: IconQrcode, baslik: "QR menü", metin: "Kapak görseli, ürün resimleri ve öne çıkanlarla QR menü; menü ve masa afişi PDF. Misafir masadan PIN'le sipariş verip hesap isteyebilir." },
+      { ikon: IconMotorbike, baslik: "Paket servis", metin: "Telefon numarasıyla müşteri bulma ya da hızlı cari açma, Hazırlanıyor / Yolda / Teslim edildi takibi ve kurye fişi." },
+      { ikon: IconReceipt, baslik: "Hesap, ödeme ve e-Belge", metin: "Ürüne göre hesap bölme, ara ödeme, ikram ve indirim; nakit, kart (POS cihazı) ya da cari. Kapanışta e-Arşiv veya e-Fatura." },
+    ],
+    moduller: [
+      { baslik: "Salon & Masa", maddeler: ["Bölge ve masa tanımı", "Sürükle-bırak masa planı", "Masa taşıma ve birleştirme", "Ürün taşıma"] },
+      { baslik: "Sipariş & Mutfak", maddeler: ["Porsiyon: Az / 1 / 1,5 / Duble", "Hazırlık yerine göre yazıcı", "Mutfak ekranı ve telefonu", "İkram ve iptal nedenleri"] },
+      { baslik: "Garson & Misafir", maddeler: ["Telefona yüklenen garson uygulaması", "QR menü: kapak, liste, PDF", "Masadan PIN'le sipariş", "Hesap isteme ve garson çağırma"] },
+      { baslik: "Kasa & Paket", maddeler: ["Hesap bölme ve ara ödeme", "Nakit, kart (POS) ve cari", "Paket servis ve kurye fişi", "Müşteri ekranında tutar ve para üstü"] },
+      { baslik: "Hızlı Satış", maddeler: ["Dokunmatik satış ekranı", "Ürün tuşu düzeni", "Satışı masaya gönderme", "Bekleyen sepet"] },
+      { baslik: "e-Belge & Rapor", maddeler: ["e-Arşiv ve e-Fatura", "Gün sonu raporu (80 mm / A4)", "Garson ve servis ücreti dağılımı", "Ürün, ikram ve iptal raporu"] },
+    ],
+    entegrasyonlar: ["GİB e-Arşiv / e-Fatura", "ÖKC / POS cihazları", "Mutfak ve bar yazıcıları", "Garson ve mutfak telefonu", "QR menü", "Müşteri ekranı"],
+    rakamlar: [
+      { deger: "Duble", etiket: "Az, 1, 1,5 ve duble porsiyon" },
+      { deger: "Telefon", etiket: "Garson ve mutfak uygulaması" },
+      { deger: "QR", etiket: "Menü ve masadan sipariş" },
+      { deger: "80 mm / A4", etiket: "Gün sonu raporu" },
+    ],
+    sss: [
+      { soru: "Garsonlar için ayrı el terminali almam gerekir mi?", cevap: "Hayır. Garson uygulaması telefonun tarayıcısından açılır ve ana ekrana yüklenir; garson kendi telefonundan masa açar, sipariş girer ve hesap ister." },
+      { soru: "Siparişler mutfağa nasıl gidiyor?", cevap: "Gönderilen ürünler hazırlık yerine (mutfak, bar…) göre o yerin yazıcısından basılır ve mutfak ekranına ya da mutfak telefonuna düşer; hazırlanan ürün hazır olarak işaretlenir." },
+      { soru: "Müşteri fatura isterse ne oluyor?", cevap: "Hesap kapatılırken fatura bilgileri girilir; e-Fatura mükellefi müşteriye e-Fatura, diğerlerine e-Arşiv fatura kesilir ve gönderim kuyruğundan GİB'e gider." },
+      { soru: "QR menüyü nasıl hazırlıyorum?", cevap: "Ürünleriniz menüye gelir; istemediğinizi gizler, kapak görseli, ürün resmi, grup sırası ve öne çıkanları seçersiniz. Menüyü ve masa afişini PDF olarak alıp yazdırabilirsiniz." },
+    ],
+    ekran: {
+      baslik: "Masalar",
+      menu: ["Masalar", "Paket", "Mutfak", "Kasa", "QR Menü", "Raporlar"],
+      kpi: [
+        { etiket: "Dolu masa", deger: "12 / 24" },
+        { etiket: "Bugünkü ciro", deger: "₺ 48.650", not: "+9%" },
+        { etiket: "Mutfakta", deger: "7 ürün" },
+        { etiket: "Paket", deger: "3 yolda" },
+      ],
+      tabloBaslik: ["Masa", "Garson", "Adisyon", "Durum"],
+      satirlar: [
+        ["Salon 4", "Ayşe", "₺ 1.840", "Hesap istendi"],
+        ["Bahçe 2", "Mehmet", "₺ 960", "Serviste"],
+        ["Teras 1", "Ayşe", "₺ 2.310", "Mutfakta"],
+        ["Paket #18", "Kurye", "₺ 420", "Yolda"],
+      ],
+    },
+  },
+  {
     kod: "connector",
     ad: "Likya.Connector",
     slug: "likya-connector",
@@ -434,20 +502,23 @@ export const urunKoduyla = (kod: UrunKodu) => URUNLER.find((u) => u.kod === kod)
 /** Karşılaştırma tablosu: ✓ var, ○ opsiyonel / kısmen, – yok */
 export type Kapsam = "var" | "ops" | "yok";
 export const KARSILASTIRMA: { ozellik: string; deger: Record<UrunKodu, Kapsam> }[] = [
-  { ozellik: "Vezne / perakende satış", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "var", ticari: "var", connector: "yok" } },
-  { ozellik: "Has / milyem hesabı", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "yok", ticari: "yok", connector: "yok" } },
-  { ozellik: "Döviz alım-satım", deger: { erp: "var", kuyum: "var", gumus: "ops", doviz: "var", ticari: "yok", connector: "yok" } },
-  { ozellik: "Cari hesap ve ekstre", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "var", ticari: "var", connector: "yok" } },
-  { ozellik: "Stok, barkod ve etiket", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "yok", ticari: "var", connector: "yok" } },
-  { ozellik: "Üretim / fason takibi", deger: { erp: "var", kuyum: "ops", gumus: "var", doviz: "yok", ticari: "yok", connector: "yok" } },
-  { ozellik: "Canlı kur ve TV panosu", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "var", ticari: "yok", connector: "ops" } },
-  { ozellik: "e-Fatura / e-Arşiv", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "var", ticari: "var", connector: "var" } },
-  { ozellik: "e-Döviz belgesi", deger: { erp: "var", kuyum: "ops", gumus: "yok", doviz: "var", ticari: "yok", connector: "var" } },
-  { ozellik: "e-Banka ve sanal POS", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "var", ticari: "var", connector: "var" } },
-  { ozellik: "MASAK kimlik denetimi", deger: { erp: "var", kuyum: "var", gumus: "ops", doviz: "var", ticari: "yok", connector: "yok" } },
-  { ozellik: "Terazi entegrasyonu", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "yok", ticari: "ops", connector: "var" } },
-  { ozellik: "Çok şube ve konsolide rapor", deger: { erp: "var", kuyum: "ops", gumus: "ops", doviz: "ops", ticari: "ops", connector: "yok" } },
-  { ozellik: "Hibrit çalışma (bulut + yerel)", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "var", ticari: "var", connector: "var" } },
+  { ozellik: "Vezne / perakende satış", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "var", ticari: "var", restoran: "var", connector: "yok" } },
+  { ozellik: "Has / milyem hesabı", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "yok", ticari: "yok", restoran: "yok", connector: "yok" } },
+  { ozellik: "Döviz alım-satım", deger: { erp: "var", kuyum: "var", gumus: "ops", doviz: "var", ticari: "yok", restoran: "yok", connector: "yok" } },
+  { ozellik: "Cari hesap ve ekstre", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "var", ticari: "var", restoran: "var", connector: "yok" } },
+  { ozellik: "Stok, barkod ve etiket", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "yok", ticari: "var", restoran: "ops", connector: "yok" } },
+  { ozellik: "Üretim / fason takibi", deger: { erp: "var", kuyum: "ops", gumus: "var", doviz: "yok", ticari: "yok", restoran: "yok", connector: "yok" } },
+  { ozellik: "Adisyon ve masa planı", deger: { erp: "ops", kuyum: "yok", gumus: "yok", doviz: "yok", ticari: "yok", restoran: "var", connector: "yok" } },
+  { ozellik: "Garson ve mutfak telefonu", deger: { erp: "ops", kuyum: "yok", gumus: "yok", doviz: "yok", ticari: "yok", restoran: "var", connector: "yok" } },
+  { ozellik: "QR menü", deger: { erp: "ops", kuyum: "yok", gumus: "yok", doviz: "yok", ticari: "yok", restoran: "var", connector: "yok" } },
+  { ozellik: "Canlı kur ve TV panosu", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "var", ticari: "yok", restoran: "yok", connector: "ops" } },
+  { ozellik: "e-Fatura / e-Arşiv", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "var", ticari: "var", restoran: "var", connector: "var" } },
+  { ozellik: "e-Döviz belgesi", deger: { erp: "var", kuyum: "ops", gumus: "yok", doviz: "var", ticari: "yok", restoran: "yok", connector: "var" } },
+  { ozellik: "e-Banka ve sanal POS", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "var", ticari: "var", restoran: "ops", connector: "var" } },
+  { ozellik: "MASAK kimlik denetimi", deger: { erp: "var", kuyum: "var", gumus: "ops", doviz: "var", ticari: "yok", restoran: "yok", connector: "yok" } },
+  { ozellik: "Terazi entegrasyonu", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "yok", ticari: "ops", restoran: "ops", connector: "var" } },
+  { ozellik: "Çok şube ve konsolide rapor", deger: { erp: "var", kuyum: "ops", gumus: "ops", doviz: "ops", ticari: "ops", restoran: "ops", connector: "yok" } },
+  { ozellik: "Hibrit çalışma (bulut + yerel)", deger: { erp: "var", kuyum: "var", gumus: "var", doviz: "var", ticari: "var", restoran: "var", connector: "var" } },
 ];
 
 /** Ana sayfadaki "hangi ürün size uygun" seçici */
@@ -456,6 +527,7 @@ export const ISLETME_TURLERI: { ad: string; ikon: Icon; oneri: UrunKodu[]; neden
   { ad: "Gümüş toptan / atölye", ikon: IconPackage, oneri: ["gumus", "connector"], neden: "Gram + işçilik fiyatlama, model ve fason takibi için Likya.Gümüş; terazi ve etiket yazıcı için Likya.Connector." },
   { ad: "Döviz bürosu", ikon: IconCurrencyDollar, oneri: ["doviz", "connector"], neden: "Hızlı alım-satım, kur/marj, MASAK ve e-Döviz için Likya.Döviz; canlı kur ve e-Belge köprüsü için Likya.Connector." },
   { ad: "Ticari işletme", ikon: IconBuildingStore, oneri: ["ticari", "connector"], neden: "Cari, stok, fatura ve kasa-banka için Likya.Ticari; e-Fatura, banka ve POS bağlantıları için Likya.Connector." },
+  { ad: "Restoran / kafe", ikon: IconToolsKitchen2, oneri: ["restoran", "connector"], neden: "Masa planı, adisyon, garson telefonu, mutfak ekranı, QR menü ve paket servis için Likya.Restoran; POS cihazı ve e-Arşiv bağlantıları için Likya.Connector." },
   { ad: "Çok şubeli / karma işletme", ikon: IconBuildingSkyscraper, oneri: ["erp"], neden: "Birden fazla iş kolunu ve şubeyi tek merkezde yönetmek için Likya.ERP; içindeki ürünleri ihtiyacınıza göre açarsınız." },
 ];
 

@@ -18,7 +18,7 @@ const KapsamIsareti: React.FC<{ k: Kapsam }> = ({ k }) => (
 export const Karsilastir: React.FC = () => {
   useSayfa(
     "Ürün Karşılaştırma",
-    "Likya.ERP, Likya.Kuyum, Likya.Gümüş, Likya.Döviz, Likya.Ticari ve Likya.Connector özelliklerini yan yana karşılaştırın.",
+    "Likya.ERP, Likya.Kuyum, Likya.Gümüş, Likya.Döviz, Likya.Ticari, Likya.Restoran ve Likya.Connector özelliklerini yan yana karşılaştırın.",
     "/karsilastir"
   );
   return (

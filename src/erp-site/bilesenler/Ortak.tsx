@@ -24,10 +24,10 @@ export const BolumBasligi: React.FC<{ ust?: string; baslik: string; aciklama?: s
   </div>
 );
 
-export const UrunKarti: React.FC<{ urun: Urun; maddeSayisi?: number }> = ({ urun, maddeSayisi = 3 }) => {
+export const UrunKarti: React.FC<{ urun: Urun; maddeSayisi?: number; genis?: boolean }> = ({ urun, maddeSayisi = 3, genis }) => {
   const Ikon = urun.ikon;
   return (
-    <Link to={`/urunler/${urun.slug}`} className="urun-kart" style={urunStili(urun)}>
+    <Link to={`/urunler/${urun.slug}`} className={`urun-kart${genis ? " urun-kart-genis" : ""}`} style={urunStili(urun)}>
       <div className="ust-satir">
         <span className="ikon-kutu buyuk">
           <Ikon size={28} aria-hidden="true" />

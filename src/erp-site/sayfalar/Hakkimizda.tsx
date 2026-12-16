@@ -14,7 +14,7 @@ const DEGERLER = [
 export const Hakkimizda: React.FC = () => {
   useSayfa(
     "Hakkımızda",
-    "Likya; kuyumcu, sarraf, döviz bürosu ve ticari işletmeler için yönetim yazılımları geliştiren bir teknoloji ekibidir.",
+    "Likya; kuyumcu, sarraf, döviz bürosu, ticari işletme ve restoranlar için yönetim yazılımları geliştiren bir teknoloji ekibidir.",
     "/hakkimizda"
   );
   return (
@@ -25,7 +25,7 @@ export const Hakkimizda: React.FC = () => {
           <h1>İşletmelerin güvenilir teknoloji ortağı</h1>
           <p>
             Likya, Kapalıçarşı ve Kuyumcukent esnafının ihtiyaçları dinlenerek geliştirilen kuyumculuk yazılımıyla başladı.
-            Bugün aynı altyapı; gümüş, döviz ve ticari işletmeler için ayrı ürünlere, çok şubeli gruplar için Likya.ERP'ye
+            Bugün aynı altyapı; gümüş, döviz, ticari işletme ve restoranlar için ayrı ürünlere, çok şubeli gruplar için Likya.ERP'ye
             dönüştü.
           </p>
         </div>

@@ -60,6 +60,13 @@ a {
   color: inherit;
   text-decoration: none;
 }
+/* Renk uyumu (16.12.2026): site, uygulamanın styles/theme.scss'i ile birlikte yükleniyor (main.tsx). Tema her bağlantıya
+   a:hover { color: #008659 } veriyor ve sitenin tek sınıflı renklerini eziyordu (ör. hero'da fareyle üzerine gelinen Likya.Connector
+   kartının yazısı koyu zeminde koyu yeşile dönüyordu). Sitenin bağlantıları hover'da kendi rengini korur; kendi rengi olan sınıfların
+   hover rengi kendi kuralının yanında verildi. */
+:where(header.ust, main#icerik, footer.alt, #mobil-menu, .sabit-iletisim) a:hover {
+  color: inherit;
+}
 
 h1,
 h2,
@@ -115,6 +122,9 @@ button {
 .atla:focus {
   top: 12px;
 }
+.atla:hover {
+  color: var(--lacivert);
+}
 
 .k {
   width: 100%;
@@ -152,6 +162,7 @@ button {
   color: #fff;
 }
 .dugme-ana:hover {
+  color: #fff;
   background: var(--lacivert-3);
   box-shadow: var(--golge-2);
 }
@@ -160,6 +171,7 @@ button {
   color: var(--lacivert);
 }
 .dugme-altin:hover {
+  color: var(--lacivert);
   background: #ffc756;
   box-shadow: 0 10px 30px -10px rgba(245, 184, 61, 0.7);
 }
@@ -169,6 +181,7 @@ button {
   background: #fff;
 }
 .dugme-cizgi:hover {
+  color: var(--metin);
   border-color: var(--metin);
 }
 .dugme-acik {
@@ -177,6 +190,7 @@ button {
   background: rgba(255, 255, 255, 0.04);
 }
 .dugme-acik:hover {
+  color: #fff;
   border-color: #fff;
   background: rgba(255, 255, 255, 0.1);
 }
@@ -185,10 +199,12 @@ button {
   color: #fff;
 }
 .dugme-urun:hover {
+  color: #fff;
   filter: brightness(1.08);
   box-shadow: var(--golge-2);
 }
-.dugme-wa {
+.dugme-wa,
+.dugme-wa:hover {
   background: var(--wa);
   color: #06381b;
 }
@@ -207,6 +223,9 @@ button {
 }
 .baglanti-ok svg {
   transition: transform 0.18s;
+}
+.baglanti-ok:hover {
+  color: var(--u);
 }
 .baglanti-ok:hover svg {
   transform: translateX(3px);
@@ -248,10 +267,14 @@ button {
   width: 34px;
   height: 34px;
 }
+.logo:hover {
+  color: var(--lacivert);
+}
 .logo .nokta {
   color: var(--altin-koyu);
 }
-.logo-acik {
+.logo-acik,
+.logo-acik:hover {
   color: #fff;
 }
 .logo-acik .nokta {
@@ -609,6 +632,8 @@ button {
   font-size: 12px;
 }
 .hero h1 {
+  /* Tema başlıklara koyu renk veriyordu: ilk satır koyu zeminde okunmuyordu (1,06:1) */
+  color: #fff;
   font-size: clamp(34px, 5.2vw, 58px);
   font-weight: 800;
   margin: 20px 0 18px;
@@ -636,7 +661,7 @@ button {
   flex-wrap: wrap;
   gap: 8px 22px;
   margin-top: 32px;
-  color: #94a3b8;
+  color: #cbd5e1;
   font-size: 14px;
 }
 .hero-guven span {
@@ -704,7 +729,8 @@ button {
   gap: 6px;
   flex-wrap: wrap;
   font-size: 13px;
-  color: var(--gri-2);
+  /* --gri-2 ürün renginin açık zemininde 4,3:1 kalıyordu */
+  color: var(--gri);
   margin-bottom: 20px;
 }
 .yol-izi a:hover {
@@ -890,6 +916,45 @@ button {
   color: var(--u);
   margin-top: 3px;
 }
+/* Ana sayfa ürün ızgarası: 7 ürün, çatı ürün tam satır (yetim kart kalmasın) */
+.izgara-tam {
+  grid-column: 1 / -1;
+}
+.urun-kart-genis {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  column-gap: 40px;
+  align-content: start;
+}
+.urun-kart-genis > .ust-satir,
+.urun-kart-genis > h3,
+.urun-kart-genis > p,
+.urun-kart-genis > .baglanti-ok {
+  grid-column: 1;
+}
+.urun-kart-genis > .ust-satir {
+  justify-content: flex-start;
+}
+.urun-kart-genis > .maddeler {
+  grid-column: 2;
+  grid-row: 1 / span 4;
+  align-self: center;
+  margin: 0;
+}
+.urun-kart-genis > .baglanti-ok {
+  margin-top: 16px;
+}
+@media (max-width: 640px) {
+  .urun-kart-genis {
+    display: flex;
+  }
+  .urun-kart-genis > .maddeler {
+    margin: 16px 0 20px;
+  }
+  .urun-kart-genis > .baglanti-ok {
+    margin-top: 0;
+  }
+}
 
 /* ---------- Temsili ekran ---------- */
 .ekran {
@@ -1014,7 +1079,7 @@ button {
 .ekran-kpi em {
   font-style: normal;
   font-size: 11px;
-  color: var(--yesil);
+  color: #15803d;
   margin-left: 4px;
 }
 .ekran-tablo {
@@ -1124,6 +1189,7 @@ button {
   transition: background 0.18s, border-color 0.18s;
 }
 .eko-oge:hover {
+  color: #fff;
   background: rgba(255, 255, 255, 0.11);
   border-color: rgba(255, 255, 255, 0.24);
 }
@@ -1136,6 +1202,14 @@ button {
 }
 .eko-oge .ikon-kutu {
   background: var(--u);
+}
+/* Sektör ürünü sayısı tekse sonuncusu tam satır (AnaSayfa tekKalan) */
+.eko-oge.eko-tam {
+  grid-column: 1 / -1;
+}
+.eko-cati:hover,
+.eko-alt:hover {
+  color: #fff;
 }
 .eko-oge strong,
 .eko-cati strong,
@@ -1155,6 +1229,10 @@ button {
 .eko-cati small {
   color: #e0e7ff;
 }
+/* Hover'da kart zemini açılınca alt yazı 4,4:1'e iniyordu */
+.eko-oge:hover small {
+  color: #e2e8f0;
+}
 .eko-alt {
   grid-column: 1 / -1;
   display: flex;
@@ -1168,6 +1246,29 @@ button {
 }
 .eko-alt .ikon-kutu {
   background: #0e7490;
+}
+/* Dar ekranda (390 px) ürün adları kart kenarından taşıyordu */
+.eko-oge > span:last-child {
+  min-width: 0;
+}
+@media (max-width: 480px) {
+  .ekosistem {
+    padding: 14px;
+    gap: 10px;
+  }
+  .eko-oge {
+    padding: 12px 10px;
+    gap: 10px;
+  }
+  .eko-oge .ikon-kutu {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+  }
+  .eko-oge strong {
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* ---------- Seçici ---------- */
@@ -1325,6 +1426,9 @@ button {
   font-weight: 500;
   color: var(--metin);
 }
+a.cip:hover {
+  color: var(--metin);
+}
 .cip svg {
   color: var(--u);
 }
@@ -1371,7 +1475,7 @@ button {
   padding: 28px;
 }
 .yorum svg.tirnak {
-  color: var(--altin-koyu);
+  color: #b7791f;
 }
 .yorum blockquote {
   margin: 16px 0 24px;
@@ -1405,6 +1509,11 @@ button {
   font-size: 13px;
   color: var(--gri-2);
 }
+/* .yorum-kisi span baş harf yuvarlağını da eziyordu (gri yazı lacivert zeminde 3,5:1, ortalanmamış) */
+.yorum-kisi .bas-harf {
+  display: inline-flex;
+  color: var(--altin);
+}
 .yorum-urun {
   margin-top: 16px;
   font-size: 12px;
@@ -1437,6 +1546,7 @@ button {
   margin-bottom: 12px;
 }
 .adim h3 {
+  color: #fff;
   font-size: 18px;
   margin-bottom: 6px;
 }
@@ -1503,6 +1613,7 @@ button {
   align-items: start;
 }
 .cagri-sol h2 {
+  color: #fff;
   font-size: clamp(28px, 3.4vw, 40px);
   font-weight: 800;
 }
@@ -1528,6 +1639,7 @@ button {
   transition: background 0.16s;
 }
 .iletisim-satir:hover {
+  color: #fff;
   background: rgba(255, 255, 255, 0.1);
 }
 .iletisim-satir .ikon-kutu {
@@ -1692,6 +1804,9 @@ button {
   box-shadow: var(--golge-1);
 }
 .karsilastir {
+  /* Uygulama teması her th'ye !important ile var(--user-grid-header-bg, #cbe5ff) zemin veriyor; sitenin kendi zeminleri */
+  --user-grid-header-bg: var(--zemin-2);
+  --user-grid-header-text: var(--metin);
   width: 100%;
   min-width: 860px;
   border-collapse: collapse;
@@ -1712,6 +1827,9 @@ button {
   z-index: 1;
   font-weight: 600;
   min-width: 220px;
+}
+.karsilastir tbody th {
+  --user-grid-header-bg: #fff;
 }
 .karsilastir thead th {
   vertical-align: bottom;
@@ -1755,7 +1873,8 @@ button {
   color: #b45309;
 }
 .kapsam-yok {
-  color: #cbd5e1;
+  /* #cbd5e1 beyaz zeminde 1,5:1'di; ikon için 3:1 */
+  color: #8391a7;
 }
 .lejant {
   display: flex;
@@ -1774,7 +1893,8 @@ button {
 /* ---------- Diğer ürünler ---------- */
 .diger-urunler {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  /* Her ürün sayfasında 6 "diğer ürün" (7 ürün) */
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 12px;
 }
 .diger-urun {
@@ -1941,7 +2061,8 @@ button {
   transform: scale(1.06);
 }
 .sabit-iletisim .wa {
-  background: var(--wa);
+  /* Beyaz WhatsApp simgesi var(--wa) üzerinde 2:1'di; biraz koyu yeşil (3,5:1) */
+  background: #1a9e4f;
 }
 .sabit-iletisim .tel {
   background: var(--lacivert);

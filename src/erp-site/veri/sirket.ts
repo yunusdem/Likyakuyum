@@ -38,7 +38,7 @@ export const VERI_SORUMLUSU = SIRKET.unvan || SIRKET.marka;
 export const RAKAMLAR = [
   { deger: "15+ Yıl", etiket: "Sektörel tecrübe" },
   { deger: "%99,9", etiket: "Hizmet sürekliliği" },
-  { deger: "6 Ürün", etiket: "Tek altyapı" },
+  { deger: "7 Ürün", etiket: "Tek altyapı" },
   { deger: "%100", etiket: "GİB e-Belge uyumu" },
 ];
 
