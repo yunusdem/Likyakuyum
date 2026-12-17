@@ -4181,6 +4181,65 @@ export class DovizFisSqlRepository {
             ALTER TABLE ${dbPrefix}[dbo].[TODVZ_FIS] ADD [KAYNAK_FIS_ID] INT NULL;
           END TRY BEGIN CATCH END CATCH
         END;
+
+        IF COL_LENGTH('${dbPrefix}dbo.TODVZ_FIS', 'IS_ARBITRAJ') IS NULL
+        BEGIN
+          BEGIN TRY
+            ALTER TABLE ${dbPrefix}[dbo].[TODVZ_FIS] ADD [IS_ARBITRAJ] BIT NOT NULL CONSTRAINT DF_${targetDb ? targetDb.replace(/\W/g, "") : "DVZ"}_IS_ARBITRAJ DEFAULT(0);
+          END TRY BEGIN CATCH END CATCH
+        END;
+
+        IF COL_LENGTH('${dbPrefix}dbo.TODVZ_FIS', 'AKTARIM_BAKIYE_ISLENDI') IS NULL
+        BEGIN
+          BEGIN TRY
+            ALTER TABLE ${dbPrefix}[dbo].[TODVZ_FIS] ADD [AKTARIM_BAKIYE_ISLENDI] BIT NULL;
+          END TRY BEGIN CATCH END CATCH
+        END;
+
+        IF OBJECT_ID('${dbPrefix}dbo.TODVZ_FIS_ARBITRAJ', 'U') IS NULL
+        BEGIN
+          BEGIN TRY
+            CREATE TABLE ${dbPrefix}[dbo].[TODVZ_FIS_ARBITRAJ] (
+              [ARBITRAJ_ID] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+              [FIS_ID] INT NOT NULL,
+              [SATIR_NO] INT NOT NULL DEFAULT 1,
+              [ISLEM_YONU] VARCHAR(10) NOT NULL DEFAULT 'satis',
+              [PARA_ID] INT NOT NULL DEFAULT 1,
+              [PARA_KODU] VARCHAR(20) NULL,
+              [PARA_ADI] VARCHAR(100) NULL,
+              [MIKTAR] DECIMAL(18,4) NOT NULL DEFAULT 0,
+              [KUR] DECIMAL(18,6) NOT NULL DEFAULT 0,
+              [TUTAR] DECIMAL(18,2) NOT NULL DEFAULT 0,
+              [KOMISYON_ORANI] DECIMAL(9,4) NOT NULL DEFAULT 0,
+              [KOMISYON] DECIMAL(18,2) NOT NULL DEFAULT 0,
+              [BMV_ORANI] DECIMAL(9,4) NOT NULL DEFAULT 0,
+              [BMV] DECIMAL(18,2) NOT NULL DEFAULT 0,
+              [KMV_ORANI] DECIMAL(9,4) NOT NULL DEFAULT 0,
+              [KMV] DECIMAL(18,2) NOT NULL DEFAULT 0,
+              [IS_MADEN] BIT NOT NULL DEFAULT 0,
+              [MILYEM] INT NOT NULL DEFAULT 1000,
+              [SERI_NO] VARCHAR(30) NULL,
+              [BELGE_NO] VARCHAR(50) NULL,
+              [ETTN] VARCHAR(50) NULL,
+              [GIRIS_KOD] VARCHAR(20) NULL,
+              [GIRIS_MIKTAR] DECIMAL(18,4) NULL,
+              [CIKIS_KOD] VARCHAR(20) NULL,
+              [CIKIS_MIKTAR] DECIMAL(18,4) NULL,
+              [PARITE] DECIMAL(18,6) NULL,
+              [HEDEF_TL_TUTAR] DECIMAL(18,2) NULL,
+              [CARI_ID] INT NULL,
+              [CARI_KODU] VARCHAR(50) NULL,
+              [CARI_UNVAN] VARCHAR(250) NULL,
+              [VKN_TCKN] VARCHAR(50) NULL,
+              [ISTATISTIK_KODU] VARCHAR(50) NULL,
+              [DETAY_JSON] NVARCHAR(MAX) NULL,
+              [EKLEME_ZAMANI] DATETIME NOT NULL DEFAULT GETDATE(),
+              [GUNCELLEME_ZAMANI] DATETIME NOT NULL DEFAULT GETDATE()
+            );
+            CREATE NONCLUSTERED INDEX [IX_TODVZ_FIS_ARBITRAJ_FIS_ID]
+            ON ${dbPrefix}[dbo].[TODVZ_FIS_ARBITRAJ] ([FIS_ID]);
+          END TRY BEGIN CATCH END CATCH
+        END;
       `);
         }
         catch (e) {
@@ -4359,6 +4418,7 @@ export class DovizFisSqlRepository {
         F.ODEME_TUTARI AS odemeTutari,
         ISNULL(F.AKTARILDI, 0) AS aktarildi,
         F.AKTARIM_TARIHI AS aktarimTarihi,
+        ISNULL(F.IS_ARBITRAJ, 0) AS isArbitraj,
         F.ISTATISTIK_ID AS istatistikId,
         ISNULL(IST.KOD, '') AS istatistikKodu,
         ISNULL(IST.ACIKLAMA, '') AS istatistikAdi,
@@ -4759,6 +4819,151 @@ export class DovizFisSqlRepository {
         };
         const resolvedTargetCariId = safeCariId(targetCariKartId);
         const resolvedTargetBankaId = safeCariId(targetBankaHesabiId);
+        // 3.6 Arbitraj tablosu, hedef TL para ID ve AKTARIM_BAKIYE_ISLENDI kolon kontrolü
+        const [srcArbCheckRes, tgtFlagsRes, tgtTlRes] = await Promise.all([
+            pool
+                .request()
+                .query(`SELECT CASE WHEN OBJECT_ID('dbo.TODVZ_FIS_ARBITRAJ', 'U') IS NOT NULL THEN 1 ELSE 0 END AS hasTbl`)
+                .catch(() => ({ recordset: [{ hasTbl: 0 }] })),
+            targetPool
+                .request()
+                .query(`
+          SELECT
+            CASE WHEN COL_LENGTH('dbo.TODVZ_FIS', 'AKTARIM_BAKIYE_ISLENDI') IS NOT NULL THEN 1 ELSE 0 END AS hasBakiyeIslendiCol,
+            CASE WHEN OBJECT_ID('dbo.TODVZ_FIS_ARBITRAJ', 'U') IS NOT NULL THEN 1 ELSE 0 END AS hasTargetArbTable
+        `)
+                .catch(() => ({ recordset: [{ hasBakiyeIslendiCol: 0, hasTargetArbTable: 0 }] })),
+            targetPool
+                .request()
+                .query(`
+          SELECT TOP 1 PARA_ID
+          FROM [dbo].[TODVZ_PARA] WITH (NOLOCK)
+          WHERE UPPER(LTRIM(RTRIM(ISNULL(KOD, '')))) IN ('TL', 'TRY', 'TRL')
+          ORDER BY CASE WHEN PARA_ID = 1 THEN 0 ELSE 1 END, PARA_ID
+        `)
+                .catch(() => ({ recordset: [] })),
+        ]);
+        const hasSourceArbTable = Number(srcArbCheckRes.recordset?.[0]?.hasTbl || 0) === 1;
+        const hasTargetBakiyeIslendiCol = Number(tgtFlagsRes.recordset?.[0]?.hasBakiyeIslendiCol || 0) === 1;
+        const hasTargetArbTable = Number(tgtFlagsRes.recordset?.[0]?.hasTargetArbTable || 0) === 1;
+        const targetTlParaId = tgtTlRes.recordset?.[0]?.PARA_ID != null ? Number(tgtTlRes.recordset[0].PARA_ID) : 1;
+        const computeSlipDeltaMap = (args) => {
+            const deltaMap = new Map();
+            const addDelta = (paraId, val) => {
+                if (!Number.isFinite(paraId) || paraId <= 0 || !Number.isFinite(val) || Math.abs(val) <= 0.000001)
+                    return;
+                deltaMap.set(paraId, (deltaMap.get(paraId) || 0) + val * args.sign);
+            };
+            // 1. Normal fiş satırları (BANKA_HESABI_ID IS NULL)
+            for (const ln of args.lines) {
+                if (ln.bankaHesabiId != null)
+                    continue;
+                const miktar = Number(ln.miktar) || 0;
+                if (miktar === 0)
+                    continue;
+                addDelta(ln.paraId, args.tip === 0 ? miktar : -miktar);
+            }
+            // 2. TL ödeme/tahsilat bacağı (header BANKA_HESABI_ID IS NULL)
+            if (args.bankaHesabiId == null) {
+                const odeme = Number(args.odemeTutari) || 0;
+                if (odeme !== 0) {
+                    addDelta(targetTlParaId, args.tip === 1 ? odeme : -odeme);
+                }
+                // 3. Arbitraj karşı bacakları (döviz + net TL)
+                for (const a of args.arbRows) {
+                    const yon = String(a.islemYonu || "").trim().toLowerCase();
+                    const legTip = yon === "satis" || (yon !== "alis" && args.tip === 0) ? 1 : 0;
+                    const miktar = Number(a.miktar) || 0;
+                    const tutar = Number(a.tutar) || 0;
+                    const masraf = (Number(a.komisyon) || 0) + (Number(a.bmv) || 0) + (Number(a.kmv) || 0);
+                    const netTl = legTip === 0 ? tutar - masraf : tutar + masraf;
+                    if (a.paraId > 0 && miktar !== 0) {
+                        addDelta(a.paraId, legTip === 0 ? miktar : -miktar);
+                    }
+                    if (netTl !== 0) {
+                        addDelta(targetTlParaId, legTip === 1 ? netTl : -netTl);
+                    }
+                }
+            }
+            return deltaMap;
+        };
+        const applyVezneDeltaMap = async (tx, vezneId, deltaMap) => {
+            if (!Number.isFinite(vezneId))
+                return;
+            for (const [pId, delta] of deltaMap.entries()) {
+                if (!Number.isFinite(pId) || pId <= 0 || Math.abs(delta) <= 0.000001)
+                    continue;
+                const bReq = new sql.Request(tx);
+                bReq.input("V_ID", sql.Int, vezneId);
+                bReq.input("P_ID", sql.Int, pId);
+                bReq.input("DELTA", sql.Float, delta);
+                await bReq.query(`
+          UPDATE [dbo].[TODVZ_VEZNE_BAKIYE]
+          SET MIKTAR = ISNULL(MIKTAR, 0) + @DELTA
+          WHERE VEZNE_ID = @V_ID AND PARA_ID = @P_ID;
+          IF @@ROWCOUNT = 0
+            INSERT INTO [dbo].[TODVZ_VEZNE_BAKIYE] (VEZNE_ID, PARA_ID, MIKTAR)
+            VALUES (@V_ID, @P_ID, @DELTA);
+        `);
+            }
+        };
+        const insertArbitrajRows = async (tx, fisId, arbList) => {
+            for (const { arb, targetParaId } of arbList) {
+                const insArbReq = new sql.Request(tx);
+                const arbCariId = resolvedTargetCariId ?? safeCariId(arb.CARI_ID);
+                const arbCariUnvan = resolvedTargetCariId && targetUnvan ? targetUnvan : arb.CARI_UNVAN;
+                const arbVkn = resolvedTargetCariId && targetVkn ? targetVkn : arb.VKN_TCKN;
+                insArbReq.input("FIS_ID", sql.Int, fisId);
+                insArbReq.input("SATIR_NO", sql.Int, Number(arb.SATIR_NO) || 1);
+                insArbReq.input("ISLEM_YONU", sql.VarChar(10), truncStr(arb.ISLEM_YONU, 10, "satis"));
+                insArbReq.input("PARA_ID", sql.Int, targetParaId);
+                insArbReq.input("PARA_KODU", sql.VarChar(20), trunc(arb.PARA_KODU, 20));
+                insArbReq.input("PARA_ADI", sql.VarChar(100), trunc(arb.PARA_ADI, 100));
+                insArbReq.input("MIKTAR", sql.Decimal(18, 4), Number(arb.MIKTAR) || 0);
+                insArbReq.input("KUR", sql.Decimal(18, 6), Number(arb.KUR) || 0);
+                insArbReq.input("TUTAR", sql.Decimal(18, 2), Number(arb.TUTAR) || 0);
+                insArbReq.input("KOMISYON_ORANI", sql.Decimal(9, 4), Number(arb.KOMISYON_ORANI) || 0);
+                insArbReq.input("KOMISYON", sql.Decimal(18, 2), Number(arb.KOMISYON) || 0);
+                insArbReq.input("BMV_ORANI", sql.Decimal(9, 4), Number(arb.BMV_ORANI) || 0);
+                insArbReq.input("BMV", sql.Decimal(18, 2), Number(arb.BMV) || 0);
+                insArbReq.input("KMV_ORANI", sql.Decimal(9, 4), Number(arb.KMV_ORANI) || 0);
+                insArbReq.input("KMV", sql.Decimal(18, 2), Number(arb.KMV) || 0);
+                insArbReq.input("IS_MADEN", sql.Bit, arb.IS_MADEN ? 1 : 0);
+                insArbReq.input("MILYEM", sql.Int, Number(arb.MILYEM) || 1000);
+                insArbReq.input("SERI_NO", sql.VarChar(30), trunc(arb.SERI_NO, 30));
+                insArbReq.input("BELGE_NO", sql.VarChar(50), trunc(arb.BELGE_NO, 50));
+                insArbReq.input("ETTN", sql.VarChar(50), trunc(arb.ETTN, 50));
+                insArbReq.input("GIRIS_KOD", sql.VarChar(20), trunc(arb.GIRIS_KOD, 20));
+                insArbReq.input("GIRIS_MIKTAR", sql.Decimal(18, 4), arb.GIRIS_MIKTAR != null ? Number(arb.GIRIS_MIKTAR) || 0 : null);
+                insArbReq.input("CIKIS_KOD", sql.VarChar(20), trunc(arb.CIKIS_KOD, 20));
+                insArbReq.input("CIKIS_MIKTAR", sql.Decimal(18, 4), arb.CIKIS_MIKTAR != null ? Number(arb.CIKIS_MIKTAR) || 0 : null);
+                insArbReq.input("PARITE", sql.Decimal(18, 6), arb.PARITE != null ? Number(arb.PARITE) || 0 : null);
+                insArbReq.input("HEDEF_TL_TUTAR", sql.Decimal(18, 2), arb.HEDEF_TL_TUTAR != null ? Number(arb.HEDEF_TL_TUTAR) || 0 : null);
+                insArbReq.input("CARI_ID", sql.Int, arbCariId);
+                insArbReq.input("CARI_KODU", sql.VarChar(50), resolvedTargetCariId ? null : trunc(arb.CARI_KODU, 50));
+                insArbReq.input("CARI_UNVAN", sql.VarChar(250), trunc(arbCariUnvan, 250));
+                insArbReq.input("VKN_TCKN", sql.VarChar(50), trunc(arbVkn, 50));
+                insArbReq.input("ISTATISTIK_KODU", sql.VarChar(50), trunc(arb.ISTATISTIK_KODU, 50));
+                insArbReq.input("DETAY_JSON", sql.NVarChar(sql.MAX), arb.DETAY_JSON != null ? String(arb.DETAY_JSON) : null);
+                await insArbReq.query(`
+          INSERT INTO [dbo].[TODVZ_FIS_ARBITRAJ] (
+            FIS_ID, SATIR_NO, ISLEM_YONU, PARA_ID, PARA_KODU, PARA_ADI,
+            MIKTAR, KUR, TUTAR, KOMISYON_ORANI, KOMISYON, BMV_ORANI, BMV,
+            KMV_ORANI, KMV, IS_MADEN, MILYEM, SERI_NO, BELGE_NO, ETTN,
+            GIRIS_KOD, GIRIS_MIKTAR, CIKIS_KOD, CIKIS_MIKTAR, PARITE,
+            HEDEF_TL_TUTAR, CARI_ID, CARI_KODU, CARI_UNVAN, VKN_TCKN,
+            ISTATISTIK_KODU, DETAY_JSON, EKLEME_ZAMANI, GUNCELLEME_ZAMANI
+          ) VALUES (
+            @FIS_ID, @SATIR_NO, @ISLEM_YONU, @PARA_ID, @PARA_KODU, @PARA_ADI,
+            @MIKTAR, @KUR, @TUTAR, @KOMISYON_ORANI, @KOMISYON, @BMV_ORANI, @BMV,
+            @KMV_ORANI, @KMV, @IS_MADEN, @MILYEM, @SERI_NO, @BELGE_NO, @ETTN,
+            @GIRIS_KOD, @GIRIS_MIKTAR, @CIKIS_KOD, @CIKIS_MIKTAR, @PARITE,
+            @HEDEF_TL_TUTAR, @CARI_ID, @CARI_KODU, @CARI_UNVAN, @VKN_TCKN,
+            @ISTATISTIK_KODU, @DETAY_JSON, GETDATE(), GETDATE()
+          )
+        `);
+            }
+        };
         // 4. Perform transfer — HER FİŞ KENDİ İZOLE TRANSACTION'INDA AKTARILIR (tek fişte hata olursa diğerleri etkilenmez)
         let yeniKayit = 0;
         let guncellenen = 0;
@@ -4774,6 +4979,15 @@ export class DovizFisSqlRepository {
                     .input("FIS_ID", sql.Int, slip.FIS_ID)
                     .query(`SELECT * FROM [dbo].[TODVZ_FIS_SATIRI] WHERE FIS_ID = @FIS_ID ORDER BY SATIR_NO ASC`);
                 const sourceLines = linesRes.recordset || [];
+                // Fetch source arbitrage rows (if table exists)
+                let sourceArbRows = [];
+                if (hasSourceArbTable) {
+                    const arbRes = await pool
+                        .request()
+                        .input("FIS_ID", sql.Int, slip.FIS_ID)
+                        .query(`SELECT * FROM [dbo].[TODVZ_FIS_ARBITRAJ] WHERE FIS_ID = @FIS_ID ORDER BY SATIR_NO ASC, ARBITRAJ_ID ASC`);
+                    sourceArbRows = arbRes.recordset || [];
+                }
                 // Resolve target PARA_ID for each line BEFORE starting transaction
                 const resolvedLines = [];
                 for (const line of sourceLines) {
@@ -4791,6 +5005,27 @@ export class DovizFisSqlRepository {
                     }
                     resolvedLines.push({ line, targetParaId });
                 }
+                // Resolve target PARA_ID for each arbitrage row BEFORE starting transaction
+                const resolvedArbRows = [];
+                for (const arb of sourceArbRows) {
+                    const srcParaId = Number(arb.PARA_ID);
+                    const srcKod = String(arb.PARA_KODU || "").trim().toUpperCase() || sourceParaKodById.get(srcParaId);
+                    let targetParaId = null;
+                    if (srcKod && targetParaByKod.has(srcKod)) {
+                        targetParaId = targetParaByKod.get(srcKod);
+                    }
+                    else if (validParaIds.has(srcParaId)) {
+                        targetParaId = srcParaId;
+                    }
+                    if (!targetParaId) {
+                        throw new Error(`Arbitraj satırı #${arb.SATIR_NO ?? 1} para birimi (${srcKod || `PARA_ID=${srcParaId}`}) hedef veritabanında (${targetDb}) tanımlı değil.`);
+                    }
+                    resolvedArbRows.push({ arb, targetParaId });
+                }
+                if (resolvedArbRows.length > 0 && !hasTargetArbTable) {
+                    throw new Error(`Hedef veritabanında (${targetDb}) TODVZ_FIS_ARBITRAJ tablosu bulunamadı veya oluşturulamadı.`);
+                }
+                const isArbitrajFlag = Number(slip.IS_ARBITRAJ) === 1 || resolvedArbRows.length > 0 ? 1 : 0;
                 const safeVezneId = validVezneIds.has(Number(slip.VEZNE_ID)) ? Number(slip.VEZNE_ID) : defaultVezneId;
                 // İstatistik kodunu hedef veritabanında doğrudan KOD üzerinden eşleştir (ID'ler farklı DB'lerde farklı olabilir)
                 const srcIstKod = String(slip.ISTATISTIK_KOD || "").trim().toUpperCase();
@@ -4813,18 +5048,79 @@ export class DovizFisSqlRepository {
                 checkReq.input("SERI_NO", sql.VarChar(20), truncStr(slip.SERI_NO, 20));
                 checkReq.input("BELGE_NO", sql.VarChar(50), truncStr(slip.BELGE_NO, 50));
                 checkReq.input("TARIH", sql.DateTime, safeTarih);
-                const targetCheckSql = `SELECT TOP 1 FIS_ID FROM [dbo].[TODVZ_FIS]
-             WHERE (KAYNAK_FIS_ID = @SOURCE_FIS_ID)
-                OR (SERI_NO = @SERI_NO AND BELGE_NO = @BELGE_NO AND CAST(TARIH AS DATE) = CAST(@TARIH AS DATE))`;
+                const targetCheckSql = `SELECT TOP 1
+            FIS_ID, VEZNE_ID, TIP, ISNULL(IPTAL, 0) AS IPTAL,
+            BANKA_HESABI_ID, ISNULL(ODEME_TUTARI, 0) AS ODEME_TUTARI, KAYNAK_FIS_ID
+            ${hasTargetBakiyeIslendiCol ? ", ISNULL(AKTARIM_BAKIYE_ISLENDI, 0) AS BAKIYE_ISLENDI" : ", 1 AS BAKIYE_ISLENDI"}
+          FROM [dbo].[TODVZ_FIS]
+          WHERE (KAYNAK_FIS_ID = @SOURCE_FIS_ID)
+             OR (SERI_NO = @SERI_NO AND BELGE_NO = @BELGE_NO AND CAST(TARIH AS DATE) = CAST(@TARIH AS DATE))`;
                 const existingRes = await checkReq.query(targetCheckSql);
-                let targetFisId = null;
-                if (existingRes.recordset && existingRes.recordset.length > 0) {
-                    targetFisId = Number(existingRes.recordset[0].FIS_ID);
-                }
-                if (targetFisId) {
+                const existingTarget = existingRes.recordset && existingRes.recordset.length > 0 ? existingRes.recordset[0] : null;
+                const targetFisId = existingTarget ? Number(existingTarget.FIS_ID) : null;
+                // Yeni aktarılacak fişin hedef vezne bakiye etkisini hazırla
+                const newVezneDeltaMap = computeSlipDeltaMap({
+                    tip: Number(slip.TIP) || 0,
+                    bankaHesabiId: safeBankaHesabiId,
+                    odemeTutari: Number(slip.ODEME_TUTARI) || 0,
+                    lines: resolvedLines.map(({ line, targetParaId }) => ({
+                        paraId: targetParaId,
+                        miktar: Number(line.MIKTAR) || 0,
+                        bankaHesabiId: safeCariId(line.BANKA_HESABI_ID),
+                    })),
+                    arbRows: resolvedArbRows.map(({ arb, targetParaId }) => ({
+                        paraId: targetParaId,
+                        islemYonu: String(arb.ISLEM_YONU || ""),
+                        miktar: Number(arb.MIKTAR) || 0,
+                        tutar: Number(arb.TUTAR) || 0,
+                        komisyon: Number(arb.KOMISYON) || 0,
+                        bmv: Number(arb.BMV) || 0,
+                        kmv: Number(arb.KMV) || 0,
+                    })),
+                    sign: 1,
+                });
+                if (targetFisId && existingTarget) {
+                    // 1) Önceki hedef fişin vezne bakiye etkisini geri al (sadece daha önce bakiye işlendiyse veya yerel fiş ise)
+                    const prevWasActive = Number(existingTarget.IPTAL || 0) === 0;
+                    const prevVezneId = existingTarget.VEZNE_ID != null ? Number(existingTarget.VEZNE_ID) : null;
+                    const prevHadBalanceApplied = existingTarget.KAYNAK_FIS_ID == null || Number(existingTarget.BAKIYE_ISLENDI || 0) === 1;
+                    if (prevWasActive && prevVezneId != null && Number.isFinite(prevVezneId) && prevHadBalanceApplied) {
+                        const oldLinesRes = await new sql.Request(slipTransaction)
+                            .input("TARGET_FIS_ID", sql.Int, targetFisId)
+                            .query(`SELECT PARA_ID, MIKTAR, BANKA_HESABI_ID FROM [dbo].[TODVZ_FIS_SATIRI] WHERE FIS_ID = @TARGET_FIS_ID`);
+                        let oldArbRows = [];
+                        if (hasTargetArbTable) {
+                            const oldArbRes = await new sql.Request(slipTransaction)
+                                .input("TARGET_FIS_ID", sql.Int, targetFisId)
+                                .query(`SELECT PARA_ID, ISLEM_YONU, MIKTAR, TUTAR, KOMISYON, BMV, KMV FROM [dbo].[TODVZ_FIS_ARBITRAJ] WHERE FIS_ID = @TARGET_FIS_ID`);
+                            oldArbRows = oldArbRes.recordset || [];
+                        }
+                        const reverseDeltaMap = computeSlipDeltaMap({
+                            tip: Number(existingTarget.TIP) || 0,
+                            bankaHesabiId: existingTarget.BANKA_HESABI_ID != null ? Number(existingTarget.BANKA_HESABI_ID) : null,
+                            odemeTutari: Number(existingTarget.ODEME_TUTARI) || 0,
+                            lines: (oldLinesRes.recordset || []).map((r) => ({
+                                paraId: Number(r.PARA_ID) || 0,
+                                miktar: Number(r.MIKTAR) || 0,
+                                bankaHesabiId: r.BANKA_HESABI_ID != null ? Number(r.BANKA_HESABI_ID) : null,
+                            })),
+                            arbRows: oldArbRows.map((a) => ({
+                                paraId: Number(a.PARA_ID) || 0,
+                                islemYonu: String(a.ISLEM_YONU || ""),
+                                miktar: Number(a.MIKTAR) || 0,
+                                tutar: Number(a.TUTAR) || 0,
+                                komisyon: Number(a.KOMISYON) || 0,
+                                bmv: Number(a.BMV) || 0,
+                                kmv: Number(a.KMV) || 0,
+                            })),
+                            sign: -1,
+                        });
+                        await applyVezneDeltaMap(slipTransaction, prevVezneId, reverseDeltaMap);
+                    }
                     // UPDATE EXISTING IN TARGET
                     const updateReq = new sql.Request(slipTransaction);
                     updateReq.input("TARGET_FIS_ID", sql.Int, targetFisId);
+                    updateReq.input("VEZNE_ID", sql.Int, safeVezneId);
                     updateReq.input("TIP", sql.TinyInt, Number(slip.TIP) || 0);
                     updateReq.input("TARIH", sql.DateTime, safeTarih);
                     updateReq.input("ZAMAN", sql.DateTime, safeZaman);
@@ -4840,12 +5136,14 @@ export class DovizFisSqlRepository {
                     updateReq.input("TOPLAM_TUTAR", sql.Float, Number(slip.TOPLAM_TUTAR) || 0);
                     updateReq.input("YUVARLAMA", sql.Float, Number(slip.YUVARLAMA) || 0);
                     updateReq.input("ODEME_TUTARI", sql.Float, Number(slip.ODEME_TUTARI) || 0);
+                    updateReq.input("IS_ARBITRAJ", sql.Bit, isArbitrajFlag);
                     updateReq.input("MERKEZ_USD_KURU", sql.Float, Number(slip.MERKEZ_USD_KURU) || 1.0);
                     updateReq.input("GISE_USD_KURU", sql.Float, Number(slip.GISE_USD_KURU) || 1.0);
                     updateReq.input("KAYNAK_FIS_ID", sql.Int, slip.FIS_ID);
                     updateReq.input("KULLANICI_ID", sql.Int, safeKullaniciId);
                     await updateReq.query(`
             UPDATE [dbo].[TODVZ_FIS] SET
+              VEZNE_ID = @VEZNE_ID,
               TIP = @TIP,
               TARIH = @TARIH,
               ZAMAN = @ZAMAN,
@@ -4861,9 +5159,11 @@ export class DovizFisSqlRepository {
               TOPLAM_TUTAR = @TOPLAM_TUTAR,
               YUVARLAMA = @YUVARLAMA,
               ODEME_TUTARI = @ODEME_TUTARI,
+              IS_ARBITRAJ = @IS_ARBITRAJ,
               MERKEZ_USD_KURU = @MERKEZ_USD_KURU,
               GISE_USD_KURU = @GISE_USD_KURU,
               KAYNAK_FIS_ID = @KAYNAK_FIS_ID,
+              ${hasTargetBakiyeIslendiCol ? "AKTARIM_BAKIYE_ISLENDI = 1," : ""}
               GUNCELLEYEN_ID = @KULLANICI_ID,
               GUNCELLEME_ZAMANI = GETDATE()
             WHERE FIS_ID = @TARGET_FIS_ID
@@ -4905,6 +5205,17 @@ export class DovizFisSqlRepository {
               )
             `);
                     }
+                    // Delete old arbitrage rows in target and re-insert all source arbitrage rows
+                    if (hasTargetArbTable) {
+                        await new sql.Request(slipTransaction)
+                            .input("TARGET_FIS_ID", sql.Int, targetFisId)
+                            .query(`DELETE FROM [dbo].[TODVZ_FIS_ARBITRAJ] WHERE FIS_ID = @TARGET_FIS_ID`);
+                        if (resolvedArbRows.length > 0) {
+                            await insertArbitrajRows(slipTransaction, targetFisId, resolvedArbRows);
+                        }
+                    }
+                    // Yeni vezne bakiyesini hedef TODVZ_VEZNE_BAKIYE tablosuna işle
+                    await applyVezneDeltaMap(slipTransaction, safeVezneId, newVezneDeltaMap);
                     await slipTransaction.commit();
                     txStarted = false;
                     // Mark source slip as transferred (kaynak DB havuzunda)
@@ -4979,6 +5290,7 @@ export class DovizFisSqlRepository {
                     insReq.input("POSTA_KODU", sql.VarChar(20), trunc(slip.POSTA_KODU, 20));
                     insReq.input("ILCE", sql.VarChar(100), trunc(slip.ILCE, 100));
                     insReq.input("IL", sql.VarChar(100), trunc(slip.IL, 100));
+                    insReq.input("IS_ARBITRAJ", sql.Bit, isArbitrajFlag);
                     insReq.input("MERKEZ_USD_KURU", sql.Float, Number(slip.MERKEZ_USD_KURU) || 1.0);
                     insReq.input("GISE_USD_KURU", sql.Float, Number(slip.GISE_USD_KURU) || 1.0);
                     insReq.input("KAYNAK_FIS_ID", sql.Int, slip.FIS_ID);
@@ -4994,6 +5306,7 @@ export class DovizFisSqlRepository {
               KIMLIK_GECERLILIK_TARIHI, KIMLIK_BELGE_TURU, DERNEK_AMACI, YETKILI_KISI,
               YETKILI_KISI_ID, BELGE_TURU, E_FATURA_ETTN, KMV_UYGULAMA_SEKLI, KIMLIK_KAYNAGI,
               POSTA_KODU, ILCE, IL, IS_ARBITRAJ, MERKEZ_USD_KURU, GISE_USD_KURU, KAYNAK_FIS_ID,
+              ${hasTargetBakiyeIslendiCol ? "AKTARIM_BAKIYE_ISLENDI," : ""}
               AKTARILDI, EKLEYEN_ID, EKLEME_ZAMANI, GUNCELLEYEN_ID, GUNCELLEME_ZAMANI, GUID
             ) VALUES (
               @VEZNE_ID, @TIP, @TARIH, @ZAMAN, @SERI_NO, @BELGE_NO, @GELIS_NEDENI, @KUR_TURU,
@@ -5004,7 +5317,8 @@ export class DovizFisSqlRepository {
               @TELEFON_NO, @DOGUM_TARIHI, @KIMLIK_SERI_NO, @ANNE_ADI, @DOGUM_YERI, @MESLEK_ID,
               @KIMLIK_GECERLILIK_TARIHI, @KIMLIK_BELGE_TURU, @DERNEK_AMACI, @YETKILI_KISI,
               @YETKILI_KISI_ID, @BELGE_TURU, NEWID(), @KMV_UYGULAMA_SEKLI, @KIMLIK_KAYNAGI,
-              @POSTA_KODU, @ILCE, @IL, 0, @MERKEZ_USD_KURU, @GISE_USD_KURU, @KAYNAK_FIS_ID,
+              @POSTA_KODU, @ILCE, @IL, @IS_ARBITRAJ, @MERKEZ_USD_KURU, @GISE_USD_KURU, @KAYNAK_FIS_ID,
+              ${hasTargetBakiyeIslendiCol ? "1," : ""}
               0, @KULLANICI_ID, GETDATE(), @KULLANICI_ID, GETDATE(), NEWID()
             );
             SELECT SCOPE_IDENTITY() AS newFisId;
@@ -5046,6 +5360,12 @@ export class DovizFisSqlRepository {
               )
             `);
                     }
+                    // Insert arbitrage rows for new slip
+                    if (hasTargetArbTable && resolvedArbRows.length > 0) {
+                        await insertArbitrajRows(slipTransaction, newTargetFisId, resolvedArbRows);
+                    }
+                    // Yeni vezne bakiyesini hedef TODVZ_VEZNE_BAKIYE tablosuna işle
+                    await applyVezneDeltaMap(slipTransaction, safeVezneId, newVezneDeltaMap);
                     await slipTransaction.commit();
                     txStarted = false;
                     // Mark source slip as transferred (kaynak DB havuzunda)
@@ -5145,6 +5465,11 @@ export class DovizFisSqlRepository {
         const usedParaIds = new Set();
         const uniqueFisIds = Array.from(new Set((params.fisIdler || []).map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0)));
         if (uniqueFisIds.length > 0) {
+            const hasArbTblRes = await pool
+                .request()
+                .query(`SELECT CASE WHEN OBJECT_ID('dbo.TODVZ_FIS_ARBITRAJ', 'U') IS NOT NULL THEN 1 ELSE 0 END AS hasTbl`)
+                .catch(() => ({ recordset: [{ hasTbl: 0 }] }));
+            const hasArbTbl = Number(hasArbTblRes.recordset?.[0]?.hasTbl || 0) === 1;
             const CHUNK = 500;
             for (let i = 0; i < uniqueFisIds.length; i += CHUNK) {
                 const chunk = uniqueFisIds.slice(i, i + CHUNK);
@@ -5155,6 +5480,16 @@ export class DovizFisSqlRepository {
                     const pid = Number(row.PARA_ID);
                     if (Number.isFinite(pid))
                         usedParaIds.add(pid);
+                }
+                if (hasArbTbl) {
+                    const rArb = await pool
+                        .request()
+                        .query(`SELECT DISTINCT PARA_ID FROM [dbo].[TODVZ_FIS_ARBITRAJ] WHERE FIS_ID IN (${chunk.join(",")}) AND ISNULL(PARA_ID, 0) > 0`);
+                    for (const row of rArb.recordset || []) {
+                        const pid = Number(row.PARA_ID);
+                        if (Number.isFinite(pid))
+                            usedParaIds.add(pid);
+                    }
                 }
             }
         }
