@@ -695,19 +695,8 @@ export class SarrafFisSqlRepository {
       belgeNoBos = kayitli.recordset.length > 0 && !kayitli.recordset[0].B;
     }
 
-    let effectiveSeriNo: string | null = null;
-    if (rawSeriNo && /\d/.test(rawSeriNo)) {
-      effectiveSeriNo = rawSeriNo;
-    } else {
-      effectiveSeriNo = null;
-    }
-
-    let effectiveBelgeNo: string | null = null;
-    if (rawBelgeNo && rawBelgeNo !== rawSeriNo) {
-      effectiveBelgeNo = rawBelgeNo;
-    } else {
-      effectiveBelgeNo = null;
-    }
+    const effectiveSeriNo: string | null = rawSeriNo || null;
+    const effectiveBelgeNo: string | null = rawBelgeNo || null;
 
     let effectiveKdv = dto.kdv != null && !isNaN(parseNum(dto.kdv)) ? parseNum(dto.kdv) : null;
     if (effectiveKdv === null) {

@@ -23,6 +23,7 @@ export interface DovizFisSatiriModel {
   bankaHesabiId?: number | null;
   seriNo?: string;
   belgeNo?: string;
+  mukerrerOnayli?: boolean;
   ettn?: string;
 }
 
@@ -163,6 +164,7 @@ export interface SaveDovizFisPayload {
   zaman?: string;
   seriNo?: string;
   belgeNo?: string;
+  mukerrerOnayli?: boolean;
   gelisNedeni?: string;
   isArbitraj?: boolean;
   kurTuru?: number;
@@ -281,6 +283,15 @@ export class DovizFisService {
   public static async getFisById(id: number): Promise<DovizFisModel> {
     const res = await apiClient.get<DovizFisModel>(`/doviz-fis/${id}`);
     return res.data;
+  }
+
+  public static async numaraKontrol(params: { seriNo?: string; belgeNo?: string; excludeId?: number | null }): Promise<{ exists: boolean; seriVar: boolean; belgeVar: boolean; mesaj: string }> {
+    const query: Record<string, any> = {};
+    if (params.seriNo) query.seriNo = params.seriNo;
+    if (params.belgeNo) query.belgeNo = params.belgeNo;
+    if (params.excludeId) query.excludeId = params.excludeId;
+    const res = await apiClient.get<{ exists: boolean; seriVar: boolean; belgeVar: boolean; mesaj: string }>("/doviz-fis/numara-kontrol", query);
+    return res.data || { exists: false, seriVar: false, belgeVar: false, mesaj: "" };
   }
 
   /**
@@ -463,6 +474,7 @@ export interface DovizFisAktarmaDetay {
   fisId: number;
   seriNo?: string;
   belgeNo?: string;
+  mukerrerOnayli?: boolean;
   tarih?: string;
   tip?: number;
   unvan?: string;

@@ -835,7 +835,7 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
       ? (kurNum > 0 ? r.kur : (r.kur === "" ? "" : (defaultKur > 0 ? defaultKur : "")))
       : (r.kur !== "" ? r.kur : (defaultKur > 0 ? defaultKur : "")));
   const effectiveKur = parseDecimal(kur);
-  const hasFiyati = defaultKur > 0 ? defaultKur : effectiveKur;
+  const hasFiyati = effectiveKur > 0 ? effectiveKur : defaultKur;
 
   // İşçilik hesabı: 0: Gram, 1: Adet, 2: Toplam, 3: mm/cm
   const iscilikSekli = Number(r.iscilikHesaplamaSekli) || 0;
@@ -1656,6 +1656,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const [tarih, setTarih] = useState(() => getCalismaTarihi().tarih);
   const [saat, setSaat] = useState(() => getCalismaTarihi().saat);
   const manualTimeEditedRef = useRef<boolean>(false);
+  const manualHasKuruRef = useRef<boolean>(false);
+  const manualKurRowIdsRef = useRef<Set<string>>(new Set());
+  const manualOdemeKurRowIdsRef = useRef<Set<string>>(new Set());
 
   // Üst başlıkta (Header) seçili çalışma tarih ve saatini kayıt modunda senkronize tut
   useEffect(() => {
@@ -1974,13 +1977,13 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
         // Kayıt modunda üst bilgi kurlarını ve tablodaki satırların kurlarını anında canlı güncelle
         if (!isDuzeltmeMode) {
-          if (newHas) setAltinHasKuru(newHas);
-          if (newGumus) setGumusHasKuru(newGumus);
+          if (newHas && !manualHasKuruRef.current) setAltinHasKuru(newHas);
+          if (newGumus && !manualHasKuruRef.current) setGumusHasKuru(newGumus);
 
-          // Kalemler Tablosundaki (Lines) ürün satırlarının kurlarını canlı güncelle
+          // Kalemler Tablosundaki (Lines) ürün satırlarının kurlarını canlı güncelle (elle değiştirilen satırlar hariç)
           setLines((prevLines) =>
             prevLines.map((line) => {
-              if (!line.urunKodu) return line;
+              if (!line.urunKodu || manualHasKuruRef.current || manualKurRowIdsRef.current.has(line.id)) return line;
               const pId = line.urunId;
               const code = (line.urunKodu || "").toUpperCase().trim();
               const name = (line.urunAdi || "").toUpperCase().trim();
@@ -2031,11 +2034,11 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
             })
           );
 
-          // Ödeme Tablosundaki (OdemeRows) satırların kurlarını canlı güncelle
+          // Ödeme Tablosundaki (OdemeRows) satırların kurlarını canlı güncelle (elle değiştirilen satırlar hariç)
           setOdemeRows((prevOdeme) =>
             prevOdeme.map((oRow) => {
               const code = (oRow.paraKodu || "").toUpperCase().trim();
-              if (!code || code === "TL" || code === "TRY") return oRow;
+              if (!code || code === "TL" || code === "TRY" || manualHasKuruRef.current || manualOdemeKurRowIdsRef.current.has(oRow.id)) return oRow;
               const effTipi = resolveEffectiveUrunTipi({ urunTipi: oRow.urunTipi, kod: oRow.paraKodu, ad: oRow.paraAdi });
               const isZiynet = effTipi === 3 || isZiynetProduct({ urunTipi: oRow.urunTipi, kod: oRow.paraKodu, ad: oRow.paraAdi });
               const isTL = code === "TL" || code === "TRY" || code === "TRL";
@@ -2362,6 +2365,35 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
   // Bakiye / Eksi Fark Onay Modalı
   const [showFarkConfirmModal, setShowFarkConfirmModal] = useState<{ show: boolean; andPrint: boolean }>({ show: false, andPrint: false });
+  const [mukerrerNoModalMsg, setMukerrerNoModalMsg] = useState<string | null>(null);
+  const [mukerrerNoAlanlar, setMukerrerNoAlanlar] = useState<{ seri: boolean; belge: boolean }>({ seri: false, belge: false });
+
+  useEffect(() => {
+    const sVal = (seriNo || "").trim();
+    const bVal = (fisNo || "").trim();
+    if (!sVal && !bVal) {
+      setMukerrerNoAlanlar({ seri: false, belge: false });
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      SarrafFisService.numaraKontrol({
+        seriNo: sVal || undefined,
+        belgeNo: bVal || undefined,
+        excludeId: fisId,
+      })
+        .then((chk) => {
+          if (!cancelled) {
+            setMukerrerNoAlanlar({ seri: Boolean(chk?.seriVar), belge: Boolean(chk?.belgeVar) });
+          }
+        })
+        .catch(() => {});
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [seriNo, fisNo, fisId]);
   const [showFarkIskontoSecimModal, setShowFarkIskontoSecimModal] = useState<{ show: boolean; andPrint: boolean }>({ show: false, andPrint: false });
 
   // İstatistik Tanımları Listesi, Firma Tanımları ve Seçili İstatistik
@@ -3628,6 +3660,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
   // Reset form (keeps cashier's vezne intact, clears all inputs)
   const resetForm = useCallback(() => {
+    manualHasKuruRef.current = false;
+    manualKurRowIdsRef.current.clear();
+    manualOdemeKurRowIdsRef.current.clear();
     setEscIslemTamamlandi(0);
     tcZinciriBirak();
     lastFocusedVknRef.current = "";
@@ -4415,6 +4450,24 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         .map((l) => ({ ad: l.urunAdi || l.urunKodu || "Ürün", miktar: parseDecimal(l.adet) > 0 ? parseDecimal(l.adet) : 1, tutar: parseDecimal(l.tutar), kdvOrani: 0 })),
     });
 
+    // Aynı Seri No veya Belge No başka bir fişte kayıtlı ise popup uyarısı göster ve kaydı durdur
+    if (!resetNumbersFlagRef.current && (seriNo.trim() || fisNo.trim())) {
+      try {
+        const chk = await SarrafFisService.numaraKontrol({
+          seriNo: seriNo.trim() || undefined,
+          belgeNo: fisNo.trim() || undefined,
+          excludeId: fisId,
+        });
+        if (chk?.exists) {
+          setMukerrerNoAlanlar({ seri: Boolean(chk.seriVar), belge: Boolean(chk.belgeVar) });
+          setMukerrerNoModalMsg(chk.mesaj || "Girilen Seri No veya Belge No sistemde zaten kayıtlı!");
+          return;
+        }
+      } catch {
+        // kontrol hatası kaydı engellemez
+      }
+    }
+
     setIsSaving(true);
     try {
       const calculatedKdv = (parseDecimal(kdvOrani) || 0) * (parseDecimal(altinHasKuru) || 0) * totalIscilikHasGram / 100;
@@ -4568,9 +4621,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
             iscilikKdvTutari: isPZ ? null : (parseDecimal(l.iscilikKdvTutari) || null),
             iscilikHesaplamaSekli: isPZ ? 0 : (l.iscilikHesaplamaSekli !== undefined && l.iscilikHesaplamaSekli !== null && !isNaN(Number(l.iscilikHesaplamaSekli)) ? Number(l.iscilikHesaplamaSekli) : 0),
             aciklama: l.aciklama || null,
-            kur: isGoldOrSilver
-              ? (parseDecimal(altinHasKuru) > 0 ? parseDecimal(altinHasKuru) : (parseDecimal(l.kur) || 0))
-              : (parseDecimal(l.kur) > 0 ? parseDecimal(l.kur) : 0),
+            kur: parseDecimal(l.kur) > 0
+              ? parseDecimal(l.kur)
+              : (isGoldOrSilver ? (parseDecimal(altinHasKuru) || 0) : 0),
             tutar: parseDecimal(l.tutar) || 0,
             urunTipi: effectiveUrunTipi,
             karat: l.karat && parseDecimal(l.karat) > 0 ? parseDecimal(l.karat) : null,
@@ -7113,6 +7166,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
   // Has Kuru change
   const handleAltinHasKuruChange = useCallback((val: string) => {
+    manualHasKuruRef.current = true;
     const cleanVal = onlyDecimal(val);
     setAltinHasKuru(cleanVal);
     const newKur = Number(cleanVal) || 0;
@@ -7353,6 +7407,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
   // Row update
   const updateRow = useCallback((rowId: string, field: keyof GridRow, value: any) => {
+    if (field === "kur" || field === "tutar") manualKurRowIdsRef.current.add(rowId);
     let sanitizedValue = value;
     if (field === "adet" || field === "miktar" || field === "kur") {
       sanitizedValue = formatMiktar(value);
@@ -7541,6 +7596,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   }, [altinHasKuru, gumusHasKuru, showNotif, urunList, resolveOdemeRefMilyem, getKurAlisSatisForProduct, userDovizZiynetGirisSekli, userAltinHesaplamaSekli]);
 
   const updateOdemeRow = useCallback((rowId: string, field: keyof OdemeRow, value: any) => {
+    if (field === "kur" || field === "tutar") manualOdemeKurRowIdsRef.current.add(rowId);
     setInvalidOdemeRowIds((prev) => {
       if (!prev[rowId]) return prev;
       const next = { ...prev };
@@ -9281,7 +9337,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         // 1. "dolu ise direk geçecek":
         // Hücre zaten geçerli bir para/iskonto ile seçilmişse ve kullanıcı hücre içindeki değeri DEĞİŞTİRMEDİYSE:
         const hasAssignedItem = Boolean(row.paraId || row.iskontoId || (normCode === "tl" && normName.includes("türk")));
-        const isUntouched = hasAssignedItem && (normInput === normInitial || normInput === normCode || normInput === normName);
+        const isUntouched = hasAssignedItem && Boolean(normInitial) && normInput === normInitial;
 
         if (isUntouched) {
           lastModalCallerRef.current = null;
@@ -11085,9 +11141,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                         }
                         handleHeaderKeyDown(e, "seriNo");
                       }}
-                      className="font-monospace"
+                      className={`font-monospace ${mukerrerNoAlanlar.seri ? "erp-mukerrer-input border-danger bg-danger-subtle text-danger fw-bold" : ""}`}
                       // 18 karaktere kadar seri no tamamı görünür; 1366 ekranda sol menü açıkken satır taşmaz (K8)
-                      style={{ width: "calc(18ch + 20px)" }}
+                      style={{ width: "calc(18ch + 20px)", ...(mukerrerNoAlanlar.seri ? { borderColor: "#dc2626", backgroundColor: "#fee2e2", color: "#b91c1c" } : {}) }}
                     />
                   </div>
 
@@ -11120,9 +11176,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                         }
                         handleHeaderKeyDown(e, "belgeNo");
                       }}
-                      className="font-monospace"
+                      className={`font-monospace ${mukerrerNoAlanlar.belge ? "erp-mukerrer-input border-danger bg-danger-subtle text-danger fw-bold" : ""}`}
                       // 16 haneli e-Belge numarası (ABC2026000000001) rahat sığar; 1366 ekranda sol menü açıkken satır taşmaz (K8)
-                      style={{ width: "calc(18ch + 20px)" }}
+                      style={{ width: "calc(18ch + 20px)", ...(mukerrerNoAlanlar.belge ? { borderColor: "#dc2626", backgroundColor: "#fee2e2", color: "#b91c1c" } : {}) }}
                     />
                   </div>
 
@@ -13453,7 +13509,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
                 {isMasakLimitExceeded && (
                   <span
-                    className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border border-danger bg-danger-subtle text-danger shadow-2xs fw-bold"
+                    className="d-inline-flex align-items-center gap-1.5 px-2.5 py-1 rounded border erp-mukerrer-input border-danger bg-danger-subtle text-danger shadow-2xs fw-bold"
                     style={{ fontSize: "11.5px", cursor: "pointer" }}
                     onClick={() => setShowMasakCustomerWarningModal(true)}
                     title={`MASAK Bildirim Sınırı Aşıldı: ${masakLimitLabel}`}
@@ -15467,6 +15523,28 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
       )}
 
       {/* Ürün ve Ödeme Tablosu Fark Onay Modalı */}
+      <Modal
+        show={Boolean(mukerrerNoModalMsg)}
+        onHide={() => setMukerrerNoModalMsg(null)}
+        centered
+        size="sm"
+      >
+        <Modal.Header closeButton className="py-2 bg-warning-subtle border-bottom">
+          <Modal.Title className="fs-6 fw-bold text-warning-emphasis d-flex align-items-center gap-2">
+            <IconAlertTriangle size={18} />
+            Kayıtlı Numara Uyarısı
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body className="py-3 text-dark" style={{ fontSize: "13px" }}>
+          {mukerrerNoModalMsg}
+        </Modal.Body>
+        <Modal.Footer className="py-2">
+          <Button variant="primary" size="sm" autoFocus onClick={() => setMukerrerNoModalMsg(null)}>
+            Tamam
+          </Button>
+        </Modal.Footer>
+      </Modal>
+
       {showFarkConfirmModal.show && (
       <Modal
         show={showFarkConfirmModal.show}

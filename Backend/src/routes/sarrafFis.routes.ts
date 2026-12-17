@@ -11,6 +11,7 @@ router.get("/", SarrafFisController.list);
 router.get("/urunler", SarrafFisController.getUrunler);
 router.get("/vezne-bakiye", SarrafFisController.getVezneBakiye);
 router.get("/user-vezne", SarrafFisController.getUserVezne);
+router.get("/numara-kontrol", SarrafFisController.numaraKontrol);
 router.get("/:id", SarrafFisController.getById);
 // Hızlı Satış (Sarraf) maddesi açık kullanıcı Sarraf Fişi Kayıt kapalıyken de ?hizli=sarraf ile keser (docs/SARRAF_GERI_BILDIRIM_1312.md K4)
 router.post("/", sarrafKayitYetkisi, SarrafFisController.save);

@@ -2147,6 +2147,7 @@ export class DovizFisSqlRepository {
       procReq.input("TARIH", sql.DateTime, parsedTarih);
       procReq.input("ZAMAN", sql.DateTime, parsedZaman);
       procReq.input("SERI_NO_IN", sql.VarChar(20), cleanSeriNo);
+      procReq.input("MUKERRER_ONAYLI_IN", sql.Bit, Boolean((dto as any).mukerrerOnayli) ? 1 : 0);
       procReq.input("BELGE_NO_IN", sql.VarChar(50), cleanBelgeNo);
       procReq.input("GELIS_NEDENI", sql.VarChar(100), cleanGelisNedeni);
       procReq.input("KUR_TURU", sql.TinyInt, kurTuru);
@@ -2490,20 +2491,23 @@ export class DovizFisSqlRepository {
           END
         END
 
-        -- 12. Seri No / Belge No Mükerrerlik Emniyeti
-        IF @P_SERI_NO IS NOT NULL AND LEN(@P_SERI_NO) > 0
+        -- 12. Seri No / Belge No Mükerrerlik Emniyeti (kullanıcı mükerrer kaydı onayladıysa ezme)
+        IF ISNULL(@MUKERRER_ONAYLI_IN, 0) = 0
         BEGIN
-          IF EXISTS (SELECT 1 FROM TODVZ_FIS WHERE SERI_NO = @P_SERI_NO AND (@P_FIS_ID IS NULL OR FIS_ID <> @P_FIS_ID))
+          IF @P_SERI_NO IS NOT NULL AND LEN(@P_SERI_NO) > 0
           BEGIN
-            SET @P_SERI_NO = NULL;
+            IF EXISTS (SELECT 1 FROM TODVZ_FIS WHERE SERI_NO = @P_SERI_NO AND (@P_FIS_ID IS NULL OR FIS_ID <> @P_FIS_ID))
+            BEGIN
+              SET @P_SERI_NO = NULL;
+            END
           END
-        END
 
-        IF @P_BELGE_NO IS NOT NULL AND LEN(@P_BELGE_NO) > 0
-        BEGIN
-          IF EXISTS (SELECT 1 FROM TODVZ_FIS WHERE BELGE_NO = @P_BELGE_NO AND (@P_FIS_ID IS NULL OR FIS_ID <> @P_FIS_ID))
+          IF @P_BELGE_NO IS NOT NULL AND LEN(@P_BELGE_NO) > 0
           BEGIN
-            SET @P_BELGE_NO = NULL;
+            IF EXISTS (SELECT 1 FROM TODVZ_FIS WHERE BELGE_NO = @P_BELGE_NO AND (@P_FIS_ID IS NULL OR FIS_ID <> @P_FIS_ID))
+            BEGIN
+              SET @P_BELGE_NO = NULL;
+            END
           END
         END
 

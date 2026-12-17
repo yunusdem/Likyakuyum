@@ -478,6 +478,16 @@ export const UserThemeApplier: React.FC = () => {
         color: var(--user-sell-header-text, #92400e) !important;
       }
 
+      /* Mükerrer Seri No / Belge No kırmızı vurgusu (tema background !important kuralını ezer) */
+      input.form-control.erp-mukerrer-input,
+      input.form-control.erp-mukerrer-input:focus {
+        background-color: #fecaca !important;
+        border: 2px solid #dc2626 !important;
+        color: #991b1b !important;
+        font-weight: 700 !important;
+        box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.25) !important;
+      }
+
       /* ─────────────────────────────────────────────────────────────
          10. 6 FARKLI SIDEBAR YERLEŞİM DÜZENİ VE SAYFA UYUMLULUĞU
          ───────────────────────────────────────────────────────────── */

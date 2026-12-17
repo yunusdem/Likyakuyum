@@ -502,6 +502,8 @@ export const DovizFisiPage: React.FC = () => {
 
   // Modals
   const [showSearchModal, setShowSearchModal] = useState<boolean>(false);
+  const [mukerrerNoModalMsg, setMukerrerNoModalMsg] = useState<string | null>(null);
+  const [mukerrerNoAlanlar, setMukerrerNoAlanlar] = useState<{ seri: boolean; belge: boolean }>({ seri: false, belge: false });
   const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState<boolean>(false);
   const [deleteModalMode, setDeleteModalMode] = useState<"delete" | "iptal" | "choose">("iptal");
   const [showPrintModal, setShowPrintModal] = useState<boolean>(false);
@@ -5401,6 +5403,26 @@ export const DovizFisiPage: React.FC = () => {
         const effectiveMerkezUsdKuru = getMerkezUsdKuru(tip, kurTuru);
         const effectiveGiseUsdKuru = getGiseUsdKuru(tip, kurTuru);
 
+        // Aynı Seri No veya Belge No başka bir fişte kayıtlı ise popup uyarısı göster ve kaydı durdur
+        if (!resetNumbersFlagRef.current && (seriNo.trim() || belgeNo.trim())) {
+          try {
+            const chk = await DovizFisService.numaraKontrol({
+              seriNo: seriNo.trim() || undefined,
+              belgeNo: belgeNo.trim() || undefined,
+              excludeId: fisId,
+            });
+            if (chk?.exists) {
+              setMukerrerNoAlanlar({ seri: Boolean(chk.seriVar), belge: Boolean(chk.belgeVar) });
+              setMukerrerNoModalMsg(chk.mesaj || "Girilen Seri No veya Belge No sistemde zaten kayıtlı!");
+              setIsSaving(false);
+              kayitKilidiRef.current = false;
+              return;
+            }
+          } catch {
+            // kontrol hatası kaydı engellemez
+          }
+        }
+
         const payload: SaveDovizFisPayload = {
           fisId: fisId || undefined,
           vezneId: activeVezneId,
@@ -7766,6 +7788,33 @@ export const DovizFisiPage: React.FC = () => {
     setTimeout(() => ebDovizSatiriRef.current(), 100);
   });
 
+  useEffect(() => {
+    const sVal = (seriNo || "").trim();
+    const bVal = (belgeNo || "").trim();
+    if (!sVal && !bVal) {
+      setMukerrerNoAlanlar({ seri: false, belge: false });
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      DovizFisService.numaraKontrol({
+        seriNo: sVal || undefined,
+        belgeNo: bVal || undefined,
+        excludeId: fisId,
+      })
+        .then((chk) => {
+          if (!cancelled) {
+            setMukerrerNoAlanlar({ seri: Boolean(chk?.seriVar), belge: Boolean(chk?.belgeVar) });
+          }
+        })
+        .catch(() => {});
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [seriNo, belgeNo, fisId]);
+
   return (
     <div
       className="doviz-fisi-page w-100 pb-3"
@@ -8174,8 +8223,8 @@ export const DovizFisiPage: React.FC = () => {
                                 handleSearchAndLoadFis(e.currentTarget.value);
                               }
                             }}
-                            className="font-monospace fw-bold px-2 py-1"
-                            style={{ minWidth: 0, height: "30px", fontSize: "12px", borderColor: "#cbd5e1" }}
+                            className={`font-monospace fw-bold px-2 py-1 ${mukerrerNoAlanlar.seri ? "erp-mukerrer-input border-danger bg-danger-subtle text-danger" : ""}`}
+                            style={{ minWidth: 0, height: "30px", fontSize: "12px", borderColor: mukerrerNoAlanlar.seri ? "#dc2626" : "#cbd5e1", ...(mukerrerNoAlanlar.seri ? { backgroundColor: "#fee2e2", color: "#b91c1c" } : {}) }}
                           />
                           <Button
                             variant="outline-secondary"
@@ -8198,8 +8247,8 @@ export const DovizFisiPage: React.FC = () => {
                           value={seriNo}
                           maxLength={20}
                           onChange={(e) => setSeriNo(e.target.value.slice(0, 20))}
-                          className="font-monospace fw-bold px-2 py-1"
-                          style={{ minWidth: 0, width: "100%", height: "30px", fontSize: "12px", borderColor: "#cbd5e1" }}
+                          className={`font-monospace fw-bold px-2 py-1 ${mukerrerNoAlanlar.seri ? "erp-mukerrer-input border-danger bg-danger-subtle text-danger" : ""}`}
+                          style={{ minWidth: 0, width: "100%", height: "30px", fontSize: "12px", borderColor: mukerrerNoAlanlar.seri ? "#dc2626" : "#cbd5e1", ...(mukerrerNoAlanlar.seri ? { backgroundColor: "#fee2e2", color: "#b91c1c" } : {}) }}
                           placeholder="Otomatik"
                           title="Fiş Seri No (Boş bırakılırsa numaradörden otomatik atanır)"
                         />
@@ -8504,8 +8553,8 @@ export const DovizFisiPage: React.FC = () => {
                                 handleSearchAndLoadFis(e.currentTarget.value);
                               }
                             }}
-                            className="font-monospace fw-bold px-2.5 py-1"
-                            style={{ minWidth: 0, height: "30px", fontSize: "12.5px", borderColor: "#cbd5e1" }}
+                            className={`font-monospace fw-bold px-2.5 py-1 ${mukerrerNoAlanlar.belge ? "erp-mukerrer-input border-danger bg-danger-subtle text-danger" : ""}`}
+                            style={{ minWidth: 0, height: "30px", fontSize: "12.5px", borderColor: mukerrerNoAlanlar.belge ? "#dc2626" : "#cbd5e1", ...(mukerrerNoAlanlar.belge ? { backgroundColor: "#fee2e2", color: "#b91c1c" } : {}) }}
                           />
                           <Button
                             variant="outline-secondary"
@@ -8528,8 +8577,8 @@ export const DovizFisiPage: React.FC = () => {
                           value={belgeNo}
                           maxLength={30}
                           onChange={(e) => setBelgeNo(e.target.value.slice(0, 30))}
-                          className="font-monospace fw-bold px-2.5 py-1"
-                          style={{ minWidth: 0, maxWidth: "185px", width: "100%", height: "30px", fontSize: "12.5px", borderColor: "#cbd5e1" }}
+                          className={`font-monospace fw-bold px-2.5 py-1 ${mukerrerNoAlanlar.belge ? "erp-mukerrer-input border-danger bg-danger-subtle text-danger" : ""}`}
+                          style={{ minWidth: 0, maxWidth: "185px", width: "100%", height: "30px", fontSize: "12.5px", borderColor: mukerrerNoAlanlar.belge ? "#dc2626" : "#cbd5e1", ...(mukerrerNoAlanlar.belge ? { backgroundColor: "#fee2e2", color: "#b91c1c" } : {}) }}
                           placeholder="Otomatik (Boş ise atanır)"
                           title="Belge No (Boş bırakılırsa numaradörden otomatik atanır)"
                         />
@@ -8831,7 +8880,7 @@ export const DovizFisiPage: React.FC = () => {
                             }
                           }}
                           className={`font-monospace text-center px-2.5 py-1 ${
-                            !istatistikValidation.isValid && istatistikKodu ? "is-invalid border-danger bg-danger-subtle text-danger fw-bold" : ""
+                            !istatistikValidation.isValid && istatistikKodu ? "is-invalid erp-mukerrer-input border-danger bg-danger-subtle text-danger fw-bold" : ""
                           }`}
                           title="İstatistik Kodu (Enter veya F3 ile seçebilirsiniz)"
                           style={{
@@ -9623,7 +9672,7 @@ export const DovizFisiPage: React.FC = () => {
                 )}
                 {isMasakLimitExceeded && (
                   <span
-                    className="d-inline-flex align-items-center gap-1 px-2 py-0.5 rounded border border-danger bg-danger-subtle text-danger fw-bold"
+                    className="d-inline-flex align-items-center gap-1 px-2 py-0.5 rounded border erp-mukerrer-input border-danger bg-danger-subtle text-danger fw-bold"
                     style={{ fontSize: "11.5px", cursor: "pointer" }}
                     onClick={() => setShowMasakCustomerWarningModal(true)}
                     title={`MASAK Bildirim Sınırı Aşıldı: ${masakLimitLabel}`}
@@ -11924,6 +11973,28 @@ export const DovizFisiPage: React.FC = () => {
           </Modal.Footer>
         </Modal>
       )}
+
+      <Modal
+        show={Boolean(mukerrerNoModalMsg)}
+        onHide={() => setMukerrerNoModalMsg(null)}
+        centered
+        size="sm"
+      >
+        <Modal.Header closeButton className="py-2 bg-warning-subtle border-bottom">
+          <Modal.Title className="fs-6 fw-bold text-warning-emphasis d-flex align-items-center gap-2">
+            <IconAlertTriangle size={18} />
+            Kayıtlı Numara Uyarısı
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body className="py-3 text-dark" style={{ fontSize: "13px" }}>
+          {mukerrerNoModalMsg}
+        </Modal.Body>
+        <Modal.Footer className="py-2">
+          <Button variant="primary" size="sm" autoFocus onClick={() => setMukerrerNoModalMsg(null)}>
+            Tamam
+          </Button>
+        </Modal.Footer>
+      </Modal>
 
       <SayfaCikisUyarisiModal
         acik={cikisUyarisi.acik}

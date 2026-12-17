@@ -279,18 +279,20 @@ async function mukellefiyeteGoreKaydet(dto: SaveSarrafFisDto, verilen: string, m
     : Number(dto.belgeTuru) === BELGE_TURU_EIRSALIYE ? BELGE_TURU_EIRSALIYE
       : mukellef ? BELGE_TURU_EFATURA : 0;
   return sirayla(ctx, async () => {
+    const kayitli = await kayitliBelgeNo(dto, ctx);
+    // Kullanıcı Belge No alanına elle bir değer (harf veya rakam) girdiyse doğrudan onu koru, numaratörden otomatik numara atama
+    if (verilen) {
+      const eski = await eskiNumaraBosKaldi(kayitli, verilen, ctx);
+      return await kaydet({ belgeNoKesin: verilen, belgeTuru }, eski ? { tur, uyari: eski } : { tur });
+    }
     const seri = await seriBul(tur, ctx);
     const yil = fisYili(dto.tarih);
-    const kayitli = await kayitliBelgeNo(dto, ctx);
-    // Düzeltme: GİB biçimindeki numara (fişin kendisi ya da elle yazılan) korunur ya da kayıt reddedilir. Eski biçimdeki kendi
-    // numarası (ör. numaratörsüz DSB…) seride değildir, yeni numarayla değişir; boşluk açmaz.
-    const kesin = kayitli !== null && Boolean(verilen) && (FATURA_NO_BICIMI.test(verilen) || verilen !== kayitli);
     // Entegratördeki son numara alınamazsa yerel sırayla verilir; gönderimdeki denetim yine yapılır
     const iceSon = await sureli(EbelgeService.seriIceSonSira(tur, seri, yil, ctx), SON_NO_SURESI_MS).catch((e: any) => {
       logger.warn(`[Sarraf F10] ICE ${seri} son numarası alınamadı, yerel sırayla devam: ${e?.message}`);
       return 0;
     });
-    const a = await sarrafNumarasiAyir({ fisId: Number(dto.sarrafFisiId) || null, verilen, belgeTuru: tur, seri, yil, iceSon, kesin }, ctx);
+    const a = await sarrafNumarasiAyir({ fisId: Number(dto.sarrafFisiId) || null, verilen, belgeTuru: tur, seri, yil, iceSon, kesin: false }, ctx);
     const { no, ayrildi } = a;
     if (!no) throw numaraKorunamaz(verilen, kayitli, await nedenYazisi(a, verilen, tur, `${seri}${yil}`, !alis, mukellef, ctx));
     const eski = await eskiNumaraBosKaldi(kayitli, no, ctx);

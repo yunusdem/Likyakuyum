@@ -201,4 +201,42 @@ export const SarrafFisController = {
       res.json({ success: true, data: { vezneId } });
     } catch (err) { next(err); }
   },
+
+  async numaraKontrol(req: Request, res: Response, next: NextFunction) {
+    try {
+      const dbContext = SarrafFisController.getDbContext(req);
+      const seriNo = String(req.query.seriNo || "").trim();
+      const belgeNo = String(req.query.belgeNo || "").trim();
+      const excludeId = Number(req.query.excludeId) || 0;
+      if (!seriNo && !belgeNo) {
+        return res.json({ success: true, data: { exists: false, seriVar: false, belgeVar: false, mesaj: "" } });
+      }
+      const { getDbPool } = await import("../config/mssql.config.js");
+      const sql = (await import("mssql")).default;
+      const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+      let seriVar = false;
+      let belgeVar = false;
+      if (seriNo) {
+        const r = await pool.request()
+          .input("SERI", sql.VarChar(50), seriNo)
+          .input("EXCL", sql.Int, excludeId)
+          .query(`SELECT TOP 1 SARRAF_FISI_ID FROM dbo.TODVZ_SARRAF_FISI WITH (NOLOCK) WHERE RTRIM(FIS_NO) = @SERI AND (@EXCL = 0 OR SARRAF_FISI_ID <> @EXCL)`);
+        seriVar = (r.recordset?.length || 0) > 0;
+      }
+      if (belgeNo) {
+        const r = await pool.request()
+          .input("BELGE", sql.VarChar(50), belgeNo)
+          .input("EXCL", sql.Int, excludeId)
+          .query(`SELECT TOP 1 SARRAF_FISI_ID FROM dbo.TODVZ_SARRAF_FISI WITH (NOLOCK) WHERE RTRIM(IRSALIYE_NO) = @BELGE AND (@EXCL = 0 OR SARRAF_FISI_ID <> @EXCL)`);
+        belgeVar = (r.recordset?.length || 0) > 0;
+      }
+      const parcalar: string[] = [];
+      if (seriVar) parcalar.push(`Seri No (${seriNo})`);
+      if (belgeVar) parcalar.push(`Belge No (${belgeNo})`);
+      const mesaj = parcalar.length > 0
+        ? `Girilen ${parcalar.join(" ve ")} sistemde başka bir sarraf fişinde zaten kayıtlı!`
+        : "";
+      res.json({ success: true, data: { exists: seriVar || belgeVar, seriVar, belgeVar, mesaj } });
+    } catch (err) { next(err); }
+  },
 };

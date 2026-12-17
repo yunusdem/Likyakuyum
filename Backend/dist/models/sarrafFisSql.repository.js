@@ -486,20 +486,8 @@ export class SarrafFisSqlRepository {
                 .query(`SELECT RTRIM(ISNULL(IRSALIYE_NO,'')) B FROM dbo.TODVZ_SARRAF_FISI WHERE SARRAF_FISI_ID=@id`);
             belgeNoBos = kayitli.recordset.length > 0 && !kayitli.recordset[0].B;
         }
-        let effectiveSeriNo = null;
-        if (rawSeriNo && /\d/.test(rawSeriNo)) {
-            effectiveSeriNo = rawSeriNo;
-        }
-        else {
-            effectiveSeriNo = null;
-        }
-        let effectiveBelgeNo = null;
-        if (rawBelgeNo && rawBelgeNo !== rawSeriNo) {
-            effectiveBelgeNo = rawBelgeNo;
-        }
-        else {
-            effectiveBelgeNo = null;
-        }
+        const effectiveSeriNo = rawSeriNo || null;
+        const effectiveBelgeNo = rawBelgeNo || null;
         let effectiveKdv = dto.kdv != null && !isNaN(parseNum(dto.kdv)) ? parseNum(dto.kdv) : null;
         if (effectiveKdv === null) {
             if (dto.kdvOrani != null && parseNum(dto.kdvOrani) > 0) {

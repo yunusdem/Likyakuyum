@@ -17,6 +17,7 @@ router.get("/aktarma/onizleme", DovizFisController.getAktarmaOnizleme);
 router.post("/aktarma/eksik-paralar", DovizFisController.getAktarmaEksikParalar);
 router.post("/aktarma/paralari-aktar", kayitYetkisi("doviz", kimlikVar()), DovizFisController.paralariAktar);
 router.post("/aktarma/calistir", kayitYetkisi("doviz", kimlikVar()), DovizFisController.calistirAktarma);
+router.get("/numara-kontrol", DovizFisController.numaraKontrol);
 router.get("/:id", DovizFisController.getFisById);
 router.post("/kaydet", kayitYetkisi("doviz", kimlikVar("fisId")), DovizFisController.saveFis);
 router.post("/:id/iptal", kayitYetkisi("doviz", kimlikVar()), DovizFisController.iptalFis);

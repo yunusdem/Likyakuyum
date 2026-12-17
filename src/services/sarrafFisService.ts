@@ -367,6 +367,15 @@ export class SarrafFisService {
     return res.data || null;
   }
 
+  static async numaraKontrol(params: { seriNo?: string; belgeNo?: string; excludeId?: number | null }): Promise<{ exists: boolean; seriVar: boolean; belgeVar: boolean; mesaj: string }> {
+    const query: Record<string, any> = {};
+    if (params.seriNo) query.seriNo = params.seriNo;
+    if (params.belgeNo) query.belgeNo = params.belgeNo;
+    if (params.excludeId) query.excludeId = params.excludeId;
+    const res = await apiClient.get<{ exists: boolean; seriVar: boolean; belgeVar: boolean; mesaj: string }>("/sarraf-fis/numara-kontrol", query);
+    return res.data || { exists: false, seriVar: false, belgeVar: false, mesaj: "" };
+  }
+
   /** hizliSatis: Hızlı Satış ekranından (Hızlı Satış (Sarraf) yetkisiyle kesilir; docs/SARRAF_GERI_BILDIRIM_1312.md K4) */
   static async saveFis(payload: SaveSarrafFisPayload, secenek?: { hizliSatis?: boolean }): Promise<{ sarrafFisiId: number; fisNo: string; seriNo?: string; belgeNo?: string; yeniKayit: boolean; belgeTuru?: number; eBelge?: SarrafF10Sonucu }> {
     const res = await apiClient.post<{ sarrafFisiId: number; fisNo: string; seriNo?: string; belgeNo?: string; yeniKayit: boolean; belgeTuru?: number; eBelge?: SarrafF10Sonucu }>(
