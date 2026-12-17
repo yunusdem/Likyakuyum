@@ -86,6 +86,19 @@ export class CariSqlRepository {
             eFaturaPostaKutusu: entity.E_FATURA_POSTA_KUTUSU ? entity.E_FATURA_POSTA_KUTUSU.trim() : null,
             eIrsaliyePostaKutusu: entity.E_IRSALIYE_POSTA_KUTUSU ? entity.E_IRSALIYE_POSTA_KUTUSU.trim() : null,
             islemGostermeGunSayisi: entity.ISLEM_GOSTERME_GUN_SAYISI ?? 0,
+            milyem: entity.MILYEM !== undefined && entity.MILYEM !== null ? Number(entity.MILYEM) : null,
+            iscilikMilyem: entity.ISCILIK_MILYEM !== undefined && entity.ISCILIK_MILYEM !== null ? Number(entity.ISCILIK_MILYEM) : null,
+            milyemAyarlari: (() => {
+                if (!entity.MILYEM_AYARLARI)
+                    return [];
+                try {
+                    const parsed = JSON.parse(entity.MILYEM_AYARLARI);
+                    return Array.isArray(parsed) ? parsed : [];
+                }
+                catch {
+                    return [];
+                }
+            })(),
             kimlikDegistirmeNedeni: entity.KIMLIK_DEGISTIRME_NEDENI || null,
             kimlikBelgeData: entity.KIMLIK_BELGE_DATA
                 ? `data:${entity.KIMLIK_BELGE_MIME || "application/octet-stream"};base64,${Buffer.isBuffer(entity.KIMLIK_BELGE_DATA)
@@ -96,9 +109,33 @@ export class CariSqlRepository {
             kimlikBelgeDosyaAdi: entity.KIMLIK_BELGE_DOSYA_ADI || null,
         };
     }
+    static ensuredMilyemPools = new WeakMap();
+    static async ensureMilyemColumns(pool) {
+        let pending = CariSqlRepository.ensuredMilyemPools.get(pool);
+        if (!pending) {
+            pending = pool
+                .request()
+                .query(`
+          IF COL_LENGTH('dbo.TODVZ_CARI_KART', 'MILYEM') IS NULL
+            ALTER TABLE [dbo].[TODVZ_CARI_KART] ADD [MILYEM] FLOAT NULL;
+          IF COL_LENGTH('dbo.TODVZ_CARI_KART', 'ISCILIK_MILYEM') IS NULL
+            ALTER TABLE [dbo].[TODVZ_CARI_KART] ADD [ISCILIK_MILYEM] FLOAT NULL;
+          IF COL_LENGTH('dbo.TODVZ_CARI_KART', 'MILYEM_AYARLARI') IS NULL
+            ALTER TABLE [dbo].[TODVZ_CARI_KART] ADD [MILYEM_AYARLARI] NVARCHAR(MAX) NULL;
+        `)
+                .then(() => undefined)
+                .catch((err) => {
+                CariSqlRepository.ensuredMilyemPools.delete(pool);
+                logger.warn("[CariSqlRepository.ensureMilyemColumns] Warning:", err);
+            });
+            CariSqlRepository.ensuredMilyemPools.set(pool, pending);
+        }
+        return pending;
+    }
     static async findAll(dbContext, filter) {
         try {
             const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+            await CariSqlRepository.ensureMilyemColumns(pool);
             let whereClause = "WHERE 1=1";
             const request = pool.request();
             if (!filter?.isSysAdmin && filter?.userId && filter?.cariSinirlamaTipi === 1) {
@@ -124,7 +161,7 @@ export class CariSqlRepository {
           [YETKILI_KIMLIK_NO], [YETKILI_KMLK_GECERLIK_TARIH], [FILTRE], [CARI_BAKIYE_SINIRI],
           [SIRKET_TURU], [KIMLIK_BELGE_TURU], [DERNEK_AMACI], [YETKILI_KISI_ID],
           [FAVORI_PARA_ID], [WHATSAPP_ADI], [E_FATURA_POSTA_KUTUSU], [E_IRSALIYE_POSTA_KUTUSU],
-          [ISLEM_GOSTERME_GUN_SAYISI],
+          [ISLEM_GOSTERME_GUN_SAYISI], [MILYEM], [ISCILIK_MILYEM], [MILYEM_AYARLARI],
           [KIMLIK_DEGISTIRME_NEDENI], [KIMLIK_BELGE_DATA], [KIMLIK_BELGE_MIME], [KIMLIK_BELGE_DOSYA_ADI]
         FROM [dbo].[TODVZ_CARI_KART] WITH (NOLOCK)
         ${whereClause}
@@ -160,6 +197,7 @@ export class CariSqlRepository {
             || ["KOD", "AD", "VERGI_KIMLIK_NO", "TELEFON", "YETKILI_KISI", "PASAPORT_NO", "ADRES"];
         try {
             const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+            await CariSqlRepository.ensureMilyemColumns(pool);
             const request = pool.request();
             request.input("limit", sql.Int, limit);
             request.input("tam", sql.NVarChar(200), arama);
@@ -196,7 +234,7 @@ export class CariSqlRepository {
           C.[YETKILI_KIMLIK_NO], C.[YETKILI_KMLK_GECERLIK_TARIH], C.[FILTRE], C.[CARI_BAKIYE_SINIRI],
           C.[SIRKET_TURU], C.[KIMLIK_BELGE_TURU], C.[DERNEK_AMACI], C.[YETKILI_KISI_ID],
           C.[FAVORI_PARA_ID], C.[WHATSAPP_ADI], C.[E_FATURA_POSTA_KUTUSU], C.[E_IRSALIYE_POSTA_KUTUSU],
-          C.[ISLEM_GOSTERME_GUN_SAYISI],
+          C.[ISLEM_GOSTERME_GUN_SAYISI], C.[MILYEM], C.[ISCILIK_MILYEM], C.[MILYEM_AYARLARI],
           C.[KIMLIK_DEGISTIRME_NEDENI], C.[KIMLIK_BELGE_DATA], C.[KIMLIK_BELGE_MIME], C.[KIMLIK_BELGE_DOSYA_ADI],
           S.[TOPLAM_ESLESEN]
         FROM S INNER JOIN [dbo].[TODVZ_CARI_KART] C WITH (NOLOCK) ON C.[CARI_KART_ID] = S.[ID]
@@ -311,6 +349,7 @@ export class CariSqlRepository {
     static async findById(id, dbContext) {
         try {
             const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+            await CariSqlRepository.ensureMilyemColumns(pool);
             const request = pool.request();
             request.input("id", sql.Int, parseInt(String(id), 10));
             const query = `
@@ -326,7 +365,7 @@ export class CariSqlRepository {
           [YETKILI_KIMLIK_NO], [YETKILI_KMLK_GECERLIK_TARIH], [FILTRE], [CARI_BAKIYE_SINIRI],
           [SIRKET_TURU], [KIMLIK_BELGE_TURU], [DERNEK_AMACI], [YETKILI_KISI_ID],
           [FAVORI_PARA_ID], [WHATSAPP_ADI], [E_FATURA_POSTA_KUTUSU], [E_IRSALIYE_POSTA_KUTUSU],
-          [ISLEM_GOSTERME_GUN_SAYISI],
+          [ISLEM_GOSTERME_GUN_SAYISI], [MILYEM], [ISCILIK_MILYEM], [MILYEM_AYARLARI],
           [KIMLIK_DEGISTIRME_NEDENI], [KIMLIK_BELGE_DATA], [KIMLIK_BELGE_MIME], [KIMLIK_BELGE_DOSYA_ADI]
         FROM [dbo].[TODVZ_CARI_KART]
         WHERE [CARI_KART_ID] = @id;
@@ -344,6 +383,7 @@ export class CariSqlRepository {
     static async findByCode(kod, dbContext) {
         try {
             const pool = await getDbPool(dbContext?.dbServer, dbContext?.dbName);
+            await CariSqlRepository.ensureMilyemColumns(pool);
             const request = pool.request();
             request.input("kod", sql.Char(20), (kod || "").trim());
             const query = `
@@ -359,7 +399,7 @@ export class CariSqlRepository {
           [YETKILI_KIMLIK_NO], [YETKILI_KMLK_GECERLIK_TARIH], [FILTRE], [CARI_BAKIYE_SINIRI],
           [SIRKET_TURU], [KIMLIK_BELGE_TURU], [DERNEK_AMACI], [YETKILI_KISI_ID],
           [FAVORI_PARA_ID], [WHATSAPP_ADI], [E_FATURA_POSTA_KUTUSU], [E_IRSALIYE_POSTA_KUTUSU],
-          [ISLEM_GOSTERME_GUN_SAYISI],
+          [ISLEM_GOSTERME_GUN_SAYISI], [MILYEM], [ISCILIK_MILYEM], [MILYEM_AYARLARI],
           [KIMLIK_DEGISTIRME_NEDENI], [KIMLIK_BELGE_DATA], [KIMLIK_BELGE_MIME], [KIMLIK_BELGE_DOSYA_ADI]
         FROM [dbo].[TODVZ_CARI_KART]
         WHERE UPPER(LTRIM(RTRIM([KOD]))) = UPPER(@kod);
@@ -823,6 +863,29 @@ export class CariSqlRepository {
             }
             catch (updErr) {
                 logger.warn(`[CariSqlRepository.saveViaProcedure] Belge update uyarısı: ${updErr.message}`);
+            }
+            // Cariye özel Milyem ve İşçilik Milyemi ayarlarını ayrı blokta prosedürle (SODVZ_CARI_MILYEM_KAYDET) kaydet
+            try {
+                await CariSqlRepository.ensureMilyemColumns(pool);
+                const milyemAyarlariJson = Array.isArray(sanitized.milyemAyarlari) && sanitized.milyemAyarlari.length > 0
+                    ? JSON.stringify(sanitized.milyemAyarlari)
+                    : null;
+                const mReq = pool.request();
+                mReq.input("CARI_KART_ID", sql.Int, savedId);
+                mReq.input("MILYEM", sql.Float, sanitized.milyem != null && String(sanitized.milyem) !== "" && !isNaN(Number(sanitized.milyem)) ? Number(sanitized.milyem) : null);
+                mReq.input("ISCILIK_MILYEM", sql.Float, sanitized.iscilikMilyem != null && String(sanitized.iscilikMilyem) !== "" && !isNaN(Number(sanitized.iscilikMilyem)) ? Number(sanitized.iscilikMilyem) : null);
+                mReq.input("MILYEM_AYARLARI", sql.NVarChar(sql.MAX), milyemAyarlariJson);
+                await mReq.query(`
+          IF OBJECT_ID('dbo.SODVZ_CARI_MILYEM_KAYDET', 'P') IS NOT NULL
+            EXEC [dbo].[SODVZ_CARI_MILYEM_KAYDET] @CARI_KART_ID = @CARI_KART_ID, @MILYEM = @MILYEM, @ISCILIK_MILYEM = @ISCILIK_MILYEM, @MILYEM_AYARLARI = @MILYEM_AYARLARI;
+          ELSE
+            UPDATE [dbo].[TODVZ_CARI_KART]
+            SET [MILYEM] = @MILYEM, [ISCILIK_MILYEM] = @ISCILIK_MILYEM, [MILYEM_AYARLARI] = @MILYEM_AYARLARI
+            WHERE [CARI_KART_ID] = @CARI_KART_ID;
+        `);
+            }
+            catch (milyemErr) {
+                logger.error(`[CariSqlRepository.saveViaProcedure] Milyem kayıt hatası: ${milyemErr.message}`);
             }
             const saved = await CariSqlRepository.findById(savedId, dbContext);
             if (!saved) {

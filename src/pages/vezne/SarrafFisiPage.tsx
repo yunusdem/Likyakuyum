@@ -842,7 +842,18 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
   let iscilikMmCm: number | string = r.iscilikMmCm !== undefined && r.iscilikMmCm !== null ? r.iscilikMmCm : "";
   let iscilikiMiktari: number | string = r.iscilikiMiktari;
   const rawMilyemForIsc = parseDecimal(r.milyem);
-  const milyem1000ForIsc = rawMilyemForIsc > 0 ? (rawMilyemForIsc > 1 ? rawMilyemForIsc : rawMilyemForIsc * 1000) : 0;
+  const milyemStrForIsc = String(r.milyem ?? "").trim();
+  const milyemVirgulluMu = milyemStrForIsc.includes(",") || milyemStrForIsc.includes(".") || (rawMilyemForIsc > 0 && rawMilyemForIsc <= 2);
+  const milyemDecimalBasamak = (() => {
+    const normStr = milyemStrForIsc.replace(",", ".");
+    const dotIdx = normStr.indexOf(".");
+    if (dotIdx !== -1) {
+      const frac = normStr.slice(dotIdx + 1).replace(/[^0-9]/g, "");
+      if (frac.length > 0) return Math.min(6, frac.length);
+    }
+    return 3;
+  })();
+  const milyem1000ForIsc = rawMilyemForIsc > 0 ? (milyemVirgulluMu && rawMilyemForIsc <= 2 ? rawMilyemForIsc * 1000 : rawMilyemForIsc) : 0;
   const milyemRatioForIsc = milyem1000ForIsc > 0 ? milyem1000ForIsc / 1000 : 0;
   let iscilikHasGram: number | string = r.iscilikHasGram;
   let iscilikTutari: number | string = r.iscilikTutari;
@@ -974,10 +985,12 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
       iscilikMmCm = r.iscilikMmCm !== undefined && r.iscilikMmCm !== null ? r.iscilikMmCm : "";
       const rawMmCm = parseDecimal(iscilikMmCm);
       if (rawMmCm > 0 && milyem1000ForIsc > 0) {
-        const mmCm1000 = rawMmCm > 1 ? rawMmCm : rawMmCm * 1000;
+        const mmCm1000 = rawMmCm <= 2 ? rawMmCm * 1000 : rawMmCm;
         const diff1000 = mmCm1000 > milyem1000ForIsc ? parseFloat((mmCm1000 - milyem1000ForIsc).toFixed(4)) : 0;
         if (diff1000 > 0) {
-          iscilikiMiktari = iscilikGirisSekli === 0 ? diff1000 : parseFloat((diff1000 / 1000).toFixed(4));
+          iscilikiMiktari = milyemVirgulluMu
+            ? (diff1000 / 1000).toFixed(milyemDecimalBasamak).replace(".", ",")
+            : (iscilikGirisSekli === 0 ? diff1000 : parseFloat((diff1000 / 1000).toFixed(4)));
         } else {
           iscilikiMiktari = "";
         }
@@ -988,7 +1001,9 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
 
     // Default recalculation (e.g. iscilikiMiktari, iscilikMmCm, miktar, adet, kur vb.)
     const rawIscilik = parseDecimal(iscilikiMiktari);
-    const effectiveIscilik = (iscilikGirisSekli === 0) ? (rawIscilik / 1000) : rawIscilik;
+    const iscStrNow = String(iscilikiMiktari ?? "").trim();
+    const iscVirgulluNow = milyemVirgulluMu && (iscStrNow.includes(",") || iscStrNow.includes(".") || (rawIscilik > 0 && rawIscilik < 1));
+    const effectiveIscilik = iscVirgulluNow ? rawIscilik : ((iscilikGirisSekli === 0) ? (rawIscilik / 1000) : rawIscilik);
 
     if (effectiveIscilik > 0) {
       if (iscilikSekli === 0 || iscilikSekli === 3) {
@@ -1152,19 +1167,27 @@ const recomputeRowHam = (r: GridRow, defaultKur: number = 0, changedField?: keyo
   if (changedField !== "iscilikMmCm") {
     if (iscilikSekli === 3) {
       const iscVal = parseDecimal(iscilikiMiktari);
-      const isc1000 = iscilikGirisSekli === 0 ? iscVal : iscVal * 1000;
+      const iscStrFin = String(iscilikiMiktari ?? "").trim();
+      const iscVirgulluFin = milyemVirgulluMu && (iscStrFin.includes(",") || iscStrFin.includes(".") || (iscVal > 0 && iscVal < 1));
+      const isc1000 = iscVirgulluFin ? iscVal * 1000 : (iscilikGirisSekli === 0 ? iscVal : iscVal * 1000);
       if (milyem1000ForIsc > 0 && isc1000 > 0) {
         const sum1000 = parseFloat((milyem1000ForIsc + isc1000).toFixed(4));
-        const milyemDecimalMi = rawMilyemForIsc > 0 && rawMilyemForIsc <= 1;
-        iscilikMmCm = milyemDecimalMi
-          ? (sum1000 / 1000).toFixed(3).replace(".", ",")
+        iscilikMmCm = milyemVirgulluMu
+          ? (sum1000 / 1000).toFixed(milyemDecimalBasamak).replace(".", ",")
           : sum1000;
+        if (milyemVirgulluMu && changedField !== "iscilikiMiktari") {
+          iscilikiMiktari = (isc1000 / 1000).toFixed(milyemDecimalBasamak).replace(".", ",");
+        }
       } else {
         iscilikMmCm = "";
       }
     } else {
       iscilikMmCm = "";
     }
+  } else if (milyemVirgulluMu && parseDecimal(iscilikMmCm) > 0 && !String(iscilikMmCm).includes(",")) {
+    const rawMm = parseDecimal(iscilikMmCm);
+    const mmDec = rawMm <= 2 ? rawMm : rawMm / 1000;
+    iscilikMmCm = mmDec.toFixed(milyemDecimalBasamak).replace(".", ",");
   }
   const iscHasForGr = parseDecimal(iscilikHasGram);
   const iscilikGr: number | string =
@@ -1659,6 +1682,45 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   const manualHasKuruRef = useRef<boolean>(false);
   const manualKurRowIdsRef = useRef<Set<string>>(new Set());
   const manualOdemeKurRowIdsRef = useRef<Set<string>>(new Set());
+  const selectedCariDefaultsRef = useRef<{
+    milyem: number | null;
+    iscilikMilyem: number | null;
+    urunMilyemler: Array<{
+      paraId: number;
+      kod: string;
+      alisMilyem?: string | number | null;
+      alisIscilikMilyem?: string | number | null;
+      satisMilyem?: string | number | null;
+      satisIscilikMilyem?: string | number | null;
+    }>;
+  }>({ milyem: null, iscilikMilyem: null, urunMilyemler: [] });
+
+  const resolveCariUrunMilyemForRow = useCallback((urunId: number | undefined, urunKodu: string | undefined, activeTip: number) => {
+    const def = selectedCariDefaultsRef.current;
+    const list = def.urunMilyemler || [];
+    const kodUp = (urunKodu || "").trim().toUpperCase();
+    const match = list.find((m) => (urunId && Number(m.paraId) === Number(urunId)) || (kodUp && (m.kod || "").trim().toUpperCase() === kodUp));
+    const fmt = (raw: string | number | null | undefined, minDec = 3): string | number | null => {
+      if (raw === null || raw === undefined) return null;
+      const str = String(raw).trim();
+      if (!str) return null;
+      const n = parseDecimal(str);
+      if (!(n > 0)) return null;
+      if (str.includes(",") || str.includes(".")) return str.replace(".", ",");
+      if (n <= 2) {
+        const fracLen = String(n).includes(".") ? String(n).split(".")[1].length : 0;
+        return n.toFixed(Math.min(6, Math.max(minDec, fracLen))).replace(".", ",");
+      }
+      return n;
+    };
+    if (match) {
+      const mRaw = activeTip === 0 ? match.alisMilyem : match.satisMilyem;
+      const iRaw = activeTip === 0 ? match.alisIscilikMilyem : match.satisIscilikMilyem;
+      return { milyem: fmt(mRaw), iscilikMilyem: fmt(iRaw) };
+    }
+    return { milyem: fmt(def.milyem), iscilikMilyem: fmt(def.iscilikMilyem) };
+  }, []);
+
 
   // Üst başlıkta (Header) seçili çalışma tarih ve saatini kayıt modunda senkronize tut
   useEffect(() => {
@@ -1921,6 +1983,44 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
 
   // Ödeme / Tahsilat Tablosu Grid State
   const [odemeRows, setOdemeRows] = useState<OdemeRow[]>([createEmptyOdemeRow(1)]);
+
+  // Alış / Satış tipi değiştiğinde seçili carinin ürüne özel Alış/Satış milyem & işçilik milyemini satırlara yansıt
+  useEffect(() => {
+    const def = selectedCariDefaultsRef.current;
+    if (!def.urunMilyemler || def.urunMilyemler.length === 0) return;
+    setLines((prev) =>
+      prev.map((row) => {
+        if (!row.urunId && !(row.urunKodu || "").trim()) return row;
+        const effT = resolveEffectiveUrunTipi({ urunTipi: row.urunTipi, kod: row.urunKodu, ad: row.urunAdi });
+        const isZ = effT === 3 || isZiynetProduct({ urunTipi: row.urunTipi, kod: row.urunKodu, ad: row.urunAdi });
+        const isP = effT === 0 || isCurrencyItem({ kod: row.urunKodu, ad: row.urunAdi, urunTipi: effT });
+        if (isP || isZ) return row;
+        const resolved = resolveCariUrunMilyemForRow(row.urunId, row.urunKodu, tip);
+        if (resolved.milyem === null && resolved.iscilikMilyem === null) return row;
+        const nextRow: GridRow = { ...row };
+        if (resolved.milyem !== null) {
+          nextRow.milyem = resolved.milyem;
+          nextRow.refMilyem = resolved.milyem;
+        }
+        let changedF: keyof GridRow = "milyem";
+        if (resolved.iscilikMilyem !== null) {
+          const baseM = parseDecimal(nextRow.milyem) || 0;
+          const iscNum = parseDecimal(resolved.iscilikMilyem) || 0;
+          const base1000 = baseM > 0 ? (baseM <= 2 ? baseM * 1000 : baseM) : 0;
+          const isc1000 = iscNum > 0 ? (iscNum <= 2 ? iscNum * 1000 : iscNum) : 0;
+          if (base1000 > 0 && isc1000 > base1000) {
+            nextRow.iscilikMmCm = resolved.iscilikMilyem;
+            changedF = "iscilikMmCm";
+          } else {
+            nextRow.iscilikiMiktari = resolved.iscilikMilyem;
+            changedF = "iscilikiMiktari";
+          }
+        }
+        const rowDefKur = parseDecimal(nextRow.kur) || Number(altinHasKuru) || 0;
+        return recomputeRow(nextRow, rowDefKur, changedF, userIscilikGirisSekli, isKdvDisabledRef.current, userDovizZiynetGirisSekli, userAltinHesaplamaSekli);
+      })
+    );
+  }, [tip, resolveCariUrunMilyemForRow]);
   const odemeRowsRef = useRef<OdemeRow[]>(odemeRows);
   odemeRowsRef.current = odemeRows;
   const [activeOdemeRowIndex, setActiveOdemeRowIndex] = useState(0);
@@ -3663,6 +3763,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     manualHasKuruRef.current = false;
     manualKurRowIdsRef.current.clear();
     manualOdemeKurRowIdsRef.current.clear();
+    selectedCariDefaultsRef.current = { milyem: null, iscilikMilyem: null, urunMilyemler: [] };
     setEscIslemTamamlandi(0);
     tcZinciriBirak();
     lastFocusedVknRef.current = "";
@@ -5383,6 +5484,87 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     }
     // Vergi dairesi / il / ilçe kayıtlı carinin kartından (K8); kayıtsız müşteride ve kartta yoksa önceki müşteriden kalan silinir
     const secilenKart = result.type === "registered" ? ((result.raw as any) || cariList.find((c) => c.id === result.id) || null) : ((result.raw as any) || null);
+    const cariMilyemVal = secilenKart?.milyem != null && Number(secilenKart.milyem) > 0 ? Number(secilenKart.milyem) : null;
+    const cariIscilikMilyemVal = secilenKart?.iscilikMilyem != null && Number(secilenKart.iscilikMilyem) > 0 ? Number(secilenKart.iscilikMilyem) : null;
+    const cariUrunMilyemler = Array.isArray(secilenKart?.milyemAyarlari) ? secilenKart.milyemAyarlari : [];
+    selectedCariDefaultsRef.current = { milyem: cariMilyemVal, iscilikMilyem: cariIscilikMilyemVal, urunMilyemler: cariUrunMilyemler };
+    if (result.type === "registered" && Number(result.id) > 0) {
+      CariService.getCariKartById(Number(result.id))
+        .then((freshCari) => {
+          if (!freshCari) return;
+          const fMilyem = freshCari.milyem != null && Number(freshCari.milyem) > 0 ? Number(freshCari.milyem) : null;
+          const fIsc = freshCari.iscilikMilyem != null && Number(freshCari.iscilikMilyem) > 0 ? Number(freshCari.iscilikMilyem) : null;
+          const fList = Array.isArray(freshCari.milyemAyarlari) ? freshCari.milyemAyarlari : [];
+          selectedCariDefaultsRef.current = { milyem: fMilyem, iscilikMilyem: fIsc, urunMilyemler: fList };
+          if (fMilyem !== null || fIsc !== null || fList.length > 0) {
+            setLines((prev) =>
+              prev.map((row) => {
+                const effT = resolveEffectiveUrunTipi({ urunTipi: row.urunTipi, kod: row.urunKodu, ad: row.urunAdi });
+                const isZ = effT === 3 || isZiynetProduct({ urunTipi: row.urunTipi, kod: row.urunKodu, ad: row.urunAdi });
+                const isP = effT === 0 || isCurrencyItem({ kod: row.urunKodu, ad: row.urunAdi, urunTipi: effT });
+                if (isP || isZ) return row;
+                const resolved = resolveCariUrunMilyemForRow(row.urunId, row.urunKodu, tip);
+                if (resolved.milyem === null && resolved.iscilikMilyem === null) return row;
+                const nextRow: GridRow = { ...row };
+                if (resolved.milyem !== null) {
+                  nextRow.milyem = resolved.milyem;
+                  nextRow.refMilyem = resolved.milyem;
+                }
+                let changedF: keyof GridRow = "milyem";
+                if (resolved.iscilikMilyem !== null) {
+                  const baseM = parseDecimal(nextRow.milyem) || 0;
+                  const iscNum = parseDecimal(resolved.iscilikMilyem) || 0;
+                  const base1000 = baseM > 0 ? (baseM <= 2 ? baseM * 1000 : baseM) : 0;
+                  const isc1000 = iscNum > 0 ? (iscNum <= 2 ? iscNum * 1000 : iscNum) : 0;
+                  if (base1000 > 0 && isc1000 > base1000) {
+                    nextRow.iscilikMmCm = resolved.iscilikMilyem;
+                    changedF = "iscilikMmCm";
+                  } else {
+                    nextRow.iscilikiMiktari = resolved.iscilikMilyem;
+                    changedF = "iscilikiMiktari";
+                  }
+                }
+                const rowDefKur = parseDecimal(nextRow.kur) || Number(altinHasKuru) || 0;
+                return recomputeRow(nextRow, rowDefKur, changedF, userIscilikGirisSekli, isKdvDisabledRef.current, userDovizZiynetGirisSekli, userAltinHesaplamaSekli);
+              })
+            );
+          }
+        })
+        .catch(() => {});
+    }
+    if (cariMilyemVal !== null || cariIscilikMilyemVal !== null || cariUrunMilyemler.length > 0) {
+      setLines((prev) =>
+        prev.map((row) => {
+          const effT = resolveEffectiveUrunTipi({ urunTipi: row.urunTipi, kod: row.urunKodu, ad: row.urunAdi });
+          const isZ = effT === 3 || isZiynetProduct({ urunTipi: row.urunTipi, kod: row.urunKodu, ad: row.urunAdi });
+          const isP = effT === 0 || isCurrencyItem({ kod: row.urunKodu, ad: row.urunAdi, urunTipi: effT });
+          if (isP || isZ) return row;
+          const resolved = resolveCariUrunMilyemForRow(row.urunId, row.urunKodu, tip);
+          if (resolved.milyem === null && resolved.iscilikMilyem === null) return row;
+          const nextRow: GridRow = { ...row };
+          if (resolved.milyem !== null) {
+            nextRow.milyem = resolved.milyem;
+            nextRow.refMilyem = resolved.milyem;
+          }
+          let changedF: keyof GridRow = "milyem";
+          if (resolved.iscilikMilyem !== null) {
+            const baseM = parseDecimal(nextRow.milyem) || 0;
+            const iscNum = parseDecimal(resolved.iscilikMilyem) || 0;
+            const base1000 = baseM > 0 ? (baseM <= 2 ? baseM * 1000 : baseM) : 0;
+            const isc1000 = iscNum > 0 ? (iscNum <= 2 ? iscNum * 1000 : iscNum) : 0;
+            if (base1000 > 0 && isc1000 > base1000) {
+              nextRow.iscilikMmCm = resolved.iscilikMilyem;
+              changedF = "iscilikMmCm";
+            } else {
+              nextRow.iscilikiMiktari = resolved.iscilikMilyem;
+              changedF = "iscilikiMiktari";
+            }
+          }
+          const rowDefKur = parseDecimal(nextRow.kur) || Number(altinHasKuru) || 0;
+          return recomputeRow(nextRow, rowDefKur, changedF, userIscilikGirisSekli, isKdvDisabledRef.current, userDovizZiynetGirisSekli, userAltinHesaplamaSekli);
+        })
+      );
+    }
     let nextVdIlIlce = secilenKart ? idlerden(secilenKart, adresListeRef.current) : BOS_VD_IL_ILCE;
     const rawVdText = result.vergiDairesi || (secilenKart?.vergiDairesi) || "";
     const rawIlText = result.il || (secilenKart?.il) || "";
@@ -6636,9 +6818,18 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           ? (overrideAdet !== undefined ? (typeof overrideAdet === "number" ? formatMiktar(overrideAdet) : overrideAdet) : (parseDecimal(r.miktar) > 0 ? r.miktar : ""))
           : "")
         : (Number(item.gramaj) > 0 ? formatMiktar(Number(item.gramaj) * numAdet) : (parseDecimal(r.miktar) > 0 ? r.miktar : ""));
-      const iscilikiMiktari = isParaOrZiynet ? "" : (item.iscilik && Number(item.iscilik) > 0 ? Number(item.iscilik) : (r.iscilikiMiktari || ""));
-      const milyem = isPara ? "" : (autoMilyem !== "" ? autoMilyem : (r.milyem || ""));
-      const refMilyem = isPara ? "" : (autoMilyem !== "" ? autoMilyem : (Number(item.hasOrani) > 0 ? Number(item.hasOrani) : (Number(item.alisMilyem) > 0 ? Number(item.alisMilyem) : (r.refMilyem || ""))));
+      const cariResolved = !isParaOrZiynet ? resolveCariUrunMilyemForRow(item.paraId, item.kod, tip) : { milyem: null, iscilikMilyem: null };
+      const useCariMilyem = cariResolved.milyem !== null;
+      const milyem = isPara ? "" : (useCariMilyem ? cariResolved.milyem! : (autoMilyem !== "" ? autoMilyem : (r.milyem || "")));
+      const refMilyem = isPara ? "" : (useCariMilyem ? cariResolved.milyem! : (autoMilyem !== "" ? autoMilyem : (Number(item.hasOrani) > 0 ? Number(item.hasOrani) : (Number(item.alisMilyem) > 0 ? Number(item.alisMilyem) : (r.refMilyem || "")))));
+      const baseMilyemForCari = parseDecimal(milyem) || 0;
+      const base1000ForCari = baseMilyemForCari > 0 ? (baseMilyemForCari <= 2 ? baseMilyemForCari * 1000 : baseMilyemForCari) : 0;
+      const iscNumForCari = cariResolved.iscilikMilyem !== null ? (parseDecimal(cariResolved.iscilikMilyem) || 0) : 0;
+      const isc1000ForCari = iscNumForCari > 0 ? (iscNumForCari <= 2 ? iscNumForCari * 1000 : iscNumForCari) : 0;
+      const useCariIscilikAsMmCm = cariResolved.iscilikMilyem !== null && base1000ForCari > 0 && isc1000ForCari > base1000ForCari;
+      const useCariIscilikAsMiktar = cariResolved.iscilikMilyem !== null && !useCariIscilikAsMmCm;
+      const iscilikMmCmVal = useCariIscilikAsMmCm ? cariResolved.iscilikMilyem! : (isParaOrZiynet ? "" : (r.iscilikMmCm ?? ""));
+      const iscilikiMiktari = isParaOrZiynet ? "" : (useCariIscilikAsMiktar ? cariResolved.iscilikMilyem! : (item.iscilik && Number(item.iscilik) > 0 ? Number(item.iscilik) : (r.iscilikiMiktari || "")));
       const effMilyemVal = parseDecimal(milyem);
       const katsayi = isZiynetWithHas && effMilyemVal > 0 ? (effMilyemVal > 100 ? effMilyemVal / 1000 : effMilyemVal) : 0;
       const hasGram = isZiynetWithHas && katsayi > 0
@@ -6655,6 +6846,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         milyem,
         refMilyem,
         iscilikHesaplamaSekli: isParaOrZiynet ? 0 : (r.iscilikHesaplamaSekli !== undefined && r.iscilikHesaplamaSekli !== null ? r.iscilikHesaplamaSekli : 0),
+        iscilikMmCm: iscilikMmCmVal,
         iscilikiMiktari,
         iscilikHasGram: isParaOrZiynet ? "" : r.iscilikHasGram,
         iscilikTutari: isParaOrZiynet ? "" : r.iscilikTutari,
@@ -6687,7 +6879,8 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           }
         }
       }
-      const hesaplanan = recomputeRow(updated, (isAltin || isGumus || isZiynet) ? finalKur : 0, ebDengeAlani, userIscilikGirisSekli, isKdvDisabledRef.current, userDovizZiynetGirisSekli, userAltinHesaplamaSekli);
+      const cariChangedField: keyof GridRow | undefined = ebDengeAlani ?? (useCariIscilikAsMmCm ? "iscilikMmCm" : (useCariIscilikAsMiktar ? "iscilikiMiktari" : undefined));
+      const hesaplanan = recomputeRow(updated, (isAltin || isGumus || isZiynet) ? finalKur : 0, cariChangedField, userIscilikGirisSekli, isKdvDisabledRef.current, userDovizZiynetGirisSekli, userAltinHesaplamaSekli);
       return ebSabitTutar !== null && parseDecimal(hesaplanan.tutar) > 0
         ? { ...hesaplanan, tutar: ebSabitTutar, ebSabit: { miktar: parseDecimal(hesaplanan.miktar), adet: parseDecimal(hesaplanan.adet), kur: parseDecimal(hesaplanan.kur), tutar: ebSabitTutar } }
         : hesaplanan;
@@ -11898,13 +12091,18 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                               return row.iscilikMmCm;
                             }
                             const rm = parseDecimal(row.milyem);
-                            const m1000 = rm > 0 ? (rm > 1 ? rm : rm * 1000) : 0;
+                            const mStr = String(row.milyem ?? "").trim().replace(",", ".");
+                            const milyemDecimalMi = mStr.includes(".") || (rm > 0 && rm <= 2);
+                            const dotIdx = mStr.indexOf(".");
+                            const dec = dotIdx !== -1 ? Math.min(6, Math.max(1, mStr.slice(dotIdx + 1).replace(/[^0-9]/g, "").length)) : 3;
+                            const m1000 = rm > 0 ? (milyemDecimalMi && rm <= 2 ? rm * 1000 : rm) : 0;
                             const iscV = parseDecimal(row.iscilikiMiktari);
-                            const isc1000 = userIscilikGirisSekli === 0 ? iscV : iscV * 1000;
+                            const iscStr = String(row.iscilikiMiktari ?? "").trim();
+                            const iscVirg = milyemDecimalMi && (iscStr.includes(",") || iscStr.includes(".") || (iscV > 0 && iscV < 1));
+                            const isc1000 = iscVirg ? iscV * 1000 : (userIscilikGirisSekli === 0 ? iscV : iscV * 1000);
                             if (m1000 > 0 && isc1000 > 0) {
                               const sum = parseFloat((m1000 + isc1000).toFixed(4));
-                              const milyemDecimalMi = rm > 0 && rm <= 1;
-                              return milyemDecimalMi ? (sum / 1000).toFixed(3).replace(".", ",") : sum;
+                              return milyemDecimalMi ? (sum / 1000).toFixed(dec).replace(".", ",") : sum;
                             }
                             return "";
                           })();

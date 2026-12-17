@@ -54,7 +54,9 @@ import {
   CariKartFormData,
   CariLookups,
   CariFotografItem,
+  CariUrunMilyemItem,
 } from "../../services/cariService";
+import { SarrafFisService, UrunItem } from "../../services/sarrafFisService";
 import { CariKimlikFotografSection } from "../../components/cari/CariKimlikFotografSection";
 import { KimlikDegistirmeNedeniBelgeSection } from "../../components/cari/KimlikDegistirmeNedeniBelgeSection";
 import { CerceveSozlesmeModal } from "../../components/vezne/CerceveSozlesmeModal";
@@ -122,6 +124,8 @@ const initialFormState: CariKartFormData = {
   eFaturaPostaKutusu: "",
   eIrsaliyePostaKutusu: "",
   islemGostermeGunSayisi: 0,
+  milyem: null,
+  iscilikMilyem: null,
   kimlikDegistirmeNedeni: "",
   kimlikBelgeData: null,
   kimlikBelgeMime: null,
@@ -205,6 +209,25 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
     vergiKimlikNo: initialVkn || "",
   }));
   const [isNewRecord, setIsNewRecord] = useState<boolean>(!isEditPage);
+  const [sarrafUrunler, setSarrafUrunler] = useState<UrunItem[]>([]);
+  const [milyemSearch, setMilyemSearch] = useState<string>("");
+  const [milyemAyarMap, setMilyemAyarMap] = useState<
+    Record<number, { kod: string; alisMilyem: string; alisIscilikMilyem: string; satisMilyem: string; satisIscilikMilyem: string }>
+  >({});
+
+  useEffect(() => {
+    SarrafFisService.getUrunler(true)
+      .then((list) => {
+        const filtered = (list || []).filter((u) => {
+          const k = (u.kod || "").trim().toUpperCase();
+          if (!k || k === "TL" || k === "TRY" || k === "TRL") return false;
+          // Yalnızca Altın (1) ve Gümüş (2) ürünleri (Döviz = 0 hariç)
+          return Number(u.urunTipi) !== 0;
+        });
+        setSarrafUrunler(filtered);
+      })
+      .catch(() => {});
+  }, []);
   const { tanimYapabilir: mobilSekmesiAcik } = useMobilYetkisi();
   const [activeTab, setActiveTab] = useState<string>("general");
 
@@ -738,6 +761,22 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
       if (foundIdx !== -1) setSelectedIndex(foundIdx);
     }
     setIsNewRecord(false);
+    const nextMap: Record<number, { kod: string; alisMilyem: string; alisIscilikMilyem: string; satisMilyem: string; satisIscilikMilyem: string }> = {};
+    if (Array.isArray(item.milyemAyarlari)) {
+      item.milyemAyarlari.forEach((m) => {
+        const pid = Number(m.paraId);
+        if (pid > 0) {
+          nextMap[pid] = {
+            kod: String(m.kod || ""),
+            alisMilyem: m.alisMilyem != null ? String(m.alisMilyem).replace(".", ",") : "",
+            alisIscilikMilyem: m.alisIscilikMilyem != null ? String(m.alisIscilikMilyem).replace(".", ",") : "",
+            satisMilyem: m.satisMilyem != null ? String(m.satisMilyem).replace(".", ",") : "",
+            satisIscilikMilyem: m.satisIscilikMilyem != null ? String(m.satisIscilikMilyem).replace(".", ",") : "",
+          };
+        }
+      });
+    }
+    setMilyemAyarMap(nextMap);
     setFormData({
       kod: item.kod,
       ad: item.ad,
@@ -790,6 +829,8 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
       eFaturaPostaKutusu: item.eFaturaPostaKutusu || "",
       eIrsaliyePostaKutusu: item.eIrsaliyePostaKutusu || "",
       islemGostermeGunSayisi: item.islemGostermeGunSayisi ?? 0,
+      milyem: item.milyem ?? null,
+      iscilikMilyem: item.iscilikMilyem ?? null,
       kimlikDegistirmeNedeni: (item as any).kimlikDegistirmeNedeni || "",
       kimlikBelgeData: (item as any).kimlikBelgeData || null,
       kimlikBelgeMime: (item as any).kimlikBelgeMime || null,
@@ -844,6 +885,8 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
     setSelectedStateCode("");
     setSelectedProvinceName("");
     setSelectedDistrictName("");
+    setMilyemAyarMap({});
+    setMilyemSearch("");
     setFieldErrors({});
     setAlertError(null);
   };
@@ -1207,6 +1250,28 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
           String(formData.islemGostermeGunSayisi) !== ""
           ? parseInt(String(formData.islemGostermeGunSayisi), 10)
           : 0,
+      milyem:
+        formData.milyem !== null &&
+          formData.milyem !== undefined &&
+          String(formData.milyem).trim() !== ""
+          ? parseFloat(String(formData.milyem).replace(",", "."))
+          : null,
+      iscilikMilyem:
+        formData.iscilikMilyem !== null &&
+          formData.iscilikMilyem !== undefined &&
+          String(formData.iscilikMilyem).trim() !== ""
+          ? parseFloat(String(formData.iscilikMilyem).replace(",", "."))
+          : null,
+      milyemAyarlari: Object.entries(milyemAyarMap)
+        .map(([pidStr, v]): CariUrunMilyemItem => ({
+          paraId: Number(pidStr),
+          kod: v.kod,
+          alisMilyem: v.alisMilyem.trim() || null,
+          alisIscilikMilyem: v.alisIscilikMilyem.trim() || null,
+          satisMilyem: v.satisMilyem.trim() || null,
+          satisIscilikMilyem: v.satisIscilikMilyem.trim() || null,
+        }))
+        .filter((x) => x.alisMilyem || x.alisIscilikMilyem || x.satisMilyem || x.satisIscilikMilyem),
       kimlikDegistirmeNedeni: formData.kimlikDegistirmeNedeni || null,
       kimlikBelgeData: formData.kimlikBelgeData || null,
       kimlikBelgeMime: formData.kimlikBelgeMime || null,
@@ -2483,6 +2548,127 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
             <span>KVKK Sözleşmesi</span>
           </Button>
         </Card.Footer>
+      </Card>
+
+      {/* Cariye Özel Milyem ve İşçilik Milyemi Tablosu (Alış / Satış) */}
+      <Card className="border shadow-sm bg-white mt-2 w-100">
+        <Card.Body className="p-2">
+          <div style={{ maxWidth: "740px" }}>
+            <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-1.5">
+              <div>
+                <div className="fw-bold text-dark" style={{ fontSize: "12.5px" }}>
+                  Milyem ve İşçilik Milyemi (Ürün Bazında — Alış / Satış)
+                </div>
+                <div className="text-muted" style={{ fontSize: "11px" }}>
+                  Sarraf fişinde bu cari seçildiğinde ürünün alış veya satış milyem ve işçilik milyemi otomatik dolar.
+                </div>
+              </div>
+              <Form.Control
+                type="text"
+                size="sm"
+                placeholder="Ürün ara..."
+                value={milyemSearch}
+                onChange={(e) => setMilyemSearch(e.target.value)}
+                style={{ maxWidth: "160px", fontSize: "11.5px", height: "26px" }}
+              />
+            </div>
+            <div className="table-responsive border rounded" style={{ maxHeight: "215px", overflowY: "auto" }}>
+            <table className="table table-sm table-hover mb-0 align-middle" style={{ fontSize: "11.5px" }}>
+              <thead style={{ position: "sticky", top: 0, zIndex: 2, backgroundColor: "#cbe5ff" }}>
+                <tr>
+                  <th className="py-1 px-1.5 text-dark fw-bold" style={{ width: "68px", backgroundColor: "#cbe5ff" }}>Kod</th>
+                  <th className="py-1 px-1.5 text-dark fw-bold" style={{ backgroundColor: "#cbe5ff" }}>Ad</th>
+                  <th className="py-1 px-1 text-dark fw-bold text-center text-nowrap" style={{ width: "96px", backgroundColor: "#cbe5ff" }}>Alış Milyem</th>
+                  <th className="py-1 px-1 text-dark fw-bold text-center text-nowrap" style={{ width: "108px", backgroundColor: "#cbe5ff" }}>Alış İşçilik</th>
+                  <th className="py-1 px-1 text-dark fw-bold text-center text-nowrap" style={{ width: "96px", backgroundColor: "#cbe5ff" }}>Satış Milyem</th>
+                  <th className="py-1 px-1 text-dark fw-bold text-center text-nowrap" style={{ width: "108px", backgroundColor: "#cbe5ff" }}>Satış İşçilik</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sarrafUrunler
+                  .filter((u) => {
+                    const q = milyemSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (u.kod || "").toLowerCase().includes(q) || (u.ad || "").toLowerCase().includes(q);
+                  })
+                  .map((u) => {
+                    const row = milyemAyarMap[u.paraId] || {
+                      kod: u.kod || "",
+                      alisMilyem: "",
+                      alisIscilikMilyem: "",
+                      satisMilyem: "",
+                      satisIscilikMilyem: "",
+                    };
+                    const updateCell = (field: "alisMilyem" | "alisIscilikMilyem" | "satisMilyem" | "satisIscilikMilyem", raw: string) => {
+                      const clean = raw.replace(/[^0-9.,]/g, "").replace(".", ",");
+                      setMilyemAyarMap((prev) => ({
+                        ...prev,
+                        [u.paraId]: {
+                          kod: u.kod || "",
+                          alisMilyem: prev[u.paraId]?.alisMilyem ?? "",
+                          alisIscilikMilyem: prev[u.paraId]?.alisIscilikMilyem ?? "",
+                          satisMilyem: prev[u.paraId]?.satisMilyem ?? "",
+                          satisIscilikMilyem: prev[u.paraId]?.satisIscilikMilyem ?? "",
+                          [field]: clean,
+                        },
+                      }));
+                    };
+                    return (
+                      <tr key={u.paraId}>
+                        <td className="py-1 px-2 fw-bold font-monospace text-dark">{u.kod}</td>
+                        <td className="py-1 px-2 text-dark text-truncate" style={{ maxWidth: "220px" }} title={u.ad}>{u.ad}</td>
+                        <td className="py-1 px-1.5">
+                          <Form.Control
+                            size="sm"
+                            inputMode="decimal"
+                            placeholder="0"
+                            value={row.alisMilyem}
+                            onChange={(e) => updateCell("alisMilyem", e.target.value)}
+                            className="text-end font-monospace py-0 px-1.5"
+                            style={{ height: "26px", fontSize: "12px" }}
+                          />
+                        </td>
+                        <td className="py-1 px-1.5">
+                          <Form.Control
+                            size="sm"
+                            inputMode="decimal"
+                            placeholder="0"
+                            value={row.alisIscilikMilyem}
+                            onChange={(e) => updateCell("alisIscilikMilyem", e.target.value)}
+                            className="text-end font-monospace py-0 px-1.5"
+                            style={{ height: "26px", fontSize: "12px" }}
+                          />
+                        </td>
+                        <td className="py-1 px-1.5">
+                          <Form.Control
+                            size="sm"
+                            inputMode="decimal"
+                            placeholder="0"
+                            value={row.satisMilyem}
+                            onChange={(e) => updateCell("satisMilyem", e.target.value)}
+                            className="text-end font-monospace py-0 px-1.5"
+                            style={{ height: "26px", fontSize: "12px" }}
+                          />
+                        </td>
+                        <td className="py-1 px-1.5">
+                          <Form.Control
+                            size="sm"
+                            inputMode="decimal"
+                            placeholder="0"
+                            value={row.satisIscilikMilyem}
+                            onChange={(e) => updateCell("satisIscilikMilyem", e.target.value)}
+                            className="text-end font-monospace py-0 px-1.5"
+                            style={{ height: "26px", fontSize: "12px" }}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+          </div>
+        </Card.Body>
       </Card>
 
       {/* Oklu Dürbün - Arama & Seçim Modalı */}

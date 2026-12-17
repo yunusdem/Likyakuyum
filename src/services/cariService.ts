@@ -1,5 +1,14 @@
 import { apiClient } from "./apiClient";
 
+export interface CariUrunMilyemItem {
+  paraId: number;
+  kod: string;
+  alisMilyem?: string | number | null;
+  alisIscilikMilyem?: string | number | null;
+  satisMilyem?: string | number | null;
+  satisIscilikMilyem?: string | number | null;
+}
+
 export interface CariKartItem {
   id: number;
   kod: string;
@@ -56,6 +65,9 @@ export interface CariKartItem {
   eFaturaPostaKutusu: string | null;
   eIrsaliyePostaKutusu: string | null;
   islemGostermeGunSayisi?: number | null;
+  milyem?: number | null;
+  iscilikMilyem?: number | null;
+  milyemAyarlari?: CariUrunMilyemItem[] | null;
   kimlikDegistirmeNedeni?: string | null;
   kimlikBelgeData?: string | null;
   kimlikBelgeMime?: string | null;
@@ -138,6 +150,9 @@ export interface CariKartFormData {
   eFaturaPostaKutusu: string | null;
   eIrsaliyePostaKutusu: string | null;
   islemGostermeGunSayisi?: number | null;
+  milyem?: number | null;
+  iscilikMilyem?: number | null;
+  milyemAyarlari?: CariUrunMilyemItem[] | null;
   kimlikDegistirmeNedeni?: string | null;
   kimlikBelgeData?: string | null;
   kimlikBelgeMime?: string | null;
