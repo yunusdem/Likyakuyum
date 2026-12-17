@@ -8,7 +8,7 @@
 
 import { ticariFisHesapla, yuvarla2, type IskontoTuru } from "../ticari/ticariHesap.js";
 import { hesapla, type UblFaturaSatiri } from "../ice/ubl/invoiceBuilder.js";
-import { iscilikSizSatir, kuyumSatirAdi, kuyumUblSatirlari, sarrafKuyumCoz, yalnizYazisi } from "../kuyumFatura.js";
+import { fiyatOndaligi, iscilikSizSatir, kuyumSatirAdi, kuyumSatirGrubu, kuyumUblSatirlari, sarrafKuyumCoz, yalnizYazisi } from "../kuyumFatura.js";
 import { kuyumFaturaTipi, kuyumKodAdi } from "../kuyumKodlari.js";
 import { isKiymetliMadenIslem, isKiymetliMadenXmlKodu } from "./kiymetliMaden.js";
 
@@ -376,7 +376,8 @@ function saatYaz(v: unknown): string {
  * kurulamazsa (eksik / tutarsız satır) satırlar fişteki tutarla düz yazılır; çıktı hiçbir zaman durmaz.
  */
 const miktarTr = (n: number) => Number(n || 0).toLocaleString("tr-TR", { maximumFractionDigits: 3 });
-const fiyatTr = (n: number) => Number(n || 0).toLocaleString("tr-TR", { maximumFractionDigits: 2 });
+// Kuyum satırının fiyatı e-Belge'deki gibi ondalıklı olabilir (37,07 gr × 5.611,4108; birimFiyatCoz): en az 2, en çok fiyatın kendi ondalığı ("10.050,20 TL")
+const fiyatTr = (n: number, hane = 2) => Number(n || 0).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: Math.max(2, Math.min(8, hane)) });
 const oranTr = (n: number) => Number(n || 0).toLocaleString("tr-TR", { maximumFractionDigits: 2 });
 const BIRIM_ADI: Record<string, string> = { GRM: "Gram", C62: "Adet", KGM: "Kg" };
 
@@ -384,16 +385,18 @@ export function sarrafFaturaGorunumu(g: Pick<SarrafFisGirdisi, "tip" | "satirlar
   const satim = Number(g.tip) === 1;
   const ham = (Array.isArray(g.satirlar) ? g.satirlar : [])
     .filter((l) => sayiOku(l.tutar) > 0)
-    .map((l) => ({ URUN_ADI: yazi(l.urunAdi) || yazi(l.urunKodu), URUN_TIPI: sayiOku(l.urunTipi), MIKTAR: sayiOku(l.miktar), ADET: sayiOku(l.adet),
+    .map((l) => ({ URUN_ADI: yazi(l.urunAdi) || yazi(l.urunKodu), URUN_KODU: yazi(l.urunKodu), URUN_TIPI: sayiOku(l.urunTipi), SATIR_URUN_TIPI: sayiOku(l.urunTipi),
+      MIKTAR: sayiOku(l.miktar), ADET: sayiOku(l.adet),
       TUTAR: sayiOku(l.tutar), MILYEM: sayiOku(l.milyem), ISCILIK_TUTARI: satim ? sayiOku(l.iscilikTutari) : 0 }));
   const duz = (h: (typeof ham)[number]) => {
-    const gramli = h.MIKTAR > 0;
+    // Faturadaki gibi: ziynet adetle, altın / gümüş gramla (kuyumSatirGrubu)
+    const gramli = kuyumSatirGrubu(h) !== "ziynet" && h.MIKTAR > 0;
     const ad = gramli ? kuyumSatirAdi({ ad: h.URUN_ADI, milyem: h.MILYEM, urunTipi: h.URUN_TIPI }) : h.URUN_ADI || "Ürün";
-    const miktar = gramli ? h.MIKTAR : h.ADET || 1;
-    // Alış: gider pusulasındaki gibi gram × (tutar ÷ gram, 6 hane); satış: faturadaki gibi (2 haneli fiyat tutmazsa 1 adet)
-    if (!satim) return { ad, miktar, birimKodu: gramli ? "GRM" : "C62", birimFiyat: Math.round((h.TUTAR / miktar) * 1e6) / 1e6, kdvOrani: 0 } as UblFaturaSatiri;
+    const miktar = gramli ? h.MIKTAR : h.ADET || h.MIKTAR || 1;
+    // Satış faturası ve alış gider pusulası gibi: miktar × tutarı kuruşu kuruşuna tutturan ondalıklı fiyat (birimFiyatCoz)
     const a = iscilikSizSatir({ ad, miktar, birimKodu: gramli ? "GRM" : "C62", birimFiyat: 0 }, h.TUTAR);
-    return { ad: a.ad, miktar: a.miktar, birimKodu: a.birimKodu, birimFiyat: a.birimFiyat, kdvOrani: 0 } as UblFaturaSatiri;
+    const hane = fiyatOndaligi(a.birimFiyat);
+    return { ad: a.ad, miktar: a.miktar, birimKodu: a.birimKodu, birimFiyat: a.birimFiyat, kdvOrani: 0, ...(hane > 2 ? { birimFiyatOndalik: hane } : {}) } as UblFaturaSatiri;
   };
   let ubl: UblFaturaSatiri[];
   try {
@@ -406,7 +409,7 @@ export function sarrafFaturaGorunumu(g: Pick<SarrafFisGirdisi, "tip" | "satirlar
   return {
     faturaSatirlari: ubl.map((s, i) => ({
       sira: i + 1, ad: s.ad, miktarYazi: miktarTr(s.miktar), birim: BIRIM_ADI[s.birimKodu || "C62"] || s.birimKodu || "Adet",
-      fiyatYazi: `${fiyatTr(s.birimFiyat)} TL`, kdvOraniYazi: `%${tr(s.kdvOrani)}`, kdvTutariYazi: tl(oz.satirlar[i].kdvTutari), tutarYazi: tl(oz.satirlar[i].matrah),
+      fiyatYazi: `${fiyatTr(s.birimFiyat, s.birimFiyatOndalik)} TL`, kdvOraniYazi: `%${tr(s.kdvOrani)}`, kdvTutariYazi: tl(oz.satirlar[i].kdvTutari), tutarYazi: tl(oz.satirlar[i].matrah),
       // Belge Tasarımı'nda hesaplı kolon için sayısal hâlleri
       miktar: s.miktar, fiyat: s.birimFiyat, kdvOrani: s.kdvOrani, kdvTutari: oz.satirlar[i].kdvTutari, tutar: oz.satirlar[i].matrah,
     })),

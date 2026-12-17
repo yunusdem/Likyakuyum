@@ -552,8 +552,10 @@ test("sarraf alışı: 0003 %0, satır adı kuyum biçiminde, fiş no not, topla
   assert.equal(g.satirlar[0].ad, "22 AYAR BİLEZİK (Milyem 916, Has 11,450 gr)");
   assert.equal(g.satirlar[0].birimKodu, "GRM");
   assert.equal(g.satirlar[0].miktar, 12.5);
-  assert.equal(g.satirlar[1].ad, "ÇEYREK ALTIN (3,5 gr; Milyem 916, Has 3,206 gr)");
+  // Ziynet grubu adetle gider, ada gram yazılmaz (17.12.2026: ekran ziynette adedi MIKTAR'a da yazar)
+  assert.equal(g.satirlar[1].ad, "ÇEYREK ALTIN (Milyem 916, Has 3,206 gr)");
   assert.equal(g.satirlar[1].birimKodu, "C62");
+  assert.equal(g.satirlar[1].miktar, 2);
   assert.ok(g.satirlar.every((s) => s.vergiOrani === 0));
   const { ozet } = buildGiderPusulasiXml({ ...g, gonderici: temelGirdi().gonderici });
   assert.equal(ozet.odenecekTutar, 46000);

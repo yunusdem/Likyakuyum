@@ -2,7 +2,7 @@ import { ApiError } from "../utils/ApiError.js";
 import { GiderPusulasiGirdi } from "./ice/ubl/giderPusulasiBuilder.js";
 import { UblFaturaGirdi, hesapla } from "./ice/ubl/invoiceBuilder.js";
 import { BELGE_NO_BICIMI, NIHAI_TUKETICI, PerakendeBaslik, PerakendeSatir, aliciTarafi, perakendeGiderGirdisi } from "./ebelgePerakende.js";
-import { faturaTipiKodlardan, kuyumNotlari, kuyumUblSatirlari, sarrafKuyumCoz } from "./kuyumFatura.js";
+import { birimFiyatCoz, faturaTipiKodlardan, fiyatOndaligi, kuyumNotlari, kuyumSatirGrubu, kuyumUblSatirlari, sarrafKuyumCoz } from "./kuyumFatura.js";
 
 /**
  * Sarraf fişi (TODVZ_SARRAF_FISI) → e-Belge girdisi. Saf dönüşüm; veritabanına ve ICE'ye dokunmaz.
@@ -73,6 +73,9 @@ export interface SarrafSatir {
   HAS_GRAM?: number | null;
   /** TODVZ_PARA.URUN_TIPI: 0 para, 1 altın, 2 gümüş, 3 ziynet (gümüşte özel matrah 808) */
   URUN_TIPI?: number | null;
+  /** TODVZ_PARA.KOD ve fiş satırının tipi (TODVZ_SARRAF_FISI_SATIRI.URUN_TIPI): faturada ziynet adet, altın gram (kuyumSatirGrubu) */
+  URUN_KODU?: string | null;
+  SATIR_URUN_TIPI?: number | null;
   /** İşçilik (TL) sütunu (göç 021); faturada işçilik satırı bundan (EF35) */
   ISCILIK_TUTARI?: number | null;
 }
@@ -110,13 +113,34 @@ export const sarrafSatirKdvleri = (b: Pick<SarrafBaslik, "KDV" | "KDV_ORANI">, s
 };
 
 /**
- * Satırın faturadaki miktarı ve birimi: adetli satır adet (C62), değilse gram (GRM). Birim fiyat kuruşla tam
- * bölünmüyorsa (ör. 100 TL / 3 adet) miktar 1 alınır, adet / gram ürün adına yazılır; toplam fişle birebir kalır.
+ * Kuyum satırının belgedeki miktarı ve birimi (17.12.2026): ziynet grubu adetle (C62; ekran ziynette adedi MIKTAR'a da yazar),
+ * altın / gümüş grubu gramla (GRM). Grup satırın / ürünün tipinden (kuyumSatirGrubu). Kuyum dışı satırda (döviz vb.) null.
  */
-export const sarrafSatirMiktari = (s: SarrafSatir, tutar: number): { ad: string; miktar: number; birim: string } => {
+export const sarrafKuyumBirimi = (s: SarrafSatir): { miktar: number; birim: "GRM" | "C62" } | null => {
+  const grup = kuyumSatirGrubu(s);
+  if (grup !== "ziynet" && grup !== "altin" && grup !== "gumus") return null;
+  const adet = sayi(s.ADET), gram = sayi(s.MIKTAR);
+  if (grup !== "ziynet" && gram > 0) return { miktar: gram, birim: "GRM" };
+  return { miktar: adet > 0 ? adet : gram, birim: "C62" };
+};
+
+/**
+ * Satırın gider pusulasındaki miktarı, birimi ve birim fiyatı. Kuyum satırı sarrafKuyumBirimi ile (ziynet adet, altın gram); fiyat
+ * miktar × fiyat = tutar (kuruşu kuruşuna) verecek kadar ondalıkla (2–8, birimFiyatCoz). Kuyum dışı satır: adetli satır adet, değilse
+ * gram. Fiyat yine de bulunamazsa (1 tondan büyük miktar ya da kuyum dışı satırda 2 haneyle bölünmeyen tutar) miktar 1 alınır,
+ * adet / gram ürün adına yazılır; toplam fişle birebir kalır.
+ */
+export const sarrafSatirMiktari = (s: SarrafSatir, tutar: number): { ad: string; miktar: number; birim: string; birimFiyat?: number; ondalik?: number } => {
   const ad = temiz(s.URUN_ADI) || "Ürün";
   const adet = sayi(s.ADET);
   const gram = sayi(s.MIKTAR);
+  const kuyum = sarrafKuyumBirimi(s);
+  if (kuyum && kuyum.miktar > 0) {
+    const bf = birimFiyatCoz(kuyum.miktar, tutar);
+    if (bf !== null) return { ad, miktar: kuyum.miktar, birim: kuyum.birim, birimFiyat: bf, ondalik: fiyatOndaligi(bf) };
+    const ek = `${kuyum.miktar.toLocaleString("tr-TR", { maximumFractionDigits: 3 })} ${kuyum.birim === "GRM" ? "gr" : "adet"}`;
+    return { ad: `${ad} (${ek})`, miktar: 1, birim: "C62" };
+  }
   const gramYazi = gram > 0 ? `${gram.toLocaleString("tr-TR", { maximumFractionDigits: 3 })} gr` : "";
   const aday = adet > 0 ? { ad: gramYazi ? `${ad} (${gramYazi})` : ad, miktar: adet, birim: "C62" }
     : gram > 0 ? { ad, miktar: gram, birim: Number(s.URUN_BIRIM) === 1 ? "GRM" : "C62" }
@@ -169,6 +193,7 @@ export const sarrafPerakendeBicimi = (kaynak: { baslik: SarrafBaslik; satirlar: 
         MIKTAR: m.miktar,
         BIRIM: m.birim,
         TUTAR: matrah,
+        ...(m.birimFiyat !== undefined ? { KESIN_BIRIM_FIYAT: m.birimFiyat, KESIN_FIYAT_ONDALIK: m.ondalik } : {}),
         // Fişte KDV varsa tüm satırlar aynı oranla, KDV'si işçilikten (tam matrahtan küçük) → özel matrah 805
         KDV_ORANI: kdvVar ? sayi(b.KDV_ORANI) : 0,
         KDV_TUTARI: kdv,
@@ -281,7 +306,8 @@ export function sarrafGiderGirdisi(
 }
 
 /**
- * Sarraf satışının e-İrsaliye ekranına gelen bilgileri: alıcı ve mallar. İrsaliyede tutar yoktur: adetli satır adet, değilse gram.
+ * Sarraf satışının e-İrsaliye ekranına gelen bilgileri: alıcı ve mallar. İrsaliyede tutar yoktur: faturadaki gibi ziynet grubu
+ * adet, altın / gümüş grubu gram (sarrafKuyumBirimi); kuyum dışı satırda adetli satır adet, değilse gram.
  * Sevk tarihi / saati, plaka ve şoför fişte bulunmaz; ekranda girilir.
  */
 export const sarrafIrsaliyeBilgisi = (kaynak: { baslik: SarrafBaslik; satirlar: SarrafSatir[] }) => {
@@ -297,6 +323,8 @@ export const sarrafIrsaliyeBilgisi = (kaynak: { baslik: SarrafBaslik; satirlar: 
     satirlar: kaynak.satirlar
       .map((s) => {
         const ad = temiz(s.URUN_ADI) || "Ürün";
+        const kuyum = sarrafKuyumBirimi(s);
+        if (kuyum) return { ad, miktar: kuyum.miktar, birimKodu: kuyum.birim };
         const adet = sayi(s.ADET), gram = sayi(s.MIKTAR);
         const gramYazi = gram > 0 ? ` (${gram.toLocaleString("tr-TR", { maximumFractionDigits: 3 })} gr)` : "";
         return adet > 0 ? { ad: `${ad}${gramYazi}`, miktar: adet, birimKodu: "C62" } : { ad, miktar: gram, birimKodu: Number(s.URUN_BIRIM) === 1 ? "GRM" : "C62" };

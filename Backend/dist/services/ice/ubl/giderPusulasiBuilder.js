@@ -76,6 +76,11 @@ export const kesintiMi = (vergiKodu) => KESINTI_VERGI_KODLARI.has((vergiKodu || 
    Yardımcılar
    ========================================================================== */
 const tutar = (n) => (Math.round(n * 100) / 100).toFixed(2);
+/** Birim fiyat: 2 hane; satır `birimFiyatOndalik` (3–8) verdiyse o kadar ondalık */
+const birimFiyatYazi = (satir) => {
+    const hane = Math.floor(Number(satir.birimFiyatOndalik) || 0);
+    return hane > 2 ? Number(satir.birimFiyat).toFixed(Math.min(8, hane)) : tutar(satir.birimFiyat);
+};
 const miktarStr = (n) => String(Math.round(n * 100000) / 100000);
 const yuvarla = (n) => Math.round(n * 100) / 100;
 const bugun = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Istanbul" });
@@ -362,7 +367,7 @@ const satirXml = (satir, hesap, paraBirimi, vergiKodu) => `<cac:InvoiceLine>` +
     etiket("cbc:Description", satir.aciklama) +
     `<cbc:Name>${escapeXml(satir.ad)}</cbc:Name>` +
     `</cac:Item>` +
-    `<cac:Price><cbc:PriceAmount currencyID="${paraBirimi}">${tutar(satir.birimFiyat)}</cbc:PriceAmount></cac:Price>` +
+    `<cac:Price><cbc:PriceAmount currencyID="${paraBirimi}">${birimFiyatYazi(satir)}</cbc:PriceAmount></cac:Price>` +
     `</cac:InvoiceLine>`;
 export const buildGiderPusulasiXml = (girdi) => {
     dogrulaGiderPusulasi(girdi);

@@ -74,6 +74,11 @@ export interface GiderPusulasiSatiri {
   miktar: number;
   birimKodu?: string;
   birimFiyat: number;
+  /**
+   * `PriceAmount` kaç ondalıkla yazılır (3–8). Verilmezse 2. Kuyum alışı (ebelgeSarraf.ts sarrafSatirMiktari): gram × fiyat satır
+   * tutarını kuruşu kuruşuna versin diye (37,07 gr × 5.611,4108 = 208.015,00); fatura satırındaki aynı alan gibi.
+   */
+  birimFiyatOndalik?: number;
   /** Stopaj / vergi oranı, yüzde. 0 verilebilir. */
   vergiOrani: number;
 }
@@ -162,6 +167,11 @@ export const kesintiMi = (vergiKodu?: string): boolean => KESINTI_VERGI_KODLARI.
    ========================================================================== */
 
 const tutar = (n: number): string => (Math.round(n * 100) / 100).toFixed(2);
+/** Birim fiyat: 2 hane; satır `birimFiyatOndalik` (3–8) verdiyse o kadar ondalık */
+const birimFiyatYazi = (satir: Pick<GiderPusulasiSatiri, "birimFiyat" | "birimFiyatOndalik">): string => {
+  const hane = Math.floor(Number(satir.birimFiyatOndalik) || 0);
+  return hane > 2 ? Number(satir.birimFiyat).toFixed(Math.min(8, hane)) : tutar(satir.birimFiyat);
+};
 const miktarStr = (n: number): string => String(Math.round(n * 100000) / 100000);
 const yuvarla = (n: number): number => Math.round(n * 100) / 100;
 
@@ -515,7 +525,7 @@ const satirXml = (
   etiket("cbc:Description", satir.aciklama) +
   `<cbc:Name>${escapeXml(satir.ad)}</cbc:Name>` +
   `</cac:Item>` +
-  `<cac:Price><cbc:PriceAmount currencyID="${paraBirimi}">${tutar(satir.birimFiyat)}</cbc:PriceAmount></cac:Price>` +
+  `<cac:Price><cbc:PriceAmount currencyID="${paraBirimi}">${birimFiyatYazi(satir)}</cbc:PriceAmount></cac:Price>` +
   `</cac:InvoiceLine>`;
 
 /* ==========================================================================

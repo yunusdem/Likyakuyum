@@ -74,6 +74,11 @@ export const ozelMatrahKoduMu = (kod) => /^8(0[1-9]|1[0-2])$/.test(String(kod ??
    ========================================================================== */
 /** Para alanları için 2 haneli, nokta ayraçlı biçim (UBL zorunluluğu) */
 const tutar = (n) => (Math.round(n * 100) / 100).toFixed(2);
+/** Birim fiyat: 2 hane; satır `birimFiyatOndalik` (3–8) verdiyse o kadar ondalık (kuyum satırı, kuruşu kuruşuna satır tutarı) */
+const birimFiyatYazi = (satir) => {
+    const hane = Math.floor(Number(satir.birimFiyatOndalik) || 0);
+    return hane > 2 ? Number(satir.birimFiyat).toFixed(Math.min(8, hane)) : tutar(satir.birimFiyat);
+};
 /** Miktar alanları daha hassas olabilir */
 const miktar = (n) => String(Math.round(n * 100000) / 100000);
 const bugun = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Istanbul" });
@@ -663,7 +668,7 @@ const invoiceLineXml = (satir, hesap, paraBirimi) => `<cac:InvoiceLine>` +
         ? `<cac:SellersItemIdentification><cbc:ID>${escapeXml(satir.hizmetKodu.trim())}</cbc:ID></cac:SellersItemIdentification>`
         : "") +
     `</cac:Item>` +
-    `<cac:Price><cbc:PriceAmount currencyID="${paraBirimi}">${tutar(satir.birimFiyat)}</cbc:PriceAmount></cac:Price>` +
+    `<cac:Price><cbc:PriceAmount currencyID="${paraBirimi}">${birimFiyatYazi(satir)}</cbc:PriceAmount></cac:Price>` +
     `</cac:InvoiceLine>`;
 export const buildInvoiceXml = (girdi) => {
     dogrulaGirdi(girdi);

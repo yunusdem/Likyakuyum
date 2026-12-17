@@ -6,11 +6,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  birimFiyatCoz,
   ebankaGiderGirdisi,
   ebankaSatisGirdisi,
+  fiyatOndaligi,
   iscilikCoz,
   iscilikSizSatir,
   kuyumSatirAdi,
+  kuyumSatirGrubu,
   kuyumSatisCoz,
   kuyumUblSatirlari,
   sarrafKuyumCoz,
@@ -18,7 +21,8 @@ import {
 } from "../src/services/kuyumFatura.js";
 import { buildInvoiceXml, hesapla, UblTaraf } from "../src/services/ice/ubl/invoiceBuilder.js";
 import { buildGiderPusulasiXml, hesaplaGiderPusulasi } from "../src/services/ice/ubl/giderPusulasiBuilder.js";
-import { sarrafFaturaGirdisi, sarrafSatirKdvleri } from "../src/services/ebelgeSarraf.js";
+import { sarrafFaturaGirdisi, sarrafGiderGirdisi, sarrafIrsaliyeBilgisi, sarrafSatirKdvleri } from "../src/services/ebelgeSarraf.js";
+import { sarrafFaturaGorunumu } from "../src/services/belge/fisCiktiVeri.js";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const gonderici: UblTaraf = { vknTckn: "1234567890", unvan: "DENEME KUYUMCULUK", il: "KAHRAMANMARAŞ", ilce: "DULKADİROĞLU", vergiDairesi: "AKSU" };
@@ -101,7 +105,7 @@ test("Birden çok altın satırı + tek işçilik satırı", () => {
   );
   const satirlar = kuyumUblSatirlari(c);
   assert.equal(satirlar.length, 4);
-  assert.equal(satirlar[3].ad, "işçilik");
+  assert.equal(satirlar[3].ad, "22 ayar, 14 ayar, Çeyrek işçilik"); // M27: işçilik satırı ürünle adlanır
   assert.equal(hesapla(satirlar).odenecekTutar, 100000);
 });
 
@@ -114,11 +118,11 @@ test("Ayar adı: ürün adı, has oranı, milyem; gümüş kendi adıyla", () =>
   assert.equal(kuyumSatirAdi({ ad: "ÖZEL ÜRÜN", milyem: 0.95 }), "ÖZEL ÜRÜN");
 });
 
-test("İşçiliksiz satır: 2 haneli fiyat tutmazsa 1 adet, gram ada yazılır", () => {
+test("İşçiliksiz satır: gram aynen kalır; 2 haneli fiyat tutmazsa fiyat ondalıklı (17.12.2026, eskiden 1 adet)", () => {
   const tam = iscilikSizSatir({ ad: "22 ayar altın", miktar: 3.9, birimKodu: "GRM", birimFiyat: 0 }, 22253.4);
   assert.deepEqual([tam.miktar, tam.birimKodu, tam.birimFiyat, tam.tutar], [3.9, "GRM", 5706, 22253.4]);
   const kesirli = iscilikSizSatir({ ad: "22 ayar altın", miktar: 3.9, birimKodu: "GRM", birimFiyat: 0 }, 22253.41);
-  assert.deepEqual([kesirli.ad, kesirli.miktar, kesirli.birimKodu, kesirli.tutar], ["22 ayar altın (3,9 gr)", 1, "C62", 22253.41]);
+  assert.deepEqual([kesirli.ad, kesirli.miktar, kesirli.birimKodu, kesirli.birimFiyat, kesirli.tutar], ["22 ayar altın", 3.9, "GRM", 5706.003, 22253.41]);
 });
 
 test("Yazıyla tutar: Kütükçü örneği", () => {
@@ -164,7 +168,7 @@ test("e-Banka gider pusulası: işçiliksiz tek satır / işçilikli iki satır,
   assert.equal(hesaplaGiderPusulasi(tek.satirlar, "0003").odenecekTutar, 1500);
   const iki = ebankaGiderGirdisi({ altin: { ad: "22 Ayar Altın", miktar: 0.25, birimKodu: "GRM", birimFiyat: 5746.03 }, iscilik: 63.49 }, 1500, ortak);
   assert.equal(iki.satirlar.length, 2);
-  assert.equal(iki.satirlar[1].ad, "İŞÇİLİK");
+  assert.equal(iki.satirlar[1].ad, "22 AYAR İŞÇİLİK"); // M27
   assert.equal(hesaplaGiderPusulasi(iki.satirlar, "0003").odenecekTutar, 1500);
   const { ozet } = buildGiderPusulasiXml({ ...iki, gonderici });
   assert.equal(ozet.odenecekTutar, 1500);
@@ -181,7 +185,7 @@ test("Sarraf satış fişi (EF16): KDV'li fiş → altın satırları + tek iş�
   const baslik = { SARRAF_FISI_ID: 1, TIP: 1, BELGE_TURU: 1, TARIH: "2026-10-31T10:00:00Z", UNVAN: "ALİM CAN KAPTANOĞLU", VERGI_KIMLIK_NO: "39685429264", IL_ADI: "KAHRAMANMARAŞ", ILCE_ADI: "ONİKİŞUBAT", KDV_ORANI: 20, KDV: 500 };
   const satirlar = [
     { SATIR_NO: 1, URUN_ADI: "22 AYAR BİLEZİK", URUN_BIRIM: 1, MIKTAR: 12.5, ADET: 1, ISCILIK_HAS_GRAM: 0.4, TUTAR: 72632.29, MILYEM: 0.916, PARA_HAS_ORANI: 0.916, URUN_TIPI: 1 },
-    { SATIR_NO: 2, URUN_ADI: "ÇEYREK ALTIN", URUN_BIRIM: 0, MIKTAR: 0, ADET: 2, ISCILIK_HAS_GRAM: 0, TUTAR: 19000, MILYEM: 0, PARA_HAS_ORANI: 0, URUN_TIPI: 3 },
+    { SATIR_NO: 2, URUN_ADI: "ÇEYREK ALTIN", URUN_BIRIM: 0, MIKTAR: 2, ADET: 2, ISCILIK_HAS_GRAM: 0, TUTAR: 19000, MILYEM: 0, PARA_HAS_ORANI: 0, URUN_TIPI: 3 },
   ];
   const kdvler = sarrafSatirKdvleri(baslik, satirlar);
   const c = sarrafKuyumCoz(satirlar, kdvler, 20);
@@ -262,7 +266,7 @@ test("İşçilik (TL) sütunu (EF35): fişte KDV oranı yokken işçilik satır�
   const satir = { SATIR_NO: 1, URUN_ADI: "22 AYAR BİLEZİK", URUN_BIRIM: 1, MIKTAR: 3.9, ADET: 1, ISCILIK_HAS_GRAM: 0, TUTAR: 22669.32, MILYEM: 0.916, PARA_HAS_ORANI: 0.916, URUN_TIPI: 1, ISCILIK_TUTARI: 346.6 };
   const g = sarrafFaturaGirdisi({ baslik, satirlar: [satir] }, "KKF2026000000275");
   assert.equal(g.faturaTipi, "OZELMATRAH");
-  assert.deepEqual(g.satirlar.map((s) => [s.ad, s.miktar, s.birimFiyat, s.kdvOrani, s.istisnaKodu || ""]), [["22 ayar altın", 3.9, 5706, 0, "805"], ["işçilik", 1, 346.6, 20, ""]]);
+  assert.deepEqual(g.satirlar.map((s) => [s.ad, s.miktar, s.birimFiyat, s.kdvOrani, s.istisnaKodu || ""]), [["22 ayar altın", 3.9, 5706, 0, "805"], ["22 ayar işçilik", 1, 346.6, 20, ""]]);
   const { ozet } = buildInvoiceXml({ ...g, gonderici });
   assert.deepEqual([ozet.kdvToplam, ozet.odenecekTutar], [69.32, 22669.32]);
   // Fişte oran varsa o oranla (eski fiş) — işçilik yine sütundan
@@ -272,6 +276,307 @@ test("İşçilik (TL) sütunu (EF35): fişte KDV oranı yokken işçilik satır�
   // Sütun boş, KDV yok → tek altın satırı; iki satırdan biri dolu → tek işçilik satırında toplanır
   assert.equal(sarrafFaturaGirdisi({ baslik, satirlar: [{ ...satir, ISCILIK_TUTARI: 0, TUTAR: 22253.4 }] }, "KKF2026000000277").satirlar.length, 1);
   const iki = sarrafFaturaGirdisi({ baslik, satirlar: [satir, { ...satir, SATIR_NO: 2, ISCILIK_TUTARI: 0, TUTAR: 11412 , MIKTAR: 2 }] }, "KKF2026000000278");
-  assert.deepEqual([iki.satirlar.length, iki.satirlar[2].ad], [3, "işçilik"]);
+  assert.deepEqual([iki.satirlar.length, iki.satirlar[2].ad], [3, "22 ayar işçilik"]);
   assert.equal(buildInvoiceXml({ ...iki, gonderici }).ozet.odenecekTutar, 34081.32);
+});
+
+/* ==========================================================================
+   Ondalıklı birim fiyat (17.12.2026): gram faturada aynen, işçilik fişte yazıldığı gibi, birim fiyat tutarı tam verecek kadar
+   ondalıklı. Sağlama: XML'deki miktar × fiyat yazıları bu testin kendi tam sayı çarpımıyla (kayan nokta yok) yeniden hesaplanır.
+   ========================================================================== */
+
+/** Bağımsız sağlama: "37.07" × "5611.4108" → kuruş (yarım yukarı), BigInt ile */
+const sagKurus = (miktarYazi: string, fiyatYazi: string): bigint => {
+  const parca = (s: string) => {
+    assert.match(s, /^\d+(\.\d+)?$/, `sayı yazısı bozuk: ${s}`);
+    const [t, k = ""] = s.split(".");
+    return { n: BigInt(t + k), h: k.length };
+  };
+  const a = parca(miktarYazi), b = parca(fiyatYazi);
+  let n = a.n * b.n;
+  let h = a.h + b.h;
+  while (h < 2) { n *= 10n; h++; }
+  const bol = 10n ** BigInt(h - 2);
+  return (n + bol / 2n) / bol;
+};
+const kurusYazi = (s: string): bigint => sagKurus(s, "1");
+
+/** Faturanın XML satırları: miktar, birim, fiyat ve tutar yazıları */
+const xmlSatirlari = (xml: string) =>
+  [...xml.matchAll(/<cac:InvoiceLine>([\s\S]*?)<\/cac:InvoiceLine>/g)].map((m) => {
+    const s = m[1];
+    const q = /<cbc:InvoicedQuantity unitCode="([^"]+)">([^<]+)</.exec(s)!;
+    return {
+      birim: q[1],
+      miktar: q[2],
+      tutar: /<cbc:LineExtensionAmount[^>]*>([^<]+)</.exec(s)![1],
+      fiyat: /<cbc:PriceAmount[^>]*>([^<]+)</.exec(s)![1],
+      ad: /<cbc:Name>([^<]*)</.exec(s)![1],
+    };
+  });
+
+/** Bir faturanın sağlaması: her satırda miktar × fiyat = satır tutarı (tam ondalık), satırların toplamı + KDV = beklenen toplam */
+const faturaSaglamasi = (xml: string, beklenenToplam: number, etiket: string) => {
+  const satirlar = xmlSatirlari(xml);
+  assert.ok(satirlar.length > 0, etiket);
+  let toplam = 0n;
+  for (const s of satirlar) {
+    assert.ok((s.fiyat.split(".")[1] || "").length <= 8, `${etiket}: fiyat en çok 8 ondalık (${s.fiyat})`);
+    assert.equal(sagKurus(s.miktar, s.fiyat), kurusYazi(s.tutar), `${etiket}: ${s.ad} ${s.miktar} ${s.birim} × ${s.fiyat} ≠ ${s.tutar}`);
+    toplam += kurusYazi(s.tutar);
+  }
+  const kdv = /<cac:TaxTotal>\s*<cbc:TaxAmount[^>]*>([^<]+)</.exec(xml)![1];
+  const odenecek = /<cbc:PayableAmount[^>]*>([^<]+)</.exec(xml)![1];
+  assert.equal(toplam + kurusYazi(kdv), BigInt(Math.round(beklenenToplam * 100)), `${etiket}: satırlar + KDV ≠ fiş toplamı`);
+  assert.equal(kurusYazi(odenecek), BigInt(Math.round(beklenenToplam * 100)), `${etiket}: ödenecek ≠ fiş toplamı`);
+  return satirlar;
+};
+
+const fisBaslik = { SARRAF_FISI_ID: 30, TIP: 1, BELGE_TURU: 1, TARIH: "2026-12-15T05:40:00Z", UNVAN: "ÖRNEK KUYUMCULUK LTD. ŞTİ.", VERGI_KIMLIK_NO: "9876543217", IL_ADI: "İSTANBUL", ILCE_ADI: "FATİH", KDV_ORANI: null as number | null, KDV: 0 };
+
+test("Toptan fiş (15.12 sorunu): 24 ayar 37,07 gr / 208.015 TL → 37,07 GRM × 5.611,4108, satır 208.015,00 (eskiden 1 Adet)", () => {
+  const satir = { SATIR_NO: 1, URUN_ADI: "24 AYAR HAS ALTIN", URUN_BIRIM: 1, MIKTAR: 37.07, ADET: 0, ISCILIK_HAS_GRAM: 0, TUTAR: 208015, MILYEM: 0.995, PARA_HAS_ORANI: 0.995, URUN_TIPI: 1 };
+  const g = sarrafFaturaGirdisi({ baslik: fisBaslik, satirlar: [satir] }, "EFA2026000005646");
+  assert.equal(g.faturaTipi, "OZELMATRAH");
+  assert.deepEqual(g.satirlar.map((s) => [s.ad, s.miktar, s.birimKodu, s.birimFiyat, s.birimFiyatOndalik]), [["24 ayar altın", 37.07, "GRM", 5611.4108, 4]]);
+  const { xml, ozet } = buildInvoiceXml({ ...g, gonderici });
+  assert.equal(ozet.odenecekTutar, 208015);
+  assert.match(xml, /<cbc:InvoicedQuantity unitCode="GRM">37\.07<\/cbc:InvoicedQuantity>/);
+  assert.match(xml, /<cbc:PriceAmount currencyID="TRY">5611\.4108<\/cbc:PriceAmount>/);
+  assert.match(xml, /<cbc:LineExtensionAmount currencyID="TRY">208015\.00<\/cbc:LineExtensionAmount>/);
+  assert.doesNotMatch(xml, /37,07 gr\)/);
+  faturaSaglamasi(xml, 208015, "toptan 37,07 gr");
+});
+
+test("Büyük rakamlar, işçiliksiz: 20.000 fiş (0,001 gr – 100 kg, 1 TL – 2 milyar TL) → hep gram, fiyat ≤ 8 hane, kuruşu kuruşuna", () => {
+  let tohumB = 17122026;
+  const r = () => ((tohumB = (tohumB * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const haneSayilari = new Map<number, number>();
+  for (let i = 0; i < 20000; i++) {
+    // Gram: yarısı gerçekçi (0,01 – 5.000 gr), yarısı uç (100 kg'a kadar, 3 ondalık)
+    const gram = i % 2 ? Math.round((0.01 + r() * 5000) * 100) / 100 : Math.round((0.001 + r() * 100000) * 1000) / 1000;
+    // Tutar: gram × 1.000–10.000 TL'lik fiyat ± kuruş gürültüsü; her 7'de biri tamamen rastgele (2 milyara kadar)
+    const tutar = i % 7 === 0 ? r2(1 + r() * 2e9) : r2(gram * (1000 + r() * 9000) + (r() - 0.5));
+    if (!(tutar > 0)) continue;
+    const satir = { SATIR_NO: 1, URUN_ADI: "22 AYAR BİLEZİK", URUN_BIRIM: 1, MIKTAR: gram, ADET: 0, ISCILIK_HAS_GRAM: 0, TUTAR: tutar, MILYEM: 0.916, PARA_HAS_ORANI: 0.916, URUN_TIPI: 1 };
+    const c = sarrafKuyumCoz([satir], [0], 0);
+    const a = c.altinlar[0];
+    assert.deepEqual([a.miktar, a.birimKodu, a.ad, a.tutar], [gram, "GRM", "22 ayar altın", tutar], `${gram} gr / ${tutar}`);
+    const ubl = kuyumUblSatirlari(c);
+    const hane = ubl[0].birimFiyatOndalik ?? 2;
+    haneSayilari.set(hane, (haneSayilari.get(hane) || 0) + 1);
+    assert.equal(hesapla(ubl).odenecekTutar, tutar, `${gram} gr / ${tutar}`);
+    // XML sağlaması her 10 fişte bir (XML kurmak yavaş); görünüm şablonu eklenmeden
+    if (i % 10 === 0) {
+      const g = sarrafFaturaGirdisi({ baslik: fisBaslik, satirlar: [satir] }, "EFA2026000000001");
+      const satirlar = faturaSaglamasi(buildInvoiceXml({ ...g, gorunum: undefined, gonderici }).xml, tutar, `${gram} gr / ${tutar}`);
+      assert.deepEqual([satirlar[0].birim, Number(satirlar[0].miktar)], ["GRM", gram]);
+    }
+  }
+  console.log("  işçiliksiz fiyat ondalığı dağılımı:", Object.fromEntries([...haneSayilari].sort((x, y) => x[0] - y[0])));
+});
+
+test("Büyük rakamlar, İşçilik (TL) sütunu: 5.000 fiş (1–5 satır, 50 kg'a kadar, işçilik 1 milyon TL'ye kadar) → gram ve işçilik fişteki gibi", () => {
+  let tohumC = 1712;
+  const r = () => ((tohumC = (tohumC * 1103515245 + 12345) % 2147483648) / 2147483648);
+  for (let i = 0; i < 5000; i++) {
+    const oran = [20, 20, 20, 10, 1][i % 5];
+    const satirSayisi = 1 + Math.floor(r() * 5);
+    const satirlar = Array.from({ length: satirSayisi }, (_, j) => {
+      const gram = j === 1 && i % 3 === 0 ? 0 : Math.round((0.01 + r() * (i % 4 ? 2000 : 50000)) * 100) / 100;
+      const adet = gram ? 0 : 1 + Math.floor(r() * 40); // ara sıra adetli (çeyrek) satır
+      const altin = r2((gram || adet * 1.75) * (2000 + r() * 8000) + r());
+      const tl = r() < 0.2 ? 0 : r2(r() * (i % 9 === 0 ? 1_000_000 : 5000));
+      const tutar = r2(altin + tl + r2((tl * oran) / 100));
+      return { SATIR_NO: j + 1, URUN_ADI: gram ? "22 AYAR BİLEZİK" : "ÇEYREK ALTIN", URUN_BIRIM: gram ? 1 : 0, MIKTAR: gram || adet, ADET: adet, ISCILIK_HAS_GRAM: 0, TUTAR: tutar, MILYEM: 0.916, PARA_HAS_ORANI: gram ? 0.916 : 0, URUN_TIPI: gram ? 1 : 3, SATIR_URUN_TIPI: gram ? 1 : 3, ISCILIK_TUTARI: tl, _altin: altin };
+    });
+    const tlToplam = r2(satirlar.reduce((t, s) => t + s.ISCILIK_TUTARI, 0));
+    const fisToplam = r2(satirlar.reduce((t, s) => t + s.TUTAR, 0));
+    const etiket = `fiş ${i} (%${oran}, ${satirSayisi} satır, işçilik ${tlToplam}, toplam ${fisToplam})`;
+    const g = sarrafFaturaGirdisi({ baslik: { ...fisBaslik, KDV_ORANI: tlToplam > 0 ? oran : null }, satirlar }, "EFA2026000000002");
+    const altinSatirlari = g.satirlar.filter((s) => s.kdvOrani === 0);
+    // Gram / adet fişteki gibi, birimi doğru
+    assert.deepEqual(altinSatirlari.map((s) => [s.miktar, s.birimKodu]), satirlar.map((s) => (s.URUN_TIPI === 3 ? [s.ADET, "C62"] : [s.MIKTAR, "GRM"])), etiket);
+    // İşçilik satırı = fişteki TL'lerin toplamı (kuruş kaymaz), KDV'si oranla
+    const isc = g.satirlar.filter((s) => s.kdvOrani > 0);
+    if (tlToplam > 0) {
+      assert.deepEqual(isc.map((s) => [s.miktar, s.birimFiyat, s.kdvOrani]), [[1, tlToplam, oran]], etiket);
+    } else {
+      assert.equal(isc.length, 0, etiket);
+    }
+    // Altın satırları fişteki altın bedelleri (son satır en çok satır sayısı kadar kuruş KDV yuvarlaması alır)
+    const ozet = hesapla(g.satirlar);
+    altinSatirlari.forEach((_, j) => {
+      const fark = Math.abs(ozet.satirlar[j].matrah - satirlar[j]._altin);
+      assert.ok(j === satirSayisi - 1 ? fark <= 0.01 * satirSayisi + 1e-9 : fark < 1e-9, `${etiket}: ${j + 1}. altın ${ozet.satirlar[j].matrah} ≠ ${satirlar[j]._altin}`);
+    });
+    assert.equal(ozet.odenecekTutar, fisToplam, etiket);
+    if (i % 5 === 0) faturaSaglamasi(buildInvoiceXml({ ...g, gorunum: undefined, gonderici }).xml, fisToplam, etiket);
+  }
+});
+
+test("Büyük rakamlar, eski fiş (İşçilik TL yok, fiş KDV'si var): 3.000 fiş → gram aynen, toplam kuruşu kuruşuna", () => {
+  let tohumD = 99;
+  const r = () => ((tohumD = (tohumD * 1103515245 + 12345) % 2147483648) / 2147483648);
+  for (let i = 0; i < 3000; i++) {
+    const satirSayisi = 1 + Math.floor(r() * 3);
+    const satirlar = Array.from({ length: satirSayisi }, (_, j) => ({
+      SATIR_NO: j + 1, URUN_ADI: "22 AYAR BİLEZİK", URUN_BIRIM: 1, MIKTAR: Math.round((0.5 + r() * 30000) * 100) / 100, ADET: 0,
+      ISCILIK_HAS_GRAM: r2(r() * 3), TUTAR: 0, MILYEM: 0.916, PARA_HAS_ORANI: 0.916, URUN_TIPI: 1,
+    }));
+    // KDV satırlara işçilik has gramıyla dağılır (sarrafSatirKdvleri): has gram satırın büyüklüğüyle orantılı olsun
+    satirlar.forEach((s) => {
+      s.TUTAR = r2(s.MIKTAR * (2000 + r() * 8000) + r());
+      s.ISCILIK_HAS_GRAM = Math.max(0.01, r2((s.TUTAR / 10000) * (0.8 + r() * 0.4)));
+    });
+    const fisToplam = r2(satirlar.reduce((t, s) => t + s.TUTAR, 0));
+    const kdv = r2(0.01 + r() * fisToplam * 0.01); // işçilik = KDV ÷ %20 → altın payının altında kalır
+    const etiket = `eski fiş ${i} (KDV ${kdv}, toplam ${fisToplam})`;
+    const g = sarrafFaturaGirdisi({ baslik: { ...fisBaslik, KDV_ORANI: 20, KDV: kdv }, satirlar }, "EFA2026000000003");
+    assert.deepEqual(g.satirlar.filter((s) => s.kdvOrani === 0).map((s) => [s.miktar, s.birimKodu]), satirlar.map((s) => [s.MIKTAR, "GRM"]), etiket);
+    assert.equal(hesapla(g.satirlar).odenecekTutar, fisToplam, etiket);
+    if (i % 5 === 0) faturaSaglamasi(buildInvoiceXml({ ...g, gorunum: undefined, gonderici }).xml, fisToplam, etiket);
+  }
+});
+
+test("Uç değerler: 1 ton altın, 1 kuruşluk fiş, tam bölünen fiyat 2 hanede kalır, e-Banka girdisi değişmez", () => {
+  // 1.000.000 gr (8 hanenin sınırı) hâlâ gram
+  const ton = iscilikSizSatir({ ad: "24 ayar altın", miktar: 1_000_000, birimKodu: "GRM", birimFiyat: 0 }, 6_123_456_789.37);
+  assert.deepEqual([ton.miktar, ton.birimKodu, ton.tutar], [1_000_000, "GRM", 6_123_456_789.37]);
+  assert.equal(sagKurus(String(ton.miktar), ton.birimFiyat.toFixed(fiyatOndaligi(ton.birimFiyat))), 612345678937n);
+  // 0,001 gr / 0,01 TL
+  const kucuk = iscilikSizSatir({ ad: "22 ayar altın", miktar: 0.001, birimKodu: "GRM", birimFiyat: 0 }, 0.01);
+  assert.deepEqual([kucuk.miktar, kucuk.birimKodu, kucuk.tutar], [0.001, "GRM", 0.01]);
+  // Tam bölünen: 36 gr × 5.912,50 = 212.850 → 2 hane, XML'de ondalık eki yok
+  const tam = kuyumUblSatirlari({ altinlar: [iscilikSizSatir({ ad: "22 ayar altın", miktar: 36, birimKodu: "GRM", birimFiyat: 0 }, 212850)], iscilik: null });
+  assert.deepEqual([tam[0].birimFiyat, tam[0].birimFiyatOndalik], [5912.5, undefined]);
+  // Ondalık birim fiyat çözücüsü: miktar / tutar sıfırsa null
+  assert.deepEqual([birimFiyatCoz(0, 100), birimFiyatCoz(10, 0)], [null, null]);
+  // e-Banka (girilen 2 haneli fiyat) satırları ondalık eki almaz: XML önceki gibi
+  const { girdi } = ebankaSatisGirdisi({ altinlar: [{ ad: "22 ayar altın", miktar: 3.9, birimKodu: "GRM", birimFiyat: 5706 }], iscilikKdvOrani: 20 }, 22669.32, { belgeNo: "KKA2026000000099", tarih: "2026-12-17", alici });
+  assert.ok(girdi.satirlar.every((s) => s.birimFiyatOndalik === undefined));
+  assert.match(buildInvoiceXml({ ...girdi, gorunum: undefined, gonderici }).xml, /<cbc:PriceAmount currencyID="TRY">5706\.00<\/cbc:PriceAmount>/);
+});
+
+test("Ziynet grubu adetle, altın grubu gramla gider (17.12.2026): grup fiş satırının / ürün kartının tipinden, tip 0 ise kod ve addan", () => {
+  // Grup kuralı
+  assert.equal(kuyumSatirGrubu({ URUN_TIPI: 3 }), "ziynet");
+  assert.equal(kuyumSatirGrubu({ URUN_TIPI: 1, URUN_ADI: "ÇEYREK ALTIN", URUN_KODU: "CEY" }), "altin", "kartta Altın tanımlı çeyrek altın grubundadır");
+  assert.equal(kuyumSatirGrubu({ URUN_TIPI: 0, URUN_ADI: "ÇEYREK ALTIN", URUN_KODU: "CEY" }), "ziynet", "tip 0: addan ziynet");
+  assert.equal(kuyumSatirGrubu({ URUN_TIPI: 0, URUN_ADI: "YARIM", URUN_KODU: "YRM" }), "ziynet");
+  assert.equal(kuyumSatirGrubu({ URUN_TIPI: 0, URUN_ADI: "22 Ayar Altın", URUN_KODU: "22" }), "altin");
+  assert.equal(kuyumSatirGrubu({ URUN_TIPI: 0, URUN_ADI: "ÇEYREK ALTIN", SATIR_URUN_TIPI: 1 }), "altin", "satırdaki tip (ekranın kaydettiği) önce");
+  assert.equal(kuyumSatirGrubu({ URUN_TIPI: 1, URUN_ADI: "GREMSE", SATIR_URUN_TIPI: 3 }), "ziynet");
+  assert.equal(kuyumSatirGrubu({ URUN_TIPI: 2, URUN_ADI: "GÜMÜŞ GRAM" }), "gumus");
+
+  // Ekranın kaydettiği gibi: ziynette adet MIKTAR'a da yazılır; bilezikte ADET bilezik sayısı, MIKTAR gram
+  const satir = (o: Record<string, unknown>) => ({ SATIR_NO: 1, URUN_BIRIM: 1, ISCILIK_HAS_GRAM: 0, MILYEM: 916, PARA_HAS_ORANI: 0.916, ...o });
+  const satirlar = [
+    satir({ SATIR_NO: 1, URUN_ADI: "22 AYAR BİLEZİK", URUN_KODU: "B22", URUN_TIPI: 1, SATIR_URUN_TIPI: 1, MIKTAR: 12.345, ADET: 2, TUTAR: 73_916.04 }),
+    satir({ SATIR_NO: 2, URUN_ADI: "ÇEYREK ALTIN", URUN_KODU: "CEY", URUN_TIPI: 3, SATIR_URUN_TIPI: 3, URUN_BIRIM: 0, MIKTAR: 7, ADET: 7, TUTAR: 70_000.01 }),
+    satir({ SATIR_NO: 3, URUN_ADI: "YARIM ALTIN", URUN_KODU: "YRM", URUN_TIPI: 0, SATIR_URUN_TIPI: 0, URUN_BIRIM: 0, MIKTAR: 3, ADET: 0, TUTAR: 60_000 }),
+    satir({ SATIR_NO: 4, URUN_ADI: "ÇEYREK ALTIN", URUN_KODU: "CEY", URUN_TIPI: 1, SATIR_URUN_TIPI: 1, MIKTAR: 1.75, ADET: 0, TUTAR: 10_200.5 }),
+    satir({ SATIR_NO: 5, URUN_ADI: "24 Ayar Altın", URUN_KODU: "24", URUN_TIPI: 0, SATIR_URUN_TIPI: 1, MIKTAR: 37.07, ADET: 0, TUTAR: 208_015, PARA_HAS_ORANI: 1, MILYEM: 1000 }),
+  ];
+  const toplam = r2(satirlar.reduce((t, s) => t + (s.TUTAR as number), 0));
+  const g = sarrafFaturaGirdisi({ baslik: fisBaslik, satirlar } as any, "EFA2026000000003");
+  assert.deepEqual(g.satirlar.map((s) => [s.miktar, s.birimKodu]), [[12.345, "GRM"], [7, "C62"], [3, "C62"], [1.75, "GRM"], [37.07, "GRM"]]);
+  assert.deepEqual(g.satirlar.map((s) => s.ad), ["22 ayar altın", "ÇEYREK ALTIN", "YARIM ALTIN", "22 ayar altın", "24 ayar altın"]);
+  assert.ok(!g.satirlar.some((s) => /\(\s*[\d.,]+\s*(gr|adet)\)/i.test(s.ad)), "adda gram / adet eki yok");
+  faturaSaglamasi(buildInvoiceXml({ ...g, gonderici }).xml, toplam, "ziynet / altın");
+  assert.equal(hesapla(g.satirlar).odenecekTutar, toplam);
+
+  // Aynı fiş, işçilikli (İşçilik TL sütunu): birimler aynı kalır, işçilik ayrı satır
+  const iscilikli = satirlar.map((s, i) => (i === 0 ? { ...s, ISCILIK_TUTARI: 1500, TUTAR: r2((s.TUTAR as number) + 1800) } : s));
+  const g2 = sarrafFaturaGirdisi({ baslik: { ...fisBaslik, KDV_ORANI: 20 }, satirlar: iscilikli } as any, "EFA2026000000004");
+  assert.deepEqual(g2.satirlar.map((s) => [s.miktar, s.birimKodu]), [[12.345, "GRM"], [7, "C62"], [3, "C62"], [1.75, "GRM"], [37.07, "GRM"], [1, "C62"]]);
+  assert.equal(g2.satirlar[5].birimFiyat, 1500);
+
+  // A4 Sarraf fişi görünümü faturayla aynı birimi yazar (ekranın girdisinden: urunTipi satırın tipi)
+  const a4 = sarrafFaturaGorunumu({ tip: 1, kdvOrani: null, istisnaKodu: null, satirlar: [
+    { urunAdi: "22 AYAR BİLEZİK", urunKodu: "B22", urunTipi: 1, miktar: 12.345, adet: 2, tutar: 73_916.04, milyem: 916 },
+    { urunAdi: "ÇEYREK ALTIN", urunKodu: "CEY", urunTipi: 3, miktar: 7, adet: 7, tutar: 70_000.01, milyem: 0 },
+  ] } as any);
+  const birimler = JSON.stringify(a4);
+  assert.ok(/"birim":"Gram"/.test(birimler) && /"birim":"Adet"/.test(birimler), birimler.slice(0, 400));
+  assert.ok(!/"miktarYazi":"7","birim":"Gram"/.test(birimler), "çeyrek gram yazılmamalı");
+});
+
+/* ---------------------------------------------------------------- Alış gider pusulası + e-İrsaliye (17.12.2026) */
+
+const alisBaslik = { SARRAF_FISI_ID: 31, TIP: 0, BELGE_TURU: 0, TARIH: "2026-12-17T09:00:00Z", UNVAN: "AYŞE YILMAZ", VERGI_KIMLIK_NO: "10000000146",
+  ADRES: "ÇAMLIK MAH. 7", IL_ADI: "DENİZLİ", ILCE_ADI: "PAMUKKALE", KDV_ORANI: 0, KDV: 0, SARRAF_FIS_NO: "SRF000777" };
+const alisSatirlari = () => [
+  { SATIR_NO: 1, URUN_ADI: "22 AYAR BİLEZİK", URUN_KODU: "B22", URUN_TIPI: 1, SATIR_URUN_TIPI: 1, URUN_BIRIM: 1, MIKTAR: 37.07, ADET: 2, TUTAR: 208_015, MILYEM: 0.916 },
+  { SATIR_NO: 2, URUN_ADI: "ÇEYREK ALTIN", URUN_KODU: "CEY", URUN_TIPI: 3, SATIR_URUN_TIPI: 3, URUN_BIRIM: 0, MIKTAR: 7, ADET: 7, TUTAR: 70_000.01, MILYEM: 0 },
+  { SATIR_NO: 3, URUN_ADI: "YARIM ALTIN", URUN_KODU: "YRM", URUN_TIPI: 0, SATIR_URUN_TIPI: 0, URUN_BIRIM: 0, MIKTAR: 3, ADET: 0, TUTAR: 60_000, MILYEM: 0 },
+  { SATIR_NO: 4, URUN_ADI: "GÜMÜŞ HURDA", URUN_KODU: "GMS", URUN_TIPI: 2, SATIR_URUN_TIPI: 2, URUN_BIRIM: 1, MIKTAR: 1_234.567, ADET: 0, TUTAR: 98_765.43, MILYEM: 0.925 },
+];
+
+/** Gider pusulası XML sağlaması: her satırda miktar × fiyat = satır tutarı (tam ondalık), satırlar toplamı = ödenecek = fiş toplamı */
+const giderSaglamasi = (xml: string, beklenenToplam: number, etiket: string) => {
+  const satirlar = xmlSatirlari(xml);
+  assert.ok(satirlar.length > 0, etiket);
+  let toplam = 0n;
+  for (const s of satirlar) {
+    assert.ok((s.fiyat.split(".")[1] || "").length <= 8, `${etiket}: fiyat en çok 8 ondalık (${s.fiyat})`);
+    assert.equal(sagKurus(s.miktar, s.fiyat), kurusYazi(s.tutar), `${etiket}: ${s.ad} ${s.miktar} ${s.birim} × ${s.fiyat} ≠ ${s.tutar}`);
+    toplam += kurusYazi(s.tutar);
+  }
+  const beklenen = BigInt(Math.round(beklenenToplam * 100));
+  assert.equal(toplam, beklenen, `${etiket}: satırlar ≠ fiş toplamı`);
+  assert.equal(kurusYazi(/<cbc:PayableAmount[^>]*>([^<]+)</.exec(xml)![1]), beklenen, `${etiket}: ödenecek ≠ fiş toplamı`);
+  return satirlar;
+};
+
+test("Alış gider pusulası (17.12.2026): ziynet adet, altın / gümüş gram; fiyat ondalıklı, ada gram / adet eki yok, toplam fişle aynı", () => {
+  const g = sarrafGiderGirdisi({ baslik: alisBaslik, satirlar: alisSatirlari() } as any, "GDR2026000000001");
+  assert.deepEqual(g.satirlar.map((s) => [s.miktar, s.birimKodu]), [[37.07, "GRM"], [7, "C62"], [3, "C62"], [1234.567, "GRM"]]);
+  assert.deepEqual(g.satirlar.map((s) => s.ad), ["22 AYAR BİLEZİK (Milyem 916)", "ÇEYREK ALTIN", "YARIM ALTIN", "GÜMÜŞ HURDA (Milyem 925)"]);
+  const { xml } = buildGiderPusulasiXml({ ...g, gonderici });
+  const satirlar = giderSaglamasi(xml, 436_780.44, "alış");
+  assert.deepEqual(satirlar.map((s) => `${s.miktar} ${s.birim} × ${s.fiyat} = ${s.tutar}`),
+    ["37.07 GRM × 5611.4108 = 208015.00", "7 C62 × 10000.001 = 70000.01", "3 C62 × 20000.00 = 60000.00", "1234.567 GRM × 80.00006 = 98765.43"]);
+  assert.equal(hesaplaGiderPusulasi(g.satirlar, "0003").odenecekTutar, 436_780.44);
+  // Eskiden: bilezik "2 Adet (37,07 gr)", 7 çeyrek "1 Adet (7 adet, 7 gr)"
+  assert.ok(!satirlar.some((s) => /\(\s*[\d.,]+\s*(gr|adet)/i.test(s.ad)));
+});
+
+test("Alış gider pusulası büyük rakamlar: 5.000 rastgele fiş (0,001 gr – 100 kg, 1 – 500 adet, 1 TL – 2 milyar TL) kuruşu kuruşuna", () => {
+  for (let f = 0; f < 5000; f++) {
+    const n = 1 + Math.floor(rastgele() * 4);
+    const satirlar = Array.from({ length: n }, (_, j) => {
+      const tur = Math.floor(rastgele() * 3); // 0 altın, 1 ziynet, 2 gümüş
+      const buyuk = rastgele() < 0.3;
+      const gram = Math.round((buyuk ? rastgele() * 100_000 : rastgele() * 500) * 1000) / 1000 || 0.001;
+      const adet = 1 + Math.floor(rastgele() * 500);
+      const tutar = Math.max(1, r2(buyuk ? rastgele() * 2_000_000_000 : rastgele() * 3_000_000));
+      return tur === 1
+        ? { SATIR_NO: j + 1, URUN_ADI: "ÇEYREK ALTIN", URUN_TIPI: 3, SATIR_URUN_TIPI: 3, URUN_BIRIM: 0, MIKTAR: adet, ADET: adet, TUTAR: tutar, MILYEM: 0 }
+        : { SATIR_NO: j + 1, URUN_ADI: tur === 2 ? "GÜMÜŞ" : "22 AYAR BİLEZİK", URUN_TIPI: tur === 2 ? 2 : 1, SATIR_URUN_TIPI: tur === 2 ? 2 : 1, URUN_BIRIM: 1,
+            MIKTAR: gram, ADET: Math.floor(rastgele() * 5), TUTAR: tutar, MILYEM: 0.916 };
+    });
+    const toplam = r2(satirlar.reduce((t, s) => t + s.TUTAR, 0));
+    const etiket = `gider ${f}`;
+    const g = sarrafGiderGirdisi({ baslik: alisBaslik, satirlar } as any, "GDR2026000000002");
+    assert.deepEqual(g.satirlar.map((s) => [s.miktar, s.birimKodu]), satirlar.map((s) => (s.URUN_TIPI === 3 ? [s.ADET, "C62"] : [s.MIKTAR, "GRM"])), etiket);
+    giderSaglamasi(buildGiderPusulasiXml({ ...g, gonderici }).xml, toplam, etiket);
+  }
+});
+
+test("e-İrsaliye (17.12.2026): ziynet adet, altın / gümüş gram; ada gram eki yok; kuyum dışı satır eskisi gibi", () => {
+  const satirlar = [...alisSatirlari(),
+    { SATIR_NO: 5, URUN_ADI: "AMERİKAN DOLARI", URUN_KODU: "USD", URUN_TIPI: 0, SATIR_URUN_TIPI: 0, URUN_BIRIM: 0, MIKTAR: 100, ADET: 0, TUTAR: 4_250, MILYEM: 0 }];
+  const b = sarrafIrsaliyeBilgisi({ baslik: { ...alisBaslik, TIP: 1 }, satirlar } as any);
+  assert.deepEqual(b.satirlar.map((s) => [s.ad, s.miktar, s.birimKodu]), [
+    ["22 AYAR BİLEZİK", 37.07, "GRM"], ["ÇEYREK ALTIN", 7, "C62"], ["YARIM ALTIN", 3, "C62"], ["GÜMÜŞ HURDA", 1234.567, "GRM"], ["AMERİKAN DOLARI", 100, "C62"]]);
+});
+
+test("A4 alış görünümü gider pusulasıyla aynı birim ve fiyatı yazar", () => {
+  const a4 = sarrafFaturaGorunumu({ tip: 0, kdvOrani: null, istisnaKodu: null, satirlar: [
+    { urunAdi: "22 AYAR BİLEZİK", urunKodu: "B22", urunTipi: 1, miktar: 37.07, adet: 2, tutar: 208_015, milyem: 916 },
+    { urunAdi: "ÇEYREK ALTIN", urunKodu: "CEY", urunTipi: 3, miktar: 7, adet: 7, tutar: 70_000.01, milyem: 0 },
+  ] } as any);
+  assert.deepEqual(a4.faturaSatirlari.map((s) => [s.miktarYazi, s.birim, s.fiyatYazi, s.tutarYazi]),
+    [["37,07", "Gram", "5.611,4108 TL", "208.015,00 TL"], ["7", "Adet", "10.000,001 TL", "70.000,01 TL"]]);
 });

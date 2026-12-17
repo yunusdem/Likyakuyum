@@ -60,6 +60,12 @@ export interface PerakendeSatir {
   KDV_TUTARI?: number | null;
   /** Ticari satır: e-Belge satır iskontosu (KDV hariç; fiş iskontosu payı dahil) */
   SATIR_ISKONTO_TUTARI?: number | null;
+  /**
+   * Sarraf alışı (sarrafSatirMiktari): miktar × fiyat = tutar (kuruşu kuruşuna) veren, 2–8 ondalıklı birim fiyat ve ondalığı.
+   * Verilirse gider pusulası bunu yazar; Perakende satırında yok, fiyat eskisi gibi tutar ÷ miktar (2 hane).
+   */
+  KESIN_BIRIM_FIYAT?: number | null;
+  KESIN_FIYAT_ONDALIK?: number | null;
 }
 
 const temiz = (v: unknown): string => String(v ?? "").trim();
@@ -224,10 +230,12 @@ export function perakendeGiderGirdisi(kaynak: { baslik: PerakendeBaslik; satirla
     const miktar = sayi(s.MIKTAR) || 1;
     const tutar = yuvarla(sayi(s.TUTAR));
     if (miktar <= 0 || tutar <= 0) throw ApiError.badRequest(`${i + 1}. satırda miktar / tutar geçersiz.`);
-    const birimFiyat = yuvarla(tutar / miktar);
+    const kesin = sayi(s.KESIN_BIRIM_FIYAT);
+    const birimFiyat = kesin > 0 ? kesin : yuvarla(tutar / miktar);
     if (Math.abs(yuvarla(miktar * birimFiyat) - tutar) > 0.011) throw ApiError.badRequest(`${i + 1}. satırın tutarı miktar × birim fiyat ile uyuşmuyor; gönderim durduruldu.`);
     const ad = [temiz(s.URUN_ADI) || "Ürün", temiz(s.AYAR) ? `${temiz(s.AYAR)} ayar` : ""].filter(Boolean).join(" ");
-    return { ad, miktar, birimKodu: birimKodu(s.BIRIM), birimFiyat, vergiOrani: stopajOrani };
+    const ondalik = kesin > 0 ? Math.floor(sayi(s.KESIN_FIYAT_ONDALIK)) : 0;
+    return { ad, miktar, birimKodu: birimKodu(s.BIRIM), birimFiyat, vergiOrani: stopajOrani, ...(ondalik > 2 ? { birimFiyatOndalik: ondalik } : {}) };
   });
   const toplam = yuvarla(satirlar.reduce((t, s) => t + yuvarla(s.miktar * s.birimFiyat), 0));
   const genelToplam = yuvarla(sayi(b.GENEL_TOPLAM));
