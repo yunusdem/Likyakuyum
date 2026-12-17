@@ -1,6 +1,6 @@
 import { ApiError } from "../utils/ApiError.js";
 import { GiderPusulasiGirdi } from "./ice/ubl/giderPusulasiBuilder.js";
-import { UblFaturaGirdi, UblFaturaSatiri, UblTaraf, hesapla } from "./ice/ubl/invoiceBuilder.js";
+import { UblFaturaGirdi, UblFaturaSatiri, UblTaraf, hesapla, ublMiktarYazisi } from "./ice/ubl/invoiceBuilder.js";
 import { tutarYaziyla } from "./ebelgeKaynakPdf.js";
 import { KuyumKodTuru, kuyumFaturaTipi, kuyumKodAdi, satirKodu } from "./kuyumKodlari.js";
 import { FiyatGrubu, fiyatGrubu } from "./mobil/mobilKural.js";
@@ -18,12 +18,16 @@ import { FiyatGrubu, fiyatGrubu } from "./mobil/mobilKural.js";
 export const ISCILIK_ADI = "işçilik";
 
 /**
- * Faturadaki işçilik satırının adı ürünle (docs/EBANKA_MUHASEBELESTIRME_YOL_HARITASI.md M27): "22 ayar altın" → "22 ayar işçilik";
- * farklı ürünler "22 ayar, 14 ayar işçilik"; ad yoksa yalnız "işçilik".
+ * Faturadaki işçilik satırının adı: ürünün tam adı + işçilik (EF39, 17.12.2026 kullanıcı: "22 ayar altın işçilik yazması lazım"):
+ * "22 ayar altın" → "22 ayar altın işçilik"; büyük harfli ad büyük harfle ("22 AYAR ALTIN İŞÇİLİK"); farklı ürünler virgülle
+ * ("24 ayar altın, 22 ayar altın işçilik"); ad yoksa yalnız "işçilik". (M27'de "22 ayar işçilik" idi.)
  */
 export const iscilikSatirAdi = (altinAdlari: (string | null | undefined)[]): string => {
-  const parcalar = [...new Set(altinAdlari.map((a) => String(a ?? "").trim().replace(/\s+alt[ıiIİ]n$/i, "").trim()).filter(Boolean))];
-  return parcalar.length ? `${parcalar.join(", ")} ${ISCILIK_ADI}` : ISCILIK_ADI;
+  const parcalar = [...new Set(altinAdlari.map((a) => String(a ?? "").trim().replace(/\s+/g, " ")).filter(Boolean))];
+  if (!parcalar.length) return ISCILIK_ADI;
+  const ad = parcalar.join(", ");
+  const buyuk = /[A-ZÇĞİÖŞÜ]/.test(ad) && ad === trBuyuk(ad);
+  return `${ad} ${buyuk ? trBuyuk(ISCILIK_ADI) : ISCILIK_ADI}`;
 };
 
 const yuvarla = (n: number): number => Math.round(n * 100) / 100;
@@ -115,10 +119,23 @@ export interface KuyumAltin {
   milyem?: number | null;
 }
 
+/** İşçilik satırı (EF39): miktar altının gramı, birim fiyat işçilik ÷ gram; `altinIdx` hangi altın satırının altında yazılacağı */
+export interface KuyumIscilikSatiri {
+  ad: string;
+  miktar: number;
+  birimKodu: "GRM" | "C62";
+  birimFiyat: number;
+  /** KDV hariç işçilik (fişteki TL) */
+  tutar: number;
+  altinIdx: number;
+}
+
 export interface KuyumCozum {
   altinlar: (KuyumAltin & { tutar: number })[];
-  /** İşçilik KDV hariç tutarı ve KDV'si; işçilik yoksa null */
+  /** İşçilik KDV hariç tutarı ve KDV'si (tüm işçilik satırlarının toplamı); işçilik yoksa null */
   iscilik: { matrah: number; oran: number; kdv: number } | null;
+  /** İşçilik satırları (EF38); işçilik yoksa boş. Verilmezse (eski çağıran) tek "1 Adet" satır yazılır. */
+  iscilikSatirlari?: KuyumIscilikSatiri[];
   /** KDV dahil toplam = hedef */
   toplam: number;
   /** Kuruş tutturmak için kaydırılan birim fiyat (U4); kaydırma yoksa null */
@@ -157,9 +174,17 @@ export const kuyumSatisCoz = (altinlar: KuyumAltin[], hedef: number, oran: numbe
     const m = iscilikCoz(kalan, o);
     if (m === null) return null;
     const sonSatir = { ...son, birimFiyat: bf, ...(iskonto > 0 ? { iskonto } : {}) };
+    const satirlar = [...ilk.slice(0, sonIdx).map((a) => ({ ...a, tutar: altinTutari(a) })), { ...sonSatir, tutar: sonTutar }];
+    // e-Banka'da tek işçilik: altınların altında tek satır; miktar gram satırlarının toplam gramı, fiyat işçilik ÷ gram (EF39)
+    const gramlilar = satirlar.filter((a) => a.birimKodu === "GRM");
+    const toplamGram = Number(gramlilar.reduce((t, a) => t + a.miktar, 0).toFixed(MIKTAR_EN_COK_ONDALIK));
     return {
-      altinlar: [...ilk.slice(0, sonIdx).map((a) => ({ ...a, tutar: altinTutari(a) })), { ...sonSatir, tutar: sonTutar }],
+      altinlar: satirlar,
       iscilik: m > 0 ? { matrah: m, oran: o, kdv: yuvarla(kalan - m) } : null,
+      iscilikSatirlari: m > 0
+        ? [iscilikSatiri({ ad: "", birimKodu: gramlilar.length ? "GRM" : "C62", miktar: toplamGram }, m, sonIdx,
+          iscilikSatirAdi((gramlilar.length ? gramlilar : satirlar).map((a) => a.ad)))]
+        : [],
       toplam: h,
       fiyatKaydi: bf === son.birimFiyat ? null : { eski: son.birimFiyat, yeni: bf },
     };
@@ -187,8 +212,11 @@ export const kuyumSatisCoz = (altinlar: KuyumAltin[], hedef: number, oran: numbe
 /** Birim fiyatın en çok ondalık basamağı: 8 hanede 1.000.000 grama (1 ton) kadar her kuruş tutturulur */
 export const FIYAT_EN_COK_ONDALIK = 8;
 
-/** UBL'deki miktar yazısı (invoiceBuilder `miktar` ile aynı: en çok 5 ondalık) */
-const miktarYazisi = (n: number): string => String(Math.round(n * 100000) / 100000);
+/** UBL'deki miktar yazısı (invoiceBuilder `miktar` ile aynı: en çok 8 ondalık) */
+const miktarYazisi = ublMiktarYazisi;
+
+/** Miktarın en çok ondalık basamağı (UBL'ye yazılan, EF38) */
+export const MIKTAR_EN_COK_ONDALIK = 8;
 
 /** "37.07" → { sayi: 3707n, hane: 2 }; bilimsel gösterim / eksi yazı null */
 const ondalikTam = (s: string): { sayi: bigint; hane: number } | null => {
@@ -241,6 +269,21 @@ export const birimFiyatCoz = (miktar: number, tutar: number): number | null => {
 };
 
 /**
+ * Altın satırının işçilik satırı (EF39, 17.12.2026 kullanıcı düzeltmesi: "36 gramsa 36 gram yazması gerekiyor, bölmemesi lazım"):
+ * miktar altının gramı, birim fiyat = işçilik ÷ gram — tutarı kuruşu kuruşuna verecek en kısa ondalıkla (2–8, birimFiyatCoz):
+ * "22 ayar altın işçilik 36 Gram × 69,4444 = 2.500,00". Gram satırı değilse ya da fiyat tutturulamazsa (son çare) 1 adet × işçilik.
+ */
+export const iscilikSatiri = (altin: Pick<KuyumAltin, "ad" | "birimKodu" | "miktar">, iscilik: number, altinIdx: number, ad?: string): KuyumIscilikSatiri => {
+  const tutar = yuvarla(iscilik);
+  const isim = ad ?? iscilikSatirAdi([altin.ad]);
+  if (altin.birimKodu === "GRM" && altin.miktar > 0) {
+    const bf = birimFiyatCoz(altin.miktar, tutar);
+    if (bf !== null) return { ad: isim, miktar: altin.miktar, birimKodu: "GRM", birimFiyat: bf, tutar, altinIdx };
+  }
+  return { ad: isim, miktar: 1, birimKodu: "C62", birimFiyat: tutar, tutar, altinIdx };
+};
+
+/**
  * KDV'siz (işçiliksiz) tek altın satırı: gram (adet) fişteki gibi kalır, birim fiyat tutarı tam verecek kadar ondalıkla bulunur.
  * Yalnız 1 tondan büyük miktarda (8 hane yetmez) satır 1 adet yazılır, gram ada eklenir.
  */
@@ -265,8 +308,8 @@ export const faturaTipiKodlardan = (satirlar: UblFaturaSatiri[]): KuyumKodTuru =
   return tip;
 };
 
-export const kuyumUblSatirlari = (c: Pick<KuyumCozum, "altinlar" | "iscilik">): UblFaturaSatiri[] => [
-  ...c.altinlar.map((a): UblFaturaSatiri => {
+export const kuyumUblSatirlari = (c: Pick<KuyumCozum, "altinlar" | "iscilik" | "iscilikSatirlari">): UblFaturaSatiri[] => {
+  const altinUbl = (a: KuyumAltin): UblFaturaSatiri => {
     // Altın satırı KDV %0 + seçilen kod (Kütükçü örneği); özel matrah da istisna da TaxExemptionReasonCode'da gider
     const kod = satirKodu(a.kod, !!a.gumus);
     const ondalik = fiyatOndaligi(a.birimFiyat);
@@ -275,9 +318,22 @@ export const kuyumUblSatirlari = (c: Pick<KuyumCozum, "altinlar" | "iscilik">): 
       ...(ondalik > 2 ? { birimFiyatOndalik: ondalik } : {}),
       ...(a.iskonto ? { iskontoTutari: a.iskonto } : {}),
     };
-  }),
-  ...(c.iscilik ? [{ ad: iscilikSatirAdi(c.altinlar.map((a) => a.ad)), miktar: 1, birimKodu: "C62", birimFiyat: c.iscilik.matrah, kdvOrani: c.iscilik.oran } as UblFaturaSatiri] : []),
-];
+  };
+  const oran = c.iscilik?.oran ?? 0;
+  // İşçilik satırları (EF38) her altının altında; eski çağıran (iscilikSatirlari yok) için en altta tek "1 Adet" satır
+  const iscilikler: KuyumIscilikSatiri[] = c.iscilikSatirlari ?? (c.iscilik
+    ? [{ ad: iscilikSatirAdi(c.altinlar.map((a) => a.ad)), miktar: 1, birimKodu: "C62", birimFiyat: c.iscilik.matrah, tutar: c.iscilik.matrah, altinIdx: c.altinlar.length - 1 }]
+    : []);
+  const iscilikUbl = (x: KuyumIscilikSatiri): UblFaturaSatiri => {
+    const ondalik = fiyatOndaligi(x.birimFiyat);
+    return { ad: x.ad, miktar: x.miktar, birimKodu: x.birimKodu, birimFiyat: x.birimFiyat, kdvOrani: oran, ...(ondalik > 2 ? { birimFiyatOndalik: ondalik } : {}) };
+  };
+  const son = c.altinlar.length - 1;
+  return c.altinlar.flatMap((a, i) => [
+    altinUbl(a),
+    ...iscilikler.filter((x) => (x.altinIdx >= son ? son : Math.max(0, x.altinIdx)) === i).map(iscilikUbl),
+  ]);
+};
 
 /** Kütükçü düzeninde altta görünen yazıyla tutar */
 export const yalnizYazisi = (tutar: number): string => `YALNIZ ${tutarYaziyla(yuvarla(tutar), "TÜRK LİRASI", "KURUŞ")}`;
@@ -331,6 +387,7 @@ export const VARSAYILAN_ISCILIK_KDV = 20;
  * Altın = satır tutarı − işçilik − KDV; gram fişteki gram. Toplam fiş toplamına eşit. İşçilik yoksa her satır tek altın satırı.
  * 17.12.2026: işçilik faturaya fişte yazıldığı gibi gider (eskiden altın fiyatı 2 haneye yuvarlanıp kalan işçilikten çözülürdü,
  * işçilik kuruş kayardı); altın satırının birim fiyatı tutarı tam verecek kadar ondalıklı (birimFiyatCoz), gram aynen kalır.
+ * EF38/EF39: işçilik her altının altında ayrı satır, altının gramıyla (fiyat işçilik ÷ gram, iscilikSatiri); KDV satır satır (fişteki gibi).
  */
 export const sarrafKuyumCoz = (satirlar: SarrafKuyumSatiri[], kdvler: number[], kdvOrani: number, fisKodu?: string | null): KuyumCozum => {
   if (!satirlar.length) throw ApiError.badRequest("Sarraf fişinin satırları bulunamadı.");
@@ -364,19 +421,25 @@ export const sarrafKuyumCoz = (satirlar: SarrafKuyumSatiri[], kdvler: number[], 
   });
   const hedef = yuvarla(tutarlar.reduce((t, x) => t + x, 0));
   if (!kdvVar) {
-    return { altinlar: altinlar.map((a, i) => iscilikSizSatir(a, tutarlar[i])), iscilik: null, toplam: hedef, fiyatKaydi: null };
+    return { altinlar: altinlar.map((a, i) => iscilikSizSatir(a, tutarlar[i])), iscilik: null, iscilikSatirlari: [], toplam: hedef, fiyatKaydi: null };
   }
-  // İşçilik tek satırda fişteki TL'lerin toplamı; KDV'si faturayı kuran hesapla() gibi bu toplamdan. Satır satır KDV ile toplamdan
-  // KDV arasındaki yuvarlama farkı (kuruş) son altın satırına yazılır: gram da işçilik de fişteki gibi kalır, toplam fiş toplamı.
+  // İşçilik her altının altında ayrı satır (EF38); KDV'si faturayı kuran hesapla() gibi satır satır. Fişin KDV'siyle (eski fişte
+  // dağıtılmış KDV) aradaki yuvarlama farkı (kuruş) son altın satırına yazılır: gram da işçilik de fişteki gibi kalır, toplam fiş toplamı.
   const matrah = yuvarla(iscilikler.reduce((t, x) => t + x, 0));
-  const kdv = yuvarla((matrah * oran) / 100);
+  const kdv = yuvarla(iscilikler.reduce((t, x) => t + yuvarla((x * oran) / 100), 0));
   const sonIdx = altinTutarlari.length - 1;
   const fark = yuvarla(hedef - matrah - kdv - altinTutarlari.reduce((t, x) => t + x, 0));
   const altinHedefleri = altinTutarlari.map((t, i) => (i === sonIdx ? yuvarla(t + fark) : t));
   if (!(altinHedefleri[sonIdx] > 0)) throw ApiError.badRequest(`${sonIdx + 1}. satırda altın bedeli işçilik ve KDV'den küçük kalıyor; fişi kontrol edin.`);
+  const sonAltinlar = altinlar.map((a, i) => iscilikSizSatir(a, altinHedefleri[i]));
+  // İşçilik satırı altının gramıyla, fiyat işçilik ÷ gram; adı "{altının adı} işçilik" (EF39)
+  const iscilikSatirlari = iscilikler.flatMap((x, i) => (x > 0
+    ? [iscilikSatiri({ ad: altinlar[i].ad, birimKodu: sonAltinlar[i].birimKodu, miktar: sonAltinlar[i].miktar }, x, i)]
+    : []));
   return {
-    altinlar: altinlar.map((a, i) => iscilikSizSatir(a, altinHedefleri[i])),
+    altinlar: sonAltinlar,
     iscilik: matrah > 0 ? { matrah, oran, kdv } : null,
+    iscilikSatirlari,
     toplam: hedef,
     fiyatKaydi: null,
   };
@@ -455,11 +518,16 @@ export const ebankaGiderGirdisi = (
   if (iscilik < 0) throw ApiError.badRequest("İşçilik tutarı eksi olamaz.");
   const altinTutar = yuvarla(h - iscilik);
   if (!(altinTutar > 0)) throw ApiError.badRequest("İşçilik ödenen tutarın tamamını kaplıyor; altın satırına tutar kalmıyor.");
-  const birimFiyat = Math.round((altinTutar / a.miktar) * 1e6) / 1e6;
-  if (yuvarla(a.miktar * birimFiyat) !== altinTutar) throw ApiError.internal("Altın satırı tutarı kuruşu kuruşuna kurulamadı; gönderilmedi.");
+  // Birim fiyat tutarı kuruşu kuruşuna verecek kadar ondalıkla (2–8, EF38; eskiden 6 hane hesaplanıp belgeye 2 hane yazılıyordu)
+  const birimFiyat = birimFiyatCoz(a.miktar, altinTutar);
+  if (birimFiyat === null) throw ApiError.internal("Altın satırı tutarı kuruşu kuruşuna kurulamadı; gönderilmedi.");
+  const ondalik = fiyatOndaligi(birimFiyat);
+  // İşçilik altının gramıyla, fiyat işçilik ÷ gram; ad "22 AYAR ALTIN İŞÇİLİK" (EF39)
+  const isc = iscilik > 0 ? iscilikSatiri(a, iscilik, 0, trBuyuk(iscilikSatirAdi([a.ad]))) : null;
+  const iscOndalik = isc ? fiyatOndaligi(isc.birimFiyat) : 2;
   const satirlar = [
-    { ad: giderAltinAdi(a), miktar: a.miktar, birimKodu: a.birimKodu, birimFiyat, vergiOrani: 0 },
-    ...(iscilik > 0 ? [{ ad: trBuyuk(iscilikSatirAdi([a.ad])), miktar: 1, birimKodu: "C62", birimFiyat: iscilik, vergiOrani: 0 }] : []),
+    { ad: giderAltinAdi(a), miktar: a.miktar, birimKodu: a.birimKodu, birimFiyat, vergiOrani: 0, ...(ondalik > 2 ? { birimFiyatOndalik: ondalik } : {}) },
+    ...(isc ? [{ ad: isc.ad, miktar: isc.miktar, birimKodu: isc.birimKodu, birimFiyat: isc.birimFiyat, vergiOrani: 0, ...(iscOndalik > 2 ? { birimFiyatOndalik: iscOndalik } : {}) }] : []),
   ];
   return {
     belgeNo: ortak.belgeNo,

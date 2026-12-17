@@ -79,8 +79,16 @@ const birimFiyatYazi = (satir) => {
     const hane = Math.floor(Number(satir.birimFiyatOndalik) || 0);
     return hane > 2 ? Number(satir.birimFiyat).toFixed(Math.min(8, hane)) : tutar(satir.birimFiyat);
 };
-/** Miktar alanları daha hassas olabilir */
-const miktar = (n) => String(Math.round(n * 100000) / 100000);
+/**
+ * Miktar yazısı: en çok 8 ondalık, sondaki sıfırlar atılır (kuyumda gram fişteki gibi aynen kalır; eskiden 5 haneye
+ * yuvarlanıyordu). Bilimsel gösterime düşmez.
+ */
+export const ublMiktarYazisi = (n) => {
+    // toFixed: n × 1e8 büyük miktarda (≥ 9e7) tam sayı sınırını aşıp basamak kaybettirirdi
+    const s = Number(n).toFixed(8);
+    return s.replace(/0+$/, "").replace(/\.$/, "");
+};
+const miktar = ublMiktarYazisi;
 const bugun = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Istanbul" });
 const simdi = () => new Date().toLocaleTimeString("en-GB", { timeZone: "Europe/Istanbul", hour12: false });
 const etiket = (ad, deger, oznitelik = "") => {

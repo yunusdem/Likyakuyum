@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { escapeXml } from "../ice.client.js";
 import { ApiError } from "../../../utils/ApiError.js";
-import { kimlikSemasi } from "./invoiceBuilder.js";
+import { kimlikSemasi, ublMiktarYazisi } from "./invoiceBuilder.js";
 import { gorselVarMi, xsltGorselEkle } from "../../belge/ebelgeGorselXslt.js";
 /**
  * e-Gider Pusulası üreteci — Faz 8d.
@@ -81,7 +81,8 @@ const birimFiyatYazi = (satir) => {
     const hane = Math.floor(Number(satir.birimFiyatOndalik) || 0);
     return hane > 2 ? Number(satir.birimFiyat).toFixed(Math.min(8, hane)) : tutar(satir.birimFiyat);
 };
-const miktarStr = (n) => String(Math.round(n * 100000) / 100000);
+/** Fatura satırıyla aynı: en çok 8 ondalık (EF38) */
+const miktarStr = ublMiktarYazisi;
 const yuvarla = (n) => Math.round(n * 100) / 100;
 const bugun = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Istanbul" });
 const simdi = () => new Date().toLocaleTimeString("en-GB", { timeZone: "Europe/Istanbul", hour12: false });
@@ -113,7 +114,9 @@ export const xsltFaturaKokuneUyarla = (xslt) => {
         .replace(/n1:CreditNote(?![A-Za-z])/g, "n1:Invoice")
         .replace(/cac:CreditNoteLine/g, "cac:InvoiceLine")
         .replace(/cbc:CreditNoteTypeCode/g, "cbc:InvoiceTypeCode")
-        .replace(/cbc:CreditedQuantity/g, "cbc:InvoicedQuantity");
+        .replace(/cbc:CreditedQuantity/g, "cbc:InvoicedQuantity")
+        // Miktar hücresi 8 haneye kadar: kuyum satırındaki gram (UBL'ye 8 haneye kadar yazılır) GİB şablonunun 4 hanesine kesilmesin
+        .replace("format-number(./cbc:InvoicedQuantity, '###.###,####', 'european')", "format-number(./cbc:InvoicedQuantity, '###.###,########', 'european')");
     if (/Credit(Note|ed)/.test(uyarlanmis)) {
         throw ApiError.internal("Gider pusulası görünüm şablonunda fatura biçimine uyarlanamayan bir alan kaldı; belge gönderilmedi.");
     }

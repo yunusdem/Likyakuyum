@@ -293,7 +293,8 @@ function saatYaz(v) {
  * satırları KDV %0 + kod, işçilik (İşçilik (TL) sütunu) ayrı satırda KDV'li; alışta altın satırları ödenen tutarla. Hesap
  * kurulamazsa (eksik / tutarsız satır) satırlar fişteki tutarla düz yazılır; çıktı hiçbir zaman durmaz.
  */
-const miktarTr = (n) => Number(n || 0).toLocaleString("tr-TR", { maximumFractionDigits: 3 });
+// Gram e-Belge'deki gibi 8 haneye kadar yazılır (fişteki gram aynen; EF38)
+const miktarTr = (n) => Number(n || 0).toLocaleString("tr-TR", { maximumFractionDigits: 8 });
 // Kuyum satırının fiyatı e-Belge'deki gibi ondalıklı olabilir (37,07 gr × 5.611,4108; birimFiyatCoz): en az 2, en çok fiyatın kendi ondalığı ("10.050,20 TL")
 const fiyatTr = (n, hane = 2) => Number(n || 0).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: Math.max(2, Math.min(8, hane)) });
 const oranTr = (n) => Number(n || 0).toLocaleString("tr-TR", { maximumFractionDigits: 2 });
@@ -327,9 +328,11 @@ export function sarrafFaturaGorunumu(g) {
     return {
         faturaSatirlari: ubl.map((s, i) => ({
             sira: i + 1, ad: s.ad, miktarYazi: miktarTr(s.miktar), birim: BIRIM_ADI[s.birimKodu || "C62"] || s.birimKodu || "Adet",
-            fiyatYazi: `${fiyatTr(s.birimFiyat, s.birimFiyatOndalik)} TL`, kdvOraniYazi: `%${tr(s.kdvOrani)}`, kdvTutariYazi: tl(oz.satirlar[i].kdvTutari), tutarYazi: tl(oz.satirlar[i].matrah),
+            fiyatYazi: `${fiyatTr(s.birimFiyat, s.birimFiyatOndalik)} TL`, kdvOraniYazi: `%${tr(s.kdvOrani)}`, kdvTutariYazi: tl(oz.satirlar[i].kdvTutari),
+            // Tutar KDV dahil (EF39): faturadaki gibi, sütun toplamı ödenecek tutar
+            tutarYazi: tl(yuvarla2(oz.satirlar[i].matrah + oz.satirlar[i].kdvTutari)),
             // Belge Tasarımı'nda hesaplı kolon için sayısal hâlleri
-            miktar: s.miktar, fiyat: s.birimFiyat, kdvOrani: s.kdvOrani, kdvTutari: oz.satirlar[i].kdvTutari, tutar: oz.satirlar[i].matrah,
+            miktar: s.miktar, fiyat: s.birimFiyat, kdvOrani: s.kdvOrani, kdvTutari: oz.satirlar[i].kdvTutari, tutar: yuvarla2(oz.satirlar[i].matrah + oz.satirlar[i].kdvTutari),
         })),
         toplamSatirlari: [
             { etiket: "Mal/Hizmet Toplam Tutarı", deger: tl(oz.malHizmetToplam) },

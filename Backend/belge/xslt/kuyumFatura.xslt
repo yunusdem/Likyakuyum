@@ -626,12 +626,13 @@
 							<tr>
 								<td class="orta"><xsl:value-of select="cbc:ID"/></td>
 								<td><xsl:value-of select="cac:Item/cbc:Name"/></td>
-								<td class="orta"><xsl:value-of select="format-number(cbc:InvoicedQuantity, '#.##0,###', 'tr')"/></td>
+								<td class="orta"><xsl:value-of select="format-number(cbc:InvoicedQuantity, '#.##0,########', 'tr')"/></td>
 								<td class="orta"><xsl:call-template name="birim"><xsl:with-param name="k" select="cbc:InvoicedQuantity/@unitCode"/></xsl:call-template></td>
 								<td class="orta" style="white-space: nowrap;"><xsl:value-of select="concat(format-number(cac:Price/cbc:PriceAmount, '#.##0,00######', 'tr'), ' ', $pb)"/></td>
 								<td class="orta"><xsl:value-of select="concat('%', format-number(sum($kdv/cbc:Percent), '0,00', 'tr'))"/></td>
 								<td class="orta"><xsl:call-template name="para"><xsl:with-param name="d" select="sum($kdv/cbc:TaxAmount)"/></xsl:call-template></td>
-								<td class="sag"><xsl:call-template name="para"><xsl:with-param name="d" select="cbc:LineExtensionAmount"/></xsl:call-template></td>
+								<!-- Tutar KDV dahil (EF39, 17.12.2026 kullanıcı: 1.500 + %20 KDV 300 → 1.800); sütun toplamı ödenecek tutar -->
+								<td class="sag"><xsl:call-template name="para"><xsl:with-param name="d" select="cbc:LineExtensionAmount + sum($kdv/cbc:TaxAmount)"/></xsl:call-template></td>
 							</tr>
 						</xsl:for-each>
 					</table>
