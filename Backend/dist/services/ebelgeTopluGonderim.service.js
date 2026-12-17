@@ -4,6 +4,7 @@ import { EbelgeSqlRepository } from "../models/ebelgeSql.repository.js";
 import { EbelgeKaynakRepository, kaynakAnahtar } from "../models/ebelgeKaynak.repository.js";
 import { EbelgeKaynakService } from "./ebelgeKaynak.service.js";
 import { kaynakSiraDenetle } from "./ebelgeKaynakSira.js";
+import { EbelgeKuyrukService } from "./ebelgeKuyruk.service.js";
 import { belgeBaglaminda, topluBaglamda } from "./ebelgeTopluBaglam.js";
 /**
  * Kaynak'tan toplu e-Belge gönderimi (docs/EBELGE_SIRA_VE_HIZ.md S3).
@@ -185,8 +186,15 @@ export class EbelgeTopluGonderimService {
                         continue;
                     // D1: entegratörün sonucu kesinleşmeden serinin sonraki belgesine geçilmez (ret gelirse sonrakilerin numarası harcanmaz)
                     await belge.gonderim;
-                    const g = belge.uuid ? await EbelgeSqlRepository.getGiden(belge.uuid, ctx).catch(() => null) : null;
-                    const durum = String(g?.gonderimDurumu || "");
+                    let g = belge.uuid ? await EbelgeSqlRepository.getGiden(belge.uuid, ctx).catch(() => null) : null;
+                    let durum = String(g?.gonderimDurumu || "");
+                    // T3 (docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md): sonuç alınamadıysa seri durmadan önce yerinde çözülür — entegratörde ETTN ile
+                    // aranır, yoksa aynı numara + ETTN ile bir kez daha gönderilir. Çözülemezse seri aşağıda durur, askıdaki belge seriyi tutar (T2)
+                    if (belge.uuid && SONUCSUZ.includes(durum)) {
+                        await EbelgeKuyrukService.askidakiniCoz(belge.uuid, ctx);
+                        g = await EbelgeSqlRepository.getGiden(belge.uuid, ctx).catch(() => null);
+                        durum = String(g?.gonderimDurumu || "");
+                    }
                     const mesaj = String(g?.ICE_RESPONSE_MESAJ || "").trim();
                     const onceki = sonuclar.get(h.anahtar);
                     const gonderilenNo = onceki.belgeNo ?? no;

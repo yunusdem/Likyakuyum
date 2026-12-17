@@ -12,6 +12,7 @@ import { type FisIptali } from "./ebelgeKuyruk.service.js";
 import { belgeHali, type EbelgeIptalOzeti } from "./dovizFisIptal.service.js";
 import { edovizIptalTarihi } from "./ice/ice.edoviz.js";
 import { NIHAI_TUKETICI } from "./ebelgePerakende.js";
+import { iptalFisininNumarasiniBirak, numaraMesaji } from "./numaraBirak.js";
 import { notifyVezneBakiyeDegisti } from "./vezneEventService.js";
 
 /**
@@ -23,9 +24,9 @@ import { notifyVezneBakiyeDegisti } from "./vezneEventService.js";
  *  - **e-Fatura** gönderilmiş → ICE'de iptal yok (K10): fiş programda iptal, belge "Portaldan iptal edilmeli".
  *  - **e-Gider** gönderilmiş → canlı ICE'de iptal işlemi yok (R24, R26): fiş iptal edilmez (K24).
  *  - **e-İrsaliye** → ICE'de iptal yok (S6): fiş iptal, uyarı.
- *  - Gönderilmemiş: Sarraf yalnız programda (numara gönderimde verilir, K11). Perakende e-Arşiv (numara kayıtta verilmiş) belge
- *    hemen gönderilip iptal edilir (K23); e-Fatura / alış (e-Gider) ve gayri resmi fiş yalnız programda, numara boş kalır (K26;
- *    docs/KAYNAK_GAYRI_RESMI.md G4).
+ *  - Gönderilmemiş: Sarraf yalnız programda. Perakende e-Arşiv (numara kayıtta verilmiş) belge hemen gönderilip iptal edilir (K23);
+ *    e-Fatura / alış (e-Gider) ve gayri resmi fiş yalnız programda (K26; docs/KAYNAK_GAYRI_RESMI.md G4). Yalnız programda iptal edilen
+ *    gitmemiş fişin GİB numarası seriye bırakılır, sonraki gitmemiş fişler kayar (docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md NB1, NB2).
  *  - Eski programla gönderilmiş (giden kaydı yok, fişte gönderildi işareti) → engel (K28).
  */
 
@@ -118,7 +119,8 @@ export type IptalKarari =
   | { is: "ICE_IPTAL" }
   | { is: "GONDER_IPTAL" }
   | { is: "MUKELLEF_SOR" }
-  | { is: "FIS"; mesaj: string; durum?: "YOK" | "IPTAL" }
+  /** numaraBirak: gitmemiş belgenin GİB numarası seriye bırakılır, sonraki gitmemiş fişler kayar (docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md NB1, NB2) */
+  | { is: "FIS"; mesaj: string; durum?: "YOK" | "IPTAL"; numaraBirak?: true }
   | { is: "ENGEL"; mesaj: string; kod: 400 | 409 };
 
 export function iptalKarari(
@@ -179,21 +181,24 @@ export function iptalKarari(
     }
     case "GONDERILMEDI":
     default: {
-      // ICE reddetmiş (giden HATA): geçerli belge yok
-      // Gayri resmi fişin (istatistik Fiş Dizayn Tipi 1) e-Belgesi gönderilmez (docs/KAYNAK_GAYRI_RESMI.md G4): gönder + iptal yok
-      if (b.giden === "HATA" || f.tur === "sarraf" || f.gayriResmi) return { is: "FIS", mesaj: "Fiş iptal edildi." };
-      // Perakende: alış (e-Gider) ve iade; satışta belge türü alıcıya bağlı
-      if (f.tip === 2) return { is: "FIS", mesaj: "Fiş iptal edildi." };
+      // ICE reddetmiş (giden HATA): geçerli belge yok; reddedilen numara kilitli kalır (N2, yönetici kararı bekleniyor)
+      if (b.giden === "HATA") return { is: "FIS", mesaj: "Fiş iptal edildi." };
+      // Gitmemiş fişin numarası seriye bırakılır (NB1, NB2). Mükelleften alışta (belgeyi karşı taraf keser) Belge No karşı tarafın
+      // faturasıdır, bizim serimize benzese de bırakılmaz.
       const vkn = f.vkn.replace(/\D/g, "");
-      if (f.tip === 0) {
-        if (vkn.length === 10) return { is: "FIS", mesaj: "Fiş iptal edildi." }; // mükelleften alışta belgeyi karşı taraf keser
-        return { is: "FIS", mesaj: `Fiş iptal edildi. e-Gider pusulası gönderilmemişti; numarası${no} seride boş kalır.` };
-      }
+      const birak = { numaraBirak: true as const };
+      if (f.tip === 0 && vkn.length === 10) return { is: "FIS", mesaj: "Fiş iptal edildi." };
+      // Gayri resmi fişin (istatistik Fiş Dizayn Tipi 1) e-Belgesi gönderilmez (docs/KAYNAK_GAYRI_RESMI.md G4): gönder + iptal yok
+      if (f.tur === "sarraf" || f.gayriResmi) return { is: "FIS", mesaj: "Fiş iptal edildi.", ...birak };
+      // Perakende: alış (e-Gider) ve iade; satışta belge türü alıcıya bağlı
+      if (f.tip === 2) return { is: "FIS", mesaj: "Fiş iptal edildi.", ...birak };
+      if (f.tip === 0) return { is: "FIS", mesaj: "Fiş iptal edildi. e-Gider pusulası gönderilmemişti.", ...birak };
+      // e-Belge kullanmayan firma: numara GİB numarası değil, kaydırılmaz
       if (secenek.ebelgeYok) return { is: "FIS", mesaj: "Fiş iptal edildi." };
       if (vkn === NIHAI_TUKETICI) return { is: "GONDER_IPTAL" };
       if (secenek.mukellef === undefined) return { is: "MUKELLEF_SOR" };
       if (!secenek.mukellef) return { is: "GONDER_IPTAL" };
-      return { is: "FIS", mesaj: `Fiş iptal edildi. Alıcı e-Fatura mükellefi; e-Fatura gönderilmemişti, numarası${no} seride boş kalır.` };
+      return { is: "FIS", mesaj: "Fiş iptal edildi. Alıcı e-Fatura mükellefi; e-Fatura gönderilmemişti.", ...birak };
     }
   }
 }
@@ -306,7 +311,14 @@ export class KuyumFisIptalService {
         karar = iptalKarari(f, { mukellef: m.mukellefMi });
       }
       if (karar.is === "ENGEL") throw karar.kod === 409 ? ApiError.conflict(karar.mesaj) : ApiError.badRequest(karar.mesaj);
-      if (karar.is === "FIS") return this.fisiIptalEt(f, ctx, kullaniciId, { durum: karar.durum ?? "YOK", mesaj: karar.mesaj, belgeSayisi: 0 });
+      if (karar.is === "FIS") {
+        const sonuc = await this.fisiIptalEt(f, ctx, kullaniciId, { durum: karar.durum ?? "YOK", mesaj: karar.mesaj, belgeSayisi: 0 });
+        if (!karar.numaraBirak) return sonuc;
+        // Fiş iptal edildi; numaranın bırakılması iptali geri almaz (hata fırlatmaz, sonucu iletiye eklenir)
+        const n = await iptalFisininNumarasiniBirak(tur, fisId, ctx);
+        const yazi = numaraMesaji(n);
+        return yazi ? { ...sonuc, ebelgeIptal: { ...sonuc.ebelgeIptal, mesaj: `${sonuc.ebelgeIptal.mesaj} ${yazi}` } } : sonuc;
+      }
       if (karar.is === "ICE_IPTAL") return this.iceIptal(f, ctx, kullaniciId);
       if (karar.is === "GONDER_IPTAL") return this.gonderVeIptal(f, ctx, kullaniciId);
       throw ApiError.internal("İptal kararı verilemedi.");

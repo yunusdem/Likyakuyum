@@ -22,6 +22,10 @@ export interface KuyrukKaydi {
   kullanici: string;
   olusturma: Date;
   sonGonderim: Date | null;
+  /** İş açılalı geçen saniye, SQL saatiyle. Yukarıdaki tarihler GETDATE'tir; sürücü UTC sayıp okuduğu için 3 saat ileridedir */
+  gecenSn?: number;
+  /** Son gönderim denemesinden beri geçen saniye; hiç denenmediyse null */
+  gonderimSn?: number | null;
 }
 
 /** Bu süreden uzun ISLENIYOR kalan satır (süreç çöktü) yeniden alınır; ICE çağrıları en çok 120 sn sürer */
@@ -45,6 +49,8 @@ const satirdan = (r: any): KuyrukKaydi => {
     kullanici: r.KULLANICI || "kuyruk",
     olusturma: new Date(r.OLUSTURMA_TARIHI),
     sonGonderim: r.SON_GONDERIM ? new Date(r.SON_GONDERIM) : null,
+    gecenSn: r.GECEN_SN == null ? undefined : Number(r.GECEN_SN),
+    gonderimSn: r.GONDERIM_SN == null ? null : Number(r.GONDERIM_SN),
   };
 };
 
@@ -132,6 +138,10 @@ export class EbelgeKuyrukRepository {
    */
   public static async al(adet: number, ctx?: DbContext, id?: number): Promise<KuyrukKaydi[]> {
     const pool = await this.havuz(ctx);
+    // Kimliği verilen iş (az önce yazılan, toplu gönderim) yalnız kendi satırından aranır (birincil anahtar): "@id IS NULL OR ID = @id"
+    // biçiminde plan sıra dizinini tarıyordu; aynı anda tarayan başka sorgunun UPDLOCK'u satırı tutunca READPAST onu atlıyor, iş
+    // sahiplenilemiyor, belge KUYRUKTA kalıp seri "sonuç alınamadı" diye duruyordu (docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md T3)
+    const kimlik = id == null ? "" : "[ID] = @id AND ";
     const r = await pool
       .request()
       .input("adet", sql.Int, adet)
@@ -139,15 +149,47 @@ export class EbelgeKuyrukRepository {
       .input("kilit", sql.Int, KILIT_DAKIKA).query(`
         ;WITH sira AS (
           SELECT TOP (@adet) * FROM [dbo].[TODVZ_EBELGE_KUYRUK] WITH (ROWLOCK, UPDLOCK, READPAST)
-          WHERE (@id IS NULL OR [ID] = @id)
-            AND (([DURUM] = 'BEKLIYOR' AND [SONRAKI_ISLEM] <= GETDATE())
+          WHERE ${kimlik}(([DURUM] = 'BEKLIYOR' AND [SONRAKI_ISLEM] <= GETDATE())
               OR ([DURUM] = 'ISLENIYOR' AND [KILIT_TARIHI] < DATEADD(minute, -@kilit, GETDATE())))
           ORDER BY [SONRAKI_ISLEM], [ID]
         )
         UPDATE sira SET [DURUM] = 'ISLENIYOR', [KILIT_TARIHI] = GETDATE(), [GUNCELLEME_TARIHI] = GETDATE()
-        OUTPUT inserted.*
+        OUTPUT inserted.*, DATEDIFF(second, inserted.[OLUSTURMA_TARIHI], GETDATE()) AS GECEN_SN,
+               DATEDIFF(second, inserted.[SON_GONDERIM], GETDATE()) AS GONDERIM_SN
       `);
     return r.recordset.map(satirdan);
+  }
+
+  /**
+   * Toplu gönderimde sonucu alınamamış belgenin bekleyen GONDER işini zamanını beklemeden alır (docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md
+   * T3). Arka plan turu ya da başka süreç işi tutuyorsa (ISLENIYOR, kilidi taze) null: o işler.
+   */
+  public static async uuidIsiniAl(uuid: string, ctx?: DbContext): Promise<KuyrukKaydi | null> {
+    const pool = await this.havuz(ctx);
+    const r = await pool
+      .request()
+      .input("uuid", sql.VarChar(60), uuid)
+      .input("kilit", sql.Int, KILIT_DAKIKA).query(`
+        ;WITH sira AS (
+          SELECT TOP (1) * FROM [dbo].[TODVZ_EBELGE_KUYRUK] WITH (ROWLOCK, UPDLOCK, READPAST)
+          WHERE [UUID] = @uuid AND [ISLEM] = 'GONDER'
+            AND ([DURUM] = 'BEKLIYOR' OR ([DURUM] = 'ISLENIYOR' AND [KILIT_TARIHI] < DATEADD(minute, -@kilit, GETDATE())))
+          ORDER BY [ID] DESC
+        )
+        UPDATE sira SET [DURUM] = 'ISLENIYOR', [KILIT_TARIHI] = GETDATE(), [GUNCELLEME_TARIHI] = GETDATE()
+        OUTPUT inserted.*, DATEDIFF(second, inserted.[OLUSTURMA_TARIHI], GETDATE()) AS GECEN_SN,
+               DATEDIFF(second, inserted.[SON_GONDERIM], GETDATE()) AS GONDERIM_SN
+      `);
+    return r.recordset[0] ? satirdan(r.recordset[0]) : null;
+  }
+
+  /** Giden kaydının yaşı (saniye), SQL saatiyle: OLUSTURMA_TARIHI GETDATE'tir, sürücü UTC sayıp 3 saat ileri okur (T1). Kayıt yoksa null */
+  public static async gidenYasiSn(uuid: string, ctx?: DbContext): Promise<number | null> {
+    const pool = await this.havuz(ctx);
+    const r = await pool.request().input("uuid", sql.VarChar(60), uuid)
+      .query(`SELECT TOP 1 DATEDIFF(second, [OLUSTURMA_TARIHI], GETDATE()) AS SN FROM [dbo].[TODVZ_EBELGE_GIDEN] WHERE [UUID] = @uuid`);
+    const sn = r.recordset[0]?.SN;
+    return sn == null ? null : Number(sn);
   }
 
   public static async bitir(id: number, durum: "TAMAM" | "BASARISIZ", mesaj: string, ctx?: DbContext): Promise<void> {

@@ -371,19 +371,24 @@ export async function seriBoslugunuKapat(no, disSon, ctx) {
         })),
     };
 }
-/** Fiş kaydedilemediyse ayrılan numara geri verilir (arada başka numara alınmadıysa) */
+/**
+ * Fiş kaydedilemediyse ayrılan numara geri verilir (arada başka numara alınmadıysa). Geri verildiyse true; false ise sayaç ilerlemiş
+ * (araya Perakende / Ticari numarası girdi) ya da sayaç yok: çağıran boşluğu kaydırmayla kapatır (docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md NB3).
+ */
 export async function sarrafNumarasiGeriVer(belgeTuru, no, ctx) {
     if (!FATURA_NO_BICIMI.test(no))
-        return;
+        return false;
     const sira = Number(no.slice(7));
     try {
         const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
-        await pool.request().input("tur", sql.Int, EBELGE_NUMARATOR_TURU[belgeTuru]).input("sira", sql.Int, sira)
+        const r = await pool.request().input("tur", sql.Int, EBELGE_NUMARATOR_TURU[belgeTuru]).input("sira", sql.Int, sira)
             .input("onek", sql.VarChar(7), no.slice(0, 7)).input("seri", sql.VarChar(7), Number(no.slice(3, 7)) === buYil() ? no.slice(0, 3) : no.slice(0, 7))
             .query(`IF OBJECT_ID('dbo.TODVZ_NUMERATOR','U') IS NOT NULL
         UPDATE dbo.TODVZ_NUMERATOR SET BASLANGIC=@sira WHERE TUR=@tur AND RTRIM(ONEK) IN (@onek,@seri) AND BASLANGIC=@sira+1`);
+        return (r.rowsAffected ?? []).some((n) => n > 0);
     }
     catch (e) {
         logger.warn(`[e-Belge] Ayrılan sarraf numarası geri verilemedi (${no}): ${e?.message}`);
+        return false;
     }
 }

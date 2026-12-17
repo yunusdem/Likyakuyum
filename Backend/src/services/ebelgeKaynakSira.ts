@@ -24,6 +24,12 @@ import { logger } from "../utils/logger.js";
 
 /** GİB'e ulaşmış giden durumları (ebelgeKaynak.repository GIB_GIDEN_DURUMLARI ile aynı) */
 export const GIB_DURUMLARI = ["GONDERILDI", "KUYRUKTA", "GONDERILIYOR", "BELIRSIZ", "ONAYLANIYOR", "IPTAL_EDILIYOR", "IPTAL_BELIRSIZ", "IPTAL"];
+/**
+ * Sonucu entegratörden beklenen giden durumları (docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md T2): bu belge kesinleşmeden serinin büyük numarası
+ * gönderilmez. Belge aynı numara + ETTN ile yeniden gidebilir (kuyruk belirsizde ETTN'yle arar, yoksa yeniden gönderir); arada büyük numara
+ * gitmişse entegratör onu sıra dışı alır ya da reddeder (S1).
+ */
+export const ASKIDA_DURUMLARI = ["KUYRUKTA", "GONDERILIYOR", "BELIRSIZ"];
 /** e-Döviz komşularının penceresi (gün): görünüm ağır olduğu için önekin bütünü değil, listenin günlerinin çevresi */
 export const DOVIZ_PENCERE_GUN = 62;
 
@@ -51,7 +57,11 @@ export const kisaGun = (gun: string) => `${gun.slice(8, 10)}.${gun.slice(5, 7)}`
  * Bir öneki taşıyan belge: gönderilmiş (giden) ya da gitmemiş (fiş). bekleyen: Sarraf / Perakende / Ticari fişi, gönderilmemiş ve
  * gönderimi sürmüyor (kaynak kaydı yok / Gönderilmedi / Hata, eski program göndermemiş) — "önce küçük numara" kuralının kapsamı.
  */
-export interface SiraKomsu { no: string; gun: string; aile: string; gonderildi: boolean; bekleyen?: boolean }
+export interface SiraKomsu {
+  no: string; gun: string; aile: string; gonderildi: boolean; bekleyen?: boolean;
+  /** Giden kaydı var ama entegratör sonucu kesinleşmedi (KUYRUKTA / GONDERILIYOR / BELIRSIZ): seriyi tutar (T2) */
+  askida?: boolean;
+}
 /** Denetlenecek gitmemiş belge */
 export interface SiraBekleyen { no: string; gun: string; aile: string; kaynak?: string }
 export interface SiraCakisma {
@@ -83,8 +93,9 @@ export function siraGruplari(
     const m = tekil.get(a) ?? new Map(); tekil.set(a, m);
     const no = String(k.no).trim().toUpperCase();
     const eski = m.get(no);
-    if (!eski || (k.gonderildi && !eski.gonderildi)) m.set(no, { no, gun: k.gun, aile: k.aile, gonderildi: k.gonderildi, bekleyen: !k.gonderildi && !!k.bekleyen, sira: p.sira });
+    if (!eski || (k.gonderildi && !eski.gonderildi)) m.set(no, { no, gun: k.gun, aile: k.aile, gonderildi: k.gonderildi, bekleyen: !k.gonderildi && !!k.bekleyen, askida: !!k.askida, sira: p.sira });
     else if (!eski.gonderildi && k.bekleyen) eski.bekleyen = true;
+    else if (k.gonderildi && k.askida) eski.askida = true;
   }
   const sonuc = new Map<string, SiraGrubu>();
   const anahtarlar = new Set([...tekil.keys(), ...son.keys()]);
@@ -171,6 +182,17 @@ export function onceMetni(nolar: string[], enCok = 12): string {
   if (!nolar.length) return "";
   const kisa = nolar.slice(0, enCok).map((n, i) => (i ? String(Number(n.slice(7))) : n));
   return `Önce ${kisa.join(", ")}${nolar.length > enCok ? ` … (toplam ${nolar.length} belge)` : ""} gönderilmeli`;
+}
+/** Gönderilecek B'den küçük numaralı, aynı seri + yılda sonucu entegratörden beklenen belgeler (T2), küçükten büyüğe */
+export function askidakiKucukler(b: SiraBekleyen, g: SiraGrubu | undefined): string[] {
+  const p = siraParcala(b.no);
+  if (!p || !g) return [];
+  return g.sirali.filter((k) => k.askida && k.sira < p.sira).map((k) => k.no);
+}
+export function askidaMetni(no: string, askida: string[]): string {
+  const kisa = askida.slice(0, 5).map((n, i) => (i ? String(Number(n.slice(7))) : n)).join(", ");
+  return `${kisa}${askida.length > 5 ? ` … (toplam ${askida.length} belge)` : ""} için entegratör cevabı bekleniyor; sonuç kesinleşmeden ${no} gönderilmez `
+    + `(önce gitseydi küçük numara seride arkada kalırdı). Program birkaç dakika içinde yeniden sorar; Kaynak'ta belge "Gönderildi" ya da "Gönderilmedi" olunca yeniden gönderin.`;
 }
 /**
  * Kendi numarası kullanılmış son sıranın altında kalmış gitmemiş belge (yalnız gösterilir; siradakiBelgeNo değişmez). Son sıra yerelden:
@@ -269,7 +291,7 @@ export async function siraKomsulariOku(onekler: string[], dovizPencere: { ilk: s
     const p = siraParcala(g.no); if (!p) continue;
     const aile = aileGidenTuru(g.tur);
     kullanilan.push({ aile, onek: p.onek, sira: p.sira });
-    if (Number(g.gib) === 1) komsular.push({ no: g.no, gun: String(g.gun), aile, gonderildi: true, kaynak: "GIDEN" });
+    if (Number(g.gib) === 1) komsular.push({ no: g.no, gun: String(g.gun), aile, gonderildi: true, kaynak: "GIDEN", askida: ASKIDA_DURUMLARI.includes(String(g.durum || "").trim()) });
   }
   const devir = (sets[1] || []).filter((d: any) => d.onek).map((d: any) => ({ onek: String(d.onek).trim().toUpperCase(), sira: Number(d.sira) || 0 }));
   for (const set of sets.slice(2)) for (const x of set || []) {
@@ -377,4 +399,7 @@ export async function kaynakSiraDenetle(k: KaynakKimlik, ctx?: DbContext): Promi
   // küçükler önce gittiği (kaynak kaydı Gönderiliyor / Gönderildi olduğu) için engel kalkar; biri reddedilirse sonrakiler burada durur.
   const once = oncekiBekleyenler(b, g, degisecek);
   if (once.length) throw ApiError.conflict(`${onceMetni(once)} (${b.no} bunlardan büyük; ${b.no} gidince entegratör küçük numaraları kabul etmez). Küçük numaralıları birlikte seçip gönderin; gönderilmedi.`);
+  // Askıdaki belge seriyi tutar (T2): küçük numaranın entegratör sonucu kesinleşmeden büyük numara gitmez
+  const askida = askidakiKucukler(b, g);
+  if (askida.length) throw ApiError.conflict(askidaMetni(b.no, askida));
 }

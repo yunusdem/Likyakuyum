@@ -222,7 +222,9 @@ export class EbelgeKaynakRepository {
         CASE WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN NULL ELSE COALESCE(G.ICE_RESPONSE_MESAJ,R.HATA,D.E_BELGE_HATA_ACIKLAMASI) END hata,
         G.UUID uuid,
         CAST(NULL AS varchar(20)) aliciVkn, CAST(0 AS int) posBekliyor, CAST(ISNULL(D.IPTAL,0) AS int) fisIptal,
-        CAST('EDOVIZ' AS varchar(12)) eBelgeTuru
+        CAST('EDOVIZ' AS varchar(12)) eBelgeTuru,
+        -- Sonucu entegratörden beklenen belge (docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md T2): "Gönderildi" sekmesinde kalır, rozeti "Entegratör cevabı bekleniyor"
+        CAST(CASE WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN 1 ELSE 0 END AS int) askida
       INTO #Kaynak
       FROM ${dovizKaynagi} D
       -- Numarasız eski anahtar (99:FIS_ID:TIP, veri aktarımı) yalnız fişin kendi satırlarınındır; bacak yalnız numaralı anahtarıyla eşleşir
@@ -257,7 +259,7 @@ export class EbelgeKaynakRepository {
       -- Fişin kayıtta üretilmiş ETTN'si gönderim sayılmaz (eskiEttn boş); durum yalnız bizim kayıtlarımızdan.
       -- Reddedilen gönderimden sonra yeni numarayla yeniden gönderilebilsin diye HATA'daki giden kaydı seçimi kilitlemez.
       IF ((@kaynak IS NULL AND @gS=1) OR @kaynak IN ('FATURA','IRSALIYE','GIDER')) AND (@ebt IS NULL OR @ebt<>'EDOVIZ')
-      INSERT INTO #Kaynak (evrakTuru,belgeId,belgeTuru,kaynak,belgeNo,tarih,unvan,tutar,paraBirimi,eskiEttn,eskiDurum,eskiHata,durum,hata,uuid,aliciVkn,posBekliyor,fisIptal,eBelgeTuru)
+      INSERT INTO #Kaynak (evrakTuru,belgeId,belgeTuru,kaynak,belgeNo,tarih,unvan,tutar,paraBirimi,eskiEttn,eskiDurum,eskiHata,durum,hata,uuid,aliciVkn,posBekliyor,fisIptal,eBelgeTuru,askida)
       SELECT 0, S.SARRAF_FISI_ID, S.kaynakTuru, 'SARRAF', ISNULL(CASE WHEN S.kaynakTuru=2 THEN NULLIF(RTRIM(R.BELGE_NO),'')
           WHEN R.DURUM IS NOT NULL AND R.DURUM NOT IN ('GONDERILMEDI','HATA') THEN COALESCE(NULLIF(RTRIM(R.BELGE_NO),''), NULLIF(RTRIM(S.IRSALIYE_NO),''))
           ELSE COALESCE(NULLIF(RTRIM(S.IRSALIYE_NO),''), NULLIF(RTRIM(R.BELGE_NO),'')) END, ''),
@@ -274,7 +276,7 @@ export class EbelgeKaynakRepository {
         CASE WHEN G.GONDERIM_DURUMU='HATA' THEN NULL ELSE G.UUID END, RTRIM(S.VERGI_KIMLIK_NO),
         CASE WHEN EXISTS (SELECT 1 FROM dbo.TODVZ_POS_ISLEM I WHERE I.BELGE_TURU='sarraf' AND I.BELGE_ID=S.SARRAF_FISI_ID AND I.DURUM IN ('BEKLIYOR','BELIRSIZ'))
           THEN 1 ELSE 0 END, CAST(ISNULL(S.IPTAL,0) AS int),
-        COALESCE(${gidenTuruSql}, ${sarrafTurSql})
+        COALESCE(${gidenTuruSql}, ${sarrafTurSql}), CAST(CASE WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN 1 ELSE 0 END AS int)
       FROM (SELECT X.*, K.kaynakTuru FROM dbo.TODVZ_SARRAF_FISI X
         CROSS APPLY (SELECT CASE WHEN X.TIP=0 THEN 3 ELSE 1 END kaynakTuru UNION ALL SELECT 2 WHERE ISNULL(X.TIP,1)<>0 AND X.BELGE_TURU=2) K) S
       OUTER APPLY (SELECT TOP 1 R.* FROM dbo.TODVZ_EBELGE_KAYNAK R WHERE R.ANAHTAR=CONCAT('0:',S.SARRAF_FISI_ID,':',S.kaynakTuru)
@@ -296,7 +298,7 @@ export class EbelgeKaynakRepository {
       -- eBelgeTuru (docs/KAYNAK_BELGE_TURU_FILTRE.md B2): giden kaydının türü; gönderilmemişte alış e-Gider, satışta fişe kayıtta yazılan
       -- senaryo (ekrandaki GİB sorgusunun sonucu): EARSIVFATURA / boş e-Arşiv, diğeri e-Fatura
       IF ((@kaynak IS NULL AND (@gP=1 OR @gT=1)) OR @kaynak IN ('PERAKENDE_SATIS','PERAKENDE_ALIS','TICARI_SATIS')) AND (@ebt IS NULL OR @ebt NOT IN ('EDOVIZ','EIRSALIYE'))
-      INSERT INTO #Kaynak (evrakTuru,belgeId,belgeTuru,kaynak,belgeNo,tarih,unvan,tutar,paraBirimi,eskiEttn,eskiDurum,eskiHata,durum,hata,uuid,aliciVkn,posBekliyor,fisIptal,eBelgeTuru)
+      INSERT INTO #Kaynak (evrakTuru,belgeId,belgeTuru,kaynak,belgeNo,tarih,unvan,tutar,paraBirimi,eskiEttn,eskiDurum,eskiHata,durum,hata,uuid,aliciVkn,posBekliyor,fisIptal,eBelgeTuru,askida)
       SELECT ${PERAKENDE_EVRAK_TURU}, F.FATURA_ID, F.FATURA_TIPI, CASE WHEN ISNULL(F.FIS_KAYNAGI,0)=1 THEN 'TICARI' ELSE 'PERAKENDE' END, RTRIM(F.FATURA_NO), F.TARIH, RTRIM(F.ALICI_UNVAN),
         F.GENEL_TOPLAM, CASE WHEN ISNULL(RTRIM(PB.KOD),'TL') IN ('TL','TRY') THEN 'TRY' ELSE RTRIM(PB.KOD) END, NULL, 0, NULL,
         -- İptal edilmiş fiş: Sarraf'taki gibi (Faz 4.2)
@@ -312,7 +314,7 @@ export class EbelgeKaynakRepository {
             OR ISNULL((SELECT SUM(O.TUTAR) FROM dbo.TODVZ_FATURA_ODEME O WHERE O.FATURA_ID=F.FATURA_ID AND O.ODEME_ARACI_TURU=2),0)
              > ISNULL((SELECT SUM(I.TUTAR) FROM dbo.TODVZ_POS_ISLEM I WHERE I.BELGE_TURU='perakende' AND I.BELGE_ID=F.FATURA_ID AND I.DURUM='ONAY' AND I.IADE_DURUMU=0),0) + 0.005)
           THEN 1 ELSE 0 END, CAST(ISNULL(F.IPTAL,0) AS int),
-        COALESCE(${gidenTuruSql}, ${perakendeTurSql})
+        COALESCE(${gidenTuruSql}, ${perakendeTurSql}), CAST(CASE WHEN G.GONDERIM_DURUMU IN ('KUYRUKTA','GONDERILIYOR','BELIRSIZ','ONAYLANIYOR') THEN 1 ELSE 0 END AS int)
       FROM dbo.TODVZ_FATURA F
       LEFT JOIN dbo.TODVZ_PARA PB ON PB.PARA_ID=F.PARA_ID
       OUTER APPLY (SELECT TOP 1 R.* FROM dbo.TODVZ_EBELGE_KAYNAK R WHERE R.ANAHTAR=CONCAT('${PERAKENDE_EVRAK_TURU}:',F.FATURA_ID,':',F.FATURA_TIPI)

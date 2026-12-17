@@ -591,8 +591,8 @@ export const TicariSatisFisiPage: React.FC<TicariSatisFisiPageProps> = ({ isDuze
     if (kilitli) { showError("Bu fiş e-Belge olarak iletildi; silinemez."); return; }
     if (!window.confirm(`${faturaNo} numaralı satış fişi silinsin mi? Stok ve tahsilat geri alınır.`)) return;
     try {
-      await TicariService.satisSil(faturaId);
-      showSuccess("Fiş silindi.");
+      const r = await TicariService.satisSil(faturaId);
+      showSuccess(r?.mesaj || "Fiş silindi.");
       const l = await kimlikleriYukle();
       const sonraki = l.filter((x) => x < faturaId).pop() ?? l[0];
       if (sonraki) navigate(`/ticari/satis-fisi-duzeltme?id=${sonraki}`, { replace: true }); else { navigate("/ticari/satis-fisi-duzeltme", { replace: true }); void temizle(); }

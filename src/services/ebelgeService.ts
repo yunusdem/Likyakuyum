@@ -427,6 +427,8 @@ export interface EbelgeKaynakSatiri extends EbelgeKaynakKimlik {
   oncekiBekleyenSayisi?: number | null;
   /** Numarası entegratörün son sırasının altında (giden kutusuna göre): Sarraf'ta gönderilirse yeni numara alır; yalnız gösterilir */
   siraUyarisi?: string | null;
+  /** 1: belgenin sonucu entegratörden bekleniyor (KUYRUKTA / GONDERILIYOR / BELIRSIZ / ONAYLANIYOR; docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md T2) */
+  askida?: number | null;
 }
 /** Kaynak listesinin Belge türü süzgeci (docs/KAYNAK_BELGE_TURU_FILTRE.md B1) */
 export type EbelgeKaynakBelgeTuru = "EFATURA" | "EARSIV" | "EIRSALIYE" | "EGIDER" | "EDOVIZ";

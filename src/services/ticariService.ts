@@ -697,8 +697,9 @@ export const TicariService = {
   async satisKaydet(g: TicariSatisGirdi): Promise<{ fis: TicariSatisFisi; uyari: string | null }> {
     return (g.faturaId ? await apiClient.put(`/ticari/satis/${g.faturaId}`, g) : await apiClient.post("/ticari/satis", g)).data;
   },
-  async satisSil(id: number): Promise<void> {
-    await apiClient.delete(`/ticari/satis/${id}`);
+  /** mesaj: silme + numara bırakma sonucu (docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md NB2) */
+  async satisSil(id: number): Promise<{ mesaj?: string } | undefined> {
+    return (await apiClient.delete(`/ticari/satis/${id}`))?.data;
   },
   // ── Satış iadesi (TA6) ──
   async iadeKaynak(asilFaturaId: number): Promise<TicariIadeKaynagi> {

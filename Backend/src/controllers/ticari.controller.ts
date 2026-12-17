@@ -24,6 +24,7 @@ import { fisKayitYetkisi, gunSiniri, kayitErisimi, kendiKayitSuzgeci, sonrakiGun
 import { bankaHesabiDenetle, ticariFiyatDenetle } from "../services/yetki/fisIcerikYetkisi.js";
 import { kullaniciYetkisi } from "../services/yetki/kullaniciYetkisi.js";
 import { fisDurbunFiltresiOku } from "../utils/fisDurbunFiltre.js";
+import { numaraMesaji, silerekNumarayiBirak } from "../services/numaraBirak.js";
 
 /** Ticari İşlemler uçları (docs/TICARI_ISLEMLER_YOL_HARITASI.md). Yönetim uçları: sistem yöneticisi ya da yetkili kullanıcı (T21). */
 
@@ -262,9 +263,10 @@ export const TicariController = {
     await sayimDonemi(req, STOK_BELGE.SATIS, kimlik(req), false);
     const vd = await DonemKilidi.fisVardiyasi(baglam(req), kimlik(req));
     DonemKilidi.vardiyaDenetle(vd, yonetici, "silme");
-    const sonuc = await TicariSatisSqlRepository.sil(kimlik(req), baglam(req));
+    // Gitmemiş fişin GİB numarası seriye bırakılır, sonraki gitmemiş fişler kayar (docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md NB2)
+    const { numara } = await silerekNumarayiBirak(kimlik(req), () => TicariSatisSqlRepository.sil(kimlik(req), baglam(req)), baglam(req));
     if (vd.kapali) await DonemKilidi.vardiyaDuzeltmesiYaz(baglam(req), { vezneId: vd.vezneId, eskiNakit: vd.nakit, yeniNakit: 0, aciklama: `${vd.no} silindi`, kullaniciId: kullanici(req) });
-    return sonuc;
+    return { mesaj: ["Fiş silindi.", numaraMesaji(numara)].filter(Boolean).join(" "), numara };
   }),
 
   // ── Satış iadesi (docs/TICARI_ADISYON_YOL_HARITASI.md, TA6) ──

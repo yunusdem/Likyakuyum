@@ -70,6 +70,9 @@ const GORUNEN_ROZET: Record<GorunenDurum, { bg: string; text: string; etiket: st
   IPTAL: { bg: 'secondary-subtle', text: 'secondary', etiket: 'İptal' },
   ESKI_DONEM: IPTAL_ROZETLERI.ESKI_DONEM,
 };
+/** Sonucu entegratörden beklenen belge (docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md T2): Gönderildi sekmesinde kalır (yeniden seçilmez), rozeti ayrı */
+const ASKIDA_ROZET = { bg: 'warning-subtle', text: 'warning-emphasis', etiket: 'Entegratör cevabı bekleniyor' };
+const rozetiSec = (k: EbelgeKaynakSatiri, g: GorunenDurum) => (g === 'GONDERILDI' && Number(k.askida) === 1 ? ASKIDA_ROZET : GORUNEN_ROZET[g]);
 const gorunenDurum = (k: EbelgeKaynakSatiri): GorunenDurum => k.gorunenDurum || (
   k.durum === 'ESKI_DONEM' ? 'ESKI_DONEM' : String(k.durum || '').startsWith('IPTAL') || Number(k.fisIptal) === 1 ? 'IPTAL'
     : k.durum === 'GONDERILDI' ? 'GONDERILDI' : k.secilebilir && !String(k.hata || '').trim() ? 'HAZIR' : 'GONDERILMEDI');
@@ -110,9 +113,12 @@ const grupla = <T,>(dizi: T[], anahtar: (x: T) => string) => {
   return [...m.entries()].map(([metin, adet]) => ({ metin, adet })).sort((a, b) => b.adet - a.adet);
 };
 /** Gönder cevabının sonuç yazısı: iptal fişte belge + iptal ya da yalnız iptal gider */
-/** Toplu gönderim sonucunun ekran yazısı: kuyrukta olan belge "Gönderildi" (sonuç arka planda kesinleşir, Q1) */
+/**
+ * Toplu gönderim sonucunun ekran yazısı. Toplu gönderim her belgenin entegratör sonucunu bekler: sonunda KUYRUKTA kalan belgenin sonucu
+ * alınamamıştır, "Gönderildi" değil "Entegratör cevabı bekleniyor" yazar (docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md T2)
+ */
 const topluSonucu = (durum: string) => durum === 'IPTAL' ? 'İptal edildi' : durum === 'IPTAL_EDILIYOR' ? 'İptal ediliyor'
-  : durum === 'GONDERILDI' || durum === 'KUYRUKTA' ? 'Gönderildi' : durum === 'HATA' ? 'Hatalı' : durum === 'ONAY_GEREKLI' ? 'Atlandı' : 'Gönderilmedi';
+  : durum === 'GONDERILDI' ? 'Gönderildi' : durum === 'KUYRUKTA' ? 'Entegratör cevabı bekleniyor' : durum === 'HATA' ? 'Hatalı' : durum === 'ONAY_GEREKLI' ? 'Atlandı' : 'Gönderilmedi';
 /** Toplu gönderimde duran seri (docs/EBELGE_HATADA_DURMA_VE_NUMARA.md D1–D3): ilk gönderilemeyen belge, sebebi, gönderilmeyen sonrakiler */
 type SeriDurmasi = { seri: string | null; belgeNo: string | null; sebep: string; belirsiz: boolean; bekletilen: number };
 export default function EBelgeKaynakPage({ raporModu = false }: { raporModu?: boolean } = {}) {
@@ -354,7 +360,7 @@ export default function EBelgeKaynakPage({ raporModu = false }: { raporModu?: bo
       </div>}
       <div ref={liste.ref} style={liste.style} className="kaynak-kaydir">
       <Table size="sm" hover className="kaynak-tablo mb-0"><thead><tr>{!raporModu && <th>Seç</th>}<th>Belge no</th><th>Tarih</th><th>Ünvan</th><th>Tutar</th><th>Tür</th><th>Durum / açıklama</th></tr></thead>
-        <tbody>{gorunenKayitlar.map((k, sira) => { const g = gorunenDurum(k); const rozet = GORUNEN_ROZET[g]; const ayrinti = g === 'IPTAL' ? iptalAyrinti(k) : ''; const metin = satirNedeni(k, g); const sonuc = sonuclar[key(k)];
+        <tbody>{gorunenKayitlar.map((k, sira) => { const g = gorunenDurum(k); const rozet = rozetiSec(k, g); const ayrinti = g === 'IPTAL' ? iptalAyrinti(k) : ''; const metin = satirNedeni(k, g); const sonuc = sonuclar[key(k)];
           // Son işlemin yazısı satırın kalıcı nedeninde zaten varsa (ön kontrol hatası) ikinci kez yazılmaz
           const sonucMesaji = sonuc && sonuc.mesaj && !metin.includes(sonuc.mesaj) ? sonuc.mesaj : '';
           // Numara / tarih sırası çakışan gitmemiş satır kırmızı (S1)

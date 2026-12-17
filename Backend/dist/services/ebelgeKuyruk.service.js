@@ -22,6 +22,8 @@ import { topluBaglam } from "./ebelgeTopluBaglam.js";
 /** Kullanıcıya "Gönderildi" gösterilen, arka planda sonucu beklenen durumlar */
 export const ASKIDAKI_DURUMLAR = ["KUYRUKTA", "GONDERILIYOR", "BELIRSIZ", "ONAYLANIYOR"];
 const MAKS_DENEME = 5;
+/** Toplu gönderimde sonucu alınamayan belgeyi entegratörde aramadan önce bekleme (T3): ICE ilk isteği o arada işlemiş olabilir */
+const ASKIDA_BEKLEME_MS = 3_000;
 const SURE_DK = 35;
 const TAZE_DK = 5;
 const YETIM_GUN = 2;
@@ -81,6 +83,23 @@ const bulunamadiMi = (m) => /bulunamad|bulunmad|kay[ıi]t yok|mevcut de[ğg]il|n
 const tekrarMi = (m) => /zaten|daha [öo]nce|mevcut|kay[ıi]tl[ıi]|kullan[ıi]lm[ıi][şs]|already|duplicate/i.test(String(m ?? ""));
 const hataMesaji = (e) => String(e?.message || e || "bilinmeyen hata").slice(0, 300);
 const bekle = (ms) => new Promise((r) => setTimeout(r, ms).unref?.());
+/**
+ * İş açılalı geçen süre, SQL saatiyle (bkz. KuyrukKaydi.gecenSn). Kuyruğun tarihleri GETDATE'tir, sürücü onları UTC sayıp 3 saat ileri
+ * okur: JS saatiyle karşılaştırılırsa yaş eksi çıkar, süre sınırı hiç dolmaz (docs/EBELGE_TOPLU_SIRA_ARASTIRMA.md S2, T1). SQL yaşı
+ * yoksa (eski satır biçimi) tarihten.
+ */
+const isYasiMs = (is) => (Number.isFinite(is.gecenSn) ? Number(is.gecenSn) * 1000 : Date.now() - is.olusturma.getTime());
+/**
+ * Son gönderim denemesinden beri geçen süre (T1): kuyruk satırının SON_GONDERIM'i SQL'den; bu iş hiç denemediyse (sahipsiz kayıt)
+ * giden kaydının GONDERIM_TARIHI (sürücüden UTC yazılır, JS saatiyle doğru), o da yoksa giden kaydının yaşı (SQL'den).
+ */
+const gonderimYasiMs = async (is, kayit, ctx) => {
+    if (is.gonderimSn != null && Number.isFinite(is.gonderimSn))
+        return is.gonderimSn * 1000;
+    if (kayit?.GONDERIM_TARIHI)
+        return Date.now() - new Date(kayit.GONDERIM_TARIHI).getTime();
+    return ((await EbelgeKuyrukRepository.gidenYasiSn(is.uuid, ctx).catch(() => null)) ?? 0) * 1000;
+};
 /** ICE mail enum'u */
 export const mailBelgeTuru = (belgeTuru) => belgeTuru === "EArsiv"
     ? "EArsiv"
@@ -594,10 +613,11 @@ export class EbelgeKuyrukService {
         if (varlik === "VAR") {
             return this.sonuclandir(ctx, is, kayit, durum, { durum: "GONDERILDI", mesaj: "Gönderildi (ICE kaydı doğrulandı)." });
         }
-        const sonGonderim = is.sonGonderim ?? new Date(kayit.GONDERIM_TARIHI || kayit.OLUSTURMA_TARIHI || 0);
-        const tazeMi = Date.now() - sonGonderim.getTime() < TAZE_DK * 60_000;
-        const kayitYasi = Date.now() - new Date(kayit.OLUSTURMA_TARIHI || 0).getTime();
-        const suresiDoldu = is.deneme >= MAKS_DENEME || Date.now() - is.olusturma.getTime() > SURE_DK * 60_000;
+        // Yaşlar SQL saatiyle (T1): taze mi, süre doldu mu, yetim kayıt eski mi
+        const gonderimYasi = await gonderimYasiMs(is, kayit, ctx);
+        const tazeMi = gonderimYasi < TAZE_DK * 60_000;
+        const kayitYasi = is.veri?.yetim ? ((await EbelgeKuyrukRepository.gidenYasiSn(is.uuid, ctx).catch(() => null)) ?? 0) * 1000 : 0;
+        const suresiDoldu = is.deneme >= MAKS_DENEME || isYasiMs(is) > SURE_DK * 60_000;
         // Müstahsilde ETTN sorgusu yok: bilinmiyor = yeniden gönderip cevaba bak
         const yok = varlik === "YOK" || (varlik === "BILINMIYOR" && kayit.belgeTuru === "EMustahsil");
         const gonderilebilir = yok && !tazeMi && !suresiDoldu && a.gonderilebilir(kayit, is.veri) && !(is.veri?.yetim && kayitYasi > YETIM_GUN * 86_400_000);
@@ -654,13 +674,63 @@ export class EbelgeKuyrukService {
         }
         await this.sonuclandir(ctx, is, kayit, "GONDERILIYOR", { durum: sonuc.durum, mesaj: sonuc.mesaj, kod: sonuc.kod });
     }
+    /**
+     * Toplu gönderimde sonucu alınamamış belgeyi yerinde çözer (docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md T3). Hiç yola çıkmamışsa
+     * (KUYRUKTA: işi sahiplenilemedi ya da ilk denemede ayar okunamadı) işi alıp olağan akışla gönderir. Yola çıkmışsa kısa beklemeden sonra
+     * entegratörde ETTN ile arar; VAR → gönderildi; YOK → aynı numara + aynı ETTN ile hemen bir kez yeniden gönderir. ICE aynı ETTN'ye
+     * ikinci belge açmaz: ilk deneme ulaşmışsa "zaten var" cevabında gonderVeSonuclandir yeniden arar ve gönderildi sayar. Sonuç yine
+     * yoksa iş kuyruğun olağan zamanına döner, seri T2 ile durur. Kuyruğun "son denemeden 5 dk geçmeden yeniden gönderme" beklemesi
+     * (TAZE_DK) burada yok: toplu gönderim belgenin sonucunu beklemeden serinin sonrakine geçmez. Hata fırlatmaz.
+     */
+    static async askidakiniCoz(uuid, ctx, beklemeMs = ASKIDA_BEKLEME_MS) {
+        let is = null;
+        try {
+            const ilk = await EbelgeSqlRepository.getGiden(uuid, ctx);
+            if (!ilk || !["KUYRUKTA", "GONDERILIYOR", "BELIRSIZ"].includes(String(ilk.gonderimDurumu)))
+                return;
+            const a = ADAPTORLER[ilk.belgeTuru];
+            if (!a)
+                return;
+            const config = await EbelgeSqlRepository.getConnectionConfig(ctx);
+            if (beklemeMs > 0 && String(ilk.gonderimDurumu) !== "KUYRUKTA")
+                await bekle(beklemeMs);
+            // Arka plan turu ya da başka süreç işi tuttuysa o çözer
+            is = await EbelgeKuyrukRepository.uuidIsiniAl(uuid, ctx);
+            if (!is)
+                return;
+            const kayit = await EbelgeSqlRepository.getGiden(uuid, ctx);
+            const durum = String(kayit?.gonderimDurumu ?? "");
+            // Hiç yola çıkmamış (KUYRUKTA) ya da beklerken durumu değişmiş belge: olağan iş akışı (ilk gönderim / iş kapanır)
+            if (!kayit || !["GONDERILIYOR", "BELIRSIZ"].includes(durum))
+                return await this.isle(ctx, is);
+            const varlik = await a.varMi(config, kayit);
+            if (varlik === "VAR") {
+                return await this.sonuclandir(ctx, is, kayit, durum, { durum: "GONDERILDI", mesaj: "Gönderildi (entegratör kaydı doğrulandı)." });
+            }
+            // ICE'de müstahsilin ETTN sorgusu yok: bilinmiyor = yeniden gönderip cevaba bak (gonderIsle ile aynı)
+            const yok = varlik === "YOK" || (varlik === "BILINMIYOR" && kayit.belgeTuru === "EMustahsil");
+            if (yok && is.deneme < MAKS_DENEME && a.gonderilebilir(kayit, is.veri)) {
+                if (!(await this.gecir(ctx, kayit, durum, "GONDERILIYOR", { mesaj: "Yeniden gönderiliyor." }))) {
+                    return await EbelgeKuyrukRepository.bitir(is.id, "TAMAM", "Durum başka işlemle değişti.", ctx);
+                }
+                logger.info(`e-Belge ${kayit.belgeNo}: toplu gönderimde sonuç alınamadı, entegratörde yok; aynı numara + ETTN ile yeniden gönderiliyor (T3).`);
+                return await this.gonderVeSonuclandir(ctx, is, kayit, a, config);
+            }
+            await EbelgeKuyrukRepository.ertele(is.id, 120, `Entegratör kaydı: ${varlik}`, ctx);
+        }
+        catch (e) {
+            logger.warn(`e-Belge ${uuid}: askıdaki belge yerinde çözülemedi (T3):`, e);
+            if (is)
+                await EbelgeKuyrukRepository.ertele(is.id, 120, hataMesaji(e), ctx).catch(() => undefined);
+        }
+    }
     /** e-Fatura taslak onayı (DraftApproval) */
     static async onayIsle(ctx, is) {
         const kayit = await EbelgeSqlRepository.getGiden(is.uuid, ctx);
         if (!kayit || kayit.gonderimDurumu !== "ONAYLANIYOR") {
             return EbelgeKuyrukRepository.bitir(is.id, "TAMAM", `Belge durumu: ${kayit?.gonderimDurumu ?? "yok"}`, ctx);
         }
-        const suresiDoldu = is.deneme >= MAKS_DENEME || Date.now() - is.olusturma.getTime() > SURE_DK * 60_000;
+        const suresiDoldu = is.deneme >= MAKS_DENEME || isYasiMs(is) > SURE_DK * 60_000;
         if (suresiDoldu) {
             const mesaj = "Taslak onaylanamadı: ICE'den sonuç alınamadı. ICE portalinden kontrol edip tekrar deneyiniz.";
             await this.gecir(ctx, kayit, "ONAYLANIYOR", "TASLAK", { mesaj });
@@ -733,7 +803,7 @@ export class EbelgeKuyrukService {
         if (doviz && (await this.edovizIptalSor(config, kayit.uuid)) === "IPTAL") {
             return this.iptalBasarili(ctx, is, kayit, "İptal edildi (GİB kaydı doğrulandı).", tarih);
         }
-        const suresiDoldu = is.deneme >= MAKS_DENEME || Date.now() - is.olusturma.getTime() > SURE_DK * 60_000;
+        const suresiDoldu = is.deneme >= MAKS_DENEME || isYasiMs(is) > SURE_DK * 60_000;
         if (suresiDoldu) {
             // e-Döviz'de yeniden deneme güvenli: İptal Et önce ICE'deki durumu sorar (R4). e-Arşiv'de de: iptal edilmiş belgeye
             // ikinci iptal "daha önce iptal" döner ve iptal sayılır (R18).
@@ -791,7 +861,7 @@ export class EbelgeKuyrukService {
         const kayit = await EbelgeSqlRepository.getGiden(is.uuid, ctx);
         const durum = String(kayit?.gonderimDurumu ?? "");
         if (ASKIDAKI_DURUMLAR.includes(durum)) {
-            if (Date.now() - is.olusturma.getTime() > (SURE_DK + 10) * 60_000) {
+            if (isYasiMs(is) > (SURE_DK + 10) * 60_000) {
                 return EbelgeKuyrukRepository.bitir(is.id, "BASARISIZ", "Belge kesinleşmedi; e-posta gönderilmedi.", ctx);
             }
             return EbelgeKuyrukRepository.ertele(is.id, 60, "Belgenin kesinleşmesi bekleniyor.", ctx);

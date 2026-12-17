@@ -11,6 +11,7 @@ import { EbelgeService } from "./ebelge.service.js";
 import { belgeHali } from "./dovizFisIptal.service.js";
 import { edovizIptalTarihi } from "./ice/ice.edoviz.js";
 import { NIHAI_TUKETICI } from "./ebelgePerakende.js";
+import { iptalFisininNumarasiniBirak, numaraMesaji } from "./numaraBirak.js";
 import { notifyVezneBakiyeDegisti } from "./vezneEventService.js";
 const temiz = (v) => String(v ?? "").trim();
 /** Fiş başına tek işlem (iki İptal Et ya da İptal Et + kuyruk sonucu aynı anda fişi iki kez iptal etmeye çalışmasın) */
@@ -111,19 +112,24 @@ export function iptalKarari(f, secenek = {}) {
         }
         case "GONDERILMEDI":
         default: {
-            // ICE reddetmiş (giden HATA): geçerli belge yok
-            // Gayri resmi fişin (istatistik Fiş Dizayn Tipi 1) e-Belgesi gönderilmez (docs/KAYNAK_GAYRI_RESMI.md G4): gönder + iptal yok
-            if (b.giden === "HATA" || f.tur === "sarraf" || f.gayriResmi)
+            // ICE reddetmiş (giden HATA): geçerli belge yok; reddedilen numara kilitli kalır (N2, yönetici kararı bekleniyor)
+            if (b.giden === "HATA")
                 return { is: "FIS", mesaj: "Fiş iptal edildi." };
+            // Gitmemiş fişin numarası seriye bırakılır (NB1, NB2). Mükelleften alışta (belgeyi karşı taraf keser) Belge No karşı tarafın
+            // faturasıdır, bizim serimize benzese de bırakılmaz.
+            const vkn = f.vkn.replace(/\D/g, "");
+            const birak = { numaraBirak: true };
+            if (f.tip === 0 && vkn.length === 10)
+                return { is: "FIS", mesaj: "Fiş iptal edildi." };
+            // Gayri resmi fişin (istatistik Fiş Dizayn Tipi 1) e-Belgesi gönderilmez (docs/KAYNAK_GAYRI_RESMI.md G4): gönder + iptal yok
+            if (f.tur === "sarraf" || f.gayriResmi)
+                return { is: "FIS", mesaj: "Fiş iptal edildi.", ...birak };
             // Perakende: alış (e-Gider) ve iade; satışta belge türü alıcıya bağlı
             if (f.tip === 2)
-                return { is: "FIS", mesaj: "Fiş iptal edildi." };
-            const vkn = f.vkn.replace(/\D/g, "");
-            if (f.tip === 0) {
-                if (vkn.length === 10)
-                    return { is: "FIS", mesaj: "Fiş iptal edildi." }; // mükelleften alışta belgeyi karşı taraf keser
-                return { is: "FIS", mesaj: `Fiş iptal edildi. e-Gider pusulası gönderilmemişti; numarası${no} seride boş kalır.` };
-            }
+                return { is: "FIS", mesaj: "Fiş iptal edildi.", ...birak };
+            if (f.tip === 0)
+                return { is: "FIS", mesaj: "Fiş iptal edildi. e-Gider pusulası gönderilmemişti.", ...birak };
+            // e-Belge kullanmayan firma: numara GİB numarası değil, kaydırılmaz
             if (secenek.ebelgeYok)
                 return { is: "FIS", mesaj: "Fiş iptal edildi." };
             if (vkn === NIHAI_TUKETICI)
@@ -132,7 +138,7 @@ export function iptalKarari(f, secenek = {}) {
                 return { is: "MUKELLEF_SOR" };
             if (!secenek.mukellef)
                 return { is: "GONDER_IPTAL" };
-            return { is: "FIS", mesaj: `Fiş iptal edildi. Alıcı e-Fatura mükellefi; e-Fatura gönderilmemişti, numarası${no} seride boş kalır.` };
+            return { is: "FIS", mesaj: "Fiş iptal edildi. Alıcı e-Fatura mükellefi; e-Fatura gönderilmemişti.", ...birak };
         }
     }
 }
@@ -252,8 +258,15 @@ export class KuyumFisIptalService {
             }
             if (karar.is === "ENGEL")
                 throw karar.kod === 409 ? ApiError.conflict(karar.mesaj) : ApiError.badRequest(karar.mesaj);
-            if (karar.is === "FIS")
-                return this.fisiIptalEt(f, ctx, kullaniciId, { durum: karar.durum ?? "YOK", mesaj: karar.mesaj, belgeSayisi: 0 });
+            if (karar.is === "FIS") {
+                const sonuc = await this.fisiIptalEt(f, ctx, kullaniciId, { durum: karar.durum ?? "YOK", mesaj: karar.mesaj, belgeSayisi: 0 });
+                if (!karar.numaraBirak)
+                    return sonuc;
+                // Fiş iptal edildi; numaranın bırakılması iptali geri almaz (hata fırlatmaz, sonucu iletiye eklenir)
+                const n = await iptalFisininNumarasiniBirak(tur, fisId, ctx);
+                const yazi = numaraMesaji(n);
+                return yazi ? { ...sonuc, ebelgeIptal: { ...sonuc.ebelgeIptal, mesaj: `${sonuc.ebelgeIptal.mesaj} ${yazi}` } } : sonuc;
+            }
             if (karar.is === "ICE_IPTAL")
                 return this.iceIptal(f, ctx, kullaniciId);
             if (karar.is === "GONDER_IPTAL")

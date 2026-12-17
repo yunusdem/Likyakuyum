@@ -2,7 +2,7 @@ import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { ApiError } from "../utils/ApiError.js";
 import { GAYRI_RESMI_DIZAYN_TIPI } from "../models/ebelgeKaynak.repository.js";
-import { SarrafNumaraNedeni, SeriBelgeTuru, sarrafNumarasiAyir, sarrafNumarasiGeriVer } from "../models/ebelgeNumarator.js";
+import { SarrafNumaraNedeni, SeriBelgeTuru, sarrafNumarasiAyir } from "../models/ebelgeNumarator.js";
 import { EbelgeSeriRepository } from "../models/ebelgeSeri.repository.js";
 import { EbelgeSqlRepository } from "../models/ebelgeSql.repository.js";
 import { SarrafFisSqlRepository, SaveSarrafFisDto } from "../models/sarrafFisSql.repository.js";
@@ -299,7 +299,13 @@ async function mukellefiyeteGoreKaydet(dto: SaveSarrafFisDto, verilen: string, m
     try {
       return await kaydet({ belgeNoKesin: no, belgeTuru }, eski ? { tur, uyari: eski } : { tur });
     } catch (e) {
-      if (ayrildi) await sarrafNumarasiGeriVer(tur, no, ctx);
+      // Sayaç geri verilemezse (araya Perakende / Ticari numarası girdi) boşluk kaydırmayla kapanır (docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md NB3).
+      // Sıra zaten tutuluyor: iç işlev çağrılır. numaraBirak bu modülü yüklediği için çalışma anında yüklenir.
+      if (ayrildi) {
+        await import("./numaraBirak.js")
+          .then((m) => m.ayrilanNumarayiBirakIcinde(tur, no, iceSon, ctx))
+          .catch((x: any) => logger.error(`[Sarraf F10] Kaydedilemeyen fişin numarası (${no}) bırakılamadı:`, x));
+      }
       throw e;
     }
   });
