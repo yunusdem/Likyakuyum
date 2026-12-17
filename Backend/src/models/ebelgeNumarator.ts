@@ -167,7 +167,8 @@ export async function faturaNumarasiUret(
 
 /**
  * Sarraf fişinin F10'daki asıl numarası (docs/NUMARATOR_YOL_HARITASI.md §5b): fiş kaydedilmeden hemen önce ayrılır, sayaç ilerler.
- * Fişin numarası bu serideyse, sayaçtan çıkmışsa ve hâlâ gönderilebilecek sıradaysa değişmez.
+ * Fişin numarası bu serideyse, sayaçtan çıkmışsa ve hâlâ gönderilebilecek sıradaysa değişmez. Değişmiyorsa sebebi de döner;
+ * düzeltmede (`@KESIN`) yeni numara ayrılmaz, kayıt sebebiyle reddedilir (§5f).
  */
 const SARRAF_NUMARA_AYIR = `
   SET XACT_ABORT ON;
@@ -188,16 +189,30 @@ const SARRAF_NUMARA_AYIR = `
     EXEC sp_executesql N'SELECT @s = ISNULL(MAX(TRY_CAST(RIGHT(RTRIM(FATURA_NO), 9) AS INT)), 0) FROM dbo.TODVZ_FATURA WHERE LEN(FATURA_NO) = 16 AND LEFT(FATURA_NO, 7) = @o',
       N'@s INT OUTPUT, @o VARCHAR(7)', @s = @SON OUTPUT, @o = @ONEK;
   DECLARE @VSIRA INT = CASE WHEN LEN(@VERILEN) = 16 AND LEFT(@VERILEN, 7) = @ONEK THEN TRY_CAST(RIGHT(@VERILEN, 9) AS INT) END;
-  -- Numaratör tanımlı değilse yalnız fişin kendi kayıtlı numarası korunur
-  IF @VSIRA > @GIDENSON
-    AND (@VSIRA < @SAYAC OR (@SAYAC IS NULL AND @VSIRA < 100000000 AND EXISTS (SELECT 1 FROM dbo.TODVZ_SARRAF_FISI WHERE SARRAF_FISI_ID = @FIS AND IRSALIYE_NO = @VERILEN)))
-    AND NOT EXISTS (SELECT 1 FROM dbo.TODVZ_SARRAF_FISI WHERE IRSALIYE_NO = @VERILEN AND SARRAF_FISI_ID <> @FIS)
+  -- Verilen numara neden korunamıyor (ilk tutan sebep; NULL → korunur)
+  DECLARE @NEDEN VARCHAR(10) = NULL, @DIGER VARCHAR(50) = NULL;
+  IF @VERILEN IS NOT NULL AND @VSIRA IS NULL SET @NEDEN = 'SERI';
+  IF @NEDEN IS NULL AND @VSIRA IS NOT NULL AND OBJECT_ID('dbo.TODVZ_EBELGE_GIDEN','U') IS NOT NULL
   BEGIN
-    SET @NO = @VERILEN;
-    IF OBJECT_ID('dbo.TODVZ_FATURA','U') IS NOT NULL
-      EXEC sp_executesql N'IF EXISTS (SELECT 1 FROM dbo.TODVZ_FATURA WHERE FATURA_NO = @n) SET @n = NULL', N'@n VARCHAR(16) OUTPUT', @n = @NO OUTPUT;
+    EXEC sp_executesql N'SELECT TOP 1 @d = RTRIM(ISNULL(GONDERIM_DURUMU, ''?'')) FROM dbo.TODVZ_EBELGE_GIDEN WHERE BELGE_NO = @n
+      ORDER BY CASE WHEN GONDERIM_DURUMU = ''HATA'' THEN 1 ELSE 0 END', N'@d VARCHAR(50) OUTPUT, @n VARCHAR(16)', @d = @DIGER OUTPUT, @n = @VERILEN;
+    IF @DIGER IS NOT NULL SET @NEDEN = 'GIDEN';
   END;
-  IF @NO IS NULL
+  IF @NEDEN IS NULL AND @VSIRA IS NOT NULL
+    SELECT TOP 1 @NEDEN = 'FIS', @DIGER = RTRIM(ISNULL(FIS_NO, '')) FROM dbo.TODVZ_SARRAF_FISI WHERE IRSALIYE_NO = @VERILEN AND SARRAF_FISI_ID <> @FIS;
+  IF @NEDEN IS NULL AND @VSIRA IS NOT NULL AND OBJECT_ID('dbo.TODVZ_FATURA','U') IS NOT NULL
+  BEGIN
+    EXEC sp_executesql N'SELECT TOP 1 @d = RTRIM(FATURA_NO) FROM dbo.TODVZ_FATURA WHERE FATURA_NO = @n', N'@d VARCHAR(50) OUTPUT, @n VARCHAR(16)', @d = @DIGER OUTPUT, @n = @VERILEN;
+    IF @DIGER IS NOT NULL SET @NEDEN = 'FATURA';
+  END;
+  IF @NEDEN IS NULL AND @VSIRA <= @GIDENSON SET @NEDEN = 'SIRA';
+  -- Numaratör tanımlı değilse yalnız fişin kendi kayıtlı numarası korunur
+  IF @NEDEN IS NULL AND @VSIRA IS NOT NULL
+    AND NOT (@VSIRA < @SAYAC OR (@SAYAC IS NULL AND @VSIRA < 100000000 AND EXISTS (SELECT 1 FROM dbo.TODVZ_SARRAF_FISI WHERE SARRAF_FISI_ID = @FIS AND IRSALIYE_NO = @VERILEN)))
+    SET @NEDEN = 'SAYAC';
+  IF @VSIRA IS NOT NULL AND @NEDEN IS NULL SET @NO = @VERILEN;
+  -- Kesin: verilen numara korunamıyorsa yeni numara ayrılmaz, sebep döner (Sarraf fişi düzeltmesi, §5f)
+  IF @NO IS NULL AND (@KESIN = 0 OR @VERILEN IS NULL)
   BEGIN
     IF @GIDENSON > @SON SET @SON = @GIDENSON;
     DECLARE @SIRA INT = CASE WHEN ISNULL(@SAYAC, 1) > @SON + 1 THEN ISNULL(@SAYAC, 1) ELSE @SON + 1 END;
@@ -212,12 +227,23 @@ const SARRAF_NUMARA_AYIR = `
     SET @AYRILDI = 1;
   END;
   COMMIT;
-  SELECT @NO NO, @AYRILDI AYRILDI;`;
+  SELECT @NO NO, @AYRILDI AYRILDI, @NEDEN NEDEN, @GIDENSON GIDENSON, @SAYAC SAYAC, @DIGER DIGER;`;
 
+/**
+ * Verilen numaranın korunamama sebebi: SERI (bu seri + yıl değil), GIDEN (giden kutusunda; `diger` durumu), SIRA (GİB'e gitmiş son
+ * numaradan büyük değil; `gidenSon`), SAYAC (numaratörden henüz çıkmamış; `sayac`), FIS (başka sarraf fişinde; `diger` seri no),
+ * FATURA (Perakende / Ticari fişte).
+ */
+export type SarrafNumaraNedeni = "SERI" | "GIDEN" | "SIRA" | "SAYAC" | "FIS" | "FATURA";
+
+/**
+ * `kesin`: verilen numara korunamıyorsa yeni numara ayrılmaz, `no` boş ve `neden` dolu döner (Sarraf fişi düzeltmesi;
+ * docs/NUMARATOR_YOL_HARITASI.md §5f). Kesin değilse eskisi gibi seri sonundan yeni numara ayrılır.
+ */
 export async function sarrafNumarasiAyir(
-  g: { fisId: number | null; verilen: string | null; belgeTuru: SeriBelgeTuru; seri: string; yil: number; iceSon: number },
+  g: { fisId: number | null; verilen: string | null; belgeTuru: SeriBelgeTuru; seri: string; yil: number; iceSon: number; kesin?: boolean },
   ctx?: DbBaglam
-): Promise<{ no: string; ayrildi: boolean }> {
+): Promise<{ no: string; ayrildi: boolean; neden: SarrafNumaraNedeni | null; gidenSon: number; sayac: number | null; diger: string }> {
   const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
   const onek = `${g.seri}${g.yil}`;
   const r = await pool.request()
@@ -227,9 +253,17 @@ export async function sarrafNumarasiAyir(
     .input("ONEK", sql.VarChar(7), onek)
     .input("SERI", sql.VarChar(7), g.yil === buYil() ? g.seri : onek)
     .input("ICESON", sql.Int, Math.max(0, Math.trunc(g.iceSon) || 0))
+    .input("KESIN", sql.Bit, g.kesin ? 1 : 0)
     .query(SARRAF_NUMARA_AYIR);
   const x = r.recordset?.[0];
-  return { no: String(x?.NO || "").trim(), ayrildi: Boolean(x?.AYRILDI) };
+  return {
+    no: String(x?.NO || "").trim(),
+    ayrildi: Boolean(x?.AYRILDI),
+    neden: (String(x?.NEDEN || "").trim() || null) as SarrafNumaraNedeni | null,
+    gidenSon: Number(x?.GIDENSON) || 0,
+    sayac: x?.SAYAC == null ? null : Number(x.SAYAC),
+    diger: String(x?.DIGER || "").trim(),
+  };
 }
 
 /**

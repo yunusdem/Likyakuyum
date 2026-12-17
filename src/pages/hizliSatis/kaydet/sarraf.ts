@@ -118,15 +118,19 @@ export async function sarrafKaydet(b: KaydetBaglami): Promise<KaydetSonucu> {
   const r = await SarrafFisService.saveFis(yuk, { hizliSatis: true });
   const id = Number(r?.sarrafFisiId) || 0;
   const no = String(r?.fisNo || "");
+  // GİB'e gidecek belge no (seri no değil) ve türü sunucunun kayıttaki mükellef sorgusundan (docs/NUMARATOR_YOL_HARITASI.md §5e)
+  const belgeNo = String(r?.belgeNo || "").trim();
+  const eFatura = Number(r?.belgeTuru) === 1;
   if (!id) throw new Error("Fiş kaydedildi ancak numarası alınamadı; Sarraf fiş listesinden kontrol edin.");
   const uyarilar: string[] = [];
+  if (r?.eBelge?.uyari) uyarilar.push(r.eBelge.uyari);
 
   if (b.tip === 1 && odemeler.some((o) => o.tur === 2)) {
     const m = b.musteri;
     const pos = await b.pos.tahsilEt({
       belgeTuru: "sarraf",
       belgeNo: no,
-      belgeTipi: m.mukellef ? "efatura" : "earsiv",
+      belgeTipi: eFatura ? "efatura" : "earsiv",
       belgeId: id,
       kayitSonrasi: true,
       vezneId: b.veri.vezne?.id ?? null,
@@ -136,7 +140,12 @@ export async function sarrafKaydet(b: KaydetBaglami): Promise<KaydetSonucu> {
       satirlar: posSatirlari(odemeler),
       kalemler: b.sepet.map((s, i) => ({ ad: s.ad, miktar: adetliMi(s.urunTipi) ? s.miktar : 1, tutar: Number(yuk.satirlar[i].tutar) || 0, kdvOrani: 0 })),
     });
-    if (Object.keys(pos.kartlar).length) await SarrafFisService.saveFis({ ...sarrafYuku(b, pos.kartlar), sarrafFisiId: id, fisNo: no, belgeNo: no, tarih: yuk.tarih, saat: yuk.saat }, { hizliSatis: true });
+    // Kart bilgisi için ikinci kayıt: fişin belge no'su gönderilir. Seri no gönderilince sunucu onu belge no saymıyor, yeni numara
+    // ayırıyordu; ilk kayıtta verilen numara seride boş kalıyordu
+    if (Object.keys(pos.kartlar).length) {
+      await SarrafFisService.saveFis({ ...sarrafYuku(b, pos.kartlar), sarrafFisiId: id, seriNo: no || null, fisNo: belgeNo || null,
+        belgeNo: belgeNo || null, irsaliyeNo: belgeNo || null, tarih: yuk.tarih, saat: yuk.saat }, { hizliSatis: true });
+    }
     await b.pos.kaydedildi("sarraf", id, no);
     if (!pos.tamam) uyarilar.push(`Fiş ${no} kaydedildi ancak POS tahsilatı alınmadı. Sarraf Fişi Düzeltme'den ödemeyi düzeltin.`);
   }

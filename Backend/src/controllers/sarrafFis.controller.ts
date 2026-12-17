@@ -124,10 +124,11 @@ export const SarrafFisController = {
       // Numara kararları yalnız sunucuda verilir
       const { f10, ...kayit } = dto;
       delete kayit.belgeNoKesin; delete kayit.belgeNoBos; delete kayit.gayriResmiNumara;
-      // F1 (ve Hızlı Satış): belge no fişteki Belge Türü'ne göre (docs/KAYNAK_BELGE_TURU_FILTRE.md B6)
+      // F1 (ve Hızlı Satış) da F10 gibi mükellefiyeti ICE'ye sorar (docs/NUMARATOR_YOL_HARITASI.md §5e)
+      const kullanici = String(req.user?.username || req.user?.userId || "bilinmiyor");
       const result = f10 === true
-        ? await sarrafF10Kaydet(kayit, String(req.user?.username || req.user?.userId || "bilinmiyor"), dbContext)
-        : await sarrafF1BelgeTuruKaydet(kayit, dbContext);
+        ? await sarrafF10Kaydet(kayit, kullanici, dbContext)
+        : await sarrafF1BelgeTuruKaydet(kayit, dbContext, kullanici);
       notifyVezneBakiyeDegisti({ type: "sarraf", id: result?.sarrafFisiId });
       res.json({ success: true, data: result });
     } catch (err) { next(err); }

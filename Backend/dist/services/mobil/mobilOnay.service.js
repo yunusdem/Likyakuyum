@@ -183,9 +183,9 @@ export class MobilOnayService {
                 }
                 else {
                     await MobilOnaySqlRepository.sarrafOnHazirlik(b.ctx);
-                    // Belge no masaüstü F1 gibi fişteki Belge Türü'ne göre (docs/KAYNAK_BELGE_TURU_FILTRE.md B6): nihai tüketiciye e-Arşiv,
-                    // mükellefe e-Fatura serisi; Shift+F2 numara kaydırmasıyla aynı sırada
-                    const r = await sarrafF1BelgeTuruKaydet(kayit, b.ctx);
+                    // Belge no masaüstü F1 gibi (docs/NUMARATOR_YOL_HARITASI.md §5e): mükellefiyet ICE'ye sorulur, nihai tüketiciye e-Arşiv,
+                    // mükellefe e-Fatura serisi; sorulamazsa belge no'suz. Shift+F2 numara kaydırmasıyla aynı sırada
+                    const r = await sarrafF1BelgeTuruKaydet(kayit, b.ctx, `mobil:${personel.ad || personel.id}`);
                     fis = { fisId: Number(r?.sarrafFisiId) || 0, fisNo: String(r?.fisNo || "").trim() || null };
                     if (r?.eBelge?.uyari)
                         logger.warn(`[MOBIL] Emir #${emirId}: ${r.eBelge.uyari}`);

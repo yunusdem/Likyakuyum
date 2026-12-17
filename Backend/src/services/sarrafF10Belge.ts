@@ -2,7 +2,7 @@ import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { ApiError } from "../utils/ApiError.js";
 import { GAYRI_RESMI_DIZAYN_TIPI } from "../models/ebelgeKaynak.repository.js";
-import { SeriBelgeTuru, sarrafNumarasiAyir, sarrafNumarasiGeriVer } from "../models/ebelgeNumarator.js";
+import { SarrafNumaraNedeni, SeriBelgeTuru, sarrafNumarasiAyir, sarrafNumarasiGeriVer } from "../models/ebelgeNumarator.js";
 import { EbelgeSeriRepository } from "../models/ebelgeSeri.repository.js";
 import { EbelgeSqlRepository } from "../models/ebelgeSql.repository.js";
 import { SarrafFisSqlRepository, SaveSarrafFisDto } from "../models/sarrafFisSql.repository.js";
@@ -14,7 +14,7 @@ import { EbelgeService } from "./ebelge.service.js";
 
 /**
  * Sarraf fişinde F10 (docs/NUMARATOR_YOL_HARITASI.md §5b): alıcının e-Fatura mükellefiyeti sorulur, belge no doğru serinin asıl
- * numarası olur. Yalnız Sarraf fişi ekranının F10'u kullanır (F1, Hızlı Satış, e-Banka değişmez).
+ * numarası olur. 17.12.2026'dan beri F1, Hızlı Satış (Sarraf) ve mobil onay da aynı sorguyla numara alır (§5e); e-Banka değişmez.
  */
 type Baglam = { dbServer?: string; dbName?: string };
 
@@ -107,29 +107,86 @@ export function sarrafF1Kaydet(dto: SaveSarrafFisDto, ctx?: Baglam) {
   return sirayla(ctx, () => SarrafFisSqlRepository.saveFis(dto, ctx));
 }
 
-/** Cari kartta e-Fatura posta kutusu yazılı mı (docs/KAYNAK_BELGE_TURU_FILTRE.md B3) */
-async function cariEfaturaMi(cariKartId: unknown, ctx?: Baglam): Promise<boolean> {
-  const id = Number(cariKartId) || 0;
-  if (!id) return false;
-  const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
-  const r = await pool.request().input("id", sql.Int, id)
-    .query(`SELECT TOP 1 1 V FROM dbo.TODVZ_CARI_KART WHERE CARI_KART_ID=@id AND NULLIF(RTRIM(E_FATURA_POSTA_KUTUSU),'') IS NOT NULL`);
-  return r.recordset.length > 0;
-}
-
 /**
- * Fişe kaydedilen Belge Türü'nden alıcının e-Fatura mükellefiyeti (B2, B3): ekrandaki GİB sorgusu mükellefte Belge Türü'nü e-Fatura (1)
- * yapar. Nihai tüketici hiçbir zaman mükellef değildir; e-İrsaliye (2) seçiliyse cari kartın e-Fatura posta kutusuna bakılır.
- * Kaynak listesinin türü (ebelgeKaynak.repository list) aynı kuralla.
+ * Alıcının e-Fatura mükellefiyeti, kayıt anında ICE'den (F10 ve F1; docs/NUMARATOR_YOL_HARITASI.md §5e). Ekrandaki Belge Türü'ne
+ * ve cari kartın posta kutusuna bakılmaz: Kaynak gönderimi de ICE'ye sorar, ikisi aynı cevabı alınca numara serisi değişmez.
+ * Nihai tüketici sorulmaz. Mükellef çıkan numara 6 saat önbellekte (EbelgeService.mukellefSorgula), değilse her kayıtta sorulur.
+ * Sorgu yapılamazsa `sorgulanamadi` ICE'nin / zaman aşımının yazısıdır (boş olabilir): mükellefiyet bilinmiyor.
  */
-export async function kayitliMukellefMi(dto: Pick<SaveSarrafFisDto, "vergiKimlikNo" | "belgeTuru" | "cariKartId">, ctx?: Baglam): Promise<boolean> {
-  if (sarrafAliciVkn({ VERGI_KIMLIK_NO: dto.vergiKimlikNo ?? null }) === NIHAI_TUKETICI) return false;
-  const belgeTuru = Number(dto.belgeTuru) || 0;
-  if (belgeTuru === BELGE_TURU_EFATURA) return true;
-  return belgeTuru === BELGE_TURU_EIRSALIYE ? cariEfaturaMi(dto.cariKartId, ctx) : false;
+async function canliMukellefiyet(dto: SaveSarrafFisDto, kullanici: string, ctx?: Baglam): Promise<{ mukellef: boolean; sorgulanamadi: string | null }> {
+  const vkn = sarrafAliciVkn({ VERGI_KIMLIK_NO: dto.vergiKimlikNo ?? null });
+  if (vkn === NIHAI_TUKETICI) return { mukellef: false, sorgulanamadi: null };
+  const s = await sureli(EbelgeService.mukellefSorgula(vkn, kullanici, ctx), SORGU_SURESI_MS)
+    .catch((e: any) => ({ mukellefMi: false, sorgulanamadi: true, mesaj: String(e?.message || "") }));
+  return s.sorgulanamadi ? { mukellef: false, sorgulanamadi: String(s.mesaj || "") } : { mukellef: Boolean(s.mukellefMi), sorgulanamadi: null };
 }
 
 const verilenNo = (dto: SaveSarrafFisDto) => dto.resetNumbers ? "" : String(dto.belgeNo || dto.irsaliyeNo || "").trim().toUpperCase();
+
+/** Düzeltilen fişin kayıtlı belge no'su (boş olabilir); yeni fişte ya da fiş bulunamazsa null */
+async function kayitliBelgeNo(dto: SaveSarrafFisDto, ctx?: Baglam): Promise<string | null> {
+  const id = Number(dto.sarrafFisiId);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
+  const r = await pool.request().input("id", sql.Int, id)
+    .query(`SELECT RTRIM(ISNULL(IRSALIYE_NO,'')) B FROM dbo.TODVZ_SARRAF_FISI WHERE SARRAF_FISI_ID=@id`);
+  return r.recordset.length ? String(r.recordset[0].B || "").trim().toUpperCase() : null;
+}
+
+const TUR_ADI: Record<SeriBelgeTuru, string> = { EArsiv: "e-Arşiv", EFatura: "e-Fatura", EGider: "e-Gider pusulası", EIrsaliye: "e-İrsaliye" };
+const sira9 = (n: number | null) => String(Math.max(0, Number(n) || 0)).padStart(9, "0");
+
+/**
+ * Düzeltmede fişin eski GİB numarası başka numarayla değiştiyse (elle taşındı ya da Belge No boşaltıldı) eski numara seride boş kalır;
+ * kayıt yapılır, uyarıda söylenir (docs/NUMARATOR_YOL_HARITASI.md §5f, karar F3). Müşterinin kendi fatura numarası boşluk sayılmaz.
+ */
+async function eskiNumaraBosKaldi(kayitli: string | null, yeni: string, ctx?: Baglam): Promise<string> {
+  if (!kayitli || kayitli === yeni || !FATURA_NO_BICIMI.test(kayitli)) return "";
+  if (!(await kendiSerimizden(kayitli, ["EArsiv", "EFatura", "EGider"], ctx))) return "";
+  return `Fişin eski numarası ${kayitli} seride boş kaldı.`;
+}
+
+/** Düzeltmede numaranın korunamama sebebi, kullanıcının okuyacağı biçimde */
+async function nedenYazisi(
+  n: { neden: SarrafNumaraNedeni | null; gidenSon: number; sayac: number | null; diger: string },
+  no: string, tur: SeriBelgeTuru, onek: string, satis: boolean, mukellef: boolean, ctx?: Baglam
+): Promise<string> {
+  switch (n.neden) {
+    case "GIDEN":
+      return n.diger === "HATA"
+        ? `${no} ICE'ye gönderilmiş ve reddedilmiş (giden kutusunda HATA); reddedilen numara yeniden verilmiyor`
+        : `${no} e-Belge olarak gönderilmiş (giden kutusunda ${n.diger || "kayıtlı"})`;
+    case "SIRA":
+      return `GİB'e gönderilmiş son numara ${onek}${sira9(n.gidenSon)}; ${no} ondan büyük olmadığı için bu numarayla gönderilemez`;
+    case "SAYAC":
+      return n.sayac == null
+        ? `${TUR_ADI[tur]} numaratörü tanımlı değil; elle yalnız fişin kendi kayıtlı numarası korunur`
+        : `${no} henüz verilmemiş bir numara (sıradaki ${onek}${sira9(n.sayac)}); ileri numara seride boşluk açar`;
+    case "FIS":
+      return `${no} başka bir sarraf fişinde kullanılıyor${n.diger ? ` (seri no ${n.diger})` : ""}`;
+    case "FATURA":
+      return `${no} bir Perakende / Ticari fişte kullanılıyor`;
+    default: {
+      for (const t of ["EArsiv", "EFatura", "EGider"] as SeriBelgeTuru[]) {
+        if (t === tur || !FATURA_NO_BICIMI.test(no) || !no.startsWith(await seriBul(t, ctx))) continue;
+        const kim = satis ? `müşteri ICE'de e-Fatura mükellefi${mukellef ? "" : " değil"}, ` : "";
+        return `${kim}fiş ${TUR_ADI[tur]} numarası almalı; ${no} ${TUR_ADI[t]} serisinde`;
+      }
+      if (FATURA_NO_BICIMI.test(no) && no.slice(0, 3) === onek.slice(0, 3)) return `${no} ${no.slice(3, 7)} yılının numarası, fiş ${onek.slice(3)} tarihli`;
+      return `${no} bu fişin serisinde değil (${onek} ile başlayan 16 karakter olmalı)`;
+    }
+  }
+}
+
+/**
+ * Düzeltmede numara korunamıyorsa kayıt reddedilir (docs/NUMARATOR_YOL_HARITASI.md §5f, kararlar F1-F2): fişin kendi numarası
+ * (Belge No'ya dokunulmadı) ya da elle yazılan numara sessizce seri sonundan yenisiyle değişmez.
+ */
+function numaraKorunamaz(verilen: string, kayitli: string | null, neden: string): ApiError {
+  return ApiError.badRequest(verilen === kayitli
+    ? `Belge no ${verilen} korunamıyor: ${neden}. Fiş kaydedilmedi, numara değişmedi. Yeni numara için Belge No'yu boşaltıp yeniden kaydedin; ${verilen} seride boş kalır.`
+    : `Belge no ${verilen} kullanılamaz: ${neden}. Fiş kaydedilmedi, numara değişmedi.${kayitli ? ` Fişin kendi numarası: ${kayitli}.` : ""}`);
+}
 
 /** F10 ile F1'in ortak kayıt sonucu: kayıt + fişe yazılan Belge Türü + e-Belge sonucu */
 const kaydedici = (dto: SaveSarrafFisDto, ctx?: Baglam) => async (ek: Partial<SaveSarrafFisDto>, eBelge: SarrafF10Sonucu) => {
@@ -139,60 +196,81 @@ const kaydedici = (dto: SaveSarrafFisDto, ctx?: Baglam) => async (ek: Partial<Sa
 const BOS_NUMARA: Partial<SaveSarrafFisDto> = { belgeNo: null, irsaliyeNo: null, fisNo: null };
 
 /**
- * Sarraf fişi ekranının F1'i, Hızlı Satış ve mobil onay (docs/KAYNAK_BELGE_TURU_FILTRE.md B6): belge no, fişteki Belge Türü'ne göre (GİB sorgusunun
- * kayıtlı sonucu) F10 ile aynı seriden ve aynı numara ayırmayla verilir; canlı mükellef sorgusu yapılmaz. Kaynak listesinde görünen numara
- * gönderimde değişmez. Eski yol (kayıt yordamının numarası) kalır: e-Belge bağlantısı olmayan ya da entegratörü
- * kurulu olmayan firma, belge no'su boş kaydedilmiş fişin düzeltmesi (saveFis boş bırakır).
+ * Mükellefiyet sorulamadı (F10 ve F1): numara verilmez, fiş belge no'suz kaydedilir; düzeltmede fişin numarası değişmez. Belge no'suz fiş
+ * numarasını F10'da ya da Kaynak gönderiminde alır (siradakiBelgeNo). Shift+F2 numara kaydırmasıyla aynı sırada.
+ * Düzeltmede elle değiştirilmiş numara mükellefiyet bilinmeden denetlenemez: kayıt reddedilir (§5f).
  */
-export async function sarrafF1BelgeTuruKaydet(dto: SaveSarrafFisDto, ctx?: Baglam) {
+function sorgusuzKaydet(dto: SaveSarrafFisDto, kaydet: ReturnType<typeof kaydedici>, verilen: string, mesaj: string, sonra: string, ctx?: Baglam) {
+  const sebep = `e-Fatura mükellefi sorgulanamadı${mesaj ? ` (${mesaj})` : ""}`;
+  return sirayla(ctx, async () => {
+    const kayitli = await kayitliBelgeNo(dto, ctx);
+    if (kayitli !== null && verilen && verilen !== kayitli) {
+      throw ApiError.badRequest(`${sebep}; elle değiştirilen belge no (${verilen}) denetlenemedi. Fiş kaydedilmedi, numara değişmedi. Biraz sonra yeniden kaydedin${kayitli ? ` ya da Belge No'ya fişin kendi numarasını (${kayitli}) yazın` : ""}.`);
+    }
+    const bos = await eskiNumaraBosKaldi(kayitli, verilen, ctx);
+    const uyari = `${sebep}. ${verilen ? "Belge no değiştirilmedi" : "Fiş belge no'suz kaydedildi"}; ${sonra}${bos ? ` ${bos}` : ""}`;
+    return kaydet(verilen ? {} : { ...BOS_NUMARA, belgeNoBos: true }, { tur: null, uyari });
+  });
+}
+
+/**
+ * Sarraf fişi ekranının F1'i, Hızlı Satış (Sarraf) ve mobil onay (docs/NUMARATOR_YOL_HARITASI.md §5e, 17.12.2026): F10 gibi alıcının
+ * e-Fatura mükellefiyeti kayıt anında ICE'ye sorulur, belge no F10 ile aynı seriden ve aynı numara ayırmayla verilir. Ekrandaki Belge
+ * Türü yalnız e-İrsaliye (2) seçimi için okunur. Önceki kural (B6: ekrandaki Belge Türü'ne göre) aynı müşteriye aynı gün e-Fatura ve
+ * e-Arşiv numarası verebiliyordu; gönderimde tür değişince ilk numara seride boş kalıyordu. Eski yol (kayıt yordamının numarası)
+ * kalır: e-Belge bağlantısı olmayan ya da entegratörü kurulu olmayan firma, belge no'su boş kaydedilmiş fişin düzeltmesi.
+ * `kullanici` yalnız ICE sorgu kaydına yazılır.
+ */
+export async function sarrafF1BelgeTuruKaydet(dto: SaveSarrafFisDto, ctx?: Baglam, kullanici = "bilinmiyor") {
   const verilen = verilenNo(dto);
   await sarrafGayriResmiEngeli(dto, ctx);
   const baglanti = await EbelgeSqlRepository.getConnectionConfig(ctx).catch(() => null);
   if (!baglanti) return sarrafF1Kaydet(dto, ctx);
-  if (!verilen && Number(dto.sarrafFisiId) > 0 && !dto.resetNumbers) {
-    const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
-    const k = await pool.request().input("id", sql.Int, Number(dto.sarrafFisiId))
-      .query(`SELECT RTRIM(ISNULL(IRSALIYE_NO,'')) B FROM dbo.TODVZ_SARRAF_FISI WHERE SARRAF_FISI_ID=@id`);
-    if (k.recordset.length > 0 && !k.recordset[0].B) return sarrafF1Kaydet(dto, ctx);
+  if (!verilen && !dto.resetNumbers && (await kayitliBelgeNo(dto, ctx)) === "") return sarrafF1Kaydet(dto, ctx);
+  const kaydet = kaydedici(dto, ctx);
+  const m = await canliMukellefiyet(dto, kullanici, ctx);
+  if (m.sorgulanamadi !== null) {
+    return sorgusuzKaydet(dto, kaydet, verilen, m.sorgulanamadi, "numara e-Belge gönderiminde verilir (Sarraf fişinde F10 ile hemen de alınabilir).", ctx);
   }
-  return mukellefiyeteGoreKaydet(dto, verilen, await kayitliMukellefMi(dto, ctx), kaydedici(dto, ctx), ctx);
+  return mukellefiyeteGoreKaydet(dto, verilen, m.mukellef, kaydet, ctx);
 }
 
 export async function sarrafF10Kaydet(dto: SaveSarrafFisDto, kullanici: string, ctx?: Baglam) {
   const verilen = verilenNo(dto);
   const kaydet = kaydedici(dto, ctx);
-  const bos = BOS_NUMARA;
   await sarrafGayriResmiEngeli(dto, ctx);
 
   // e-Belge bağlantısı olmayan firma: mükellef sorulamaz, kayıt F1 ile aynı
   const baglanti = await EbelgeSqlRepository.getConnectionConfig(ctx).catch(() => null);
   if (!baglanti) return sirayla(ctx, () => kaydet({}, { tur: null })); // F1 ile aynı numara (sarrafF1Kaydet)
 
-  const vkn = sarrafAliciVkn({ VERGI_KIMLIK_NO: dto.vergiKimlikNo ?? null });
-  let mukellef = false;
-  if (vkn !== NIHAI_TUKETICI) {
-    const s = await sureli(EbelgeService.mukellefSorgula(vkn, kullanici, ctx), SORGU_SURESI_MS)
-      .catch((e: any) => ({ mukellefMi: false, sorgulanamadi: true, mesaj: String(e?.message || "") }));
-    if (s.sorgulanamadi) {
-      const uyari = `e-Fatura mükellefi sorgulanamadı${s.mesaj ? ` (${s.mesaj})` : ""}. ${verilen ? "Belge no değiştirilmedi" : "Fiş belge no'suz kaydedildi"}; biraz sonra F10'a yeniden basın.`;
-      return kaydet(verilen ? {} : { ...bos, belgeNoBos: true }, { tur: null, uyari });
-    }
-    mukellef = s.mukellefMi;
-  }
-  return mukellefiyeteGoreKaydet(dto, verilen, mukellef, kaydet, ctx);
+  const m = await canliMukellefiyet(dto, kullanici, ctx);
+  if (m.sorgulanamadi !== null) return sorgusuzKaydet(dto, kaydet, verilen, m.sorgulanamadi, "biraz sonra F10'a yeniden basın.", ctx);
+  return mukellefiyeteGoreKaydet(dto, verilen, m.mukellef, kaydet, ctx);
 }
 
-/** F10 ve F1'in ortak numara adımı: mükellefiyet bilindikten sonra (F10 canlı sorgu, F1 fişteki Belge Türü) */
+/**
+ * F10 ve F1'in ortak numara adımı: mükellefiyet kayıt anında ICE'den alındıktan sonra (canliMukellefiyet).
+ * Yeni fiş sıradaki numarayı alır. Düzeltmede (docs/NUMARATOR_YOL_HARITASI.md §5f) Belge No'daki numara — fişin kendi numarası ya
+ * da elle yazılan boş numara — ya aynen kalır ya kayıt sebebiyle reddedilir; seri sonundan sessizce yeni numara verilmez. Belge No
+ * boşaltılırsa yeni numara verilir; eski numaranın seride boş kaldığı uyarıda yazar.
+ */
 async function mukellefiyeteGoreKaydet(dto: SaveSarrafFisDto, verilen: string, mukellef: boolean,
   kaydet: ReturnType<typeof kaydedici>, ctx?: Baglam) {
   const alis = Number(dto.tip) === 0;
   const bos = BOS_NUMARA;
   if (alis && mukellef) {
     // Faturayı müşteri keser: gider pusulası numarası harcanmaz, elle yazılmış fatura numarası korunur
+    const kayitli = await kayitliBelgeNo(dto, ctx);
+    const gider = Boolean(verilen) && FATURA_NO_BICIMI.test(verilen) && (await kendiSerimizden(verilen, ["EGider"], ctx));
+    if (kayitli !== null && gider) {
+      throw numaraKorunamaz(verilen, kayitli, "müşteri ICE'de e-Fatura mükellefi, gider pusulası kesilmez (faturayı müşteri keser)");
+    }
     const elle = verilen && !(await kendiSerimizden(verilen, ["EGider"], ctx)) ? verilen : null;
+    const eski = await eskiNumaraBosKaldi(kayitli, elle || "", ctx);
     return kaydet(elle ? { belgeNoKesin: elle } : { ...bos, belgeNoBos: true }, {
       tur: null,
-      uyari: `Müşteri e-Fatura mükellefi: gider pusulası kesilmez, faturayı müşteri keser.${elle ? "" : " Gelen faturanın numarasını belge no'ya yazabilirsiniz."}`,
+      uyari: `Müşteri e-Fatura mükellefi: gider pusulası kesilmez, faturayı müşteri keser.${elle ? "" : " Gelen faturanın numarasını belge no'ya yazabilirsiniz."}${eski ? ` ${eski}` : ""}`,
     });
   }
 
@@ -203,14 +281,21 @@ async function mukellefiyeteGoreKaydet(dto: SaveSarrafFisDto, verilen: string, m
   return sirayla(ctx, async () => {
     const seri = await seriBul(tur, ctx);
     const yil = fisYili(dto.tarih);
+    const kayitli = await kayitliBelgeNo(dto, ctx);
+    // Düzeltme: GİB biçimindeki numara (fişin kendisi ya da elle yazılan) korunur ya da kayıt reddedilir. Eski biçimdeki kendi
+    // numarası (ör. numaratörsüz DSB…) seride değildir, yeni numarayla değişir; boşluk açmaz.
+    const kesin = kayitli !== null && Boolean(verilen) && (FATURA_NO_BICIMI.test(verilen) || verilen !== kayitli);
     // Entegratördeki son numara alınamazsa yerel sırayla verilir; gönderimdeki denetim yine yapılır
     const iceSon = await sureli(EbelgeService.seriIceSonSira(tur, seri, yil, ctx), SON_NO_SURESI_MS).catch((e: any) => {
       logger.warn(`[Sarraf F10] ICE ${seri} son numarası alınamadı, yerel sırayla devam: ${e?.message}`);
       return 0;
     });
-    const { no, ayrildi } = await sarrafNumarasiAyir({ fisId: Number(dto.sarrafFisiId) || null, verilen, belgeTuru: tur, seri, yil, iceSon }, ctx);
+    const a = await sarrafNumarasiAyir({ fisId: Number(dto.sarrafFisiId) || null, verilen, belgeTuru: tur, seri, yil, iceSon, kesin }, ctx);
+    const { no, ayrildi } = a;
+    if (!no) throw numaraKorunamaz(verilen, kayitli, await nedenYazisi(a, verilen, tur, `${seri}${yil}`, !alis, mukellef, ctx));
+    const eski = await eskiNumaraBosKaldi(kayitli, no, ctx);
     try {
-      return await kaydet({ belgeNoKesin: no, belgeTuru }, { tur });
+      return await kaydet({ belgeNoKesin: no, belgeTuru }, eski ? { tur, uyari: eski } : { tur });
     } catch (e) {
       if (ayrildi) await sarrafNumarasiGeriVer(tur, no, ctx);
       throw e;

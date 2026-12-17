@@ -372,7 +372,9 @@ export class SarrafFisService {
     const res = await apiClient.post<{ sarrafFisiId: number; fisNo: string; seriNo?: string; belgeNo?: string; yeniKayit: boolean; belgeTuru?: number; eBelge?: SarrafF10Sonucu }>(
       "/sarraf-fis",
       payload,
-      secenek?.hizliSatis ? { params: { hizli: "sarraf" } } : undefined
+      // F1 / F10 kaydı ICE'ye mükellefiyeti (15 sn'ye kadar) ve serinin son numarasını (10 sn'ye kadar) sorar (docs/NUMARATOR_YOL_HARITASI.md
+      // §5e). 15 sn'lik genel süre yetmez: ekran zaman aşımı deyip kasiyer yeniden kaydederse sunucuda kaydedilmiş fiş ikinci kez kesilir
+      { timeoutMs: 60_000, ...(secenek?.hizliSatis ? { params: { hizli: "sarraf" } } : {}) }
     );
     notifyVezneBakiyeChanged({ type: "sarraf", id: res.data?.sarrafFisiId });
     return res.data!;
