@@ -2,7 +2,7 @@ import { escapeXml, maskSensitive } from "./ice.client.js";
 import { callWithSession } from "./ice.session.js";
 import { IceConnectionConfig } from "./ice.types.js";
 import { EDovizSurum, edovizSurumu } from "./ice.edovizSurum.js";
-import { edovizUblXml } from "./ubl/edovizBuilder.js";
+import { HESAP_KURU_ONDALIK, edovizUblXml } from "./ubl/edovizBuilder.js";
 import { KIYMETLI_MADEN_XML_KODLARI, isGibKiymetliMadenKodu } from "../belge/kiymetliMaden.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { HttpStatus } from "../../constants/httpStatusCodes.js";
@@ -143,11 +143,17 @@ export interface EDovizGirdi {
     vergiAdi: string;
     vergiKodu: string;
     /**
-     * 2.0: belgenin hesap kuru (GİB PaymentExchangeRate/CalculationRate, yönlü, en çok 6 ondalık): ALIM döviz→TL, SATIM TL→döviz.
+     * 2.0: belgenin hesap kuru (GİB PaymentExchangeRate/CalculationRate, yönlü, en çok 10 ondalık — paket v1.4 kural 25):
+     * ALIM döviz→TL (TL ÷ döviz), SATIM TL→döviz (döviz ÷ vergi hariç TL); bkz. hesapKuruHesapla.
      * ICE bunu Tutar_Bilgileri.TL_Karsilik_Kuru'dan okur; Kur_Bilgisi yalnız belgede görünen "Uygulanan Kur" yazısıdır ve
      * okunur TL kuru (tlKarsilikKuru) gider (ICE TEST 23.11.2026: yalnız bu alan değişince satımdaki hesap hatası kalktı).
      */
     hesapKuru?: number;
+    /**
+     * KMV kura dahil satış: KMV ödenecek TL'nin içinde; vergi hariç = ödenecek − KMV (edovizKmvDuzelt). Belgedeki
+     * "K.M.V. kura dahildir." notu KMV'li satışta yalnız bu işaretle yazılır.
+     */
+    kmvKuraDahil?: boolean;
     /** 2.0: USD karşılık kuru (döviz → USD; USD belgede 1). GİB PricingExchangeRate; ICE send_edoviz kayıt için istiyor. */
     usdKuru?: number;
     lineExtensionAmount: number;
@@ -403,13 +409,72 @@ const kurus = (x: number): number => Math.floor(x * 100 + 0.5);
 export const hesapKuraliTutuyor = (tutar: number, kur: number, karsilik: number): boolean =>
   kur > 0 && Number.isFinite(tutar) && Number.isFinite(karsilik) && kurus(tutar * kur) === kurus(karsilik);
 
+/** Hesap kurunun ondalık sayısı (GİB paket v1.4 kural 25: en çok 10); edovizBuilder kuru bununla yazar. */
+export { HESAP_KURU_ONDALIK };
+const kuruYuvarla = (x: number): number => Math.round(x * 10 ** HESAP_KURU_ONDALIK) / 10 ** HESAP_KURU_ONDALIK;
+const lira = (x: number): number => kurus(x) / 100;
+
+/**
+ * Belgenin hesap kuru (GİB PaymentExchangeRate, yönlü): SATIM döviz ÷ vergi hariç TL (v1.4 kural 54: vergi hariç × kur = döviz),
+ * ALIM TL ÷ döviz (kural 56: ödenecek döviz × kur = TL). 10 ondalık: 1.280 USD / 59.912 TL'de 6 ondalık kur (0,021365) dövizi
+ * 1.280,02 yazdırıyor, 10 ondalık (0,0213646682) 1.280,00 (ICE TEST 18.12.2026 A2/A3). Saf fonksiyon; tutar sıfırsa 0.
+ */
+export const hesapKuruHesapla = (
+  alim: boolean,
+  t: Pick<EDovizGirdi["tutar"], "lineExtensionAmount" | "taxExclusiveAmount" | "payableAmount">
+): number => {
+  const pay = Number(t.lineExtensionAmount);
+  const payda = Number(alim ? t.payableAmount : t.taxExclusiveAmount);
+  return pay > 0 && payda > 0 ? kuruYuvarla(pay / payda) : 0;
+};
+
+/**
+ * KMV'nin ayrı yazımı (GİB paket v1.4, 14.12.2026 devrede; docs/EDOVIZ_KMV_V14_YOL_HARITASI.md K1–K4).
+ *
+ * Sağlayıcının görünümü kura dahil KMV'li satışta vergi hariç = vergi dahil = ödenecek = brüt TL yazıyor, KMV ayrıca; v1.4 kural 58
+ * (vergi hariç + vergi = vergi dahil) bunu reddediyor (ICE TEST A1: "TaxInclusiveAmount (60032), TaxExclusiveAmount (60032) ile toplam
+ * vergi tutarının (120.00) toplamına eşit olmalıdır"). KMV tutarın içindedir: vergi hariç = matrah = ödenecek − KMV, vergi dahil = ödenecek.
+ * KMV ve ödenecek fişteki gibi kalır. Yalnız görünümün bu biçimi düzeltilir; başka tutarsızlık ön kontrolde durur.
+ *
+ * Hesap kuru her çağrıda düzeltilmiş tutardan yeniden hesaplanır (hesapKuruHesapla): kurdan hariç satışta eski kod dövizi ödenecek
+ * TL'ye bölüyordu (1.280 USD → belgede 1.277,42). Gönderim anında da çağrılır: kuyruğa önceden yazılmış girdi de düzeltilmiş gider.
+ * Düzeltilmiş girdiyi değiştirmez. Saf fonksiyon.
+ */
+export const edovizKmvDuzelt = (g: EDovizGirdi): EDovizGirdi => {
+  const t = g.tutar;
+  const alim = alimBelgesiMi(g.creditNoteTypeCode);
+  const kmv = Number(t.vergiTutari) || 0;
+  const odenecek = Number(t.payableAmount);
+  let { taxExclusiveAmount, taxInclusiveAmount, vergiMatrahi } = t;
+  let kmvKuraDahil = Boolean(t.kmvKuraDahil);
+  const brutYazilmis =
+    !alim &&
+    kmv > 0 &&
+    odenecek > kmv &&
+    kurus(Number(taxExclusiveAmount)) === kurus(odenecek) &&
+    kurus(Number(taxInclusiveAmount)) === kurus(odenecek);
+  if (brutYazilmis) {
+    taxExclusiveAmount = lira(odenecek - kmv);
+    vergiMatrahi = taxExclusiveAmount;
+    taxInclusiveAmount = lira(taxExclusiveAmount + kmv);
+    kmvKuraDahil = true;
+  }
+  const tutar = { ...t, taxExclusiveAmount, taxInclusiveAmount, vergiMatrahi, ...(kmvKuraDahil ? { kmvKuraDahil } : {}) };
+  return {
+    ...g,
+    // ICE basic gövdesindeki matrah (Alis_Satis_Bilgileri.Vergi_Matrah) da aynı değer
+    alisSatis: brutYazilmis ? { ...g.alisSatis, vergiMatrah: vergiMatrahi } : g.alisSatis,
+    tutar: { ...tutar, hesapKuru: hesapKuruHesapla(alim, tutar) },
+  };
+};
+
 /**
  * 2.0'da belgeye yazılan TL / karşılık tutarları (LineExtension, TaxExclusive, TaxInclusive); 1.0 gövdesi kullanmaz.
  *
- * SATIM: karşılık (LineExtension, döviz) GİB örneğindeki gibi TL tutarın hesap kuruyla çevrilmiş hâlidir (100 EUR satışta 100,14 EUR):
- * 6 ondalıklı kurla döviz miktarı kuruşuna kadar geri üretilemiyor (157.360 × 0,017794 = 2.800,06; ICE TEST "Hesaplanan: 2800.06384,
- * LineExtensionAmount: 2800" diye reddetti, 2.800,06 ile kabul etti). Satılan döviz miktarı Miktar / Doviz_Miktar'da aynen kalır;
- * TL tutarları değişmez.
+ * SATIM: karşılık (LineExtension, döviz) GİB örneğindeki gibi TL tutarın hesap kuruyla çevrilmiş hâlidir (kural 54). 6 ondalıklı kurla
+ * döviz miktarı kuruşuna kadar geri üretilemiyordu (157.360 × 0,017794 = 2.800,06; ICE TEST "Hesaplanan: 2800.06384, LineExtensionAmount:
+ * 2800" diye reddetti); v1.4'ün 10 ondalığıyla karşılık fişteki döviz miktarıdır. Satılan döviz miktarı Miktar / Doviz_Miktar'da aynen
+ * kalır; TL tutarları değişmez.
  *
  * ALIM: fişin TL tutarları her zaman aynen yazılır (ICE alımda çarpımı denetlemiyor; 5. turda tam 1.051.315 TL kabul gördü).
  */
@@ -434,10 +499,11 @@ const ondalikSayisi = (n: number): number => {
 };
 
 /**
- * 2.0 ön kontrolü — GİB paket v1.3 şematronunun girdiden denetlenebilen kuralları. ICE'ye gitmeden çalışır;
- * hata varsa belge gönderilmez, numara yanmaz.
+ * 2.0 ön kontrolü — GİB paket v1.4 şematronunun girdiden denetlenebilen kuralları. ICE'ye gitmeden çalışır;
+ * hata varsa belge gönderilmez, numara yanmaz. Girdi gönderilecek hâliyle (edovizKmvDuzelt) denetlenir.
  */
-export const edovizSurum2OnKontrol = (g: EDovizGirdi): { hatalar: string[]; uyarilar: string[] } => {
+export const edovizSurum2OnKontrol = (girdi: EDovizGirdi): { hatalar: string[]; uyarilar: string[] } => {
+  const g = edovizKmvDuzelt(girdi);
   const hatalar: string[] = [];
   const uyarilar: string[] = [];
   const m = g.musteri;
@@ -490,7 +556,7 @@ export const edovizSurum2OnKontrol = (g: EDovizGirdi): { hatalar: string[]; uyar
     );
   }
   const kur = Number(g.tutar.hesapKuru);
-  if (!(kur > 0) || ondalikSayisi(kur) > 6) {
+  if (!(kur > 0) || ondalikSayisi(kur) > HESAP_KURU_ONDALIK) {
     hatalar.push("Belgenin hesap kuru hesaplanamadı (tutarlar sıfır ya da eksik); fiş tutarları kontrol edilmeli.");
   }
   const { karsilik, vergiHaric, vergiDahil } = surum2Tutarlari(g);
@@ -511,11 +577,20 @@ export const edovizSurum2OnKontrol = (g: EDovizGirdi): { hatalar: string[]; uyar
   if (alim && kurus(karsilik) !== kurus(vergiHaric)) {
     hatalar.push(`Alım belgesinde TL karşılığı (${karsilik}) vergi hariç tutara (${vergiHaric}) eşit olmalı (ICE kuralı); fiş tutarları kontrol edilmeli.`);
   }
-  // Kıymetli maden SATIM: GİB kuru TL → maden yönünde ve en çok 6 ondalık (gram altında 0,000158 gibi üç anlamlı hane), belgedeki
-  // maden miktarı TL × kur'dan gelir ve satılan miktardan biraz sapabilir (71 gr / 450.500 TL → 71,18). Durdurmaz; gerçek miktar
-  // belge notunda yazılıdır (edovizBuilder standartNotlar).
+  // GİB v1.4 kural 58 (tüm belgeler) ve 60 (SATIM): KMV vergi hariç tutarın üstüne eklenir (edovizKmvDuzelt).
+  const vergi = Number(g.tutar.vergiTutari) || 0;
+  if (kurus(Number(vergiHaric) + vergi) !== kurus(Number(vergiDahil))) {
+    hatalar.push(
+      `Vergi hariç tutar (${vergiHaric}) + KMV (${vergi}) vergi dahil tutara (${vergiDahil}) eşit değil (GİB 14.12.2026 kuralı); fişin KMV'si ve TL tutarı kontrol edilmeli.`
+    );
+  }
+  if (!alim && kurus(Number(g.tutar.payableAmount)) !== kurus(Number(vergiDahil))) {
+    hatalar.push(`Satım belgesinde ödenecek tutar (${g.tutar.payableAmount}) vergi dahil tutara (${vergiDahil}) eşit olmalı (GİB kuralı); fiş tutarları kontrol edilmeli.`);
+  }
+  // Kıymetli maden SATIM: GİB kuru TL → maden yönünde (gram altında 0,0001576027 gibi), belgedeki maden miktarı TL × kur'dan gelir.
+  // 10 ondalıkla fişteki miktarla aynı çıkar; sapma kalırsa durdurmaz, gerçek miktar belge notunda yazılıdır (edovizBuilder standartNotlar).
   if (maden && !alim && kur > 0 && Math.abs(karsilik - Number(g.tutar.miktar)) >= 0.005) {
-    uyarilar.push(`Belgedeki maden miktarı ${karsilik}, fişte ${g.tutar.miktar} (GİB 6 ondalık kur kuralı); belgenin görünümünde ve notunda fişteki miktar ve birim fiyat yazar.`);
+    uyarilar.push(`Belgedeki maden miktarı ${karsilik}, fişte ${g.tutar.miktar} (GİB kur kuralı); belgenin görünümünde ve notunda fişteki miktar ve birim fiyat yazar.`);
   }
   return { hatalar, uyarilar };
 };
@@ -573,9 +648,14 @@ export const previewEDoviz = async (
   return { onizleme };
 };
 
-/** 2.0 belgesinin UBL'i (ubl/edovizBuilder.ts): send_edoviz ile gider; önizlemede de kurulabildiği denetlenir. */
-export const edovizSurum2Ubl = (g: EDovizGirdi): string =>
-  edovizUblXml(g, { alim: alimBelgesiMi(g.creditNoteTypeCode), tutarlar: surum2Tutarlari(g) });
+/**
+ * 2.0 belgesinin UBL'i (ubl/edovizBuilder.ts): send_edoviz ile gider; önizlemede de kurulabildiği denetlenir.
+ * Girdi gönderim anında KMV / hesap kuru kuralından geçer (edovizKmvDuzelt): kuyruktaki eski girdi de v1.4'e uygun gider.
+ */
+export const edovizSurum2Ubl = (girdi: EDovizGirdi): string => {
+  const g = edovizKmvDuzelt(girdi);
+  return edovizUblXml(g, { alim: alimBelgesiMi(g.creditNoteTypeCode), tutarlar: surum2Tutarlari(g) });
+};
 
 /**
  * `send_edoviz` — 2.0 belgesini kendi ürettiğimiz UBL ile gönderir (K11). ICE TEST 23.11.2026: basic gövde şahıs müessesede Person

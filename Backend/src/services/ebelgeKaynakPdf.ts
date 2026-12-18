@@ -139,7 +139,8 @@ export function eDovizBelgePdf(g: EDovizGirdi, ek: EDovizBelgePdfEk = {}): Promi
       [satim ? 'Satılan Ürün' : 'Satın Alınan Ürün', `${t.kod} — ${satim ? 'DÖVİZ SATIŞ' : 'DÖVİZ ALIŞ'}`],
       ['Döviz/Kıymetli Maden Miktarı', trSayi(t.miktar)],
       ['Döviz/Kıymetli Maden Cinsi', t.kod],
-      ['Uygulanan Kur', trSayi(t.tlKarsilikKuru, 4)],
+      // Satımda GİB görünümü gibi 1 ÷ hesap kuru (= vergi hariç TL ÷ döviz): kura dahil KMV'de KMV'siz kur (1.280 USD / 59.912 TL → 46,81)
+      ['Uygulanan Kur', trSayi(satim && Number(t.hesapKuru) > 0 ? 1 / Number(t.hesapKuru) : t.tlKarsilikKuru, 4)],
       ['ABD Doları Karşılığı', `${trSayi(usdKarsiligi)} USD`],
       // Satımda LineExtension döviz cinsindendir (GİB v1.3 yönlü tutar: Payable TL, LineExtension döviz); TL karşılığı vergi hariç tutardır.
       ['TL Karşılığı', `${trSayi(satim ? t.taxExclusiveAmount : t.lineExtensionAmount)} TL`],

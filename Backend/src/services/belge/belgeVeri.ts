@@ -93,8 +93,12 @@ export function fisBelgeVerisi(b: Record<string, any>, kod: string, s: BelgeVeri
   const net = sayi(b.TaxInclusiveAmount ?? b.PayableAmount ?? b.FIS_ODEME_TUTARI ?? b.FIS_TOPLAM_TUTAR);
   // TL karşılığı GİB CreditNote düzenine göre: ALIM'da LineExtensionAmount TL'dir; SATIM'da LineExtensionAmount satılan
   // döviz miktarıdır (görünümde 6.795/6.795 satımda MIKTAR'a eşit), TL tutarı TaxExclusiveAmount'tadır.
-  const tl = sayi((satim ? b.TaxExclusiveAmount : b.LineExtensionAmount) ?? b.PayableAmount ?? b.FIS_TOPLAM_TUTAR ?? net);
+  const tlGorunum = sayi((satim ? b.TaxExclusiveAmount : b.LineExtensionAmount) ?? b.PayableAmount ?? b.FIS_TOPLAM_TUTAR ?? net);
   const bsmv = sayi(b.TaxAmount ?? b.BMV);
+  // KMV kura dahil satış (GİB paket v1.4, ice.edoviz.ts edovizKmvDuzelt ile aynı kural): görünüm vergi hariç = vergi dahil = brüt yazıyor;
+  // ICE'ye giden belgede TL karşılığı ödenecek − KMV (1.280 USD / 60.032 TL, KMV 120 → 59.912). Önizleme aynısını gösterir.
+  const kuraDahil = satim && bsmv > 0 && net > bsmv && Math.round(tlGorunum * 100) === Math.round(net * 100);
+  const tl = kuraDahil ? Math.round((net - bsmv) * 100) / 100 : tlGorunum;
   const xmlParaKodu = temiz(b.XML_PARA_KODU || b.CurrencyCode).toUpperCase();
   const hamKod = temiz(b.PARA_KODU || b.CurrencyCode);
   // ICE'ye giden belgeyle aynı kod (dovizGirdisi): gram altın AUX / GLD → XAU_24G, EKIYMETLIMADENBELGE
@@ -110,13 +114,15 @@ export function fisBelgeVerisi(b: Record<string, any>, kod: string, s: BelgeVeri
   // Uygulanan kur: ICE'ye giden belgeyle aynı (edovizMusteri.belgeTlKuru; GİB kuralı miktar × kur = TL karşılığı, XSLT
   // "Uygulanan Kur" diye basar). Nominal kur tutarla tutmuyorsa (ör. DAA2026000020441: kur kuruş sayısı 0 olan firmada
   // 2.000 EUR, kur 55 kaydedilmiş, TL karşılığı 109.200) belgedeki kur TL karşılığı ÷ miktar = 54,60'tır.
-  const kur = belgeTlKuru(nominalKur, miktar, tl);
+  // Kura dahil KMV'de GİB görünümü gibi TL karşılığı ÷ miktar (KMV'siz kur, 46,90 → 46,81); USD karşılığı ICE girdisi gibi fişin kurundan.
+  const fisKuru = belgeTlKuru(nominalKur, miktar, tlGorunum);
+  const kur = kuraDahil && miktar > 0 ? Math.round((tl / miktar) * 1e6) / 1e6 : belgeTlKuru(nominalKur, miktar, tl);
   // USD karşılık kuru ICE girdisiyle aynı formül (edovizMusteri.usdKarsilikKuru: belge kuru ÷ fişin USD gişe kuru; USD'de 1).
   // Görünümün PricingExchangeRate'i kullanılmaz: kur kuruş sayısıyla yuvarlanıyor (EUR paritesi 1 → 2.000 EUR "2.000 USD").
   // Gişe kuru gelmeyen veride (şablon örneği) açık DOLAR_KARSILIK_KURU kolonu kullanılır.
   const giseUsd = sayi(b.FIS_GISE_USD_KURU);
   const usdKuru = giseUsd > 0 || temiz(efektifKod).toUpperCase() === "USD"
-    ? usdKarsilikKuru(efektifKod, kur, giseUsd)
+    ? usdKarsilikKuru(efektifKod, fisKuru, giseUsd)
     : sayi(b.DOLAR_KARSILIK_KURU);
   const tutar = {
     miktar, kod: efektifKod, kur, usdKuru,

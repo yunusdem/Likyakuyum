@@ -56,6 +56,10 @@ const e = escapeXml;
 const dolu = (v: unknown): boolean => v !== undefined && v !== null && String(v).trim() !== "";
 const tutar = (n: number): string => (Math.round(Number(n) * 100) / 100).toFixed(2);
 const kur6 = (n: number): string => Number(n).toFixed(6).replace(/\.?0+$/, "");
+/** Hesap kurunun ondalık sayısı: GİB paket v1.4 kural 25 (CalculationRate en çok 10 ondalık; v1.3'te 6). */
+export const HESAP_KURU_ONDALIK = 10;
+/** Hesap kuru metni (PaymentExchangeRate, maden PricingExchangeRate): 6 ondalıkta 1.280 USD belgede 1.280,02 çıkıyordu. */
+const kur10 = (n: number): string => Number(n).toFixed(HESAP_KURU_ONDALIK).replace(/\.?0+$/, "");
 const etiket = (ad: string, v: unknown): string => (dolu(v) ? `<${ad}>${e(String(v).trim())}</${ad}>` : "");
 
 /** Türkiye saatine göre tarih (yyyy-MM-dd) ve saat (HH:mm:ss) — GİB IssueDate / IssueTime. */
@@ -105,14 +109,15 @@ const madenMi = (g: Pick<EDovizGirdi, "profileId">): boolean => String(g.profile
 
 /**
  * Belgenin altındaki not kutusuna giden standart notlar (Sebat'ın GİB'e gitmiş isimli/isimsiz alım-satım belgeleri gibi):
- * tutarın yazıyla hali (ALIM'da vergi dahil TL, SATIM'da ödenecek TL), "K.M.V. kura dahildir" (örneklerde alımda da var),
+ * tutarın yazıyla hali (ALIM'da vergi dahil TL, SATIM'da ödenecek TL), "K.M.V. kura dahildir" (örneklerde alımda da var; KMV'li
+ * satışta yalnız kura dahil fişte — kurdan hariçte KMV tutarın üstüne eklendiği için yazılmaz, ICE TEST 18.12.2026 B2),
  * SATIM'da satışın dayanağı (32 Sayılı Karar), müşterinin ülke kodu ve uyruğu, vezne, döviz adı. Saf fonksiyon.
  */
 export const standartNotlar = (g: EDovizGirdi, s: Pick<EDovizUblSecenek, "alim" | "tutarlar">): string[] => {
   const n: string[] = [];
   const tl = s.alim ? Number(s.tutarlar.vergiDahil) : Number(g.tutar.payableAmount);
   if (tl > 0) n.push(`Yazıyla: #${tutarYaziyla(tl)}#`);
-  n.push("K.M.V. kura dahildir.");
+  if (s.alim || !(Number(g.tutar.vergiTutari) > 0) || g.tutar.kmvKuraDahil) n.push("K.M.V. kura dahildir.");
   const ulkeKodu = ulkeKoduBul(g.musteri.ulke);
   if (ulkeKodu) n.push(`Ülke kodu: ${ulkeKodu}`);
   if (dolu(g.musteri.uyruk)) n.push(`Uyruk: ${String(g.musteri.uyruk).trim()}`);
@@ -286,14 +291,14 @@ export const edovizUblXml = (g: EDovizGirdi, s: EDovizUblSecenek): string => {
   // yazılır; GİB satım XSLT'si birim fiyatı 1 ÷ bu kur diye basıyor. Gram altında birim fiyat = hesap kuru, aynı yönde.
   const fiyatKuru = madenMi(g)
     ? `<cac:PricingExchangeRate><cbc:SourceCurrencyCode>${e(kaynak)}</cbc:SourceCurrencyCode><cbc:TargetCurrencyCode>${e(hedef)}</cbc:TargetCurrencyCode>` +
-      `<cbc:CalculationRate>${kur6(kur)}</cbc:CalculationRate></cac:PricingExchangeRate>`
+      `<cbc:CalculationRate>${kur10(kur)}</cbc:CalculationRate></cac:PricingExchangeRate>`
     : usd > 0
       ? `<cac:PricingExchangeRate><cbc:SourceCurrencyCode>${e(doviz)}</cbc:SourceCurrencyCode><cbc:TargetCurrencyCode>USD</cbc:TargetCurrencyCode>` +
         `<cbc:CalculationRate>${kur6(usd)}</cbc:CalculationRate></cac:PricingExchangeRate>`
       : "";
   const odemeKuru =
     `<cac:PaymentExchangeRate><cbc:SourceCurrencyCode>${e(kaynak)}</cbc:SourceCurrencyCode>` +
-    `<cbc:TargetCurrencyCode>${e(hedef)}</cbc:TargetCurrencyCode><cbc:CalculationRate>${kur6(kur)}</cbc:CalculationRate></cac:PaymentExchangeRate>`;
+    `<cbc:TargetCurrencyCode>${e(hedef)}</cbc:TargetCurrencyCode><cbc:CalculationRate>${kur10(kur)}</cbc:CalculationRate></cac:PaymentExchangeRate>`;
 
   const vergi =
     `<cac:TaxTotal><cbc:TaxAmount currencyID="TRY">${tutar(g.tutar.vergiTutari)}</cbc:TaxAmount><cac:TaxSubtotal>` +

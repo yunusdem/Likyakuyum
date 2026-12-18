@@ -23,6 +23,7 @@ import {
   surum2Tutarlari,
   edovizSurum2OnKontrol,
   hesapKuraliTutuyor,
+  edovizKmvDuzelt,
   EDovizGirdi,
 } from "../src/services/ice/ice.edoviz.js";
 import {
@@ -34,6 +35,7 @@ import {
 } from "../src/services/ice/ice.edovizSurum.js";
 import { dovizGirdisi } from "../src/services/ebelgeKaynak.service.js";
 import { edovizMusteriKimligi } from "../src/services/belge/edovizMusteri.js";
+import { fisBelgeVerisi } from "../src/services/belge/belgeVeri.js";
 
 (sql.ConnectionPool.prototype as any).connect = () => {
   throw new Error("TEST: gerçek SQL yasak");
@@ -266,17 +268,18 @@ test("Alım: yönlü kur TL ÷ döviz, uyruk, ödeme nakit/nakit, dosya no Yetki
   assert.equal(deger(banka, "Odeme_Bilgileri", "Doviz_Burosu_Odeme_Yontemi"), "EFTHAVALE");
 });
 
-test("Satım (ICE TEST 23.11): hesap kuru Tutar.TL_Karsilik_Kuru'da (0,017794), Kur_Bilgisi görünen TL kuru (56,2), karşılık = TL × kur", () => {
+test("Satım (ICE TEST 23.11 + GİB v1.4): hesap kuru Tutar.TL_Karsilik_Kuru'da (döviz ÷ KMV'siz TL), Kur_Bilgisi görünen TL kuru (56,2), karşılık fişteki döviz", () => {
   const g = girdi(satimBaslik({ FIS_BANKA_HESABI_ID: 7 }));
-  assert.equal(g.tutar.hesapKuru, 0.017794);
+  // KMV 314 kura dahil: vergi hariç 157.360 − 314 = 157.046; 2.800 ÷ 157.046, 10 ondalık (v1.4 kural 25)
+  assert.equal(g.tutar.hesapKuru, 0.0178291711);
   const kok = govde(g, 2);
   assert.equal(deger(kok, "Baslik_Bilgileri", "CreditNoteTypeCode"), "SATIM");
-  assert.equal(deger(kok, "Tutar_Bilgileri", "TL_Karsilik_Kuru"), "0.017794");
+  assert.equal(deger(kok, "Tutar_Bilgileri", "TL_Karsilik_Kuru"), "0.017829");
   assert.equal(deger(kok, "Tutar_Bilgileri", "Kur_Bilgisi"), "56.2");
   assert.equal(deger(kok, "Alis_Satis_Bilgileri", "Kur_Bilgisi"), "56.2");
   assert.equal(deger(kok, "Alis_Satis_Bilgileri", "TL_Karsilik_Kuru"), "56.2");
-  // ICE "Hesaplanan: 2800.06384, LineExtensionAmount: 2800" diye reddetmişti: karşılık TL × hesap kuru (kuruş), miktar aynen
-  assert.equal(deger(kok, "Tutar_Bilgileri", "LineExtensionAmount"), "2800.06");
+  // ICE "Hesaplanan: 2800.06384, LineExtensionAmount: 2800" diye reddetmişti: karşılık TL × hesap kuru (kuruş); 10 ondalıkla fişteki döviz
+  assert.equal(deger(kok, "Tutar_Bilgileri", "LineExtensionAmount"), "2800");
   assert.equal(deger(kok, "Tutar_Bilgileri", "Miktar"), "2800");
   assert.equal(deger(kok, "Alis_Satis_Bilgileri", "Doviz_Miktar"), "2800");
   // 1.0 gövdesi değişmez: karşılık fişteki gibi, TL_Karsilik_Kuru nominal
@@ -347,9 +350,10 @@ test("Ön kontrol: geçerli alım ve büyük satım temiz (satımda karşılık 
 test("Çok büyük alım (gerçek veri DAA2026000004761: 22.250 USD, 1.051.315 TL): fişin TL tutarları aynen (ICE TEST T vakası kabul)", () => {
   const b = alimBaslik({ PARA_KODU: "USD", MIKTAR: 22250, KUR: 47.25, PayableAmount: 22250, LineExtensionAmount: 1051315, TaxExclusiveAmount: 1051315, TaxInclusiveAmount: 1051315 });
   const g = girdi(b);
-  assert.equal(g.tutar.hesapKuru, 47.250112);
+  assert.equal(g.tutar.hesapKuru, 47.2501123596);
   const kok = govde(g, 2);
-  // 5. tur: 22.250 × 47,250112 = 1.051.314,99 iken tam 1.051.315 ile ICE hesap hatası vermedi (alımda çarpım denetlenmiyor)
+  // 5. tur: 22.250 × 47,250112 = 1.051.314,99 iken tam 1.051.315 ile ICE hesap hatası vermedi (alımda çarpım denetlenmiyor);
+  // v1.4'ün 10 ondalığıyla 22.250 × 47,2501123596 = 1.051.315,00 (kural 56)
   assert.equal(deger(kok, "Tutar_Bilgileri", "LineExtensionAmount"), "1051315");
   assert.equal(deger(kok, "Tutar_Bilgileri", "TaxExclusiveAmount"), "1051315");
   assert.equal(deger(kok, "Tutar_Bilgileri", "TaxInclusiveAmount"), "1051315");
@@ -363,10 +367,18 @@ test("Ön kontrol: alımda karşılık vergi hariç tutara eşit değilse durdur
   assert.ok(edovizSurum2OnKontrol(g).hatalar.some((h) => /vergi hariç tutara/.test(h)));
 });
 
-test("Ön kontrol: hesap kuru bozuksa (sıfır) karşılık üretilemez, durdurur", () => {
+test("Ön kontrol: hesap kuru tutarlardan hesaplanamıyorsa (sıfır tutar) durdurur; girdide kalan bozuk kur gönderimde yeniden hesaplanır", () => {
   const g = girdi(alimBaslik());
-  g.tutar.hesapKuru = Number.NaN;
+  g.tutar.payableAmount = 0;
   assert.ok(edovizSurum2OnKontrol(g).hatalar.some((h) => /hesap kuru hesaplanamadı/.test(h)));
+  const s = girdi(satimBaslik());
+  s.tutar.taxExclusiveAmount = 0;
+  assert.ok(edovizSurum2OnKontrol(s).hatalar.some((h) => /hesap kuru hesaplanamadı/.test(h)));
+  // Kuyruktaki girdinin kuru bozulmuş olsa da (NaN) belge tutarlardan hesaplanan kurla gider
+  const bozuk = girdi(alimBaslik());
+  bozuk.tutar.hesapKuru = Number.NaN;
+  assert.deepEqual(edovizSurum2OnKontrol(bozuk).hatalar, []);
+  assert.equal(ubl(bozuk).PaymentExchangeRate.CalculationRate, "65.5");
 });
 
 test("Ön kontrol durdurur: ISO dışı para (ZZZ), dosya no boş, hatalı kimlik, VKN'de unvan yok, 2 ondalık (ad/soyad boşsa tamamlanır)", () => {
@@ -387,7 +399,7 @@ test("Ön kontrol durdurur: ISO dışı para (ZZZ), dosya no boş, hatalı kimli
   g.tutar.payableAmount = 100.123;
   assert.match(h(g), /en çok 2 ondalık/);
   const k = girdi(alimBaslik());
-  k.tutar.hesapKuru = 0;
+  k.tutar.lineExtensionAmount = 0;
   assert.match(h(k), /hesap kuru hesaplanamadı/);
 });
 
@@ -521,7 +533,7 @@ test("UBL alım (tüzel): GİB v1.3 alanları — SUBENO, MUSTERITURU, Person+uy
   assert.equal(metinOf(c.TaxTotal.TaxSubtotal.TaxCategory.TaxScheme.TaxTypeCode), "0021");
 });
 
-test("UBL satım (şahıs müessese, banka): Person (unvandan ad/soyad, uyruk TR), müşteri EFT 46/IBAN, TRY→döviz kur, karşılık 2.800,06", () => {
+test("UBL satım (şahıs müessese, banka): Person (unvandan ad/soyad, uyruk TR), müşteri EFT 46/IBAN, TRY→döviz kur, karşılık 2.800 (KMV kura dahil: vergi hariç 157.046)", () => {
   const g = dovizGirdisi(
     { baslik: satimBaslik({ FIS_BANKA_HESABI_ID: 7, Supplier_PartyName: "AHMET YILMAZ KUYUMCULUK" }) },
     { vknTckn: "31534209546", dosyaNo: "B2560" }
@@ -536,12 +548,13 @@ test("UBL satım (şahıs müessese, banka): Person (unvandan ad/soyad, uyruk TR
   assert.deepEqual([metinOf(pm[0].PaymentMeansCode), metinOf(pm[0].PayerFinancialAccount.ID)], ["46", "TR000000000000000000000000"]);
   assert.deepEqual([metinOf(pm[1].PaymentMeansCode), metinOf(pm[1].PayeeFinancialAccount.ID)], ["10", "0"]);
   const ok = c.PaymentExchangeRate;
-  assert.deepEqual([ok.SourceCurrencyCode, ok.TargetCurrencyCode, ok.CalculationRate], ["TRY", "EUR", "0.017794"]);
+  assert.deepEqual([ok.SourceCurrencyCode, ok.TargetCurrencyCode, ok.CalculationRate], ["TRY", "EUR", "0.0178291711"]);
   assert.equal(c.PricingExchangeRate.CalculationRate, "1.097656", "EUR 56,2 / USD 51,2");
   const t = c.LegalMonetaryTotal;
-  assert.deepEqual([metinOf(t.LineExtensionAmount), t.LineExtensionAmount["@currencyID"]], ["2800.06", "EUR"]);
+  assert.deepEqual([metinOf(t.LineExtensionAmount), t.LineExtensionAmount["@currencyID"]], ["2800.00", "EUR"]);
   assert.deepEqual([metinOf(t.PayableAmount), t.PayableAmount["@currencyID"]], ["157360.00", "TRY"]);
-  assert.deepEqual([metinOf(t.TaxExclusiveAmount), t.TaxExclusiveAmount["@currencyID"]], ["157360.00", "TRY"]);
+  assert.deepEqual([metinOf(t.TaxExclusiveAmount), t.TaxExclusiveAmount["@currencyID"]], ["157046.00", "TRY"]);
+  assert.deepEqual([metinOf(t.TaxInclusiveAmount), t.TaxInclusiveAmount["@currencyID"]], ["157360.00", "TRY"]);
   const xslt = ([] as any[]).concat(c.AdditionalDocumentReference).find((r: any) => r.DocumentType === "XSLT");
   const sablon = Buffer.from(metinOf(xslt.Attachment.EmbeddedDocumentBinaryObject), "base64").toString("utf8");
   assert.equal(sablon, fs.readFileSync(path.join(KOK, "Backend/belge/xslt/edovizSatim.xslt"), "utf8"), "GİB satım şablonu değişmeden");
@@ -601,7 +614,8 @@ test("Gönderim yolu: 2.0'da send_edoviz (tek kat Base64 UBL), 1.0'da send_edovi
 
 test("surum2Tutarlari: alım fişteki gibi; satım karşılığı TL × kur", () => {
   assert.deepEqual(surum2Tutarlari(girdi(alimBaslik())), { karsilik: 6550, vergiHaric: 6550, vergiDahil: 6550 });
-  assert.deepEqual(surum2Tutarlari(girdi(satimBaslik())), { karsilik: 2800.06, vergiHaric: 157360, vergiDahil: 157360 });
+  // Satım KMV 314 kura dahil (GİB v1.4): vergi hariç 157.046 + 314 = vergi dahil 157.360; karşılık fişteki 2.800 EUR
+  assert.deepEqual(surum2Tutarlari(girdi(satimBaslik())), { karsilik: 2800, vergiHaric: 157046, vergiDahil: 157360 });
 });
 
 /* ---------- Kıymetli maden (altın) belgesi: EKIYMETLIMADENBELGE (GİB v1.3, yerel veri LKY_TEST_F9_R AUX fişleri) ---------- */
@@ -648,26 +662,25 @@ test("Altın alımı (AUX / GLD → XAU_24G): EKIYMETLIMADENBELGE, maden → TRY
   assert.equal(sablon, fs.readFileSync(path.join(KOK, "Backend/belge/xslt/edovizAlim.xslt"), "utf8"), "GİB alım şablonu (kıymetli maden bölümü içinde)");
 });
 
-test("Altın satışı: TRY → XAU_24G, kur 6 ondalık (0,000158), belgedeki miktar TL × kur (71,18), gerçek 71 gr ve birim fiyat notta", () => {
+test("Altın satışı: TRY → XAU_24G, kur 10 ondalık (0,0001576027; v1.3'te 0,000158 → 71,18 gr), belgedeki miktar fişteki 71 gr, birim fiyat notta", () => {
   const g = girdi(altinSatim());
   assert.equal(g.profileId, "EKIYMETLIMADENBELGE");
-  assert.equal(g.tutar.hesapKuru, 0.000158);
-  assert.deepEqual(surum2Tutarlari(g), { karsilik: 71.18, vergiHaric: 450500, vergiDahil: 450500 });
+  assert.equal(g.tutar.hesapKuru, 0.0001576027);
+  assert.deepEqual(surum2Tutarlari(g), { karsilik: 71, vergiHaric: 450500, vergiDahil: 450500 });
   const ok = edovizSurum2OnKontrol(g);
-  assert.deepEqual(ok.hatalar, []);
-  assert.ok(ok.uyarilar.some((u) => /maden miktarı 71\.18, fişte 71/.test(u)));
+  assert.deepEqual(ok, { hatalar: [], uyarilar: [] }, "10 ondalıkla maden miktarı sapmıyor, uyarı yok");
   const c = ubl(g);
   assert.deepEqual([c.PaymentExchangeRate.SourceCurrencyCode, c.PaymentExchangeRate.TargetCurrencyCode, c.PaymentExchangeRate.CalculationRate],
-    ["TRY", "XAU_24G", "0.000158"]);
+    ["TRY", "XAU_24G", "0.0001576027"]);
   assert.deepEqual([c.PricingExchangeRate.SourceCurrencyCode, c.PricingExchangeRate.TargetCurrencyCode, c.PricingExchangeRate.CalculationRate],
-    ["TRY", "XAU_24G", "0.000158"]);
+    ["TRY", "XAU_24G", "0.0001576027"]);
   const t = c.LegalMonetaryTotal;
-  assert.deepEqual([metinOf(t.LineExtensionAmount), t.LineExtensionAmount["@currencyID"]], ["71.18", "XAU_24G"]);
+  assert.deepEqual([metinOf(t.LineExtensionAmount), t.LineExtensionAmount["@currencyID"]], ["71.00", "XAU_24G"]);
   assert.deepEqual([metinOf(t.PayableAmount), t.PayableAmount["@currencyID"]], ["450500.00", "TRY"]);
   assert.ok(notlarOf(c).includes("Kıymetli maden miktarı: 71 ALTIN GR, birim fiyatı: 6.345,07 TL"), notlarOf(c).join(" / "));
   // ICE'nin satım denetimi (TaxExclusive × kur = karşılık) tutar
-  assert.ok(hesapKuraliTutuyor(450500, 0.000158, 71.18));
-  // 1 gr × 6.400 (DSS2026000006953, BSMV 13 kura dahil): 6.400 × 0,000156 = 0,9984 → 1,00 gr, sapma yok, uyarı yok
+  assert.ok(hesapKuraliTutuyor(450500, 0.0001576027, 71));
+  // 1 gr × 6.400 (DSS2026000006953, BSMV 13 kura dahil): vergi hariç 6.387 × 0,000156568 = 1,00 gr, sapma yok, uyarı yok
   const kucuk = girdi(altinSatim({ MIKTAR: 1, KUR: 6400, PayableAmount: 6400, LineExtensionAmount: 1, TaxExclusiveAmount: 6400,
     TaxInclusiveAmount: 6400, TaxAmount: 13, TaxPercent: 0.2, TaxableAmount: 6400 }));
   assert.equal(surum2Tutarlari(kucuk).karsilik, 1);
@@ -728,7 +741,7 @@ const satirOf = (c: any) => c.CreditNoteLine;
 test("Altın belge satırı: fişteki gerçek miktar birimiyle (CreditedQuantity GRM / C62) ve TL birim fiyat (Price); toplamlar aynı, dövizde satır yalnız ID", () => {
   const vakalar: [string, Record<string, any>, string, string, string][] = [
     // [ad, başlık, miktar, birim, birim fiyat]
-    ["satım 71 gr / 450.500 TL (belgede 71,18)", altinSatim(), "71", "GRM", "6345.07"],
+    ["satım 71 gr / 450.500 TL", altinSatim(), "71", "GRM", "6345.07"],
     ["satım 2 gr / 12.550 TL (canlı DSS2026000007641)", altinSatim({ MIKTAR: 2, KUR: 6275, PaymentExchangeRate: 2 / 12550, PayableAmount: 12550,
       LineExtensionAmount: 2, TaxExclusiveAmount: 12550, TaxInclusiveAmount: 12550, TaxableAmount: 12550 }), "2", "GRM", "6275.00"],
     ["alım 2,5 gr × 6.230", altinAlim({ MIKTAR: 2.5, PayableAmount: 2.5, LineExtensionAmount: 15575, TaxExclusiveAmount: 15575,
@@ -744,9 +757,9 @@ test("Altın belge satırı: fişteki gerçek miktar birimiyle (CreditedQuantity
     assert.deepEqual([metinOf(s.CreditedQuantity), s.CreditedQuantity["@unitCode"]], [miktar, birim], ad);
     assert.deepEqual([metinOf(s.Price.PriceAmount), s.Price.PriceAmount["@currencyID"]], [fiyat, "TRY"], ad);
   }
-  // Satır yalnız görünüm içindir: GİB kuralına bağlı toplamlar değişmez (71 gr satımda belgedeki maden tutarı yine 71,18)
+  // Satır yalnız görünüm içindir; toplamlar GİB kuralından (71 gr satımda 10 ondalık kurla belgedeki maden tutarı 71,00)
   const t = ubl(girdi(altinSatim())).LegalMonetaryTotal;
-  assert.deepEqual([metinOf(t.LineExtensionAmount), metinOf(t.PayableAmount)], ["71.18", "450500.00"]);
+  assert.deepEqual([metinOf(t.LineExtensionAmount), metinOf(t.PayableAmount)], ["71.00", "450500.00"]);
   // Satır şema sırasında: ID, CreditedQuantity, Price (UBL 2.1 CreditNoteLine)
   assert.match(edovizSurum2Ubl(girdi(altinSatim())), /<cac:CreditNoteLine><cbc:ID>1<\/cbc:ID><cbc:CreditedQuantity unitCode="GRM">71<\/cbc:CreditedQuantity><cac:Price><cbc:PriceAmount currencyID="TRY">6345\.07<\/cbc:PriceAmount><\/cac:Price><\/cac:CreditNoteLine><\/CreditNote>$/);
   // Döviz belgesi GİB örneğindeki gibi: tek boş satır
@@ -794,4 +807,89 @@ test("Kimliksiz müşterinin kartındaki yarım adres (ilçe '09270', il 'DİDİ
   assert.deepEqual([m2.adres, m2.ilce, m2.sehir], ["Çamlık Mah. 5. Sok. No:3", "MERKEZ", "İZMİR"]);
   const m3 = edovizMusteriKimligi({ ...isimli, ...muessese, Customer_CitySubdivisionName: "Bornova", Customer_CityName: "İzmir" });
   assert.deepEqual([m3.adres, m3.ilce, m3.sehir, m3.tamamlanan.includes("İl/ilçe")], ["Çamlık Mah. 5. Sok. No:3", "Bornova", "İzmir", false]);
+});
+
+/* ---------- KMV ayrı yazımı: GİB paket v1.4 (14.12.2026), ICE TEST 18.12.2026 — docs/EDOVIZ_KMV_V14_YOL_HARITASI.md ---------- */
+
+/** DSS2026000000827 gibi: 1.280 USD satış, 60.032 TL, KMV 120 kura dahil (görünüm vergi hariç = vergi dahil = ödenecek brüt yazar) */
+const kmvSatim = (ek: Record<string, any> = {}) => satimBaslik({
+  BELGE_NO: "DSS2026000000827", ID: "DSS2026000000827", PARA_KODU: "USD", MIKTAR: 1280, KUR: 46.9, PaymentExchangeRate: 1280 / 60032,
+  PayableAmount: 60032, LineExtensionAmount: 1280, LineExtensionAmountCurrency: "USD",
+  TaxExclusiveAmount: 60032, TaxInclusiveAmount: 60032, TaxAmount: 120, TaxPercent: 0.2, TaxableAmount: 60032, ...ek,
+});
+/** Aynı fiş kurdan hariç: KMV tutarın üstüne (60.032 + 120 = 60.152) */
+const kmvHaricSatim = (ek: Record<string, any> = {}) => kmvSatim({ TaxInclusiveAmount: 60152, PayableAmount: 60152, ...ek });
+const toplamlarOf = (c: any) => {
+  const t = c.LegalMonetaryTotal;
+  return [t.LineExtensionAmount, t.TaxExclusiveAmount, t.TaxInclusiveAmount, t.PayableAmount].map(metinOf);
+};
+
+test("KMV kura dahil (ICE TEST 18.12 A2): vergi hariç = ödenecek − KMV, kur döviz ÷ vergi hariç (10 ondalık), döviz fişteki gibi, not var", () => {
+  const g = girdi(kmvSatim());
+  assert.equal(g.tutar.kmvKuraDahil, true);
+  assert.deepEqual(
+    [g.tutar.taxExclusiveAmount, g.tutar.vergiMatrahi, g.alisSatis.vergiMatrah, g.tutar.taxInclusiveAmount, g.tutar.payableAmount, g.tutar.vergiTutari],
+    [59912, 59912, 59912, 60032, 60032, 120]
+  );
+  assert.equal(g.tutar.hesapKuru, 0.0213646682);
+  assert.equal(g.tutar.tlKarsilikKuru, 46.9, "fişin görünen kuru değişmez");
+  assert.deepEqual(edovizSurum2OnKontrol(g), { hatalar: [], uyarilar: [] });
+  const c = ubl(g);
+  assert.equal(c.PaymentExchangeRate.CalculationRate, "0.0213646682");
+  assert.deepEqual(toplamlarOf(c), ["1280.00", "59912.00", "60032.00", "60032.00"]);
+  assert.deepEqual([metinOf(c.TaxTotal.TaxAmount), metinOf(c.TaxTotal.TaxSubtotal.TaxableAmount)], ["120.00", "59912.00"]);
+  assert.ok(notlarOf(c).includes("K.M.V. kura dahildir."));
+  // Küçük ve büyük tutar (ICE TEST C1 / C2)
+  const buyuk = girdi(kmvSatim({ PARA_KODU: "EUR", MIKTAR: 10000, KUR: 50.85, PayableAmount: 508500, LineExtensionAmount: 10000,
+    TaxExclusiveAmount: 508500, TaxInclusiveAmount: 508500, TaxAmount: 1014.97, TaxableAmount: 508500 }));
+  assert.deepEqual(toplamlarOf(ubl(buyuk)), ["10000.00", "507485.03", "508500.00", "508500.00"]);
+  assert.deepEqual(edovizSurum2OnKontrol(buyuk).hatalar, []);
+  const kucuk = girdi(kmvSatim({ MIKTAR: 15, KUR: 59, PayableAmount: 885, LineExtensionAmount: 15, TaxExclusiveAmount: 885,
+    TaxInclusiveAmount: 885, TaxAmount: 2, TaxableAmount: 885 }));
+  assert.deepEqual(toplamlarOf(ubl(kucuk)), ["15.00", "883.00", "885.00", "885.00"]);
+  assert.equal(kucuk.tutar.hesapKuru, 0.0169875425);
+});
+
+test("KMV kurdan hariç (ICE TEST 18.12 B2): tutarlar aynen, kur döviz ÷ vergi hariç (eskiden ÷ ödenecek: 1.277,42 USD), 'kura dahildir' notu yok", () => {
+  const g = girdi(kmvHaricSatim());
+  assert.equal(g.tutar.kmvKuraDahil, undefined);
+  assert.deepEqual([g.tutar.taxExclusiveAmount, g.tutar.taxInclusiveAmount, g.tutar.payableAmount], [60032, 60152, 60152]);
+  assert.equal(g.tutar.hesapKuru, 0.0213219616);
+  assert.deepEqual(edovizSurum2OnKontrol(g), { hatalar: [], uyarilar: [] });
+  const c = ubl(g);
+  assert.deepEqual(toplamlarOf(c), ["1280.00", "60032.00", "60152.00", "60152.00"]);
+  assert.equal(c.PaymentExchangeRate.CalculationRate, "0.0213219616");
+  assert.ok(!notlarOf(c).includes("K.M.V. kura dahildir."), notlarOf(c).join(" / "));
+  // KMV'siz satışta ve alışta not eskisi gibi (ICE TEST D1 / D2)
+  assert.ok(notlarOf(ubl(girdi(kmvSatim({ TaxAmount: 0, TaxPercent: 0, TaxableAmount: 0 })))).includes("K.M.V. kura dahildir."));
+  assert.ok(notlarOf(ubl(girdi(alimBaslik()))).includes("K.M.V. kura dahildir."));
+});
+
+test("KMV: kuyruğa deploy'dan önce yazılmış girdi gönderimde aynı belgeyle gider; düzeltme ikinci kez uygulanmaz", () => {
+  const yeni = girdi(kmvSatim());
+  const eskiTutar: any = { ...yeni.tutar, taxExclusiveAmount: 60032, taxInclusiveAmount: 60032, vergiMatrahi: 60032, hesapKuru: 0.021322 };
+  delete eskiTutar.kmvKuraDahil;
+  const eski: EDovizGirdi = { ...yeni, alisSatis: { ...yeni.alisSatis, vergiMatrah: 60032 }, tutar: eskiTutar };
+  assert.equal(edovizSurum2Ubl(eski), edovizSurum2Ubl(yeni));
+  assert.deepEqual(edovizSurum2OnKontrol(eski), edovizSurum2OnKontrol(yeni));
+  assert.deepEqual(edovizKmvDuzelt(yeni), yeni);
+  assert.deepEqual(edovizKmvDuzelt(edovizKmvDuzelt(eski)), edovizKmvDuzelt(eski));
+  // Kurdan hariç eski girdi (kur 1.280 ÷ 60.152 = 0,021279) de döviz 1.280,00 ile gider
+  const haric = girdi(kmvHaricSatim());
+  assert.equal(edovizSurum2Ubl({ ...haric, tutar: { ...haric.tutar, hesapKuru: 0.021279 } }), edovizSurum2Ubl(haric));
+});
+
+test("KMV ön kontrolü (GİB v1.4 kural 58 / 60): brüt biçimi dışındaki tutarsızlık ICE'ye gitmeden durur", () => {
+  const h = (g: EDovizGirdi) => edovizSurum2OnKontrol(g).hatalar.join(" | ");
+  assert.match(h(girdi(kmvSatim({ TaxExclusiveAmount: 60000 }))), /\+ KMV \(120\) vergi dahil tutara \(60032\) eşit değil/);
+  assert.match(h(girdi(kmvSatim({ PayableAmount: 60100 }))), /ödenecek tutar \(60100\) vergi dahil tutara \(60032\) eşit olmalı/);
+});
+
+test("KMV önizleme (belge şablonu verisi): kura dahilde TL karşılığı 59.912, kur 46,81 (ICE görünümü gibi); kurdan hariçte 60.032 / 46,90", () => {
+  const dahil = fisBelgeVerisi(kmvSatim(), "STFIS1", {}).tutar;
+  assert.deepEqual([dahil.tl, dahil.bsmv, dahil.net, dahil.kur, dahil.usdKuru], [59912, 120, 60032, 46.80625, 1]);
+  const haric = fisBelgeVerisi(kmvHaricSatim(), "STFIS1", {}).tutar;
+  assert.deepEqual([haric.tl, haric.bsmv, haric.net, haric.kur], [60032, 120, 60152, 46.9]);
+  const alis = fisBelgeVerisi(alimBaslik(), "ALFIS1", {}).tutar;
+  assert.deepEqual([alis.tl, alis.net, alis.kur], [6550, 6550, 65.5]);
 });

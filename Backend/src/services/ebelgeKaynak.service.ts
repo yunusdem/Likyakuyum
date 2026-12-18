@@ -3,7 +3,7 @@ import { EbelgeKaynakRepository, KaynakKimlik, dovizMi, kaynakAnahtar, kaynakKim
 import { NIHAI_TUKETICI, PERAKENDE_KDV_SIFIR_UYARISI, PerakendeBaslik, PerakendeSatir, perakendeFaturaGirdisi, perakendeKdvVar, perakendeKuyumGiderGirdisi } from "./ebelgePerakende.js";
 import { kuyumNotlari } from "./kuyumFatura.js";
 import { KDV_SIFIR_UYARISI, sarrafAliciVkn, sarrafFaturaGirdisi, sarrafFaturaOnizlemeSatirlari, sarrafGiderGirdisi, SARRAF_IRSALIYE, sarrafIrsaliyeBilgisi, sarrafKaynakTuru, sarrafKdvVar, sarrafPerakendeBicimi, sarrafSatirKdvleri, sarrafToplam } from "./ebelgeSarraf.js";
-import { EDovizGirdi, edovizIptalTarihi, getEDovizCikti, getEDovizStatus, previewEDoviz } from "./ice/ice.edoviz.js";
+import { EDovizGirdi, edovizIptalTarihi, edovizKmvDuzelt, getEDovizCikti, getEDovizStatus, previewEDoviz } from "./ice/ice.edoviz.js";
 import { trTarihSaat } from "./ice/ubl/edovizBuilder.js";
 import { DovizFisIptalService } from "./dovizFisIptal.service.js";
 import type { ArdindanIptal } from "./ebelgeKuyruk.service.js";
@@ -821,11 +821,10 @@ export function dovizGirdisi(kaynak: { baslik: any }, gonderici?: { vknTckn?: st
 
   // e-Döviz 2.0 (docs/EDOVIZ_SURUM2_YOL_HARITASI.md): alanlar her girdide hesaplanır; hangi gövdenin gideceğine
   // gönderim anında ICE adresinin WSDL'i karar verir (kuyruğa yazılan girdi iki sürüme de yeter).
-  // K3 hesap kuru (yönlü): görünümün yönlü tutarlarından (ALIM: Payable döviz / LineExtension TL, SATIM: tersi; satımda
-  // TaxExclusive = Payable). Nominal kur değil, gerçek tutarların oranı: TL'si yuvarlanmış fişte (5 × 43,5 = 217,5 → 218)
-  // nominal kur hesap kuralını geçemez. 2.0'da ICE'ye Tutar_Bilgileri.TL_Karsilik_Kuru olarak gider; Kur_Bilgisi'ne
-  // görünen TL kuru yazılır (ice.edoviz.ts, ICE TEST 23.11.2026).
-  const hesapKuru = payable > 0 && lineExt > 0 ? Math.round((lineExt / payable) * 1e6) / 1e6 : 0;
+  // K3 hesap kuru (yönlü) ve KMV: girdi dönerken edovizKmvDuzelt'ten geçer (ice.edoviz.ts, docs/EDOVIZ_KMV_V14_YOL_HARITASI.md).
+  // Kura dahil satışta vergi hariç = ödenecek − KMV; hesap kuru gerçek tutarların oranı (ALIM TL ÷ döviz, SATIM döviz ÷ vergi hariç),
+  // 10 ondalık. Nominal kur değil: TL'si yuvarlanmış fişte (5 × 43,5 = 217,5 → 218) nominal kur hesap kuralını geçemez. 2.0'da ICE'ye
+  // Tutar_Bilgileri.TL_Karsilik_Kuru olarak gider; Kur_Bilgisi'ne görünen TL kuru yazılır (ICE TEST 23.11.2026).
   // K4 uyruk: fişin F8 Uyruk alanı (görünüm NationalityID). Boşsa yalnız Türk vatandaşı TCKN'si (99 ile başlamayan
   // 11 hane) TR sayılır; yabancı kimlik no'lu müşteride tahmin edilmez, 2.0 ön kontrolü gönderimi durdurur (edovizMusteri).
   const uyruk = mk.uyruk;
@@ -860,7 +859,7 @@ export function dovizGirdisi(kaynak: { baslik: any }, gonderici?: { vknTckn?: st
   if (isKiymetliMaden && paraAdi) notListesi.push(paraAdi);
   if (eBelgeNot && !notListesi.includes(eBelgeNot)) notListesi.push(eBelgeNot);
 
-  return {
+  return edovizKmvDuzelt({
     belgeNo,
     uuid: kaynakEttn || temiz(b.UUID) || randomUUID(),
     profileId: isKiymetliMaden ? "EKIYMETLIMADENBELGE" : (temiz(b.ProfileId) || "TEMELDOVIZ"),
@@ -941,7 +940,7 @@ export function dovizGirdisi(kaynak: { baslik: any }, gonderici?: { vknTckn?: st
       // çünkü ICE vergi kodunu tabloda arıyor ve boş/eksik kodda null referans veriyor.
       vergiAdi: temiz(b.TaxTypeName || b.VERGI_ADI) || "BSMV",
       vergiKodu: temiz(b.TaxTypeCode || b.VERGI_KODU) || "0021",
-      hesapKuru,
+      hesapKuru: 0, // edovizKmvDuzelt hesaplar
       usdKuru,
       lineExtensionAmount: lineExt,
       taxExclusiveAmount: taxExcl,
@@ -953,5 +952,5 @@ export function dovizGirdisi(kaynak: { baslik: any }, gonderici?: { vknTckn?: st
     },
     // ERP tutarları zaten hesaplanmış; ICE yeniden hesaplayıp fişten sapmasın.
     tutarHesaplanmasin: true,
-  };
+  });
 }
