@@ -43,6 +43,8 @@ const STANDARD_NUMERATORS: StandardNumeratorDef[] = [
   { tur: 34, ad: "Sarraf Satış seri no #2", defaultUzunluk: 10 },
   { tur: 35, ad: "Sarraf Satış seri no #3", defaultUzunluk: 10 },
   { tur: 36, ad: "Sarraf Satış seri no #4", defaultUzunluk: 10 },
+  { tur: 37, ad: "Sarraf Gayriresmi Alış belge no", defaultUzunluk: 16 },
+  { tur: 38, ad: "Sarraf Gayriresmi Satış belge no", defaultUzunluk: 16 },
   { tur: 27, ad: "1- e-Fatura belge no", defaultUzunluk: 16 },
   { tur: 26, ad: "2- e-Arşiv fatura belge no", defaultUzunluk: 16 },
   { tur: 28, ad: "3- e-Gider pusulası belge no", defaultUzunluk: 16 },

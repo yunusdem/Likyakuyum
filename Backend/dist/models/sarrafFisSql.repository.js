@@ -996,27 +996,28 @@ export class SarrafFisSqlRepository {
       END;
 
       -- 2. BELGE NO (IRSALIYE_NO) Otomatik Atama
-      -- Alışta (TIP = 0): e-Gider pusulası belge no (TUR 28)
-      -- Satışta (TIP = 1): İstatistik Kodu Fiş Dizayn Tipi'ne göre kendi numaratöründen:
+      -- Gayriresmi (FIS_DIZAYN_TIPI = 1): Alışta TUR 37 (Sarraf Gayriresmi Alış belge no), Satışta TUR 38 (Sarraf Gayriresmi Satış belge no)
+      -- Resmi Alışta (TIP = 0): e-Gider pusulası belge no (TUR 28)
+      -- Resmi Satışta (TIP = 1): İstatistik Kodu Fiş Dizayn Tipi'ne göre kendi numaratöründen:
       --   0 -> 1- e-Fatura belge no (TUR 27)
-      --   1 -> 2- e-Arşiv fatura belge no (TUR 26)
       --   2 -> 3- e-Gider pusulası belge no (TUR 28)
       --   3 -> 4- e-İrsaliye belge no (TUR 22)
       IF @IN_BELGE_NO_BOS = 0 AND (@OUT_IRSALIYE_NO IS NULL OR LEN(LTRIM(RTRIM(@OUT_IRSALIYE_NO))) = 0)
       BEGIN
         DECLARE @TARGET_BELGE_TUR INT = CASE
+          WHEN ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) = 1 THEN
+            CASE WHEN @IN_TIP = 0 THEN 37 ELSE 38 END -- Sarraf Gayriresmi Alış (37) / Satış (38) belge no
           WHEN @IN_TIP = 0 THEN 28  -- Alışta e-Gider pusulası belge no
           ELSE
             CASE ISNULL(@CALC_FIS_DIZAYN_TIPI, 0)
               WHEN 0 THEN 27  -- 1- e-Fatura belge no
-              WHEN 1 THEN 26  -- 2- e-Arşiv fatura belge no
               WHEN 2 THEN 28  -- 3- e-Gider pusulası belge no
               WHEN 3 THEN 22  -- 4- e-İrsaliye belge no
               ELSE 27
             END
         END;
 
-        IF OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @TARGET_BELGE_TUR)
+        IF ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) <> 1 AND OBJECT_ID('TODVZ_NUMERATOR') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM TODVZ_NUMERATOR WHERE TUR = @TARGET_BELGE_TUR)
         BEGIN
           IF @IN_TIP = 1
           BEGIN
@@ -1060,24 +1061,31 @@ export class SarrafFisSqlRepository {
             WHERE TUR = @TARGET_BELGE_TUR
               AND ((@BN_YAZICI_ID IS NULL AND (YAZICI_ID IS NULL OR YAZICI_ID = 0)) OR YAZICI_ID = @BN_YAZICI_ID);
 
-            DECLARE @BN_PAD_LEN INT = @BN_UZUNLUK - LEN(LTRIM(RTRIM(ISNULL(@BN_ONEK, ''))));
+            SET @GEN_B_ONEK = LTRIM(RTRIM(ISNULL(@BN_ONEK, '')));
+            IF @TARGET_BELGE_TUR IN (37, 38)
+            BEGIN
+              DECLARE @BN_YIL VARCHAR(4) = CAST(YEAR(ISNULL(@IN_TARIH, GETDATE())) AS VARCHAR(4));
+              IF LEN(@GEN_B_ONEK) < 4 OR RIGHT(@GEN_B_ONEK, 4) <> @BN_YIL
+                SET @GEN_B_ONEK = @GEN_B_ONEK + @BN_YIL;
+            END;
+
+            DECLARE @BN_PAD_LEN INT = @BN_UZUNLUK - LEN(@GEN_B_ONEK);
             IF @BN_PAD_LEN < 1 SET @BN_PAD_LEN = 1;
 
             DECLARE @BN_NUM_STR VARCHAR(20) = ISNULL(TRY_CAST(@BN_BASLANGIC AS VARCHAR(20)), '');
             IF @BN_SIFIR = 1 AND LEN(@BN_NUM_STR) < @BN_PAD_LEN
               SET @BN_NUM_STR = REPLICATE('0', @BN_PAD_LEN - LEN(@BN_NUM_STR)) + @BN_NUM_STR;
 
-            SET @GEN_B_ONEK = LTRIM(RTRIM(ISNULL(@BN_ONEK, '')));
             SET @GEN_B_SIFIR = @BN_SIFIR;
             SET @GEN_BELGE_NO = LEFT(@GEN_B_ONEK + @BN_NUM_STR, 20);
           END;
         END;
 
-        -- Önde 0 koyma aktifse ve rakam kısmı 0 ile başlıyorsa ilk haneyi Fiş Dizayn Tipi yap
+        -- Önde 0 koyma aktifse ve rakam kısmı 0 ile başlıyorsa ilk haneyi Fiş Dizayn Tipi yap (Sarraf gayriresmi TUR 37/38 hariç: 16 haneli yıl+000000001 formatı korunur)
         IF @GEN_BELGE_NO IS NOT NULL AND LEN(LTRIM(RTRIM(@GEN_BELGE_NO))) > 0
         BEGIN
           SET @GEN_BELGE_NO = LTRIM(RTRIM(@GEN_BELGE_NO));
-          IF @GEN_B_SIFIR = 1
+          IF @GEN_B_SIFIR = 1 AND @TARGET_BELGE_TUR NOT IN (37, 38)
           BEGIN
             DECLARE @SB_ONEK VARCHAR(50) = LTRIM(RTRIM(ISNULL(@GEN_B_ONEK, '')));
             DECLARE @SB_NUM VARCHAR(50) = CASE
@@ -1094,15 +1102,17 @@ export class SarrafFisSqlRepository {
         END
         ELSE
         BEGIN
+          DECLARE @DEF_B_YIL VARCHAR(4) = CAST(YEAR(ISNULL(@IN_TARIH, GETDATE())) AS VARCHAR(4));
           DECLARE @DEF_B_ONEK VARCHAR(10) = CASE
-            WHEN @IN_TIP = 0 THEN 'EGD' + CAST(YEAR(GETDATE()) AS VARCHAR(4))
+            WHEN ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) = 1 THEN
+              CASE WHEN @IN_TIP = 0 THEN 'GSA' + @DEF_B_YIL ELSE 'GSS' + @DEF_B_YIL END
+            WHEN @IN_TIP = 0 THEN 'EGD' + @DEF_B_YIL
             ELSE
               CASE ISNULL(@CALC_FIS_DIZAYN_TIPI, 0)
-                WHEN 0 THEN 'EFT' + CAST(YEAR(GETDATE()) AS VARCHAR(4))
-                WHEN 1 THEN 'EAR' + CAST(YEAR(GETDATE()) AS VARCHAR(4))
-                WHEN 2 THEN 'EGD' + CAST(YEAR(GETDATE()) AS VARCHAR(4))
-                WHEN 3 THEN 'EIR' + CAST(YEAR(GETDATE()) AS VARCHAR(4))
-                ELSE 'EFT' + CAST(YEAR(GETDATE()) AS VARCHAR(4))
+                WHEN 0 THEN 'EFT' + @DEF_B_YIL
+                WHEN 2 THEN 'EGD' + @DEF_B_YIL
+                WHEN 3 THEN 'EIR' + @DEF_B_YIL
+                ELSE 'EFT' + @DEF_B_YIL
               END
           END;
 
@@ -1124,15 +1134,15 @@ export class SarrafFisSqlRepository {
               DECLARE @NEXT_BSTR VARCHAR(30) = ISNULL(TRY_CAST(@NEXT_BVAL AS VARCHAR(30)), '');
               IF LEN(@NEXT_BSTR) < LEN(@B_DIGITS)
                 SET @NEXT_BSTR = REPLICATE('0', LEN(@B_DIGITS) - LEN(@NEXT_BSTR)) + @NEXT_BSTR;
-              IF LEN(@NEXT_BSTR) > 1 AND LEFT(@NEXT_BSTR, 1) = '0'
+              IF ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) <> 1 AND LEN(@NEXT_BSTR) > 1 AND LEFT(@NEXT_BSTR, 1) = '0'
                 SET @NEXT_BSTR = CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@NEXT_BSTR, 2, 30);
               SET @GEN_BELGE_NO = LEFT(@DEF_B_ONEK + @NEXT_BSTR, 20);
             END
             ELSE
-              SET @GEN_BELGE_NO = LEFT(@DEF_B_ONEK + CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + '00000001', 20);
+              SET @GEN_BELGE_NO = LEFT(@DEF_B_ONEK + CASE WHEN ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) = 1 THEN '000000001' ELSE CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + '00000001' END, 20);
           END
           ELSE
-            SET @GEN_BELGE_NO = LEFT(@DEF_B_ONEK + CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + '00000001', 20);
+            SET @GEN_BELGE_NO = LEFT(@DEF_B_ONEK + CASE WHEN ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) = 1 THEN '000000001' ELSE CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + '00000001' END, 20);
         END;
 
         -- Çakışma kontrolü (belge no — yalnız kendi hedef numaratörünün sayacını ilerletir)
@@ -1154,7 +1164,7 @@ export class SarrafFisSqlRepository {
             DECLARE @R_NUM_STR VARCHAR(30) = ISNULL(TRY_CAST(@BN_BASLANGIC AS VARCHAR(30)), '');
             IF @GEN_B_SIFIR = 1 AND LEN(@R_NUM_STR) < @R_PAD
               SET @R_NUM_STR = REPLICATE('0', @R_PAD - LEN(@R_NUM_STR)) + @R_NUM_STR;
-            IF @GEN_B_SIFIR = 1 AND LEN(@R_NUM_STR) > 1 AND LEFT(@R_NUM_STR, 1) = '0'
+            IF @GEN_B_SIFIR = 1 AND @TARGET_BELGE_TUR NOT IN (37, 38) AND LEN(@R_NUM_STR) > 1 AND LEFT(@R_NUM_STR, 1) = '0'
               SET @R_NUM_STR = CAST(ISNULL(@CALC_FIS_DIZAYN_TIPI, 0) AS VARCHAR(1)) + SUBSTRING(@R_NUM_STR, 2, 30);
             SET @GEN_BELGE_NO = LEFT(ISNULL(@GEN_B_ONEK, '') + @R_NUM_STR, 20);
           END

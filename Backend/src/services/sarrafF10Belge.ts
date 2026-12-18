@@ -60,22 +60,36 @@ export async function sirayla<T>(ctx: Baglam | undefined, is: () => Promise<T>):
 }
 
 /**
- * Sarraf'ta gayri resmi fiş kapalı (docs/EBELGE_HATADA_DURMA_VE_NUMARA.md G-S, 16.12): kayıt yordamı Fiş Dizayn Tipi 1 fişe de e-Arşiv
- * (satış) / e-Gider (alış) numaratöründen numara veriyor, fiş GİB'e gitmediği için seride numara atlıyordu (N1). Sarraf fişi ekranının
- * F1 / F10'u, Hızlı Satış (Sarraf) ve mobil onay bu iki kayıt işlevinden geçer; Döviz / Perakende / Ticari'nin gayri resmi fişi değişmez.
- * Kayıtlı gayri resmi fiş açılır, silinir, iptal edilir; yeniden kaydı için resmi istatistik seçilmelidir.
+ * Fişin istatistiği gayri resmi mi (Fiş Dizayn Tipi 1)?
+ * Gayri resmi Sarraf fişleri ICE mükellefiyet sorgusuna girmez ve resmi e-Fatura / e-Arşiv / e-Gider numaratörlerinden numara harcamaz;
+ * kendi ayrı numaratöründen (TUR 37: Sarraf Gayriresmi Alış belge no / TUR 38: Sarraf Gayriresmi Satış belge no) numara alır.
  */
-async function sarrafGayriResmiEngeli(dto: SaveSarrafFisDto, ctx?: Baglam): Promise<void> {
+async function sarrafGayriResmiMi(dto: SaveSarrafFisDto, ctx?: Baglam): Promise<boolean> {
   const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
   const r = await pool.request()
     .input("id", sql.Int, Number(dto.istatistikId) || null)
     .input("kod", sql.VarChar(50), String(dto.istatistikKodu || "").trim() || null)
-    .query(`SELECT TOP 1 ISNULL(FIS_DIZAYN_TIPI,0) D, RTRIM(KOD) KOD FROM dbo.TODVZ_ISTATISTIK
+    .query(`SELECT TOP 1 ISNULL(FIS_DIZAYN_TIPI,0) D FROM dbo.TODVZ_ISTATISTIK
       WHERE ISTATISTIK_ID=@id OR (@id IS NULL AND LTRIM(RTRIM(KOD))=@kod)`);
-  const ist = r.recordset[0];
-  if (Number(ist?.D) !== GAYRI_RESMI_DIZAYN_TIPI) return;
-  throw ApiError.badRequest(`Sarraf fişinde gayri resmi istatistik kullanılamaz (${String(ist?.KOD || dto.istatistikKodu || "").trim() || "seçilen istatistik"}: Fiş Dizayn Tipi 1). `
-    + "Resmi bir istatistik kodu seçip yeniden kaydedin; fiş kaydedilmedi, numara harcanmadı.");
+  return Number(r.recordset[0]?.D) === GAYRI_RESMI_DIZAYN_TIPI;
+}
+
+/**
+ * Gayri resmi Sarraf fişi (Fiş Dizayn Tipi 1) kaydı:
+ * - ICE'ye sorulmaz, resmi e-Belge serisinden (EFA/EAR/GDR) numara çekilmez.
+ * - Belge No resmi e-Belge serilerimizden biriyse temizlenip gayri resmi numaratörden (TUR 37/38) yeni numara verilir.
+ */
+function gayriResmiSarrafKaydet(dto: SaveSarrafFisDto, verilen: string, kaydet: ReturnType<typeof kaydedici>, ctx?: Baglam) {
+  return sirayla(ctx, async () => {
+    const kayitli = await kayitliBelgeNo(dto, ctx);
+    const resmiSeri = verilen ? await hangiSeri(verilen, ctx) : null;
+    const temizVerilen = resmiSeri ? "" : verilen;
+    const eski = await eskiNumaraBosKaldi(kayitli, temizVerilen, ctx);
+    const ek: Partial<SaveSarrafFisDto> = temizVerilen
+      ? { gayriResmiNumara: true, belgeNoKesin: temizVerilen }
+      : { ...BOS_NUMARA, gayriResmiNumara: true, belgeNoBos: false };
+    return kaydet(ek, eski ? { tur: null, uyari: eski } : { tur: null });
+  });
 }
 
 /** Türün geçerli serisi (Numaratörler → e-Belge Ayarları → varsayılan ön ek) */
@@ -263,10 +277,12 @@ function sorgusuzKaydet(dto: SaveSarrafFisDto, kaydet: ReturnType<typeof kaydedi
  */
 export async function sarrafF1BelgeTuruKaydet(dto: SaveSarrafFisDto, ctx?: Baglam, kullanici = "bilinmiyor") {
   const verilen = verilenNo(dto);
-  await sarrafGayriResmiEngeli(dto, ctx);
+  const kaydet = kaydedici(dto, ctx);
+  if (await sarrafGayriResmiMi(dto, ctx)) {
+    return gayriResmiSarrafKaydet(dto, verilen, kaydet, ctx);
+  }
   const baglanti = await ebelgeBaglantisi(ctx);
   if (baglanti.durum === "YOK") return sarrafF1Kaydet(dto, ctx);
-  const kaydet = kaydedici(dto, ctx);
   if (baglanti.durum === "OKUNAMADI") {
     return sorgusuzKaydet(dto, kaydet, verilen, baglanti.sebep, "numara e-Belge gönderiminde verilir; Ayarlar › e-Belge'yi kontrol edin.", ctx);
   }
@@ -281,7 +297,9 @@ export async function sarrafF1BelgeTuruKaydet(dto: SaveSarrafFisDto, ctx?: Bagla
 export async function sarrafF10Kaydet(dto: SaveSarrafFisDto, kullanici: string, ctx?: Baglam) {
   const verilen = verilenNo(dto);
   const kaydet = kaydedici(dto, ctx);
-  await sarrafGayriResmiEngeli(dto, ctx);
+  if (await sarrafGayriResmiMi(dto, ctx)) {
+    return gayriResmiSarrafKaydet(dto, verilen, kaydet, ctx);
+  }
 
   // e-Belge bağlantısı olmayan firma: mükellef sorulamaz, kayıt F1 ile aynı
   const baglanti = await ebelgeBaglantisi(ctx);
