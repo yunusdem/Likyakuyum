@@ -344,9 +344,9 @@ export interface TeraziDuzeni {
   onek: string;
   /** Ürün kodu (PLU) hane sayısı */
   kodHane: number;
-  /** A: ağırlık (kg), F: fiyat (TL) */
-  degerTuru: "A" | "F";
-  /** Değerin ondalığı: ağırlıkta 3 = gram, fiyatta 2 = kuruş */
+  /** A: ağırlık (kg), F: fiyat (TL), N: adet (docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md K2; Adet birimli kart) */
+  degerTuru: "A" | "F" | "N";
+  /** Değerin ondalığı: ağırlıkta 3 = gram, fiyatta 2 = kuruş, adette 0 */
   ondalik: number;
   aktif: boolean;
   aciklama?: string | null;
@@ -360,6 +360,8 @@ export interface TeraziCozumu {
   agirlikKg: number | null;
   /** Fiyat gömülüyse TL; değilse null */
   fiyat: number | null;
+  /** Adet gömülüyse adet; değilse null */
+  adet?: number | null;
 }
 
 /** EAN-13'ün ilk 12 hanesinden kontrol hanesi */
@@ -381,9 +383,10 @@ export const teraziDuzeniDenetle = (d: Partial<TeraziDuzeni>): string | null => 
   if (!Number.isInteger(kod) || kod < 3 || kod > 6) return "Ürün kodu hanesi 3 ile 6 arasında olmalı.";
   const deger = teraziDegerHanesi({ onek, kodHane: kod });
   if (deger < 4) return "Değer için en az 4 hane kalmalı; ürün kodu hanesini azaltın.";
-  if (d.degerTuru !== "A" && d.degerTuru !== "F") return "Değer türü Ağırlık ya da Fiyat olmalı.";
+  if (d.degerTuru !== "A" && d.degerTuru !== "F" && d.degerTuru !== "N") return "Değer türü Ağırlık, Fiyat ya da Adet olmalı.";
   const o = Number(d.ondalik);
   if (!Number.isInteger(o) || o < 0 || o > 3 || o >= deger) return "Ondalık 0 ile 3 arasında olmalı (ağırlıkta 3 = gram, fiyatta 2 = kuruş).";
+  if (d.degerTuru === "N" && o !== 0) return "Adet düzeninde ondalık 0 olmalı.";
   return null;
 };
 
@@ -403,14 +406,48 @@ export function teraziBarkodCoz(barkod: string, duzenler: TeraziDuzeni[]): Teraz
   const ham = Number(b.slice(ol + d.kodHane, 12));
   if (!(plu > 0)) return null;
   const deger = yuvarla(ham / 10 ** d.ondalik, 4);
-  return { duzen: d, plu, agirlikKg: d.degerTuru === "A" ? deger : null, fiyat: d.degerTuru === "F" ? deger : null };
+  return { duzen: d, plu, agirlikKg: d.degerTuru === "A" ? deger : null, fiyat: d.degerTuru === "F" ? deger : null, adet: d.degerTuru === "N" ? deger : null };
 }
+
+/** Terazi kodu verilebilen birim (K2): tartılı (Kg / Gr) ya da Adet; değilse null */
+export const teraziBirimi = (birim: unknown): "Kg" | "Gr" | "Adet" | null => {
+  const ad = birimAdiDuzelt(birim);
+  return ad === "Kg" || ad === "Gr" || ad === "Adet" ? ad : null;
+};
+
+/**
+ * Terazi kodunun üst sınırı: etkin düzenlerin en kısa ürün kodu hanesine sığmalı (5 hane → 99999). Etkin düzen yoksa 999999.
+ * (Kod her düzende aynı kartı bulmalı: 27 kilo, 28 adet etiketi aynı PLU'yu taşır.)
+ */
+export const teraziKoduSiniri = (duzenler: Pick<TeraziDuzeni, "kodHane" | "aktif">[]): number => {
+  const h = duzenler.filter((d) => d.aktif && Number(d.kodHane) >= 3).map((d) => Number(d.kodHane));
+  return h.length ? 10 ** Math.min(...h) - 1 : 999999;
+};
+
+/**
+ * Sıradaki otomatik terazi kodu (K3): kullanılan en büyük kodun ve sayacın (silinen kartın kodu yeniden verilmesin) büyüğü + 1.
+ * Sınır aşılırsa null.
+ */
+export const siradakiTeraziKodu = (enBuyukKod: number | null, sayac: number | null, sinir: number): number | null => {
+  const n = Math.max(Number(enBuyukKod) || 0, Number(sayac) || 0) + 1;
+  return n <= sinir ? n : null;
+};
+
+/** Etiketle satışta geçen KDV dahil birim fiyat (K6): elle yazılmış terazi fiyatı, yoksa kartın fiyatı */
+export const teraziSatisFiyati = (teraziFiyatTuru: number | null | undefined, teraziFiyati: number | null | undefined, kartFiyati: number): number =>
+  Number(teraziFiyatTuru) === 1 && Number(teraziFiyati) > 0 ? yuvarla(Number(teraziFiyati), 4) : kartFiyati;
 
 /**
  * Terazi barkodundan kartın biriminde miktar. Ağırlık: Kg kartında kg, Gr kartında gram. Fiyat: etiketteki tutar ÷ KDV dahil
  * birim fiyat, gram çözünürlüğüne yuvarlanmış (Kg: 3 hane, Gr: tam gram). Tartılı olmayan karta bağlıysa ya da değer sıfırsa açıklama metni döner.
  */
-export const teraziMiktari = (c: Pick<TeraziCozumu, "agirlikKg" | "fiyat">, kartBirimi: unknown, birimFiyat: number): number | string => {
+export const teraziMiktari = (c: Pick<TeraziCozumu, "agirlikKg" | "fiyat"> & { adet?: number | null }, kartBirimi: unknown, birimFiyat: number): number | string => {
+  // Adet etiketi (K2): yalnız Adet birimli kartta; miktar etiketteki adet
+  if (c.adet !== null && c.adet !== undefined) {
+    if (birimAdiDuzelt(kartBirimi) !== "Adet") return "Adet etiketi Adet birimli olmayan bir karta bağlı; kartın birimini ya da terazi kodunu düzeltin.";
+    if (!(c.adet > 0)) return "Terazi barkodundaki adet sıfır.";
+    return Math.round(c.adet);
+  }
   const b = tartiBirimi(kartBirimi);
   if (!b) return "Terazi barkodu tartılı (Kg / Gr) olmayan bir karta bağlı; kartın birimini ya da terazi kodunu düzeltin.";
   if (c.agirlikKg !== null) {

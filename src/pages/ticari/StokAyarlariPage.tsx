@@ -7,6 +7,7 @@ import { StokAyarlari, TeraziDuzeni, TicariService } from "../../services/ticari
 import { useTicariYetki } from "./useTicariYetki";
 import { TeraziBarkodAyari } from "./TeraziBarkodAyari";
 import { TeraziBaglantiAyari } from "./TeraziBaglantiAyari";
+import { TeraziAktarim } from "./TeraziAktarim";
 
 const DAVRANISLAR: { deger: StokAyarlari["eksiStok"]; ad: string; aciklama: string }[] = [
   { deger: "UYAR", ad: "Uyar ama sat", aciklama: "Stok yetmezse kaydetmeden önce uyarı çıkar; onaylanırsa satış yapılır, stok eksiye düşer." },
@@ -132,6 +133,9 @@ export const StokAyarlariPage: React.FC = () => {
           </Col>
           <Col xl={5}>
             <TeraziBaglantiAyari />
+          </Col>
+          <Col xs={12}>
+            <TeraziAktarim yonetebilir={!!yetki.yonetebilir} />
           </Col>
           {yetki.sistemYoneticisi && (
             <Col xs={12} className="text-end">

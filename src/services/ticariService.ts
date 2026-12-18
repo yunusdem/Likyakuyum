@@ -43,6 +43,9 @@ export interface StokKart {
   listeFiyatlari?: { fiyatListesiId: number; ad: string; fiyat: number | null }[];
   /** Terazi PLU kodu (docs/TICARI_ADISYON_YOL_HARITASI.md, TA3); null = teraziye bağlı değil */
   teraziKodu?: number | null;
+  /** Terazi fiyatı (docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md K6): 0 = satış fiyatıyla aynı, 1 = elle (KDV dahil TL) */
+  teraziFiyatTuru?: 0 | 1;
+  teraziFiyati?: number | null;
   /** SKT takibi (TA16): stok giriş fişinde son kullanma tarihi zorunlu */
   sktTakibi?: boolean;
   /** Reçeteli ürün (TA18): stok tutmaz, satılınca reçetedeki malzemeler düşer */
@@ -53,7 +56,7 @@ export interface StokKart {
   /** Restoran (§15 RD20–RD23): masada satılır, masa fiyatı, porsiyon ölçüsü; porsiyonSayisi = Tanımlar'daki porsiyon satırı */
   masa?: { satilir: boolean; fiyatTuru: number | null; fiyatDegeri: number | null; porsiyonOlcu: number | null; porsiyonMiktari: number | null; porsiyonSayisi?: number };
   /** kartBul terazi etiketli barkodla bulduysa barkoddaki ağırlık (kg) ya da tutar (TL) */
-  terazi?: { barkod: string; plu: number; agirlikKg: number | null; fiyat: number | null };
+  terazi?: { barkod: string; plu: number; agirlikKg: number | null; fiyat: number | null; adet?: number | null };
   /** Kart ayrıntısında ek birimler (Koli = 12 Adet; TA5) */
   birimler?: EkBirim[];
   /** kartBul ek birim (koli) barkoduyla bulduysa o birim */
@@ -101,6 +104,17 @@ export const STOK_KONTROL_SECENEKLERI: { kod: string; ad: string }[] = [
   { kod: "", ad: "Ayarı kullan (Stok Ayarları)" }, { kod: "UYAR", ad: "Uyar ama sat" }, { kod: "ENGELLE", ad: "Engelle (eksiye düşemez)" }, { kod: "SESSIZ", ad: "Sessizce sat" },
 ];
 
+export type TeraziSablonu = "genel" | "cas" | "rongta" | "mettler" | "ishida" | "aclas" | "digi" | "dibal" | "bizerba";
+export interface TeraziAktarimSecimi { sablon: TeraziSablonu; sadelestir: boolean; degisenler: boolean }
+export interface TeraziAktarimOnizleme {
+  sablon: TeraziSablonu; adet: number; toplam: number; degisenSayisi: number; uyarilar: string[]; baslik: string[]; ornek: (string | number)[][];
+  /** Teraziden kaldırılacak eski PLU'lar (kart silindi / pasif / kodu değişti) */
+  silinecek: { stokKartId: number; plu: number; ad: string; neden: string }[];
+  sablonlar: { sablon: TeraziSablonu; ad: string; dosya: string; aciklama: string }[];
+}
+export interface TeraziCihazi { teraziId: number; ad: string; marka: string; model: string | null; ip: string | null; kapi: number | null; aktif: boolean; sonGonderim: string | null }
+const teraziSorgusu = (g: TeraziAktarimSecimi) => ({ sablon: g.sablon, sadelestir: g.sadelestir ? "1" : "0", degisenler: g.degisenler ? "1" : "0" });
+
 export interface StokKartGirdi {
   stokKartId?: number | null;
   kod?: string;
@@ -120,8 +134,13 @@ export interface StokKartGirdi {
   stokKontrol?: string | null;
   tedarikciCariId?: number | null;
   listeFiyatlari?: { fiyatListesiId: number; fiyat: number | string | null }[];
-  /** Terazi PLU kodu (TA3); null / "": kaldır */
+  /** Terazi PLU kodu (TA3); null / "": kaldır (teraziUrunu true iken boş = sıradaki kod) */
   teraziKodu?: number | string | null;
+  /** Terazi ürünü işareti; false → kod kaldırılır */
+  teraziUrunu?: boolean;
+  /** 0 = satış fiyatıyla aynı, 1 = elle */
+  teraziFiyatTuru?: 0 | 1;
+  teraziFiyati?: number | string | null;
   /** SKT takibi (TA16) */
   sktTakibi?: boolean;
   /** Reçeteli ürün + reçete (TA18); verilmezse dokunulmaz */
@@ -649,10 +668,42 @@ export const TicariService = {
   async kartKaydet(g: StokKartGirdi): Promise<StokKart> {
     return (g.stokKartId ? await apiClient.put(`/ticari/kartlar/${g.stokKartId}`, g) : await apiClient.post("/ticari/kartlar", g)).data;
   },
+  /** Sıradaki otomatik terazi kodu (önizleme; kesin kod kayıtta verilir) */
+  async teraziSiradakiKod(): Promise<{ kod: number | null; sinir: number }> {
+    return (await apiClient.get("/ticari/terazi/siradaki-kod")).data;
+  },
+  /** Elle yazılan terazi kodu başka kartta var mı */
+  async teraziKodKontrol(kod: number, haric?: number | null): Promise<{ kod: number; sinir: number; kullanan: string | null }> {
+    return (await apiClient.get(`/ticari/terazi/kod-kontrol/${kod}`, temizle({ haric: haric || undefined }), { silent: true } as any)).data;
+  },
   async kartSil(id: number): Promise<void> {
     await apiClient.delete(`/ticari/kartlar/${id}`);
   },
 
+  // ── Teraziye ürün aktarımı + teraziler (docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md) ──
+  async teraziAktarimOnizle(g: TeraziAktarimSecimi): Promise<TeraziAktarimOnizleme> {
+    return (await apiClient.get("/ticari/terazi/aktarim/onizle", teraziSorgusu(g))).data;
+  },
+  /** Dosya hazırlanır (içerik base64); aktarılan hâl ancak teraziAktarimOnayla ile kaydedilir (sonraki "yalnız değişenler" buna göre) */
+  async teraziAktarimHazirla(g: TeraziAktarimSecimi): Promise<{ dosya: Blob; ad: string; adet: number; silinecek: number; imza: string | null }> {
+    const r = (await apiClient.post("/ticari/terazi/aktarim/hazirla", g, { timeoutMs: 120000 } as any)).data as { ad: string; tur: string; icerik: string; adet: number; silinecek: number; imza: string | null };
+    const ikili = atob(r.icerik);
+    const bayt = new Uint8Array(ikili.length);
+    for (let i = 0; i < ikili.length; i++) bayt[i] = ikili.charCodeAt(i);
+    return { dosya: new Blob([bayt], { type: r.tur }), ad: r.ad, adet: r.adet, silinecek: r.silinecek, imza: r.imza };
+  },
+  async teraziAktarimOnayla(imza: string): Promise<{ onaylanan: number }> {
+    return (await apiClient.post("/ticari/terazi/aktarim/onayla", { imza })).data;
+  },
+  async teraziler(): Promise<{ teraziler: TeraziCihazi[]; agGonderimiHazir: string[]; varsayilanKapi: Record<string, number> }> {
+    return (await apiClient.get("/ticari/terazi/cihazlar")).data;
+  },
+  async teraziKaydet(t: Partial<TeraziCihazi>): Promise<TeraziCihazi> {
+    return (t.teraziId ? await apiClient.put(`/ticari/terazi/cihazlar/${t.teraziId}`, t) : await apiClient.post("/ticari/terazi/cihazlar", t)).data;
+  },
+  async teraziSil(id: number): Promise<void> {
+    await apiClient.delete(`/ticari/terazi/cihazlar/${id}`);
+  },
   async excelOrnek(): Promise<Blob> {
     return dosyaGetir("/ticari/excel/ornek", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   },

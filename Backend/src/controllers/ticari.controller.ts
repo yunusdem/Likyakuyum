@@ -25,6 +25,14 @@ import { bankaHesabiDenetle, ticariFiyatDenetle } from "../services/yetki/fisIce
 import { kullaniciYetkisi } from "../services/yetki/kullaniciYetkisi.js";
 import { fisDurbunFiltresiOku } from "../utils/fisDurbunFiltre.js";
 import { numaraMesaji, silerekNumarayiBirak } from "../services/numaraBirak.js";
+import { teraziAktarimDosyasi, teraziAktarimOnayla, teraziAktarimOnizle, teraziKaydet, teraziler, teraziSil, type AktarimIstegi } from "../services/ticari/teraziAktarim.js";
+
+/** Terazi aktarım isteği: ?sablon=cas&sadelestir=1&degisenler=1 (önizleme) ya da aynı alanlar gövdede (hazırla) */
+const teraziAktarimIstegi = (req: Request): AktarimIstegi => {
+  const q: Record<string, unknown> = { ...req.query, ...(req.body && typeof req.body === "object" ? req.body : {}) };
+  const evet = (v: unknown) => v === true || v === "1" || v === "true";
+  return { sablon: String(q.sablon || "genel"), sadelestir: evet(q.sadelestir), degisenler: evet(q.degisenler) };
+};
 
 /** Ticari İşlemler uçları (docs/TICARI_ISLEMLER_YOL_HARITASI.md). Yönetim uçları: sistem yöneticisi ya da yetkili kullanıcı (T21). */
 
@@ -170,6 +178,27 @@ export const TicariController = {
   }),
   kartKaydet: sar(async (req) => TicariStokSqlRepository.kartKaydet({ ...(req.body || {}), stokKartId: req.params.id ? kimlik(req) : null }, kullanici(req), baglam(req))),
   kartSil: sar(async (req) => TicariStokSqlRepository.kartSil(kimlik(req), baglam(req))),
+  // Terazi ürünü (docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md): sıradaki otomatik kod (önizleme; kesin kod kayıtta verilir) ve elle kodun denetimi
+  teraziSiradakiKod: sar(async (req) => TicariStokSqlRepository.siradakiTeraziKodu(await TicariStokSqlRepository.havuz(baglam(req)))),
+  teraziKodKontrol: sar(async (req) => {
+    const kod = Number(req.params.kod);
+    if (!Number.isInteger(kod) || kod < 1 || kod > 999999) throw ApiError.badRequest("Terazi kodu 1 ile 999999 arasında tam sayı olmalı.");
+    const pool = await TicariStokSqlRepository.havuz(baglam(req));
+    const { sinir } = await TicariStokSqlRepository.siradakiTeraziKodu(pool);
+    return { kod, sinir, kullanan: await TicariStokSqlRepository.teraziKoduKullanan(pool, kod, Number(req.query.haric) || 0) };
+  }),
+
+  // Teraziye ürün aktarımı (docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md): önizleme ve dosya; teraziler (ağ gönderimine hazırlık)
+  teraziAktarimOnizle: sar(async (req) => teraziAktarimOnizle(baglam(req), teraziAktarimIstegi(req))),
+  // Dosya JSON içinde (base64) gelir: imza ile ekran "teraziye aktarıldı" onayını gönderir (son aktarılan hâl ancak onayla yazılır)
+  teraziAktarimHazirla: sar(async (req) => {
+    const d = await teraziAktarimDosyasi(baglam(req), teraziAktarimIstegi(req));
+    return { ad: d.ad, tur: d.tur, icerik: Buffer.from(d.icerik).toString("base64"), adet: d.adet, silinecek: d.silinecek, imza: d.imza };
+  }),
+  teraziAktarimOnayla: sar(async (req) => teraziAktarimOnayla(baglam(req), req.body?.imza)),
+  teraziler: sar(async (req) => teraziler(baglam(req))),
+  teraziKaydet: sar(async (req) => teraziKaydet(baglam(req), { ...(req.body || {}), teraziId: req.params.id ? kimlik(req) : null })),
+  teraziSil: sar(async (req) => teraziSil(baglam(req), kimlik(req))),
 
   excelOrnek: async (_req: Request, res: Response, next: NextFunction) => {
     try {

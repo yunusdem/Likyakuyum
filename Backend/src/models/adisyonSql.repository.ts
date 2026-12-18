@@ -1,14 +1,14 @@
 import { istekOku, istekYaz } from "../services/adisyon/adisyonIstek.js";
 import sql from "mssql";
 import { ApiError } from "../utils/ApiError.js";
-import { DbBaglam } from "./ticariStokSql.repository.js";
+import { DbBaglam, TicariStokSqlRepository } from "./ticariStokSql.repository.js";
 import { AdisyonTanimSqlRepository } from "./adisyonTanimSql.repository.js";
 import {
   ADISYON_DURUM, ADISYON_TUR, KALEM_DURUM, SecenekGrubuTanimi, SecimSatiri, adisyonNo, adisyonToplami, kalemBirimFiyati, kalemTutari,
   masaKdvOrani, masaTabanFiyati, paketMusteriDenetle, secimDenetle, secimMetni, siparisMiktariDenetle,
   carpanDenetle, kalemPorsiyonAdi, tartiliPorsiyonKalemi, tartiliPorsiyonYazisi, tezgahPorsiyonYazisi,
 } from "../services/adisyon/adisyonHesap.js";
-import { tartiBirimi } from "../services/ticari/ticariHesap.js";
+import { tartiBirimi, teraziBarkodCoz, teraziMiktari, teraziSatisFiyati } from "../services/ticari/ticariHesap.js";
 import { kartGorselSurumleri } from "../services/adisyon/urunGorseli.js";
 import { kartMasaAlanlari, kasaFiyatiKdvDahil, masaPorsiyonFiyati } from "../services/adisyon/masaFiyat.js";
 import { olayTetikle, olayYaz } from "../services/adisyon/adisyonOlay.service.js";
@@ -56,7 +56,9 @@ export const kartAciklamasi = (v: unknown): string | undefined => {
  * tezgah (§15 RD28, Hızlı Satış → Masaya gönder): miktar kartın birimindedir (tartılan kg / sayılan adet). Kartın porsiyon ölçüsü varsa
  * (Tanımlar'da porsiyon satırı yok) miktar porsiyona çevrilir: 0,500 kg şaşlık / 250 gr = 2 porsiyon × masa porsiyon fiyatı.
  */
-export interface SiparisKalemiGirdi { stokKartId: number; miktar: number | string; porsiyonId?: number | null; secenekIdler?: number[] | null; notu?: string | null; carpan?: number | string | null; tezgah?: boolean }
+export interface SiparisKalemiGirdi { stokKartId: number; miktar: number | string; porsiyonId?: number | null; secenekIdler?: number[] | null; notu?: string | null; carpan?: number | string | null; tezgah?: boolean;
+  /** Okutulan terazi etiketi (docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md K7): miktar ve fiyat etiketten, sunucu yeniden çözer; porsiyon / çarpan / seçenek yok */
+  teraziBarkodu?: string | null }
 /** Paket / gel-al açılışı (D8): masa yerine müşteri bilgisi; ilk siparişte adisyon açılır */
 export interface PaketGirdi { tur: number; ad?: string | null; tel?: string | null; adres?: string | null; not?: string | null }
 /**
@@ -80,7 +82,7 @@ async function secenekGruplari(r: sql.ConnectionPool | sql.Transaction): Promise
 const KART_SORGUSU = (kosul: string) => `
   SELECT K.STOK_KART_ID, RTRIM(K.KOD) AS KOD, RTRIM(K.AD) AS AD, K.STOK_GRUP_ID, RTRIM(G.AD) AS GRUP_AD, RTRIM(K.BIRIM) AS BIRIM, K.KDV_ORANI, K.SATIS_FIYATI,
     K.FIYAT_KDV_DAHIL, K.AKTIF, RTRIM(P.KOD) AS PARA_KODU, K.ADISYON_KDV_ORANI, ISNULL(K.RECETELI, 0) AS RECETELI, LF.FIYAT AS LISTE_FIYATI, GY.YER_ID,
-    K.MASADA_SATILIR, K.MASA_FIYAT_TURU, K.MASA_FIYAT_DEGERI, K.PORSIYON_OLCU, K.PORSIYON_MIKTARI, K.ACIKLAMA,
+    K.MASADA_SATILIR, K.MASA_FIYAT_TURU, K.MASA_FIYAT_DEGERI, K.PORSIYON_OLCU, K.PORSIYON_MIKTARI, K.ACIKLAMA, K.TERAZI_KODU, K.TERAZI_FIYAT_TURU, K.TERAZI_FIYATI,
     STUFF((SELECT '|' + B.BARKOD FROM dbo.TODVZ_STOK_BARKOD B WHERE B.STOK_KART_ID = K.STOK_KART_ID AND B.STOK_BIRIM_ID IS NULL ORDER BY B.STOK_BARKOD_ID FOR XML PATH(''), TYPE).value('.', 'varchar(max)'), 1, 1, '') AS BARKODLAR
   FROM dbo.TODVZ_STOK_KART K
   LEFT JOIN dbo.TODVZ_STOK_GRUP G ON G.STOK_GRUP_ID = K.STOK_GRUP_ID
@@ -111,7 +113,43 @@ function kartMasaBilgisi(k: any, kdv: number) {
   return { tartili, porsiyonFiyat, tabanBirim, sanal, satilir: m.satilir };
 }
 
+/**
+ * Terazi etiketli kalem (K7): etiket çözülür, kartın terazi koduyla eşleşir; miktar etiketteki kilo / adet (tutar gömülüyse tutar ÷ fiyat),
+ * birim fiyat etiketle satışta geçen KDV dahil terazi fiyatı (elle yazılmışsa o, değilse kartın kasa fiyatı; S5). Porsiyon kullanılmaz.
+ */
+async function teraziKalemi(pool: sql.ConnectionPool | sql.Transaction, kart: any, barkod: string): Promise<{ miktar: number; birimFiyat: number }> {
+  const ad = temiz(kart.AD);
+  const c = teraziBarkodCoz(temiz(barkod), await TicariStokSqlRepository.teraziDuzenleri(pool));
+  if (!c || Number(kart.TERAZI_KODU) !== c.plu) throw ApiError.badRequest(`${ad}: terazi etiketi bu ürünün değil (etiketi yeniden okutun).`);
+  const kf = kasaFiyatiKdvDahil(kart.SATIS_FIYATI, kart.FIYAT_KDV_DAHIL === true || kart.FIYAT_KDV_DAHIL === 1, kart.KDV_ORANI) ?? 0;
+  const f = teraziSatisFiyati(kart.TERAZI_FIYAT_TURU, kart.TERAZI_FIYATI, kf);
+  if (!(f > 0)) throw ApiError.badRequest(`${ad}: satış fiyatı ya da terazi fiyatı yok.`);
+  const m = teraziMiktari(c, kart.BIRIM, f);
+  if (typeof m === "string") throw ApiError.badRequest(`${ad}: ${m}`);
+  return { miktar: m, birimFiyat: f };
+}
+
 export class AdisyonSqlRepository {
+  /**
+   * Sipariş ekranında okutulan terazi etiketi (K7): kart + etiketteki miktar ve fiyat (önizleme; siparişte sunucu yeniden hesaplar).
+   * Masada satılmayan ya da TL dışı kart reddedilir (sipariş kurallarıyla aynı).
+   */
+  static async teraziEtiketi(ctx: DbBaglam | undefined, barkod: string) {
+    const pool = await havuz(ctx);
+    const t = temiz(barkod);
+    const c = /^\d{13}$/.test(t) ? teraziBarkodCoz(t, await TicariStokSqlRepository.teraziDuzenleri(pool)) : null;
+    if (!c) throw ApiError.notFound(`"${t}" terazi etiketi değil.`);
+    const r = await pool.request().input("LISTE", sql.Int, null).input("PLU", sql.Int, c.plu).query(`${KART_SORGUSU("K.TERAZI_KODU = @PLU")}`);
+    const kart = r.recordset[0];
+    if (!kart) throw ApiError.notFound(`Terazi etiketi okundu ama ${c.plu} terazi kodlu stok kartı yok.`);
+    const ad = temiz(kart.AD);
+    if (!kart.AKTIF) throw ApiError.badRequest(`${ad}: ürün pasif.`);
+    if (!Number(kart.MASADA_SATILIR)) throw ApiError.badRequest(`${ad}: masada satılmıyor (stok kartında "Masada satılır" işaretli değil).`);
+    if (!tlMi(kart.PARA_KODU)) throw ApiError.badRequest(`${ad}: adisyonda yalnız TL fiyatlı ürün satılır.`);
+    const k = await teraziKalemi(pool, kart, t);
+    return { stokKartId: Number(kart.STOK_KART_ID), ad, birim: temiz(kart.BIRIM) || "Adet", tartili: !!tartiBirimi(kart.BIRIM), miktar: k.miktar, birimFiyat: k.birimFiyat, barkod: t };
+  }
+
   // ───────────── Menü ─────────────
   /**
    * Menü: "Masada satılır" işaretli etkin TL kartları (§15 RD23), kartın masa fiyatı (RD21; bölge fiyat listesi RD24 ile kalktı), masa KDV'si,
@@ -374,14 +412,17 @@ export class AdisyonSqlRepository {
           const porsiyonlar = tablo.length ? tablo : mb.sanal ? [mb.sanal] : [];
           // Tartılı ürün porsiyonu tanımlıysa masada porsiyonla satılır (§12 PC5): miktar porsiyon adedidir, adetli kuralıyla denetlenir
           const tartiPorsiyonlu = tartili && porsiyonlar.length > 0;
+          // Terazi etiketi (K7): miktar ve fiyat etiketten; porsiyon / çarpan / seçenek kuralları uygulanmaz
+          const te = k.teraziBarkodu ? await teraziKalemi(tx, kart, String(k.teraziBarkodu)) : null;
+          if (te && (k.porsiyonId || (k.secenekIdler && k.secenekIdler.length))) throw ApiError.badRequest(`${ad}: terazi etiketli üründe porsiyon / seçenek seçilmez.`);
           // Tezgahtan (Hızlı Satış) gelen kartın birimindeki miktar porsiyona çevrilir (§15 RD28): yalnız kartın kendi porsiyon ölçüsünde
-          const tezgahCevir = k.tezgah === true && !k.porsiyonId && !tablo.length && !!mb.sanal;
-          if (k.tezgah === true && !k.porsiyonId && tablo.length) throw ApiError.badRequest(`${ad}: Tanımlar'da porsiyonları var; masadan porsiyon seçilerek eklenmeli.`);
-          const mh = siparisMiktariDenetle(k.miktar, tezgahCevir ? tartili : tartili && !tartiPorsiyonlu);
+          const tezgahCevir = !te && k.tezgah === true && !k.porsiyonId && !tablo.length && !!mb.sanal;
+          if (!te && k.tezgah === true && !k.porsiyonId && tablo.length) throw ApiError.badRequest(`${ad}: Tanımlar'da porsiyonları var; masadan porsiyon seçilerek eklenmeli.`);
+          const mh = te ? null : siparisMiktariDenetle(k.miktar, tezgahCevir ? tartili : tartili && !tartiPorsiyonlu);
           if (mh) throw ApiError.badRequest(`${ad}: ${mh}`);
-          const miktar = Number(String(k.miktar).replace(",", "."));
+          const miktar = te ? te.miktar : Number(String(k.miktar).replace(",", "."));
           let porsiyon: any = null;
-          if (k.porsiyonId) {
+          if (te) { /* porsiyonsuz */ } else if (k.porsiyonId) {
             porsiyon = porsiyonlar.find((p: any) => Number(p.PORSIYON_ID) === Number(k.porsiyonId));
             if (!porsiyon) throw ApiError.badRequest(`${ad}: seçilen porsiyon bu ürünün değil (tanım değişmiş olabilir; ekranı yenileyin).`);
           } else if (porsiyonlar.length && !tezgahCevir) throw ApiError.badRequest(`${ad}: porsiyon seçilmeli.`);
@@ -392,16 +433,22 @@ export class AdisyonSqlRepository {
             if (ch) throw ApiError.badRequest(`${ad}: ${ch}`);
           }
           const gc = carpanVar ? Math.round(Number(String(k.carpan).replace(",", ".")) * 100) / 100 : 1;
+          if (gc !== 1 && te) throw ApiError.badRequest(`${ad}: terazi etiketli üründe çarpan verilmez.`);
           if (gc !== 1 && porsiyonlar.length > 1) throw ApiError.badRequest(`${ad}: bu üründe porsiyon seçilir; çarpan verilemez.`);
           if (gc !== 1 && tartili && !tartiPorsiyonlu) throw ApiError.badRequest(`${ad}: tartılı üründe çarpan verilmez (restoran porsiyonu tanımlı değil).`);
           const bagli = krs[2].filter((b: any) => Number(b.STOK_KART_ID) === Number(kart.STOK_KART_ID)).map((b: any) => Number(b.SG_ID));
-          const secim = secimDenetle(bagli.map((id: number) => tumGruplar.find((x) => x.sgId === id)).filter(Boolean) as SecenekGrubuTanimi[], k.secenekIdler);
+          const secim = te ? { secimler: [] as never[], ekFiyat: 0 } : secimDenetle(bagli.map((id: number) => tumGruplar.find((x) => x.sgId === id)).filter(Boolean) as SecenekGrubuTanimi[], k.secenekIdler);
           if ("hata" in secim) throw ApiError.badRequest(`${ad}: ${secim.hata}`);
           const kdv = masaKdvOrani(kart.ADISYON_KDV_ORANI, ayar.kdvVarsayilan, Number(kart.KDV_ORANI));
           let yazMiktar: number, birimFiyat: number, carpan: number, porsiyonAd: string | null;
           // Adetli sanal porsiyon (1 porsiyon = N adet, §15 RD22): kalem kartın biriminde (adet) yazılır — stok ve e-Belge satırı N adet
           const adetPorsiyonlu = !tartili && !!porsiyon && Number(porsiyon.PORSIYON_ID) < 0;
-          if (tezgahCevir && mb.sanal) {
+          if (te) {
+            yazMiktar = te.miktar;
+            birimFiyat = te.birimFiyat;
+            carpan = 1;
+            porsiyonAd = null;
+          } else if (tezgahCevir && mb.sanal) {
             // Kartın birimindeki miktar aynen yazılır (stok / e-Belge doğru); tutar = porsiyon sayısı × masa porsiyon fiyatı (+ seçenek ek fiyatı bir kez)
             const t = tartiliPorsiyonKalemi({ porsiyonMiktari: Number(mb.sanal.CARPAN), porsiyonFiyati: Number(mb.sanal.FIYAT), sayi: miktar / Number(mb.sanal.CARPAN), adet: 1, ekFiyat: secim.ekFiyat });
             if ("hata" in t) throw ApiError.badRequest(`${ad}: ${t.hata}`);

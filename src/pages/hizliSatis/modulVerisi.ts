@@ -16,7 +16,7 @@ import {
   kurlariBirlestir,
   urunKuru,
 } from "../../../Backend/src/services/hizliSatis/hizliSatisHesap";
-import { ekBirimSatirFiyati, kartDahilFiyat, tartiBirimi, teraziMiktari } from "../../../Backend/src/services/ticari/ticariHesap";
+import { ekBirimSatirFiyati, kartDahilFiyat, tartiBirimi, teraziMiktari, teraziSatisFiyati } from "../../../Backend/src/services/ticari/ticariHesap";
 
 /**
  * Hızlı Satış modül verisi ve satır oluşturma (docs/HIZLI_SATIS_YOL_HARITASI.md, U4–U7). Kur, ürün, istatistik ve vezne
@@ -253,8 +253,11 @@ export async function barkoddanSatir(girdi: string, v: ModulVerisi, tip: 0 | 1, 
         t.tartiGerekli = false;
         t.fiyatGerekli = !(t.satir.birimFiyat > 0);
       }
-      // Terazi etiketi (TA3): kilo ya da tutar barkoddan; tutar gömülüyse miktar = tutar ÷ birim fiyat
+      // Terazi etiketi (TA3): kilo, adet ya da tutar barkoddan; tutar gömülüyse miktar = tutar ÷ birim fiyat. Elle terazi fiyatı
+      // yazılmışsa etiketle satışta o geçer (docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md K6)
       if (k.terazi) {
+        t.satir.birimFiyat = teraziSatisFiyati(k.teraziFiyatTuru, k.teraziFiyati, t.satir.birimFiyat);
+        if (t.satir.birimFiyat > 0) t.fiyatGerekli = false;
         const m = teraziMiktari(k.terazi, k.birim, t.satir.birimFiyat);
         if (typeof m === "string") return `"${k.ad}": ${m}`;
         t.satir.miktar = m;

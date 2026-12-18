@@ -124,6 +124,7 @@ export const AdisyonController = {
   // ── Masa / sipariş (D3) ──
   masalar: sar(async (req) => A.masalar(baglam(req))),
   menu: sar(async (req) => A.menu(baglam(req), req.query.bolgeId ? Number(req.query.bolgeId) || null : null)),
+  teraziEtiketi: sar(async (req) => A.teraziEtiketi(baglam(req), String(req.params.barkod || ""))),
   getir: sar(async (req) => A.getir(baglam(req), kimlik(req))),
   siparis: sar(async (req) => A.siparis(baglam(req), req.body || {}, await pcKimlikTam(req))),
   // ── Masa işlemleri (D6) ──

@@ -5,7 +5,7 @@ import { IconBarcode, IconPhoto, IconPrinter, IconSearch, IconTag, IconX } from 
 import ERPToolbar from "../../components/common/ERPToolbar";
 import { KurService } from "../../services/kurService";
 import { AktifKampanya, StokKart, TicariService, miktarYaz, para } from "../../services/ticariService";
-import { ekBirimSatirFiyati, kampanyaSec, kartDahilFiyat, teraziMiktari } from "../../../Backend/src/services/ticari/ticariHesap";
+import { ekBirimSatirFiyati, kampanyaSec, kartDahilFiyat, teraziMiktari, teraziSatisFiyati } from "../../../Backend/src/services/ticari/ticariHesap";
 import { StokKartSecici } from "./StokKartSecici";
 
 /**
@@ -78,7 +78,9 @@ export const TicariFiyatGorPage: React.FC = () => {
   const fiyatTL = dovizli ? Math.round(dahil * kur * 100) / 100 : dahil;
   // Kampanya (İş 11, G12): kapsayan kampanya varsa kampanyalı fiyat da gösterilir
   const kmp = kart && kart.satisFiyati !== null ? kampanyaSec(kampanyalar, { stokKartId: kart.stokKartId, stokGrupId: kart.stokGrupId }, fiyatTL) : null;
-  const teraziM = kart && terazi ? teraziMiktari(terazi, kart.birim, fiyatTL) : null;
+  // Etiketle satışta terazi fiyatı geçer (docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md K6): elle yazıldıysa o, değilse kart fiyatı
+  const teraziF = kart ? teraziSatisFiyati(kart.teraziFiyatTuru, kart.teraziFiyati, fiyatTL) : fiyatTL;
+  const teraziM = kart && terazi ? teraziMiktari(terazi, kart.birim, teraziF) : null;
 
   return (
     <div className="container-fluid p-2">
@@ -147,7 +149,7 @@ export const TicariFiyatGorPage: React.FC = () => {
                       <div className="mt-1">
                         <Badge bg="info" className="me-1">Terazi etiketi</Badge>
                         {typeof teraziM === "string" ? <span className="small text-danger">{teraziM}</span> : (
-                          <span className="fw-bold" style={{ fontSize: 22 }}>{miktarYaz(teraziM)} {kart.birim} = {para(Math.round(teraziM * fiyatTL * 100) / 100)} TL</span>
+                          <span className="fw-bold" style={{ fontSize: 22 }}>{miktarYaz(teraziM)} {kart.birim} = {para(Math.round(teraziM * teraziF * 100) / 100)} TL</span>
                         )}
                       </div>
                     )}

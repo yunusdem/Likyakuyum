@@ -1,9 +1,10 @@
 import sql from "mssql";
 import { getDbPool } from "../config/mssql.config.js";
 import { ApiError } from "../utils/ApiError.js";
+import { paraOku } from "../utils/paraOku.js";
 import { HttpStatus } from "../constants/httpStatusCodes.js";
 import { ticariSemaHazirla } from "../services/ticari/ticariSema.js";
-import { GECERLI_KDV_ORANLARI, SKT_UYARI_GUN_VARSAYILAN, receteDenetle, birimAdiDuzelt, ekBirimleriDenetle, tartiBirimi, teraziBarkodCoz, teraziDuzeniDenetle, type EkBirim, type TeraziDuzeni } from "../services/ticari/ticariHesap.js";
+import { GECERLI_KDV_ORANLARI, SKT_UYARI_GUN_VARSAYILAN, receteDenetle, birimAdiDuzelt, ekBirimleriDenetle, teraziBarkodCoz, teraziBirimi, teraziDuzeniDenetle, teraziKoduSiniri, siradakiTeraziKodu, type EkBirim, type TeraziDuzeni } from "../services/ticari/ticariHesap.js";
 import { UrunResimSqlRepository } from "./urunResimSql.repository.js";
 import { kartMasaAlanlari, masaAlanlariDenetle, type MasaGirdisi, type MasaKaydi } from "../services/adisyon/masaFiyat.js";
 import { TicariFiyatSqlRepository } from "./ticariFiyatSql.repository.js";
@@ -142,8 +143,11 @@ export interface StokKart {
   listeFiyati?: number | null;
   /** Kart ayrıntısında (kart(id, …, true)) tanımlı listelerdeki fiyatlar */
   listeFiyatlari?: { fiyatListesiId: number; ad: string; fiyat: number | null }[];
-  /** Terazi PLU kodu (TA3); null = teraziye bağlı değil */
+  /** Terazi PLU kodu (TA3); null = teraziye bağlı değil (terazi ürünü değil) */
   teraziKodu: number | null;
+  /** Terazi fiyatı (docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md K6): 0 = satış fiyatıyla aynı, 1 = elle (teraziFiyati, KDV dahil TL) */
+  teraziFiyatTuru: 0 | 1;
+  teraziFiyati: number | null;
   /** SKT takibi (TA16): stok giriş fişinde son kullanma tarihi zorunlu */
   sktTakibi: boolean;
   /** Reçeteli ürün (TA18): stok tutmaz, satılınca reçetedeki malzemeler düşer */
@@ -155,7 +159,7 @@ export interface StokKart {
   /** Kart ayrıntısında reçete (1 birim için malzeme miktarı, malzemenin biriminde) */
   recete?: { malzemeKartId: number; kod: string; ad: string; birim: string; miktar: number }[];
   /** kartBul terazi etiketli barkodla bulduysa: barkoddaki ağırlık (kg) ya da tutar (TL) */
-  terazi?: { barkod: string; plu: number; agirlikKg: number | null; fiyat: number | null };
+  terazi?: { barkod: string; plu: number; agirlikKg: number | null; fiyat: number | null; adet?: number | null };
   /** Kart ayrıntısında: ek birimler (Koli = 12 Adet) ve barkodları (TA5) */
   birimler?: EkBirim[];
   /** kartBul bir ek birimin barkoduyla bulduysa o birim (koli okutuldu) */
@@ -185,8 +189,17 @@ export interface StokKartGirdi {
   tedarikciCariId?: number | null;
   /** Liste fiyatları; verilen listeler yazılır, boş fiyat o listeden siler (undefined: dokunma) */
   listeFiyatlari?: { fiyatListesiId: number; fiyat: number | string | null }[];
-  /** Terazi PLU kodu (TA3); undefined: dokunma, null / "": kaldır */
+  /** Terazi PLU kodu (TA3); undefined: dokunma, null / "": kaldır (teraziUrunu true ise boş = sıradaki kod) */
   teraziKodu?: number | string | null;
+  /**
+   * Terazi ürünü işareti (docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md): true → teraziKodu boşsa sıradaki kod verilir, doluysa o kod (tekil);
+   * false → kod kaldırılır; undefined → teraziKodu'na göre (eski yol). İkisi de verilmezse yeni Kg / Gr kart terazi ürünü sayılır (K5).
+   */
+  teraziUrunu?: boolean | null;
+  /** 0 = satış fiyatıyla aynı, 1 = elle; undefined: dokunma */
+  teraziFiyatTuru?: number | string | null;
+  /** Elle terazi fiyatı (KDV dahil TL); teraziFiyatTuru 1 iken zorunlu */
+  teraziFiyati?: number | string | null;
   /** SKT takibi (TA16); undefined: dokunma (Excel) */
   sktTakibi?: boolean | null;
   /** Reçeteli ürün + reçete (TA18); undefined: dokunma */
@@ -299,7 +312,7 @@ export function kartGirdisiDenetle(g: StokKartGirdi): { hatalar: string[]; alanH
 
 /** Kart kolonları: barkodlar tek alanda, bakiye hareket defterinden (yalnız seçilen satırlar için hesaplanır) */
 const KART_KOLONLARI = `K.STOK_KART_ID, K.KOD, K.AD, K.STOK_GRUP_ID, G.AD AS GRUP_ADI, K.BIRIM, K.KDV_ORANI, K.SATIS_FIYATI, K.FIYAT_KDV_DAHIL,
-    K.PARA_ID, RTRIM(P.KOD) AS PARA_KODU, K.ALIS_FIYATI, K.SON_ALIS_FIYATI, K.SON_ALIS_TARIHI, K.EN_AZ_STOK, K.AKTIF, K.ACIKLAMA, K.STOK_KONTROL, K.TERAZI_KODU, ISNULL(K.SKT_TAKIBI, 0) AS SKT_TAKIBI, ISNULL(K.RECETELI, 0) AS RECETELI, K.ADISYON_KDV_ORANI,
+    K.PARA_ID, RTRIM(P.KOD) AS PARA_KODU, K.ALIS_FIYATI, K.SON_ALIS_FIYATI, K.SON_ALIS_TARIHI, K.EN_AZ_STOK, K.AKTIF, K.ACIKLAMA, K.STOK_KONTROL, K.TERAZI_KODU, K.TERAZI_FIYAT_TURU, K.TERAZI_FIYATI, ISNULL(K.SKT_TAKIBI, 0) AS SKT_TAKIBI, ISNULL(K.RECETELI, 0) AS RECETELI, K.ADISYON_KDV_ORANI,
     K.MASADA_SATILIR, K.MASA_FIYAT_TURU, K.MASA_FIYAT_DEGERI, K.PORSIYON_OLCU, K.PORSIYON_MIKTARI,
     K.TEDARIKCI_CARI_ID, RTRIM(TC.AD) AS TEDARIKCI_AD, LF.FIYAT AS LISTE_FIYATI,
     CASE WHEN K.RESIM IS NULL THEN 0 ELSE 1 END AS RESIM_VAR,
@@ -366,6 +379,8 @@ const kartModeli = (r: any): StokKart => ({
   tedarikciAd: r.TEDARIKCI_AD ? temiz(r.TEDARIKCI_AD) : null,
   listeFiyati: r.LISTE_FIYATI === null || r.LISTE_FIYATI === undefined ? null : Number(r.LISTE_FIYATI),
   teraziKodu: r.TERAZI_KODU === null || r.TERAZI_KODU === undefined ? null : Number(r.TERAZI_KODU),
+  teraziFiyatTuru: Number(r.TERAZI_FIYAT_TURU) === 1 ? 1 : 0,
+  teraziFiyati: r.TERAZI_FIYATI === null || r.TERAZI_FIYATI === undefined ? null : Number(r.TERAZI_FIYATI),
   sktTakibi: !!r.SKT_TAKIBI,
   receteli: !!r.RECETELI,
   adisyonKdvOrani: r.ADISYON_KDV_ORANI === null || r.ADISYON_KDV_ORANI === undefined ? null : Number(r.ADISYON_KDV_ORANI),
@@ -380,11 +395,28 @@ const teraziKoduOku = (v: unknown): number | null | "hata" => {
   return Number.isInteger(n) && n >= 1 && n <= 999999 ? n : "hata";
 };
 
+const tartiBirimiMi = (birim: unknown): boolean => { const b = teraziBirimi(birim); return b === "Kg" || b === "Gr"; };
+
+/**
+ * Terazi fiyatı girdisi (K6): undefined → dokunulmaz. Kod kaldırılınca fiyat da temizlenir. Elle (1) seçilince KDV dahil fiyat zorunlu.
+ */
+const teraziFiyatiOku = (g: StokKartGirdi, terazi: number | null | undefined, yeniKart: boolean): { tur: number | null; fiyat: number | null } | undefined => {
+  if (terazi === null) return { tur: null, fiyat: null };
+  // Tür gönderilmediyse (eski ekran / başka çağıran) var olan kartın elle fiyatına dokunulmaz; yeni kartta "satış fiyatıyla aynı"
+  if (g.teraziFiyatTuru === undefined) return terazi && yeniKart ? { tur: 0, fiyat: null } : undefined;
+  const tur = Number(g.teraziFiyatTuru) === 1 ? 1 : 0;
+  if (tur === 0) return { tur: 0, fiyat: null };
+  // Ekranla aynı okuma: "1.250" = 1250, "1.250,50" = 1250,5 (eskiden "1.250" 1,25 okunuyordu)
+  const f = paraOku(g.teraziFiyati);
+  if (!Number.isFinite(f) || f <= 0) throw ApiError.badRequest("Terazi fiyatı elle seçildi; KDV dahil terazi fiyatını yazın.");
+  return { tur: 1, fiyat: Math.round(f * 10000) / 10000 };
+};
+
 const teraziDuzeniModeli = (r: any): TeraziDuzeni => ({
   teraziBarkodId: r.TERAZI_BARKOD_ID,
   onek: temiz(r.ONEK),
   kodHane: Number(r.KOD_HANE),
-  degerTuru: temiz(r.DEGER_TURU) === "F" ? "F" : "A",
+  degerTuru: temiz(r.DEGER_TURU) === "F" ? "F" : temiz(r.DEGER_TURU) === "N" ? "N" : "A",
   ondalik: Number(r.ONDALIK),
   aktif: r.AKTIF === true || r.AKTIF === 1,
   aciklama: r.ACIKLAMA ? temiz(r.ACIKLAMA) : null,
@@ -456,7 +488,7 @@ export class TicariStokSqlRepository {
     let duzenler: TeraziDuzeni[] | null = null;
     if (Array.isArray(girdi.teraziDuzenleri)) {
       duzenler = girdi.teraziDuzenleri.map((d, i) => {
-        const yeni: TeraziDuzeni = { onek: temiz(d.onek as any), kodHane: Number(d.kodHane), degerTuru: d.degerTuru === "F" ? "F" : "A", ondalik: Number(d.ondalik), aktif: d.aktif === undefined ? true : !!d.aktif, aciklama: temiz(d.aciklama as any).slice(0, 100) || null };
+        const yeni: TeraziDuzeni = { onek: temiz(d.onek as any), kodHane: Number(d.kodHane), degerTuru: d.degerTuru === "F" ? "F" : d.degerTuru === "N" ? "N" : "A", ondalik: Number(d.ondalik), aktif: d.aktif === undefined ? true : !!d.aktif, aciklama: temiz(d.aciklama as any).slice(0, 100) || null };
         const h = teraziDuzeniDenetle({ ...yeni, degerTuru: d.degerTuru as any });
         if (h) throw ApiError.badRequest(`Terazi düzeni ${i + 1} (${yeni.onek || "önek yok"}): ${h}`);
         return yeni;
@@ -486,6 +518,14 @@ export class TicariStokSqlRepository {
           ELSE INSERT INTO dbo.TODVZ_STOK_AYAR (ANAHTAR, DEGER) VALUES ('VARDIYA_ZORUNLU', @D);`);
       }
       if (duzenler) {
+        // Var olan terazi kodları yeni düzenin kod hanesine sığmalı (sığmayan kartın etiketi okunamaz)
+        const sinir = teraziKoduSiniri(duzenler);
+        const tasan = await new sql.Request(tx).input("S", sql.Int, sinir).query(`SELECT TOP 1 RTRIM(KOD) + ' ' + AD AS KART, TERAZI_KODU, (SELECT COUNT(*) FROM dbo.TODVZ_STOK_KART WHERE TERAZI_KODU > @S) AS N
+          FROM dbo.TODVZ_STOK_KART WHERE TERAZI_KODU > @S ORDER BY TERAZI_KODU DESC`);
+        if (tasan.recordset.length) {
+          const t = tasan.recordset[0];
+          throw ApiError.badRequest(`Bu düzende terazi kodu en çok ${sinir} olabilir; ${t.N} kartın kodu büyük (ör. "${temiz(t.KART)}" ${t.TERAZI_KODU}). Ürün kodu hanesini artırın ya da o kartların kodunu değiştirin.`);
+        }
         await new sql.Request(tx).query(`DELETE FROM dbo.TODVZ_TERAZI_BARKOD`);
         for (const d of duzenler) {
           await new sql.Request(tx).input("O", sql.VarChar(2), d.onek).input("K", sql.TinyInt, d.kodHane).input("T", sql.Char(1), d.degerTuru)
@@ -777,7 +817,110 @@ export class TicariStokSqlRepository {
     if (!rt.recordset.length) {
       throw new ApiError(HttpStatus.NOT_FOUND, `Terazi etiketi okundu ama ${c.plu} terazi kodlu stok kartı yok. Stok Kartları'nda ürünün "Terazi kodu" alanına ${c.plu} yazın.`, { kod: "TERAZI_KARTSIZ", plu: c.plu });
     }
-    return { ...kartModeli(rt.recordset[0]), terazi: { barkod: t, plu: c.plu, agirlikKg: c.agirlikKg, fiyat: c.fiyat } };
+    return { ...kartModeli(rt.recordset[0]), terazi: { barkod: t, plu: c.plu, agirlikKg: c.agirlikKg, fiyat: c.fiyat, adet: c.adet ?? null } };
+  }
+
+  /**
+   * Sıradaki otomatik terazi kodu (K3): en büyük kod ile sayacın (TODVZ_STOK_AYAR 'SON_TERAZI_KODU') büyüğü + 1. İşlem içinde çağrılınca
+   * kilitlenir (aynı anda kaydedilen iki kart aynı kodu almaz). Döner: kod ve sınır (kod null: sınır doldu).
+   */
+  static async siradakiTeraziKodu(pool: sql.ConnectionPool | sql.Transaction): Promise<{ kod: number | null; sinir: number }> {
+    if (pool instanceof sql.Transaction) await this.teraziKilidi(pool);
+    const r = await new sql.Request(pool as any).query(`
+      SELECT (SELECT MAX(TERAZI_KODU) FROM dbo.TODVZ_STOK_KART WHERE TERAZI_KODU IS NOT NULL) AS EN_BUYUK,
+        (SELECT TOP 1 TRY_CAST(DEGER AS INT) FROM dbo.TODVZ_STOK_AYAR WHERE ANAHTAR = 'SON_TERAZI_KODU') AS SAYAC`);
+    const sinir = teraziKoduSiniri(await this.teraziDuzenleri(pool));
+    return { kod: siradakiTeraziKodu(r.recordset[0]?.EN_BUYUK ?? null, r.recordset[0]?.SAYAC ?? null, sinir), sinir };
+  }
+
+  /**
+   * Terazi kodu kilidi: işlem bitene kadar tek kayıt kod verir / elle kodu denetler (aynı anda kaydedilen iki kart aynı kodu almaz).
+   * Satır kilidi yerine uygulama kilidi: tabloyu taramaz, Excel yüklemesiyle kilitlenme (deadlock) çıkarmaz.
+   */
+  static async teraziKilidi(tx: sql.Transaction) {
+    const r = await new sql.Request(tx).query(`DECLARE @S INT; EXEC @S = sp_getapplock @Resource = N'LKY_TERAZI_KODU', @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000; SELECT @S AS S;`);
+    if (Number(r.recordset[0]?.S) < 0) throw ApiError.conflict("Terazi kodu şu an başka bir kayıtta veriliyor; birkaç saniye sonra yeniden kaydedin.");
+  }
+
+  /** Terazi kodunu kullanan kart ("KOD AD"); yoksa null. haricId: düzeltilen kartın kendisi */
+  static async teraziKoduKullanan(pool: sql.ConnectionPool | sql.Transaction, kod: number, haricId = 0): Promise<string | null> {
+    const r = await new sql.Request(pool as any).input("T", sql.Int, kod).input("ID", sql.Int, haricId || 0)
+      .query(`SELECT TOP 1 RTRIM(KOD) + ' ' + AD AS KART FROM dbo.TODVZ_STOK_KART WHERE TERAZI_KODU = @T AND STOK_KART_ID <> @ID`);
+    return r.recordset.length ? temiz(r.recordset[0].KART) : null;
+  }
+
+  /** Sayaç verilen en büyük koda çıkar (silinen kartın kodu yeniden verilmesin) */
+  private static async teraziSayaciYaz(tx: sql.Transaction, kod: number) {
+    await new sql.Request(tx).input("K", sql.NVarChar(200), String(kod)).query(`
+      IF EXISTS (SELECT 1 FROM dbo.TODVZ_STOK_AYAR WHERE ANAHTAR = 'SON_TERAZI_KODU')
+        UPDATE dbo.TODVZ_STOK_AYAR SET DEGER = @K WHERE ANAHTAR = 'SON_TERAZI_KODU' AND ISNULL(TRY_CAST(DEGER AS INT), 0) < TRY_CAST(@K AS INT)
+      ELSE INSERT INTO dbo.TODVZ_STOK_AYAR (ANAHTAR, DEGER) VALUES ('SON_TERAZI_KODU', @K);`);
+  }
+
+  /**
+   * Kart kaydında terazi kodu: undefined → dokunulmaz, null → kaldırılır, sayı → yazılır. Kurallar (docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md):
+   * işaret açık ve kod boş → sıradaki kod; elle kod başka kartta varsa reddedilir; kod Kg / Gr / Adet kartta ve düzenin kod hanesine sığar.
+   */
+  static async teraziKoduBelirle(tx: sql.Transaction, g: StokKartGirdi, id: number, birim: string): Promise<number | null | undefined> {
+    const elle = g.teraziKodu === undefined ? undefined : teraziKoduOku(g.teraziKodu);
+    if (elle === "hata") throw ApiError.badRequest("Terazi kodu 1 ile 999999 arasında tam sayı olmalı.");
+    const urunu = g.teraziUrunu === undefined || g.teraziUrunu === null ? undefined : !!g.teraziUrunu;
+    const eski = id ? Number((await new sql.Request(tx).input("ID", sql.Int, id).query(`SELECT TERAZI_KODU FROM dbo.TODVZ_STOK_KART WHERE STOK_KART_ID = @ID`)).recordset[0]?.TERAZI_KODU) || 0 : 0;
+    // Kodu kalkan / değişen kartın eski kodu sayaca: terazide hâlâ duran o PLU başka ürüne verilmesin (K3)
+    const sonuc = async (kod: number | null | undefined) => {
+      if (eski && kod !== undefined && kod !== eski) await this.teraziSayaciYaz(tx, eski);
+      return kod;
+    };
+    let otomatik = false;
+    let kod: number | null | undefined;
+    if (urunu === false) kod = null;
+    else if (urunu === true) { kod = elle ?? null; otomatik = !kod; }
+    else if (elle !== undefined) kod = elle;
+    else if (!id && tartiBirimiMi(birim)) otomatik = true; // yeni Kg / Gr kart (K5)
+    if (!teraziBirimi(birim)) {
+      // Terazi dışı birim (Lt, Paket…): kod kalamaz (etiket okutulunca "tartılı olmayan karta bağlı" olurdu)
+      if (otomatik && urunu === undefined) return sonuc(eski ? null : undefined);
+      if (!otomatik && !kod) return sonuc(eski ? null : kod);
+      throw ApiError.badRequest("Terazi ürünü yalnız Kg, Gr ya da Adet birimli kart olabilir.");
+    }
+    if (!otomatik && !kod) return sonuc(kod);
+    if (otomatik) {
+      // Düzeltmede kartın kodu zaten varsa korunur
+      if (eski) return eski;
+      const s = await this.siradakiTeraziKodu(tx);
+      if (!s.kod) throw ApiError.badRequest(`Verilecek terazi kodu kalmadı (en çok ${s.sinir}); terazi barkodu düzeninde ürün kodu hanesini artırın ya da kodu elle yazın.`);
+      await this.teraziSayaciYaz(tx, s.kod);
+      return s.kod;
+    }
+    // Kart kendi koduyla kaydediliyor: sınır / tekillik yeniden sorulmaz (düzen sonradan daralsa da kart kaydedilebilsin)
+    if (kod === eski) return kod;
+    await this.teraziKilidi(tx);
+    const sinir = teraziKoduSiniri(await this.teraziDuzenleri(tx));
+    if ((kod as number) > sinir) throw ApiError.badRequest(`Terazi kodu en çok ${sinir} olabilir (terazi barkodunda ürün kodu ${String(sinir).length} hane).`);
+    const kullanan = await this.teraziKoduKullanan(tx, kod as number, id);
+    if (kullanan) throw ApiError.badRequest(`Terazi kodu ${kod} "${kullanan}" kartında kullanılıyor.`);
+    await this.teraziSayaciYaz(tx, kod as number);
+    return sonuc(kod);
+  }
+
+  /** Verilen kartlardan kodu olmayan Kg / Gr / Adet kartlara sırayla terazi kodu (toplu yükleme, K5); sınır dolarsa kalanlar kodsuz kalır */
+  static async teraziKoduVer(tx: sql.Transaction, kartIdler: number[]): Promise<number> {
+    const idler = [...new Set(kartIdler.map(Number).filter((x) => Number.isInteger(x) && x > 0))];
+    if (!idler.length) return 0;
+    const s = await this.siradakiTeraziKodu(tx);
+    if (!s.kod) return 0;
+    let verilen = 0;
+    for (let i = 0; i < idler.length; i += 500) {
+      const r = await new sql.Request(tx).input("ILK", sql.Int, s.kod + verilen).input("SINIR", sql.Int, s.sinir).query(`
+        ;WITH ADAY AS (SELECT STOK_KART_ID, ROW_NUMBER() OVER (ORDER BY STOK_KART_ID) - 1 AS SIRA FROM dbo.TODVZ_STOK_KART
+          WHERE STOK_KART_ID IN (${idler.slice(i, i + 500).join(",")}) AND TERAZI_KODU IS NULL AND RTRIM(ISNULL(BIRIM, '')) IN ('Kg', 'Gr', 'Adet'))
+        UPDATE K SET TERAZI_KODU = @ILK + A.SIRA, TERAZI_FIYAT_TURU = ISNULL(K.TERAZI_FIYAT_TURU, 0)
+        FROM dbo.TODVZ_STOK_KART K JOIN ADAY A ON A.STOK_KART_ID = K.STOK_KART_ID WHERE @ILK + A.SIRA <= @SINIR;
+        SELECT @@ROWCOUNT AS N;`);
+      verilen += Number(r.recordset[0]?.N) || 0;
+    }
+    if (verilen) await this.teraziSayaciYaz(tx, s.kod + verilen - 1);
+    return verilen;
   }
 
   /** Terazi barkodu düzenleri (TA3) */
@@ -845,15 +988,10 @@ export class TicariStokSqlRepository {
       if ("hata" in m) throw ApiError.badRequest(m.hata);
       masa = m;
     }
-    // Terazi PLU kodu (TA3): undefined dokunulmaz; dolu ise tekil ve yalnız tartılı (Kg / Gr) kartta
-    const terazi = g.teraziKodu === undefined ? undefined : teraziKoduOku(g.teraziKodu);
-    if (terazi === "hata") throw ApiError.badRequest("Terazi kodu 1 ile 999999 arasında tam sayı olmalı.");
-    if (terazi) {
-      if (!tartiBirimi(d.birim)) throw ApiError.badRequest("Terazi kodu yalnız Kg ya da Gr birimli karta verilir.");
-      const r = await new sql.Request(tx).input("T", sql.Int, terazi).input("ID", sql.Int, id)
-        .query(`SELECT TOP 1 RTRIM(KOD) + ' ' + AD AS KART FROM dbo.TODVZ_STOK_KART WHERE TERAZI_KODU = @T AND STOK_KART_ID <> @ID`);
-      if (r.recordset.length) throw ApiError.badRequest(`Terazi kodu ${terazi} "${temiz(r.recordset[0].KART)}" kartında kullanılıyor.`);
-    }
+    // Terazi ürünü (TA3 + docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md): undefined dokunulmaz; kod tekil, Kg / Gr / Adet kartta, düzenin kod hanesine sığar
+    const terazi = await this.teraziKoduBelirle(tx, g, id, d.birim);
+    const teraziFiyat = teraziFiyatiOku(g, terazi, !id);
+
 
     const req = new sql.Request(tx)
       .input("ID", sql.Int, id)
@@ -874,6 +1012,9 @@ export class TicariStokSqlRepository {
       .input("TEDVAR", sql.Bit, g.tedarikciCariId === undefined ? 0 : 1)
       .input("TRZ", sql.Int, terazi === undefined ? null : terazi)
       .input("TRZVAR", sql.Bit, terazi === undefined ? 0 : 1)
+      .input("TFT", sql.TinyInt, teraziFiyat === undefined ? null : teraziFiyat.tur)
+      .input("TFF", sql.Decimal(18, 4), teraziFiyat === undefined ? null : teraziFiyat.fiyat)
+      .input("TFVAR", sql.Bit, teraziFiyat === undefined ? 0 : 1)
       .input("AKDV", sql.Decimal(5, 2), adisyonKdv === undefined ? null : adisyonKdv)
       .input("AKDVVAR", sql.Bit, adisyonKdv === undefined ? 0 : 1)
       .input("SKTT", sql.Bit, g.sktTakibi ? 1 : 0)
@@ -893,7 +1034,8 @@ export class TicariStokSqlRepository {
         UPDATE dbo.TODVZ_STOK_KART SET KOD = @KOD, AD = @AD, STOK_GRUP_ID = @GRUP, BIRIM = @BIRIM, KDV_ORANI = @KDV, SATIS_FIYATI = @SATIS,
           FIYAT_KDV_DAHIL = @DAHIL, PARA_ID = @PARA, ALIS_FIYATI = @ALIS, EN_AZ_STOK = @ENAZ, AKTIF = @AKTIF, ACIKLAMA = @ACIKLAMA,
           STOK_KONTROL = @KONTROL, TEDARIKCI_CARI_ID = CASE WHEN @TEDVAR = 1 THEN @TED ELSE TEDARIKCI_CARI_ID END,
-          TERAZI_KODU = CASE WHEN @TRZVAR = 1 THEN @TRZ ELSE TERAZI_KODU END, SKT_TAKIBI = CASE WHEN @SKTVAR = 1 THEN @SKTT ELSE SKT_TAKIBI END,
+          TERAZI_KODU = CASE WHEN @TRZVAR = 1 THEN @TRZ ELSE TERAZI_KODU END,
+          TERAZI_FIYAT_TURU = CASE WHEN @TFVAR = 1 THEN @TFT ELSE TERAZI_FIYAT_TURU END, TERAZI_FIYATI = CASE WHEN @TFVAR = 1 THEN @TFF ELSE TERAZI_FIYATI END, SKT_TAKIBI = CASE WHEN @SKTVAR = 1 THEN @SKTT ELSE SKT_TAKIBI END,
           ADISYON_KDV_ORANI = CASE WHEN @AKDVVAR = 1 THEN @AKDV ELSE ADISYON_KDV_ORANI END,
           GUNCELLEYEN_ID = @KUL, GUNCELLEME_ZAMANI = GETDATE()
         WHERE STOK_KART_ID = @ID;
@@ -919,9 +1061,9 @@ export class TicariStokSqlRepository {
       if (birimDegisti.recordset.length) throw ApiError.badRequest("Hareket görmüş kartın birimi değiştirilemez; yeni birim için yeni kart açın.");
     } else {
       const r = await req.query(`
-        INSERT INTO dbo.TODVZ_STOK_KART (KOD, AD, STOK_GRUP_ID, BIRIM, KDV_ORANI, SATIS_FIYATI, FIYAT_KDV_DAHIL, PARA_ID, ALIS_FIYATI, EN_AZ_STOK, AKTIF, ACIKLAMA, STOK_KONTROL, TEDARIKCI_CARI_ID, TERAZI_KODU, SKT_TAKIBI, ADISYON_KDV_ORANI, EKLEYEN_ID)
+        INSERT INTO dbo.TODVZ_STOK_KART (KOD, AD, STOK_GRUP_ID, BIRIM, KDV_ORANI, SATIS_FIYATI, FIYAT_KDV_DAHIL, PARA_ID, ALIS_FIYATI, EN_AZ_STOK, AKTIF, ACIKLAMA, STOK_KONTROL, TEDARIKCI_CARI_ID, TERAZI_KODU, TERAZI_FIYAT_TURU, TERAZI_FIYATI, SKT_TAKIBI, ADISYON_KDV_ORANI, EKLEYEN_ID)
         OUTPUT INSERTED.STOK_KART_ID
-        VALUES (@KOD, @AD, @GRUP, @BIRIM, @KDV, @SATIS, @DAHIL, @PARA, @ALIS, @ENAZ, @AKTIF, @ACIKLAMA, @KONTROL, @TED, @TRZ, @SKTT, @AKDV, @KUL);`);
+        VALUES (@KOD, @AD, @GRUP, @BIRIM, @KDV, @SATIS, @DAHIL, @PARA, @ALIS, @ENAZ, @AKTIF, @ACIKLAMA, @KONTROL, @TED, @TRZ, @TFT, @TFF, @SKTT, @AKDV, @KUL);`);
       yeniId = r.recordset[0].STOK_KART_ID;
     }
     // Kartın kendi barkodları; ek birimler verildiyse birimler ve barkodları da baştan
@@ -1082,6 +1224,17 @@ export class TicariStokSqlRepository {
       SELECT T.KOD, T.AD, T.GRUP, T.BIRIM, T.KDV, T.SATIS, T.DAHIL, T.PARA, T.ALIS, T.ENAZ, T.AKTIF, T.ACIKLAMA, T.KONTROL, T.TED, @KUL FROM #KART T WHERE T.ID IS NULL ORDER BY T.SIRA;
       UPDATE T SET ID = K.STOK_KART_ID FROM #KART T JOIN dbo.TODVZ_STOK_KART K ON K.KOD = T.KOD COLLATE DATABASE_DEFAULT WHERE T.ID IS NULL;
       DELETE B FROM dbo.TODVZ_STOK_BARKOD B JOIN #KART T ON T.ID = B.STOK_KART_ID WHERE B.STOK_BIRIM_ID IS NULL;
+      -- Birimi terazi dışına (Lt, Paket…) çıkan kartın terazi kodu kalkar; kod sayaca yazılır (yeniden verilmesin)
+      DECLARE @TRZ_ESKI INT = (SELECT MAX(K.TERAZI_KODU) FROM dbo.TODVZ_STOK_KART K JOIN #KART T ON T.ID = K.STOK_KART_ID
+        WHERE K.TERAZI_KODU IS NOT NULL AND RTRIM(ISNULL(K.BIRIM, '')) NOT IN ('Kg', 'Gr', 'Adet'));
+      IF @TRZ_ESKI IS NOT NULL
+      BEGIN
+        UPDATE K SET TERAZI_KODU = NULL, TERAZI_FIYAT_TURU = NULL, TERAZI_FIYATI = NULL FROM dbo.TODVZ_STOK_KART K JOIN #KART T ON T.ID = K.STOK_KART_ID
+          WHERE K.TERAZI_KODU IS NOT NULL AND RTRIM(ISNULL(K.BIRIM, '')) NOT IN ('Kg', 'Gr', 'Adet');
+        IF EXISTS (SELECT 1 FROM dbo.TODVZ_STOK_AYAR WHERE ANAHTAR = 'SON_TERAZI_KODU')
+          UPDATE dbo.TODVZ_STOK_AYAR SET DEGER = CAST(@TRZ_ESKI AS NVARCHAR(200)) WHERE ANAHTAR = 'SON_TERAZI_KODU' AND ISNULL(TRY_CAST(DEGER AS INT), 0) < @TRZ_ESKI
+        ELSE INSERT INTO dbo.TODVZ_STOK_AYAR (ANAHTAR, DEGER) VALUES ('SON_TERAZI_KODU', CAST(@TRZ_ESKI AS NVARCHAR(200)));
+      END
       INSERT INTO dbo.TODVZ_STOK_BARKOD (STOK_KART_ID, BARKOD) SELECT T.ID, X.BARKOD FROM #BARKOD X JOIN #KART T ON T.SIRA = X.SIRA ORDER BY X.SIRA;
       SELECT SIRA, ID FROM #KART ORDER BY SIRA;
       DROP TABLE #BARKOD; DROP TABLE #KART;`);
@@ -1089,6 +1242,9 @@ export class TicariStokSqlRepository {
     const son = sets.length ? sets[sets.length - 1] : r.recordset;
     const idler = new Map<number, number>((son || []).map((x: any) => [Number(x.SIRA), Number(x.ID)]));
     const sonuc = satirlar.map((s) => idler.get(s.sira) || 0);
+    // Yeni Kg / Gr kartlar terazi ürünü sayılır (K5): dosyadaki sırayla sıradaki terazi kodları
+    const yeniTartili = satirlar.filter((s) => !s.id && tartiBirimiMi(s.deger.birim)).map((s) => idler.get(s.sira) || 0).filter(Boolean);
+    if (yeniTartili.length) await this.teraziKoduVer(tx, yeniTartili);
     // Liste fiyatları (Excel "Fiyat: <liste>" sütunları)
     for (let i = 0; i < girdiler.length; i++) {
       const lf = girdiler[i].listeFiyatlari;
@@ -1152,8 +1308,11 @@ export class TicariStokSqlRepository {
         IF OBJECT_ID('dbo.TODVZ_STOK_EFATURA_ESLESME', 'U') IS NOT NULL DELETE FROM dbo.TODVZ_STOK_EFATURA_ESLESME WHERE STOK_KART_ID = @ID;
         IF OBJECT_ID('dbo.TODVZ_ADISYON_KART_SECENEK', 'U') IS NOT NULL DELETE FROM dbo.TODVZ_ADISYON_KART_SECENEK WHERE STOK_KART_ID = @ID;
         IF OBJECT_ID('dbo.TODVZ_ADISYON_PORSIYON', 'U') IS NOT NULL DELETE FROM dbo.TODVZ_ADISYON_PORSIYON WHERE STOK_KART_ID = @ID;`);
+      const eskiTerazi = Number((await new sql.Request(tx).input("ID", sql.Int, id).query(`SELECT TERAZI_KODU FROM dbo.TODVZ_STOK_KART WHERE STOK_KART_ID = @ID`)).recordset[0]?.TERAZI_KODU) || 0;
       const s = await new sql.Request(tx).input("ID", sql.Int, id).query(`DELETE FROM dbo.TODVZ_STOK_KART WHERE STOK_KART_ID = @ID; SELECT @@ROWCOUNT AS N`);
       if (!Number(s.recordset[0]?.N)) throw ApiError.notFound("Stok kartı bulunamadı.");
+      // Silinen kartın terazi kodu yeniden verilmesin (terazide o PLU hâlâ duruyor olabilir)
+      if (eskiTerazi) await this.teraziSayaciYaz(tx, eskiTerazi);
       await tx.commit();
     } catch (e) {
       await tx.rollback().catch(() => undefined);

@@ -59,6 +59,15 @@ async function ticariSemaHazirlaKur(pool: sql.ConnectionPool): Promise<void> {
     for (const b of dosya.batchler) await pool.request().batch(b);
     logger.info("[Ticari] Terazi barkodu tablosu / TERAZI_KODU kuruldu (göç 040 ilk kullanımda uygulandı).");
   }
+  // Göç 064: terazi ürünü — terazi fiyatı kolonları, adet düzeni, var olan Kg / Gr kartlarına kod (docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md)
+  const terazi064Yok = Number((await pool.request().query(`SELECT CASE WHEN COL_LENGTH('dbo.TODVZ_STOK_KART','TERAZI_FIYAT_TURU') IS NULL OR COL_LENGTH('dbo.TODVZ_STOK_KART','TERAZI_FIYATI') IS NULL OR OBJECT_ID('dbo.TODVZ_TERAZI','U') IS NULL OR OBJECT_ID('dbo.TODVZ_TERAZI_AKTARIM','U') IS NULL OR OBJECT_ID('dbo.TODVZ_TERAZI_AKTARIM_TASLAK','U') IS NULL
+    OR EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_TODVZ_TERAZI_BARKOD_TUR' AND definition NOT LIKE '%''N''%') THEN 1 ELSE 0 END AS EKSIK`)).recordset[0]?.EKSIK);
+  if (terazi064Yok) {
+    const dosya = gocDosyalari().find((d) => d.no === 64);
+    if (!dosya) throw new Error("Ticari şema dosyası (migrations/064_terazi_urunu.sql) bulunamadı.");
+    for (const b of dosya.batchler) await pool.request().batch(b);
+    logger.info("[Ticari] Terazi ürünü kolonları / adet düzeni kuruldu (göç 064 ilk kullanımda uygulandı).");
+  }
   // Göç 041: koli / çoklu birim (TA5)
   const birimYok = Number((await pool.request().query(`SELECT CASE WHEN OBJECT_ID('dbo.TODVZ_STOK_BIRIM','U') IS NULL OR COL_LENGTH('dbo.TODVZ_STOK_BARKOD','STOK_BIRIM_ID') IS NULL OR OBJECT_ID('dbo.FK_TODVZ_STOK_BARKOD_BIRIM','F') IS NULL THEN 1 ELSE 0 END AS EKSIK`)).recordset[0]?.EKSIK);
   if (birimYok) {

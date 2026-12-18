@@ -6,7 +6,7 @@ import { ProductDefinitionService, ProductItem } from "../../services/productDef
 import { BIRIM_SECENEKLERI, KDV_SECENEKLERI, STOK_KONTROL_SECENEKLERI, StokGrup, StokKart, StokKartGirdi, TicariService, miktarYaz } from "../../services/ticariService";
 import { CariKartItem, CariService } from "../../services/cariService";
 import { LookupModal } from "../../components/common/LookupModal";
-import { tartiBirimi } from "../../../Backend/src/services/ticari/ticariHesap";
+import { tartiBirimi, teraziBirimi } from "../../../Backend/src/services/ticari/ticariHesap";
 import { StokKartSecici } from "./StokKartSecici";
 import { useSayfaErisimi } from "../../hooks/useSayfaErisimi";
 import { useKaydedilmemisCikis } from "../../hooks/useKaydedilmemisCikis";
@@ -26,11 +26,13 @@ interface Props {
   onSaved: (kart: StokKart) => void;
 }
 
-const bos: StokKartGirdi = { ad: "", kod: "", birim: "Adet", kdvOrani: 20, satisFiyati: "", fiyatKdvDahil: true, paraId: null, alisFiyati: "", enAzStok: "", aktif: true, aciklama: "", barkodlar: [], stokGrupId: null, stokKontrol: "", teraziKodu: "", sktTakibi: false, receteli: false, adisyonKdvOrani: "" };
+const bos: StokKartGirdi = { ad: "", kod: "", birim: "Adet", kdvOrani: 20, satisFiyati: "", fiyatKdvDahil: true, paraId: null, alisFiyati: "", enAzStok: "", aktif: true, aciklama: "", barkodlar: [], stokGrupId: null, stokKontrol: "", teraziKodu: "", teraziUrunu: false, teraziFiyatTuru: 0, teraziFiyati: "", sktTakibi: false, receteli: false, adisyonKdvOrani: "" };
 /** Reçete satırı (TA18): malzeme + 1 birim ürün için miktar; maliyet tahmini için malzemenin son alışı */
 type ReceteSatir = { malzemeKartId: number; kod: string; ad: string; birim: string; miktar: string; alis: number | null };
 
 const metin = (v: number | null | undefined) => (v === null || v === undefined ? "" : String(v).replace(".", ","));
+/** Para kutusu: 1250.5 → "1.250,50" (ekranın para yazımı; paraOku aynen okur) */
+const paraMetni = (v: number | null | undefined) => (v === null || v === undefined ? "" : v.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 
 /** Stok kartı ekleme / düzeltme penceresi (T5). Yalnız ürün adı zorunlu; kod boşsa otomatik verilir. */
 export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onAd, onHide, onSaved }) => {
@@ -104,6 +106,9 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
             satisFiyati: metin(k.satisFiyati), fiyatKdvDahil: k.fiyatKdvDahil, paraId: k.paraId, alisFiyati: metin(k.alisFiyati),
             enAzStok: metin(k.enAzStok), aktif: k.aktif, aciklama: k.aciklama || "", barkodlar: k.barkodlar, stokKontrol: k.stokKontrol || "",
             teraziKodu: k.teraziKodu ? String(k.teraziKodu) : "",
+            teraziUrunu: !!k.teraziKodu,
+            teraziFiyatTuru: k.teraziFiyatTuru === 1 ? 1 : 0,
+            teraziFiyati: paraMetni(k.teraziFiyati ?? null),
             sktTakibi: !!k.sktTakibi,
             receteli: !!k.receteli,
             adisyonKdvOrani: k.adisyonKdvOrani === null || k.adisyonKdvOrani === undefined ? "" : String(k.adisyonKdvOrani),
@@ -129,6 +134,61 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
   }, [show, stokKartId, onBarkod, onAd, cikisKaydedildi]);
 
   const alan = <K extends keyof StokKartGirdi>(k: K, v: StokKartGirdi[K]) => setG((p) => ({ ...p, [k]: v }));
+
+  // Terazi ürünü (docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md): işaret açılınca sıradaki kod gelir (kesin kod kayıtta verilir), elle de yazılır;
+  // elle yazılan kod başka kartta varsa anında uyarılır ve kaydedilmez. Yeni kartta birim Kg / Gr seçilince işaret kendiliğinden açılır (K5).
+  const [trzOto, setTrzOto] = useState(false);
+  const [trzUyari, setTrzUyari] = useState<string | null>(null);
+  const [trzDokunuldu, setTrzDokunuldu] = useState(false);
+  useEffect(() => { if (show) { setTrzOto(false); setTrzUyari(null); setTrzDokunuldu(false); } }, [show, stokKartId]);
+  const siradakiKoduGetir = async () => {
+    try {
+      const r = await TicariService.teraziSiradakiKod();
+      if (!r.kod) { setTrzUyari(`Verilecek terazi kodu kalmadı (en çok ${r.sinir}); kodu elle yazın.`); return; }
+      setG((p) => (p.teraziUrunu && !String(p.teraziKodu ?? "").trim() ? { ...p, teraziKodu: String(r.kod) } : p));
+      setTrzOto(true);
+      setTrzUyari(null);
+    } catch (e: any) {
+      setTrzUyari(e?.message || "Sıradaki terazi kodu alınamadı; kayıtta verilir.");
+      setTrzOto(true);
+    }
+  };
+  const teraziIsaretle = (acik: boolean, kullanici = true) => {
+    if (kullanici) setTrzDokunuldu(true);
+    if (acik) {
+      setG((p) => ({ ...p, teraziUrunu: true }));
+      if (!String(g.teraziKodu ?? "").trim()) void siradakiKoduGetir();
+      return;
+    }
+    if (kart?.teraziKodu && !window.confirm(`Bu ürünün terazi kodu (${kart.teraziKodu}) terazide kayıtlı olabilir. Kaydedince kod kaldırılır; terazideki ürünü de silin. Devam edilsin mi?`)) return;
+    setG((p) => ({ ...p, teraziUrunu: false, teraziKodu: "" }));
+    setTrzOto(false);
+    setTrzUyari(null);
+  };
+  // Yeni kartta birim Kg / Gr olunca işaret açılır, başka birime geçince kapanır (kullanıcı işarete dokunmadıysa)
+  useEffect(() => {
+    if (!show || stokKartId || trzDokunuldu) return;
+    const tartili = !!tartiBirimi(g.birim);
+    if (tartili && !g.teraziUrunu) teraziIsaretle(true, false);
+    else if (!tartili && g.teraziUrunu) { setG((p) => ({ ...p, teraziUrunu: false, teraziKodu: "" })); setTrzOto(false); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [g.birim, show, stokKartId, trzDokunuldu]);
+  // Elle yazılan kod: başka kartta var mı (yazarken, 400 ms sonra)
+  useEffect(() => {
+    if (!show || !g.teraziUrunu || trzOto) return;
+    const t = String(g.teraziKodu ?? "").trim();
+    if (!t) { setTrzUyari(null); return; }
+    const n = Number(t);
+    if (!Number.isInteger(n) || n < 1 || n > 999999) { setTrzUyari("Terazi kodu 1 ile 999999 arasında tam sayı olmalı."); return; }
+    if (kart?.teraziKodu === n) { setTrzUyari(null); return; }
+    let iptal = false;
+    const z = setTimeout(() => {
+      TicariService.teraziKodKontrol(n, stokKartId)
+        .then((r) => { if (!iptal) setTrzUyari(r.kullanan ? `Terazi kodu ${n} "${r.kullanan}" kartında kullanılıyor.` : n > r.sinir ? `Terazi kodu en çok ${r.sinir} olabilir.` : null); })
+        .catch(() => undefined);
+    }, 400);
+    return () => { iptal = true; clearTimeout(z); };
+  }, [show, g.teraziUrunu, g.teraziKodu, trzOto, kart, stokKartId]);
 
   const barkodEkle = () => {
     const b = barkod.trim();
@@ -182,6 +242,11 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
       setMasaOnay(`Masa fiyatı: ${paraYaz(masaFiyati || 0)} TL / porsiyon (${tartiliKart ? `${masa.porsiyon} gr` : `${masa.porsiyon || 1} adet`}). Bu fiyattan onaylıyor musunuz?`);
       return;
     }
+    if (teraziBirimi(g.birim) && g.teraziUrunu && trzUyari && !trzOto) { setHata(trzUyari); return; }
+    if (teraziBirimi(g.birim) && g.teraziUrunu && g.teraziFiyatTuru === 1 && !(paraOku(String(g.teraziFiyati ?? "")) > 0)) { setHata("Terazi fiyatı elle seçildi; KDV dahil terazi fiyatını yazın."); return; }
+    // Kodlu kartın birimi terazi dışına (Lt, Paket…) geçti: kod sessizce kalkmasın
+    if (kart?.teraziKodu && !teraziBirimi(g.birim)
+      && !window.confirm(`"${g.birim}" birimi teraziyle satılmaz; kaydedince terazi kodu (${kart.teraziKodu}) kaldırılır, terazideki ürünü de silin. Devam edilsin mi?`)) return;
     setKaydediliyor(true);
     setHata(null);
     try {
@@ -190,8 +255,11 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
         tedarikciCariId: tedarikci?.id ?? null,
         // Ek birimler (TA5): satırdaki yazılmamış barkod da eklenir
         birimler: birimler.map((b) => ({ birim: b.birim.trim(), carpan: b.carpan, satisFiyati: b.satisFiyati.trim() === "" ? null : b.satisFiyati, barkodlar: [...b.barkodlar, ...(b.yeniBarkod.trim() ? [b.yeniBarkod.trim()] : [])] })),
-        // Terazi kodu yalnız Kg / Gr birimli kartta (TA3); birim değiştiyse temizlenir
-        teraziKodu: tartiBirimi(g.birim) ? String(g.teraziKodu ?? "").trim() || null : null,
+        // Terazi ürünü yalnız Kg / Gr / Adet birimli kartta; birim değiştiyse kaldırılır. Önerilen kod boş gider: kesin kodu sunucu verir
+        teraziUrunu: teraziBirimi(g.birim) ? !!g.teraziUrunu : false,
+        teraziKodu: teraziBirimi(g.birim) && g.teraziUrunu ? (trzOto ? "" : String(g.teraziKodu ?? "").trim()) : null,
+        teraziFiyatTuru: g.teraziFiyatTuru === 1 ? 1 : 0,
+        teraziFiyati: g.teraziFiyatTuru === 1 ? String(g.teraziFiyati ?? "").trim() : null,
         listeFiyatlari: listeFiyatlari.map((l) => ({ fiyatListesiId: l.fiyatListesiId, fiyat: l.fiyat.trim() === "" ? null : l.fiyat })),
         // Reçete (TA18): reçeteli değilse boş liste gider (sunucu reçeteyi siler)
         receteli: !!g.receteli,
@@ -384,12 +452,43 @@ export const StokKartModal: React.FC<Props> = ({ show, stokKartId, onBarkod, onA
                     {STOK_KONTROL_SECENEKLERI.map((s) => <option key={s.kod} value={s.kod}>{s.ad}</option>)}
                   </Form.Select>
                 </Col>
-                {tartiBirimi(g.birim) && (
-                  <Col md={6}>
-                    <Form.Label className="small fw-bold mb-1">Terazi kodu (PLU)</Form.Label>
-                    <Form.Control size="sm" inputMode="numeric" maxLength={6} value={String(g.teraziKodu ?? "")} placeholder="Terazide bu ürünün kodu"
-                      title="Terazinin bastığı etiketteki ürün kodu; etiket okutulunca bu kart bulunur, kilo / tutar etiketten gelir"
-                      onChange={(e) => alan("teraziKodu", e.target.value.replace(/\D/g, ""))} />
+                {teraziBirimi(g.birim) && (
+                  <Col md={12}>
+                    <div className="border rounded p-2 bg-light">
+                      <Form.Check type="switch" id="terazi-urunu" className="small fw-bold" label="Terazi ürünü"
+                        checked={!!g.teraziUrunu} onChange={(e) => teraziIsaretle(e.target.checked)}
+                        title="Terazide tartılıp etiketle satılır; terazi kodu sıradan verilir, isterseniz elle yazın" />
+                      {g.teraziUrunu && (
+                        <Row className="g-2 mt-1">
+                          <Col md={4}>
+                            <Form.Label className="small fw-bold mb-1">Terazi kodu (PLU)</Form.Label>
+                            <Form.Control size="sm" inputMode="numeric" maxLength={6} value={String(g.teraziKodu ?? "")} placeholder="Kayıtta sıradan verilir"
+                              isInvalid={!!trzUyari && !trzOto}
+                              title="Teraziye girilen ürün kodu; terazinin bastığı etiket okutulunca bu kart bulunur, kilo / adet / tutar etiketten gelir"
+                              onChange={(e) => { setTrzOto(false); alan("teraziKodu", e.target.value.replace(/\D/g, "")); }} />
+                            {trzOto && <Form.Text className="text-muted">Sıradaki kod; kayıtta kesinleşir</Form.Text>}
+                            {trzUyari && <div className={`small ${trzOto ? "text-muted" : "text-danger"}`}>{trzUyari}</div>}
+                          </Col>
+                          <Col md={4}>
+                            <Form.Label className="small fw-bold mb-1">Terazi fiyatı</Form.Label>
+                            <Form.Select size="sm" value={g.teraziFiyatTuru === 1 ? 1 : 0} onChange={(e) => alan("teraziFiyatTuru", Number(e.target.value) === 1 ? 1 : 0)}>
+                              <option value={0}>Satış fiyatıyla aynı</option>
+                              <option value={1}>Elle</option>
+                            </Form.Select>
+                          </Col>
+                          <Col md={4}>
+                            <Form.Label className="small fw-bold mb-1">Fiyat (KDV dahil, {g.birim === "Adet" ? "adet" : g.birim === "Gr" ? "gr" : "kg"})</Form.Label>
+                            {g.teraziFiyatTuru === 1 ? (
+                              <Form.Control size="sm" inputMode="decimal" value={String(g.teraziFiyati ?? "")} placeholder="0,00"
+                                onChange={(e) => alan("teraziFiyati", e.target.value)} />
+                            ) : (
+                              <Form.Control size="sm" disabled value={kasaFiyati ? paraYaz(kasaFiyati) : ""} placeholder="Satış fiyatı yok" />
+                            )}
+                          </Col>
+                          <Col md={12} className="small text-muted">Etiket okutulunca bu fiyat geçer; teraziye de bu fiyat gönderilir.</Col>
+                        </Row>
+                      )}
+                    </div>
                   </Col>
                 )}
                 <Col md={12}>

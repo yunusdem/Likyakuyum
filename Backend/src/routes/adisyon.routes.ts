@@ -68,6 +68,7 @@ router.delete("/tanim/garson/:id", adisyonYonetici, C.garsonSil);
 router.get("/olaylar", C.olaylar);
 router.get("/masalar", C.masalar);
 router.get("/menu", C.menu);
+router.get("/terazi-etiketi/:barkod", C.teraziEtiketi);
 // Ürün görseli (§17 İ1): menüdeki `resim` sürümüyle ?v=
 router.get("/urun/:id/resim", Q.urunGorseli);
 router.get("/kayit/:id", C.getir);

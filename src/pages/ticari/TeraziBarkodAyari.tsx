@@ -18,7 +18,10 @@ interface Props {
 
 const yeniDuzen = (mevcut: TeraziDuzeni[]): TeraziDuzeni => {
   const bos = ["27", "28", "29", "20", "21", "22", "23", "24", "25", "26"].find((o) => !mevcut.some((d) => d.onek === o)) || "";
-  return { onek: bos, kodHane: 5, degerTuru: bos === "28" ? "F" : "A", ondalik: bos === "28" ? 2 : 3, aktif: true, aciklama: null };
+  // Kod hanesi etkin düzenlerin en kısasıyla aynı: yeni düzen terazi kodu sınırını daraltmasın. 28 öneki adet (K2)
+  const haneler = mevcut.filter((d) => d.aktif && d.kodHane >= 3).map((d) => d.kodHane);
+  const kodHane = haneler.length ? Math.min(...haneler) : 5;
+  return { onek: bos, kodHane, degerTuru: bos === "28" ? "N" : "A", ondalik: bos === "28" ? 0 : 3, aktif: true, aciklama: null };
 };
 
 /** Deneme sonucu: neden çözülmediği de yazılır */
@@ -30,7 +33,9 @@ const dene = (barkod: string, duzenler: TeraziDuzeni[]): { tamam: boolean; metin
   if (k !== Number(b[12])) return { tamam: false, metin: `Kontrol hanesi yanlış: son hane ${k} olmalı.` };
   const c = teraziBarkodCoz(b, duzenler);
   if (!c) return { tamam: false, metin: "Etkin bir düzenin önekiyle başlamıyor; kasada normal barkod gibi aranır." };
-  const deger = c.agirlikKg !== null
+  const deger = c.adet !== null && c.adet !== undefined
+    ? `${c.adet.toLocaleString("tr-TR")} adet`
+    : c.agirlikKg !== null
     ? `${c.agirlikKg.toLocaleString("tr-TR", { minimumFractionDigits: 3, maximumFractionDigits: 4 })} kg`
     : `${Number(c.fiyat).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL`;
   return { tamam: true, metin: `Önek ${c.duzen.onek} · Terazi kodu ${c.plu} · ${deger}` };
@@ -69,9 +74,10 @@ export const TeraziBarkodAyari: React.FC<Props> = ({ duzenler, setDuzenler, disa
                     </td>
                     <td>
                       <Form.Select size="sm" value={d.degerTuru} disabled={disabled} aria-label="Gömülü değer"
-                        onChange={(e) => { const t = e.target.value as "A" | "F"; degistir(i, { degerTuru: t, ondalik: t === "A" ? 3 : 2 }); }}>
+                        onChange={(e) => { const t = e.target.value as "A" | "F" | "N"; degistir(i, { degerTuru: t, ondalik: t === "A" ? 3 : t === "F" ? 2 : 0 }); }}>
                         <option value="A">Ağırlık (kg)</option>
                         <option value="F">Tutar (TL)</option>
+                        <option value="N">Adet</option>
                       </Form.Select>
                     </td>
                     <td>
@@ -81,7 +87,7 @@ export const TeraziBarkodAyari: React.FC<Props> = ({ duzenler, setDuzenler, disa
                     </td>
                     <td className="small font-monospace">
                       {hata ? <span className="text-danger">{hata}</span> : (
-                        <span title={`Kod 42, ${d.degerTuru === "A" ? "0,750 kg" : "187,50 TL"}; değer ${teraziDegerHanesi(d)} hane`}>{teraziOrnekBarkod(d, 42, d.degerTuru === "A" ? 0.75 : 187.5)} <span className="text-muted">= 42 · {d.degerTuru === "A" ? "0,750 kg" : "187,50 TL"}</span></span>
+                        <span title={`Kod 42, ${d.degerTuru === "A" ? "0,750 kg" : d.degerTuru === "N" ? "6 adet" : "187,50 TL"}; değer ${teraziDegerHanesi(d)} hane`}>{teraziOrnekBarkod(d, 42, d.degerTuru === "A" ? 0.75 : d.degerTuru === "N" ? 6 : 187.5)} <span className="text-muted">= 42 · {d.degerTuru === "A" ? "0,750 kg" : d.degerTuru === "N" ? "6 adet" : "187,50 TL"}</span></span>
                       )}
                     </td>
                     <td className="text-center"><Form.Check aria-label="Etkin" checked={d.aktif} disabled={disabled} onChange={(e) => degistir(i, { aktif: e.target.checked })} /></td>

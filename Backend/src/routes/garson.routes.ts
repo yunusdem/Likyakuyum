@@ -83,6 +83,7 @@ router.get("/ben", sar(async (req) => ({ garson: gb(req).garson })));
 router.post("/cikis", sar(async (req) => GarsonAuthService.cikis(gb(req))));
 router.get("/masalar", sar(async (req) => A.masalar(gb(req).ctx)));
 router.get("/menu", sar(async (req) => A.menu(gb(req).ctx, req.query.bolgeId ? Number(req.query.bolgeId) || null : null)));
+router.get("/terazi-etiketi/:barkod", sar(async (req) => A.teraziEtiketi(gb(req).ctx, String(req.params.barkod || ""))));
 // Ürün görseli (§17 İ1): menüdeki `resim` sürümüyle ?v=; yanıt görselin kendisi (JSON değil)
 router.get("/urun/:id/resim", (req: Request, res: Response, next: NextFunction) => {
   const g = gorselIstegi(req.params.id, req.query.v);

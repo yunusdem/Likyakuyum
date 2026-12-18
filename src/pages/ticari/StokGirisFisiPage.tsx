@@ -132,8 +132,8 @@ export const StokGirisFisiPage: React.FC = () => {
       showError(e?.message || "Ürün aranamadı.");
       return;
     }
-    // Terazi etiketi (TA3): ağırlık gömülüyse miktar etiketten; tutar gömülü etikette miktar elle yazılır
-    if (k?.terazi && k.terazi.agirlikKg !== null && !m) {
+    // Terazi etiketi (TA3): ağırlık ya da adet gömülüyse miktar etiketten; tutar gömülü etikette miktar elle yazılır
+    if (k?.terazi && (k.terazi.agirlikKg !== null || (k.terazi.adet !== null && k.terazi.adet !== undefined)) && !m) {
       const tm = teraziMiktari(k.terazi, k.birim, 0);
       if (typeof tm === "string") { showError(`"${k.ad}": ${tm}`); return; }
       kartEkle(k, tm);

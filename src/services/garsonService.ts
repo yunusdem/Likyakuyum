@@ -1,6 +1,6 @@
 import { getEffectiveApiUrl } from "./apiClient";
 import { gorselIstegi } from "./urunGorselIstegi";
-import type { AdisyonAyrinti, AdisyonMenu, HesapDurumu, KalemSecimi, MasaDurumu, MusteriGirdi, OdemeGirdi, PaketBilgisi, PaketListesi, SiparisGirdi, TahsilatSonucu, UrunTasimaSonucu } from "./adisyonService";
+import type { AdisyonAyrinti, AdisyonMenu, HesapDurumu, KalemSecimi, MasaDurumu, MusteriGirdi, OdemeGirdi, PaketBilgisi, PaketListesi, SiparisGirdi, TahsilatSonucu, TeraziEtiketi, UrunTasimaSonucu } from "./adisyonService";
 
 /**
  * Garson adresi istemcisi (docs/TICARI_ADISYON_YOL_HARITASI.md, TA23, D4). Personel oturumundan bağımsız: kendi jetonu,
@@ -60,6 +60,7 @@ export const GarsonService = {
   cikis: () => istek<{ cikti: boolean }>("/cikis", "POST", {}),
   masalar: () => istek<MasaDurumu>("/masalar"),
   menu: (bolgeId: number | null) => istek<AdisyonMenu>(`/menu${bolgeId ? `?bolgeId=${bolgeId}` : ""}`),
+  teraziEtiketi: (barkod: string) => istek<TeraziEtiketi>(`/terazi-etiketi/${encodeURIComponent(barkod)}`),
   /** Ürün görseli (§17 İ1): garson jetonuyla; sürümlü adres tarayıcıda önbelleklenir (cache: no-store değil) */
   urunGorseli: (stokKartId: number, surum: number) => gorselIstegi(`${getEffectiveApiUrl()}/garson/urun/${stokKartId}/resim?v=${surum}`, garsonJeton.oku()),
   getir: (adisyonId: number) => istek<AdisyonAyrinti>(`/kayit/${adisyonId}`),

@@ -1,5 +1,5 @@
 import { StokKart, TicariService, miktarYaz } from "../../services/ticariService";
-import { teraziMiktari } from "../../../Backend/src/services/ticari/ticariHesap";
+import { teraziMiktari, teraziSatisFiyati } from "../../../Backend/src/services/ticari/ticariHesap";
 
 /**
  * Stok fişlerinde (sayım, fire, tedarikçiye iade, parçalama) okutulan değeri karta ve ana birim miktarına çevirir:
@@ -24,7 +24,8 @@ export async function stokBarkodCoz(metin: string): Promise<BarkodSonucu> {
     return { hata: e?.message || "Ürün aranamadı." };
   }
   if (!k) return null;
-  if (k.terazi && k.terazi.agirlikKg !== null && !m) {
+  // Ağırlık ya da adet gömülü etiket (adet: docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md K2)
+  if (k.terazi && (k.terazi.agirlikKg !== null || (k.terazi.adet !== null && k.terazi.adet !== undefined)) && !m) {
     const tm = teraziMiktari(k.terazi, k.birim, 0);
     if (typeof tm === "string") return { hata: `"${k.ad}": ${tm}` };
     return { kart: k, miktar: tm, bilgi: `Terazi etiketi: ${miktarYaz(tm)} ${k.birim}` };
@@ -34,7 +35,7 @@ export async function stokBarkodCoz(metin: string): Promise<BarkodSonucu> {
   if (k.terazi && k.terazi.agirlikKg === null && !m) {
     const kart: any = k;
     const taban = Number(kart.satisFiyati) || 0;
-    const fiyat = taban > 0 ? (kart.fiyatKdvDahil === false ? taban * (1 + (Number(kart.kdvOrani) || 0) / 100) : taban) : 0;
+    const fiyat = teraziSatisFiyati(k.teraziFiyatTuru, k.teraziFiyati, taban > 0 ? (kart.fiyatKdvDahil === false ? taban * (1 + (Number(kart.kdvOrani) || 0) / 100) : taban) : 0);
     const tm = fiyat > 0 ? teraziMiktari(k.terazi, k.birim, fiyat) : "etikette tutar yazılı ama kartın satış fiyatı yok";
     if (typeof tm === "string") return { hata: `"${k.ad}": ${tm}; miktarı elle yazın (ör. 0,750*${deger}).` };
     return { kart: k, miktar: tm, bilgi: `Tutar etiketi: kart fiyatından ${miktarYaz(tm)} ${k.birim} hesaplandı (terazideki fiyat farklıysa miktarı düzeltin)` };

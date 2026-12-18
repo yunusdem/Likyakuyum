@@ -18,6 +18,8 @@ export interface BekleyenKalem {
   birimFiyat: number;
   /** Garson porsiyon çarpanı (§12); yoksa 1. Tartılı porsiyonlu üründe porsiyon sayısı = miktar × çarpan */
   carpan?: number | null;
+  /** Okutulan terazi etiketi (docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md K7): miktar / fiyat etiketten; kalem birleşmez, miktarı değişmez */
+  teraziBarkodu?: string | null;
 }
 export interface BekleyenSepet {
   istekId: string | null;
@@ -114,8 +116,8 @@ export const yeniIstekId = (): string => {
 /** Aynı ürün + porsiyon + çarpan + seçenek + not tartısız satırda miktar artar; tartılı ürün her tartım / porsiyon ayrı satır */
 export function bekleyeneEkle(liste: BekleyenKalem[], k: Omit<BekleyenKalem, "anahtar">): BekleyenKalem[] {
   const imza = (x: Omit<BekleyenKalem, "anahtar">) => `${x.stokKartId}|${x.porsiyonId ?? ""}|${Number(x.carpan) || 1}|${[...x.secenekIdler].sort((a, b) => a - b).join(",")}|${x.notu.trim()}`;
-  if (!k.tartili) {
-    const i = liste.findIndex((x) => !x.tartili && imza(x) === imza(k));
+  if (!k.tartili && !k.teraziBarkodu) {
+    const i = liste.findIndex((x) => !x.tartili && !x.teraziBarkodu && imza(x) === imza(k));
     if (i >= 0) return liste.map((x, j) => (j === i ? { ...x, miktar: Math.min(999, x.miktar + k.miktar) } : x));
   }
   return [...liste, { ...k, anahtar: yeniIstekId() }];

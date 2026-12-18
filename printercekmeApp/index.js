@@ -1126,6 +1126,15 @@ app.get(["/api/terazi", "/terazi"], async (req, res) => {
   res.status(r.success ? 200 : 400).json(r);
 });
 
+// Ağdaki terazi: bağlantı denemesi (docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md K8; kod teraziAg.js'te)
+app.get(["/api/terazi-ag/dene", "/terazi-ag/dene"], async (req, res) => {
+  const teraziAg = require("./teraziAg");
+  // Yalnız programın kendi sayfaları dener (başka site dükkânın ağını yoklayamasın)
+  if (!teraziAg.kaynakIzinli(req.headers.origin)) return res.status(403).json({ success: false, message: "Bu sayfa terazi bağlantısı deneyemez." });
+  const r = await teraziAg.baglantiDene(req.query);
+  res.status(r.success ? 200 : 400).json(r);
+});
+
 // Eski tip RS-232 seri port LED döviz panosu veri gönderimi (kod panoSeri.js'te)
 app.post(["/api/pano-seri", "/pano-seri"], async (req, res) => {
   const r = await require("./panoSeri").panoSeriGonder(runPowerShell, req.body);

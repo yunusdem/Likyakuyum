@@ -126,6 +126,9 @@ export const AdisyonService = {
   async menu(bolgeId: number | null): Promise<AdisyonMenu> {
     return (await apiClient.get("/adisyon/menu", bolgeId ? { bolgeId } : undefined)).data;
   },
+  async teraziEtiketi(barkod: string): Promise<TeraziEtiketi> {
+    return (await apiClient.get(`/adisyon/terazi-etiketi/${encodeURIComponent(barkod)}`, undefined, { silent: true } as any)).data;
+  },
   /** Ürün görseli (§17 İ1): oturumlu istek → görselin kendisi (sürümlü adres tarayıcıda önbelleklenir) */
   urunGorseli: (stokKartId: number, surum: number): Promise<Blob> => dosyaGetir(`/adisyon/urun/${stokKartId}/resim?v=${surum}`, "image/*"),
   async getir(adisyonId: number): Promise<AdisyonAyrinti> {
@@ -380,7 +383,11 @@ export interface KapananAdisyon { adisyonId: number; adisyonNo: string; tur: num
 /** carpan: garson porsiyon çarpanı (docs/TICARI_ADISYON_YOL_HARITASI.md §12); tartılı porsiyonlu üründe miktar porsiyon adedidir */
 export interface SiparisKalemi { stokKartId: number; miktar: number; porsiyonId?: number | null; secenekIdler?: number[]; notu?: string | null; carpan?: number | null;
   /** §15 RD28: Hızlı Satış → masa; miktar kartın biriminde, sunucu porsiyona çevirir */
-  tezgah?: boolean }
+  tezgah?: boolean;
+  /** Terazi etiketi (K7): miktar ve fiyatı sunucu etiketten hesaplar */
+  teraziBarkodu?: string | null }
+/** Okutulan terazi etiketinin önizlemesi (K7) */
+export interface TeraziEtiketi { stokKartId: number; ad: string; birim: string; tartili: boolean; miktar: number; birimFiyat: number; barkod: string }
 export interface SiparisGirdi { istekId: string; masaId?: number | null; adisyonId?: number | null; kisi?: number | null; kalemler: SiparisKalemi[]; paket?: PaketBilgisi | null;
   /** §15 RD6 "Göndermeden al": mutfağa / yazıcıya gitmez, doğrudan serviste (tahsilat yetkisi) */
   mutfakYok?: boolean }

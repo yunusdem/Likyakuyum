@@ -3,7 +3,7 @@ import { UNSAFE_NavigationContext } from "react-router-dom";
 import { Alert, Badge, Button, Card, Form, InputGroup, Modal, Spinner } from "react-bootstrap";
 import { IconArrowLeft, IconArrowMerge, IconArrowsExchange, IconCash, IconChefHat, IconCloudUpload, IconCoins, IconCreditCard, IconMinus, IconPlus, IconReceipt, IconScale, IconSearch, IconTrash, IconUsers, IconX } from "@tabler/icons-react";
 import { useToast } from "../../context/ToastContext";
-import { AdisyonAyrinti, AdisyonKalemi, AdisyonMenu, AdisyonService, HesapDurumu, KalemSecimi, MasaDurumu, MasaOzeti, MenuUrunu, MusteriGirdi, OdemeGirdi, PaketBilgisi, SiparisGirdi, TahsilatSonucu, UrunTasimaSonucu } from "../../services/adisyonService";
+import { AdisyonAyrinti, AdisyonKalemi, AdisyonMenu, AdisyonService, HesapDurumu, KalemSecimi, MasaDurumu, MasaOzeti, MenuUrunu, MusteriGirdi, OdemeGirdi, PaketBilgisi, SiparisGirdi, TahsilatSonucu, TeraziEtiketi, UrunTasimaSonucu } from "../../services/adisyonService";
 import { PaketMusteriModal } from "./AdisyonPaket";
 import { OdemeModal, TahsilatTuru } from "./AdisyonOdeme";
 import type { AdisyonKasa } from "./adisyonKasa";
@@ -21,6 +21,8 @@ import { GorselGetir, UrunGorseli } from "../../components/urunResim/UrunGorseli
 /** Sipariş ekranının sunucu uçları: PC'de oturum jetonu (AdisyonService), garson adresinde garson jetonu (D4) */
 export interface SiparisApi {
   menu: (bolgeId: number | null) => Promise<AdisyonMenu>;
+  /** Terazi etiketi önizlemesi (K7) */
+  teraziEtiketi?: (barkod: string) => Promise<TeraziEtiketi>;
   getir: (adisyonId: number) => Promise<AdisyonAyrinti>;
   siparis: (g: SiparisGirdi) => Promise<AdisyonAyrinti & { tekrar: boolean }>;
   kisi: (adisyonId: number, kisi: number) => Promise<AdisyonAyrinti>;
@@ -61,7 +63,7 @@ export interface SiparisApi {
   gorsel?: { onek: string; getir: GorselGetir };
 }
 const PC_API: SiparisApi = {
-  menu: AdisyonService.menu, getir: AdisyonService.getir, siparis: AdisyonService.siparis, kisi: AdisyonService.kisi, servis: AdisyonService.servis,
+  menu: AdisyonService.menu, teraziEtiketi: AdisyonService.teraziEtiketi, getir: AdisyonService.getir, siparis: AdisyonService.siparis, kisi: AdisyonService.kisi, servis: AdisyonService.servis,
   yetkiler: AdisyonService.yetkilerim, masalar: AdisyonService.masalar, ikram: AdisyonService.ikram, iptal: AdisyonService.iptal, adisyonIptal: AdisyonService.adisyonIptal,
   masaAc: AdisyonService.masaAc, masaKapat: AdisyonService.masaKapat, masaTasi: AdisyonService.masaTasi, birlestir: AdisyonService.birlestir, urunTasi: AdisyonService.urunTasi,
   hesap: AdisyonService.hesap, hesapIste: AdisyonService.hesapIste, odemeEkle: AdisyonService.odemeEkle, odemeSil: AdisyonService.odemeSil, kapat: AdisyonService.kapat, urunleOde: AdisyonService.urunleOde,
@@ -194,11 +196,19 @@ export const AdisyonSiparis: React.FC<{
     if (!t || !menu) return;
     const b = menu.urunler.find((u) => u.barkodlar.includes(t) || u.kod.toLocaleLowerCase("tr-TR") === t.toLocaleLowerCase("tr-TR"));
     const hedef = b ?? (urunler.length === 1 ? urunler[0] : null);
-    if (hedef) { urunSec(hedef); setArama(""); }
+    if (hedef) { urunSec(hedef); setArama(""); return; }
+    // Terazi etiketi (docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md K7): kilo / adet ve fiyat etiketten, kalem porsiyonsuz
+    if (/^\d{13}$/.test(t) && api.teraziEtiketi) {
+      api.teraziEtiketi(t).then((e) => {
+        setArama("");
+        sepeteEkle({ stokKartId: e.stokKartId, ad: e.ad, miktar: e.miktar, birim: e.birim, tartili: e.tartili, porsiyonId: null, porsiyonAd: null, secenekIdler: [], secimMetni: "Terazi etiketi", notu: "",
+          birimFiyat: e.birimFiyat, teraziBarkodu: e.barkod });
+      }).catch((e: any) => { if (e?.status !== 404 || !/değil\.$/.test(String(e?.message || ""))) showError(e?.message || "Terazi etiketi okunamadı."); });
+    }
   };
   const miktarDegistir = (anahtar: string, fark: number) => {
     if (sepet.belirsiz) return;
-    setSepet({ ...sepet, istekId: null, kalemler: sepet.kalemler.map((k) => (k.anahtar === anahtar && (!k.tartili || k.porsiyonId) ? { ...k, miktar: Math.min(999, Math.max(1, k.miktar + fark)) } : k)) });
+    setSepet({ ...sepet, istekId: null, kalemler: sepet.kalemler.map((k) => (k.anahtar === anahtar && !k.teraziBarkodu && (!k.tartili || k.porsiyonId) ? { ...k, miktar: Math.min(999, Math.max(1, k.miktar + fark)) } : k)) });
   };
   const sil = (anahtar: string) => { if (!sepet.belirsiz) setSepet({ ...sepet, istekId: null, kalemler: sepet.kalemler.filter((k) => k.anahtar !== anahtar) }); };
   /** Gönderilmemiş tartılı porsiyon kaleminin toplam miktarı (§12 PC7, §18 AP5): adet × porsiyon × porsiyon miktarı, ör. 2 × 1,5 × 250 gr = "750 gr" */
@@ -234,6 +244,7 @@ export const AdisyonSiparis: React.FC<{
       const yeniPaket = paketBilgisi;
       const r = await api.siparis({ istekId, masaId: yeniPaket || paket || (adisyon && adisyon.tur !== 1) ? null : masa.masaId, adisyonId: aktifAdisyonId.current, kisi: aktifAdisyonId.current || paket ? null : kisi, paket: yeniPaket,
         kalemler: s.kalemler.map((k) => ({ stokKartId: k.stokKartId, miktar: k.miktar, porsiyonId: k.porsiyonId, secenekIdler: k.secenekIdler, notu: k.notu || null,
+          ...(k.teraziBarkodu ? { teraziBarkodu: k.teraziBarkodu } : {}),
           ...(k.carpan && k.carpan !== 1 ? { carpan: k.carpan } : {}) })), ...(mutfakYok ? { mutfakYok: true } : {}) });
       const ilkAcilis = !aktifAdisyonId.current;
       aktifAdisyonId.current = r.adisyonId;
@@ -760,7 +771,7 @@ export const AdisyonSiparis: React.FC<{
             )}
             {sepet.kalemler.map((k) => (
               <div key={k.anahtar} className="px-2 py-1 d-flex align-items-center gap-2">
-                {k.tartili && !k.porsiyonId ? <span className="fw-semibold text-nowrap"><IconScale size={14} /> {bekleyenMiktari(k)}</span> : (
+                {k.teraziBarkodu ? <span className="fw-semibold text-nowrap" title="Miktar terazi etiketinden; değiştirmek için satırı silip etiketi yeniden okutun"><IconScale size={14} /> {k.tartili ? bekleyenMiktari(k) : `${k.miktar} adet`}</span> : k.tartili && !k.porsiyonId ? <span className="fw-semibold text-nowrap"><IconScale size={14} /> {bekleyenMiktari(k)}</span> : (
                   <span className="d-flex align-items-center gap-1">
                     <Button size="sm" variant="outline-secondary" className="py-0 px-1" disabled={sepet.belirsiz} aria-label={`${k.ad} azalt`} style={{ minHeight: telefon ? 36 : undefined }} onClick={() => miktarDegistir(k.anahtar, -1)}><IconMinus size={12} /></Button>
                     <span className="fw-bold" style={{ minWidth: 20, textAlign: "center" }}>{k.miktar}</span>

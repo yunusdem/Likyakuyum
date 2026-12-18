@@ -24,7 +24,7 @@ import { triggerSilentPrint } from "../../services/silentPrintService";
 import { ticariFisHtml } from "../../utils/belgeSablon/fisCikti";
 import { AktifKampanya, FiyatListesi, StokKart, TicariOdeme, TicariSatisFisi, TicariSatisListeSatiri, TicariService, eksiStokUyarisiMi, kartSatisFiyati, miktarYaz, para } from "../../services/ticariService";
 import { kampanyaSec } from "../../../Backend/src/services/ticari/ticariHesap";
-import { ticariFisHesapla, kartDahilFiyat, yuvarla2, tartiBirimi, tartiMetniCoz, teraziMiktari, ekBirimSatirFiyati, ekBirimYaz } from "../../../Backend/src/services/ticari/ticariHesap";
+import { ticariFisHesapla, kartDahilFiyat, yuvarla2, tartiBirimi, tartiMetniCoz, teraziMiktari, teraziSatisFiyati, ekBirimSatirFiyati, ekBirimYaz } from "../../../Backend/src/services/ticari/ticariHesap";
 import { MusteriSecimModal, SelectedCustomerResult, CustomerSearchField } from "../vezne/MusteriSecimModal";
 import { DEFAULT_CUSTOMER_NAME, detectScenario, isAnonymousCustomerName } from "../vezne/PerakendeFisiPage";
 import { StokKartSecici } from "./StokKartSecici";
@@ -388,10 +388,12 @@ export const TicariSatisFisiPage: React.FC<TicariSatisFisiPageProps> = ({ isDuze
       return;
     }
     if (k?.terazi) {
-      // Terazi etiketi (TA3): kilo ya da tutar barkoddan
-      const tm = teraziMiktari(k.terazi, k.birim, kartFiyati(k));
+      // Terazi etiketi (TA3): kilo, adet ya da tutar barkoddan; elle terazi fiyatı yazılmışsa o geçer (docs/TERAZI_ENTEGRASYON_YOL_HARITASI.md K6)
+      const kf = kartFiyati(k);
+      const tf = teraziSatisFiyati(k.teraziFiyatTuru, k.teraziFiyati, kf);
+      const tm = teraziMiktari(k.terazi, k.birim, tf);
       if (typeof tm === "string") { showError(`"${k.ad}": ${tm}`); return; }
-      kartiSatiraKoy(k, s.anahtar, tm, true);
+      kartiSatiraKoy(k, s.anahtar, tm, true, tf !== kf ? tf : undefined);
       return;
     }
     if (k) { kartiSatiraKoy(k, s.anahtar, adet, !!m); return; }
