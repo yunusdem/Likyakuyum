@@ -1029,6 +1029,8 @@ export const CompanyDefinitionsPage: React.FC = () => {
           }
           handleChange("DIGER_VERITABANI_ADI", it.kod);
           handleChange("FIS_AKTARMA_HESABI", it.unvan || it.kod);
+          // Alan geçişinde fiş aktarımı (docs/ALAN_FIS_AKTARIM.md FA8): alan seçilince yön işareti de açılır; kullanıcı kaldırabilir
+          handleChange("FISLERI_AKTARILACAK_ALAN", true);
           setLookupModalConfig((prev) => ({ ...prev, show: false }));
         },
       });
@@ -2466,6 +2468,7 @@ export const CompanyDefinitionsPage: React.FC = () => {
                                             onClick={() => {
                                               handleChange("DIGER_VERITABANI_ADI", "");
                                               handleChange("FIS_AKTARMA_HESABI", "");
+                                              handleChange("FISLERI_AKTARILACAK_ALAN", false);
                                             }}
                                             title="Seçimi Temizle"
                                             className="d-flex align-items-center px-1.5 flex-shrink-0"
@@ -2487,6 +2490,17 @@ export const CompanyDefinitionsPage: React.FC = () => {
                                           ⚠️ Aktif çalıştığınız alan seçilemez. Lütfen firmanıza ait farklı bir hedef alan seçiniz.
                                         </div>
                                       )}
+                                      {/* Alan geçişinde fiş aktarımı (docs/ALAN_FIS_AKTARIM.md FA8): yalnız işaretli alandan Fiş Aktarma Alanı'na */}
+                                      <Form.Check
+                                        type="checkbox"
+                                        id="FISLERI_AKTARILACAK_ALAN"
+                                        className="small mt-1"
+                                        label="Fişleri bu alandan aktar"
+                                        title="İşaretliyse bu alandan Fiş Aktarma Alanı'na geçerken (Ctrl+Alt+Z) aktarılmamış fişler oraya aktarılır. Ters yönde aktarım yapılmaz."
+                                        disabled={!formData.DIGER_VERITABANI_ADI}
+                                        checked={Boolean(formData.DIGER_VERITABANI_ADI) && Boolean(formData.FISLERI_AKTARILACAK_ALAN)}
+                                        onChange={(e) => handleChange("FISLERI_AKTARILACAK_ALAN", e.target.checked)}
+                                      />
                                     </>
                                   );
                                 })()}

@@ -5,8 +5,9 @@ import { validate } from "../middlewares/validate.middleware.js";
 import { authenticate } from "../middlewares/auth.middleware.js";
 import { SilmeDuraklama, veritabaniAnahtari } from "../services/servis/silmeDuraklama.js";
 import { authRateLimiter } from "../middlewares/rateLimiter.middleware.js";
-import { loginSchema, refreshTokenSchema, changePasswordSchema, musteriVeritabanlariSchema, lisansYukleSchema, ilkYoneticiSchema, alanDegistirSchema, } from "../schemas/auth.schema.js";
+import { loginSchema, refreshTokenSchema, changePasswordSchema, musteriVeritabanlariSchema, lisansYukleSchema, ilkYoneticiSchema, alanDegistirSchema, alanGecisAktarSchema, } from "../schemas/auth.schema.js";
 import { KurulumController } from "../controllers/kurulum.controller.js";
+import { FisAktarimController } from "../controllers/fisAktarim.controller.js";
 import { ApiError } from "../utils/ApiError.js";
 import { istemciIp } from "../utils/istemci.utils.js";
 const router = Router();
@@ -35,6 +36,8 @@ router.post("/change-password", authenticate, validate(changePasswordSchema), Au
 // Alan değiştirme (sol menünün üstü): aynı müşteri noya bağlı veritabanları arasında şifresiz geçiş, yalnız yetkili kullanıcı
 router.get("/alanlar", authenticate, AuthController.alanlar);
 router.post("/alan-degistir", authenticate, validate(alanDegistirSchema), AuthController.alanDegistir);
+// Alan geçişinde fiş aktarımı (docs/ALAN_FIS_AKTARIM.md §4.7): Ctrl+Alt+Z Fiş Aktarma Alanı'na geçmeden önce çağırır
+router.post("/alan-gecis/aktar", authenticate, validate(alanGecisAktarSchema), FisAktarimController.alanGecisAktar);
 // Alan rozetinden yedek indirme (docs/ALAN_YEDEK_INDIRME.md): yalnız Sistem Yöneticisi, yalnız oturumdaki alanın veritabanı.
 // Her istek o an yedek aldığı için firma başına 10 dakikada 5 istek; indirme bağlantısı IP başına 15 dakikada 30 istek.
 const alanYedekSiniri = rateLimit({

@@ -6,6 +6,7 @@ import { FATURA_NO_BICIMI } from "../utils/faturaNo.utils.js";
 import { logger } from "../utils/logger.js";
 import { EbelgeService } from "./ebelge.service.js";
 import { VARSAYILAN_ON_EK } from "./ebelgePerakende.js";
+import { hedefteSonrakiNumara } from "./fisAktarim/aktarimNumaraEngeli.js";
 import { sirayla, sureli } from "./sarrafF10Belge.js";
 const ICE_SURESI_MS = 10_000;
 const SERI_TURLERI = ["EArsiv", "EFatura", "EGider"];
@@ -35,16 +36,24 @@ export async function seriOnBilgisi(no, ctx, tur) {
     return { no, tur: t, disSon };
 }
 /**
- * Sıranın İÇİNDE çağrılır (`sirayla` tutuluyorken; iç içe `sirayla` kilitlenir). Numara artık hiçbir fişte değilken
- * `seriBoslugunuKapat`. `on` başka bir numara içinse (sıra beklenirken kaydı) seri aynıysa türü ve ICE son numarası kullanılır.
+ * Sıranın İÇİNDE çağrılır (`sirayla` tutuluyorken; iç içe `sirayla` kilitlenir). Numara artık hiçbir fişte değilken: aktarım engeli,
+ * sonra `seriBoslugunuKapat`. `on` başka bir numara içinse (sıra beklenirken kaydı) seri aynıysa türü ve ICE son numarası kullanılır.
  */
-export async function seriBosluguKapatIcinde(no, on, ctx, _silinen) {
+export async function seriBosluguKapatIcinde(no, on, ctx, silinen) {
     const ayniSeri = on.no.slice(0, 7) === no.slice(0, 7);
     const bilgi = ayniSeri ? on : await seriOnBilgisi(no, ctx);
     if (!bilgi.tur)
         return { durum: "YOK", no, kayanlar: [] };
+    // Alan geçişi aktarımı (docs/ALAN_FIS_AKTARIM.md): bu alan fişlerini başka alana aktarıyorsa ve orada serinin bu ya da sonraki numarası varsa kaydırılmaz
+    const engel = ctx?.dbServer && ctx?.dbName
+        ? await hedefteSonrakiNumara({ firmaId: ctx.firmaId, dbServer: ctx.dbServer, dbName: ctx.dbName }, no).catch((e) => `denetlenemedi: ${e?.message || e}`)
+        : null;
+    if (engel) {
+        logger.info(`[Numara bırak] ${no} kaydırılmadı: ${engel}.`);
+        return { durum: "AKTARILMIS_FIS", no, kayanlar: [] };
+    }
     try {
-        const k = await seriBoslugunuKapat(no, bilgi.disSon, ctx);
+        const k = await seriBoslugunuKapat(no, bilgi.disSon, ctx, silinen);
         logger.info(`[Numara bırak] ${no}: ${k.sonuc}, GİB son sıra ${k.gibSon}`
             + (k.kayanlar.length ? `, kayanlar: ${k.kayanlar.map((x) => `${x.tur}#${x.id} ${x.eski}→${x.yeni}`).join(", ")}` : ""));
         return { durum: k.sonuc, no, kayanlar: k.kayanlar };
@@ -67,6 +76,8 @@ export function numaraMesaji(s) {
             return `${no} numarası ya da serinin daha büyük bir numarası GİB'e gönderildiği için numaralar kaydırılmadı; seride boşluk kalır.`;
         case "NUMARA_KULLANIMDA":
             return `${no} numarası başka bir fişte de kayıtlı; numaralar kaydırılmadı.`;
+        case "AKTARILMIS_FIS":
+            return `${no}: fiş ya da sonraki fişlerden biri Fiş Aktarma Alanı ile ortak numaralı; numaralar kaydırılmadı, seride boşluk kalır.`;
         case "GONDERILMIS_FIS":
             return `${no}: sonraki fişlerden biri GİB'e gönderilmiş ya da gönderiliyor; numaralar kaydırılmadı, seride boşluk kalır.`;
         case "HATA":
@@ -114,7 +125,7 @@ const FIS = {
 };
 /**
  * İptal edilmiş fişin numarasını bırakır (NB1, NB2). Fiş iptal olarak durur; numarası boşalır, serinin sonraki gitmemiş fişleri birer geri
- * kayar. Kaydırma olmazsa (GİB sırası, gönderilmiş sonraki fiş…) numara fişe geri yazılır. Hata fırlatmaz: iptal zaten yapılmıştır.
+ * kayar. Kaydırma olmazsa (GİB sırası, gönderilmiş sonraki fiş, aktarım…) numara fişe geri yazılır. Hata fırlatmaz: iptal zaten yapılmıştır.
  * Numara önce sıraya girmeden (seri + ICE son numarası için), sonra sırada yeniden okunur (beklerken Shift+F2 kaydırmış olabilir).
  */
 export async function iptalFisininNumarasiniBirak(tur, fisId, ctx) {

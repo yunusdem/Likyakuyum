@@ -5,6 +5,7 @@ import { AlanBilgisi, AlanListesi, AlanYedekBilgisi, AuthService } from "../../s
 import { getEffectiveApiUrl } from "../../services/apiClient";
 import { alanKodu } from "../../../Backend/src/utils/alanKodu";
 import { alanKisayoluMu, kisayolDisiMi, siradakiAlan } from "../../utils/alanKisayolu";
+import { AlanGecisPenceresi, GECIS_BILGI_ANAHTARI } from "./AlanGecisPenceresi";
 
 /**
  * Alan değiştirme ve bulunulan alanın gösterimi. Alan = müşteri noya bağlı veritabanlarından biri (R2026_dvz, A2026_dvz);
@@ -286,15 +287,29 @@ export const AlanDegistirDugmesi: React.FC<{ yerlesim?: "kenar" | "ust" }> = ({ 
  * Alan değiştirme kısayolu (AL1, AL3; 05.12.2026 AY5–AY6): uygulama kökünde bir kez çizilir. Ctrl+Alt+Z SORMADAN sıradaki alana
  * geçer (iki alanda öteki alan; daha çoğunda listede sonraki, sonuncudan sonra baştaki) ve uygulama yeni alanda baştan açılır.
  * Yetkisiz ya da tek alanlı kullanıcıda, oturum yokken ve ERP dışı sayfalarda bir şey yapmaz. Liste ilk basışta sorulur
- * (oturum başına bir kez). Geçiş sürerken ekranın üstünde kısa bir bildirim görünür; hata olursa birkaç saniye kalır.
+ * (oturum başına bir kez). Liste alınamazsa ekranın üstünde birkaç saniye hata görünür.
+ * 17.12.2026 (docs/ALAN_FIS_AKTARIM.md Faz 2): geçiş bekleme penceresiyle yapılır (AlanGecisPenceresi). Seçilen alan bu alanın Fiş
+ * Aktarma Alanı ise önce aktarılmamış fişler aktarılır, kullanıcı bu sırada bekler; sonra geçilir. Yeni alanda aktarılan fiş sayısı
+ * birkaç saniye görünür.
  */
 export const AlanKisayolu: React.FC = () => {
-  const [bildirim, setBildirim] = useState<{ hata: boolean; metin: string } | null>(null);
+  // bilgi: geçişten sonra yeni alanda aktarılan fiş sayısı (birkaç saniye görünür)
+  const [bildirim, setBildirim] = useState<{ hata: boolean; metin: string; bilgi?: boolean } | null>(() => {
+    try {
+      const bilgi = sessionStorage.getItem(GECIS_BILGI_ANAHTARI);
+      if (!bilgi) return null;
+      sessionStorage.removeItem(GECIS_BILGI_ANAHTARI);
+      return { hata: false, metin: bilgi, bilgi: true };
+    } catch {
+      return null;
+    }
+  });
+  const [gecis, setGecis] = useState<AlanBilgisi | null>(null);
   const gecisRef = useRef(false);
 
   useEffect(() => {
-    if (!bildirim?.hata) return;
-    const t = window.setTimeout(() => setBildirim(null), 6000);
+    if (!bildirim || (!bildirim.hata && !bildirim.bilgi)) return;
+    const t = window.setTimeout(() => setBildirim(null), bildirim.bilgi ? 5000 : 6000);
     return () => window.clearTimeout(t);
   }, [bildirim]);
 
@@ -314,9 +329,9 @@ export const AlanKisayolu: React.FC = () => {
             gecisRef.current = false;
             return;
           }
-          setBildirim({ hata: false, metin: `${hedef.alanKodu} alanına geçiliyor…` });
-          await AuthService.alanDegistir(hedef.firmaId);
-          window.location.assign("/dashboard");
+          // Bekleme penceresi fiş aktarımını yapar (yön varsa), sonra geçer; vazgeçilirse bu alanda kalınır
+          setBildirim(null);
+          setGecis(hedef);
         })
         .catch((err: any) => {
           gecisRef.current = false;
@@ -328,14 +343,25 @@ export const AlanKisayolu: React.FC = () => {
     return () => window.removeEventListener("keydown", dinle, true);
   }, []);
 
-  if (!bildirim) return null;
+  const pencere = gecis ? (
+    <AlanGecisPenceresi
+      hedef={gecis}
+      onVazgec={() => {
+        setGecis(null);
+        gecisRef.current = false;
+      }}
+    />
+  ) : null;
+  if (!bildirim) return pencere;
+  const kalici = bildirim.hata || !!bildirim.bilgi;
   return (
     <>
       <style>{STIL}</style>
+      {pencere}
       <div className={`alan-gecis-bildirim${bildirim.hata ? " hata" : ""}`} role={bildirim.hata ? "alert" : "status"} aria-live="polite">
-        {bildirim.hata ? <IconArrowsExchange size={18} /> : <Spinner animation="border" size="sm" />}
+        {kalici ? <IconArrowsExchange size={18} /> : <Spinner animation="border" size="sm" />}
         <span>{bildirim.metin}</span>
-        {bildirim.hata && (
+        {kalici && (
           <button type="button" aria-label="Kapat" onClick={() => setBildirim(null)}>
             ×
           </button>

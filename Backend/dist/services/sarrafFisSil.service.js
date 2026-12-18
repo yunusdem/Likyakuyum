@@ -9,6 +9,7 @@ import { FATURA_NO_BICIMI } from "../utils/faturaNo.utils.js";
 import { logger } from "../utils/logger.js";
 import { EbelgeService } from "./ebelge.service.js";
 import { VARSAYILAN_ON_EK } from "./ebelgePerakende.js";
+import { hedefteSonrakiNumara } from "./fisAktarim/aktarimNumaraEngeli.js";
 import { fisKilidiyle } from "./kuyumFisIptal.service.js";
 import { sirayla, sureli } from "./sarrafF10Belge.js";
 const ICE_SURESI_MS = 10_000;
@@ -37,6 +38,8 @@ export function silmeMesaji(s, hata) {
             return `${bas} ${s.belgeNo} numarası ya da serinin daha büyük bir numarası GİB'e gönderildiği için numaralar kaydırılmadı; seride boşluk kalır.`;
         case "NUMARA_KULLANIMDA":
             return `${bas} ${s.belgeNo} numarası başka bir fişte de kayıtlı; numaralar kaydırılmadı.`;
+        case "AKTARILMIS_FIS":
+            return `${bas} Fiş ya da sonraki fişlerden biri Fiş Aktarma Alanı ile ortak numaralı (aktarılmış / aktarımla gelmiş); numaralar kaydırılmadı, seride boşluk kalır.`;
         case "GONDERILMIS_FIS":
             return `${bas} Sonraki fişlerden biri GİB'e gönderilmiş ya da gönderiliyor; numaralar kaydırılmadı, seride boşluk kalır.`;
         case "HATA":
@@ -89,9 +92,17 @@ export class SarrafFisSilService {
                 await yanKayitlariTemizle(pool, fisId);
                 const sonuc = { belgeNo, iptalFisiydi, ...iade, numara: { durum: "YOK", kayanlar: [] }, mesaj: "" };
                 let hata;
-                if (!gibeGonderilmisti && gibNo && tur) {
+                // Alan geçişi aktarımı: bu alan fişlerini başka alana aktarıyorsa ve orada serinin bu ya da sonraki numarası varsa kaydırılmaz
+                const aktarimEngeli = !gibeGonderilmisti && gibNo && tur && ctx?.dbServer && ctx?.dbName
+                    ? await hedefteSonrakiNumara({ firmaId: ctx.firmaId, dbServer: ctx.dbServer, dbName: ctx.dbName }, gibNo).catch((e) => `denetlenemedi: ${e?.message || e}`)
+                    : null;
+                if (aktarimEngeli) {
+                    sonuc.numara = { durum: "AKTARILMIS_FIS", kayanlar: [] };
+                    logger.info(`[Sarraf sil] Fiş #${fisId} (${gibNo}) silindi; numara kaydırılmadı: ${aktarimEngeli}.`);
+                }
+                else if (!gibeGonderilmisti && gibNo && tur) {
                     try {
-                        const k = await seriBoslugunuKapat(gibNo, disSon, ctx);
+                        const k = await seriBoslugunuKapat(gibNo, disSon, ctx, { tur: "S", id: fisId });
                         sonuc.numara = { durum: k.sonuc, kayanlar: k.kayanlar };
                         logger.info(`[Sarraf sil] Fiş #${fisId} (${gibNo}) silindi; numara: ${k.sonuc}, GİB son sıra ${k.gibSon}`
                             + (k.kayanlar.length ? `, kayanlar: ${k.kayanlar.map((x) => `${x.tur}#${x.id} ${x.eski}→${x.yeni}`).join(", ")}` : ""));

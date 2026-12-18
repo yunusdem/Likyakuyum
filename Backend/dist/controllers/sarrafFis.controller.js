@@ -154,7 +154,8 @@ export const SarrafFisController = {
                 return res.status(400).json({ success: false, message: "Geçersiz ID" });
             await kayitErisimi(req, "sarraf", id, { isDelete: true });
             // Fiş silinmez, iptal edilir (docs/EBELGE_IPTAL_YOL_HARITASI.md K8, K11): gönderilmiş e-Arşiv'in iptali GİB'e bildirilir
-            const sonuc = await KuyumFisIptalService.iptalEt("sarraf", id, dbContext, kullaniciId);
+            // firmaId: gitmemiş fişin numarası bırakılırken Fiş Aktarma Alanı denetimi (docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md NB1)
+            const sonuc = await KuyumFisIptalService.iptalEt("sarraf", id, { ...dbContext, firmaId: req.user?.firmaId }, kullaniciId);
             // iade bekleyen POS çekimi varsa ekran uyarır (POS K14); ebelgeIptal.mesaj ekranda gösterilir
             res.json({ success: true, data: sonuc, message: sonuc.ebelgeIptal.mesaj });
         }
@@ -188,7 +189,7 @@ export const SarrafFisController = {
             if (!id)
                 return res.status(400).json({ success: false, message: "Geçersiz ID" });
             await kayitErisimi(req, "sarraf", id, { isDelete: true });
-            const sonuc = await SarrafFisSilService.sil(id, dbContext, kullaniciId);
+            const sonuc = await SarrafFisSilService.sil(id, { ...dbContext, firmaId: req.user?.firmaId }, kullaniciId);
             notifyVezneBakiyeDegisti({ type: "sarraf", id });
             res.json({ success: true, data: sonuc, message: sonuc.mesaj });
         }

@@ -10,6 +10,7 @@ import { getDbPool } from "../config/mssql.config.js";
 import { getAdminPool, adminYapilandirildiMi } from "../config/adminDb.config.js";
 import sql from "mssql";
 import { EbelgeGorselService, ebelgeGorselTuru } from "../services/belge/ebelgeGorsel.service.js";
+import { isaretDenetle } from "../services/fisAktarim/fisAktarimYon.js";
 
 export class CompanyController {
   /**
@@ -186,6 +187,16 @@ export class CompanyController {
       if (String(req.body.BELGE_DIZINI ?? "").trim() !== eski) {
         throw ApiError.badRequest("Belge Dizini yalnızca klasör adı olabilir (örn. Merkez). Sürücü, \\ / : ve .. kullanılamaz; boş bırakılabilir.");
       }
+    }
+
+    // Alan geçişinde fiş aktarımı (docs/ALAN_FIS_AKTARIM.md FA8): "Fişleri bu alandan aktar" tek yönlüdür; Fiş Aktarma Alanı da bu
+    // alana aktarıyorsa (karşılıklı işaret) kayıt reddedilir. Gönderilmeyen alan kayıtlı değeriyle denetlenir.
+    if (req.body && ("FISLERI_AKTARILACAK_ALAN" in req.body || "DIGER_VERITABANI_ADI" in req.body) && dbContext.dbName) {
+      const mevcut = await CompanySqlRepository.getDefinitions(dbContext).catch(() => null);
+      const isaret = "FISLERI_AKTARILACAK_ALAN" in req.body ? !!req.body.FISLERI_AKTARILACAK_ALAN : !!mevcut?.FISLERI_AKTARILACAK_ALAN;
+      const diger = String(("DIGER_VERITABANI_ADI" in req.body ? req.body.DIGER_VERITABANI_ADI : mevcut?.DIGER_VERITABANI_ADI) ?? "");
+      const hata = await isaretDenetle({ firmaId: req.user?.firmaId, dbServer: String(dbContext.dbServer || ""), dbName: dbContext.dbName }, isaret, diger);
+      if (hata) throw ApiError.badRequest(hata);
     }
 
     const updated = await CompanySqlRepository.updateDefinitions(req.body, dbContext);

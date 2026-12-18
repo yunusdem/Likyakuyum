@@ -16,6 +16,14 @@ export const alanDegistirSchema = z.object({
         firmaId: z.coerce.number().int().positive("Lütfen geçilecek alanı seçiniz"),
     }),
 });
+/** Alan geçişinde fiş aktarımı (docs/ALAN_FIS_AKTARIM.md §4.7) */
+export const alanGecisAktarSchema = z.object({
+    body: z.object({
+        hedefFirmaId: z.coerce.number().int().positive().optional(),
+        baslangic: z.string().max(40).optional(),
+        zorla: z.boolean().optional(),
+    }),
+});
 export const lisansYukleSchema = z.object({
     // Kod açık modül listesini taşır (ERP ~6000 karakter, katalog büyüdükçe artar); 8000 sınırı internetsiz müşteriyi kilitliyordu.
     // Kısa olan aktivasyon anahtarı da buradan gelir (tiresiz 18 karakter, docs/BULUT_VE_EXE_LISANS_YOL_HARITASI.md 16)

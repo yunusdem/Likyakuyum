@@ -135,7 +135,8 @@ export const PerakendeController = {
       // bildirilir; gönderilmemiş e-Arşiv gönderilip hemen iptal edilir
       const user = req.user as any;
       const kullaniciId = Number(user?.userId || user?.id) || 0;
-      const sonuc = await KuyumFisIptalService.iptalEt("perakende", id, dbContext, kullaniciId);
+      // firmaId: gitmemiş fişin numarası bırakılırken Fiş Aktarma Alanı denetimi (docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md NB2)
+      const sonuc = await KuyumFisIptalService.iptalEt("perakende", id, { ...dbContext, firmaId: user?.firmaId } as typeof dbContext, kullaniciId);
       res.json({ success: true, message: sonuc.ebelgeIptal.mesaj, data: sonuc });
     } catch (err: any) {
       logger.error("PerakendeController.deleteInvoice error", { error: err.message });

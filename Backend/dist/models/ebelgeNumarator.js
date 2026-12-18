@@ -284,6 +284,16 @@ const SERI_BOSLUGU_KAPAT = `
   IF @SONUC = 'KAYDIRILDI' AND @FATURA = 1
     EXEC sp_executesql N'IF EXISTS (SELECT 1 FROM dbo.TODVZ_FATURA WHERE RTRIM(FATURA_NO) = @no) SET @r = ''NUMARA_KULLANIMDA''',
       N'@no VARCHAR(16), @r VARCHAR(30) OUTPUT', @no = @NO, @r = @SONUC OUTPUT;
+  -- Alan geçişinde fiş aktarımı (docs/ALAN_FIS_AKTARIM.md §4.12): silinen fiş başka alana aktarılmışsa (numarası orada duruyor) ya da
+  -- başka alandan aktarılmış bir kopyaysa (aslı numarasıyla kaynak alanda duruyor) numara kaydırılmaz
+  IF @SONUC = 'KAYDIRILDI' AND @SILINEN_ID > 0 AND OBJECT_ID('dbo.LKY_FIS_AKTARIM','U') IS NOT NULL
+    EXEC sp_executesql N'IF EXISTS (SELECT 1 FROM dbo.LKY_FIS_AKTARIM WHERE KAYNAK_ID = @i AND (DURUM IN (0, 1) OR HEDEF_ID IS NOT NULL)
+        AND TUR IN (CASE @t WHEN ''S'' THEN ''SARRAF'' ELSE ''FATURA'' END, CASE @t WHEN ''S'' THEN ''SARRAF'' ELSE ''TICARI'' END))
+      SET @r = ''AKTARILMIS_FIS''', N'@i INT, @t CHAR(1), @r VARCHAR(30) OUTPUT', @i = @SILINEN_ID, @t = @SILINEN_TUR, @r = @SONUC OUTPUT;
+  IF @SONUC = 'KAYDIRILDI' AND @SILINEN_ID > 0 AND OBJECT_ID('dbo.LKY_FIS_AKTARIM_GELEN','U') IS NOT NULL
+    EXEC sp_executesql N'IF EXISTS (SELECT 1 FROM dbo.LKY_FIS_AKTARIM_GELEN WHERE HEDEF_ID = @i
+        AND TUR IN (CASE @t WHEN ''S'' THEN ''SARRAF'' ELSE ''FATURA'' END, CASE @t WHEN ''S'' THEN ''SARRAF'' ELSE ''TICARI'' END))
+      SET @r = ''AKTARILMIS_FIS''', N'@i INT, @t CHAR(1), @r VARCHAR(30) OUTPUT', @i = @SILINEN_ID, @t = @SILINEN_TUR, @r = @SONUC OUTPUT;
 
   -- Kayacak fişler: aynı seride, silinen numaradan büyük, ilk hanesi 0 olan (F1'in Fiş Dizayn Tipi numarası değil) GİB numaraları
   -- Metin kolonları firma veritabanının harf düzeninde (canlıda tempdb SQL_Latin1: karşılaştırmada "collation conflict" olmasın)
@@ -300,8 +310,18 @@ const SERI_BOSLUGU_KAPAT = `
         SELECT ''F'', FATURA_ID, RTRIM(FATURA_NO) FROM dbo.TODVZ_FATURA WITH (UPDLOCK)
         WHERE LEN(FATURA_NO) = 16 AND LEFT(FATURA_NO, 7) = @o AND SUBSTRING(FATURA_NO, 8, 1) = ''0''
           AND TRY_CAST(RIGHT(RTRIM(FATURA_NO), 9) AS INT) > @n', N'@o VARCHAR(7), @n INT', @o = @ONEK, @n = @N;
+    -- Kayacak fişlerden biri başka alana aktarılmış ya da başka alandan aktarılmış bir kopyaysa kaydırılmaz: iki alandaki numarası ayrışırdı
+    IF OBJECT_ID('dbo.LKY_FIS_AKTARIM','U') IS NOT NULL
+      EXEC sp_executesql N'IF EXISTS (SELECT 1 FROM #KAYAN K JOIN dbo.LKY_FIS_AKTARIM L ON L.KAYNAK_ID = K.ID
+          AND L.TUR IN (CASE K.TUR WHEN ''S'' THEN ''SARRAF'' ELSE ''FATURA'' END, CASE K.TUR WHEN ''S'' THEN ''SARRAF'' ELSE ''TICARI'' END)
+          WHERE L.DURUM IN (0, 1) OR L.HEDEF_ID IS NOT NULL)
+        SET @r = ''AKTARILMIS_FIS''', N'@r VARCHAR(30) OUTPUT', @r = @SONUC OUTPUT;
+    IF @SONUC = 'KAYDIRILDI' AND OBJECT_ID('dbo.LKY_FIS_AKTARIM_GELEN','U') IS NOT NULL
+      EXEC sp_executesql N'IF EXISTS (SELECT 1 FROM #KAYAN K JOIN dbo.LKY_FIS_AKTARIM_GELEN G ON G.HEDEF_ID = K.ID
+          AND G.TUR IN (CASE K.TUR WHEN ''S'' THEN ''SARRAF'' ELSE ''FATURA'' END, CASE K.TUR WHEN ''S'' THEN ''SARRAF'' ELSE ''TICARI'' END))
+        SET @r = ''AKTARILMIS_FIS''', N'@r VARCHAR(30) OUTPUT', @r = @SONUC OUTPUT;
     -- Kayacak fişlerden biri gönderilmiş ya da gönderiliyor görünüyorsa (numarası gönderimde değişmiş olabilir) kaydırılmaz
-    IF @GIDEN = 1
+    IF @GIDEN = 1 AND @SONUC = 'KAYDIRILDI'
       EXEC sp_executesql N'IF EXISTS (SELECT 1 FROM #KAYAN K JOIN dbo.TODVZ_EBELGE_GIDEN G
           ON G.KAYNAK_FIS_ID LIKE CASE K.TUR WHEN ''S'' THEN ''0:'' ELSE ''98:'' END + CAST(K.ID AS VARCHAR(12)) + '':%''
         WHERE G.GONDERIM_DURUMU IN (''GONDERILDI'',''KUYRUKTA'',''GONDERILIYOR'',''BELIRSIZ'',''ONAYLANIYOR'',''IPTAL_EDILIYOR'',''IPTAL_BELIRSIZ'',''IPTAL''))
@@ -342,7 +362,7 @@ const SERI_BOSLUGU_KAPAT = `
   SELECT @SONUC SONUC, @G GIB_SON;
   SELECT TUR, ID, ESKI, YENI FROM #KAYAN WHERE YENI IS NOT NULL ORDER BY ESKI, TUR, ID;
   DROP TABLE #KAYAN;`;
-export async function seriBoslugunuKapat(no, disSon, ctx) {
+export async function seriBoslugunuKapat(no, disSon, ctx, silinen) {
     const temiz = String(no || "").trim().toUpperCase();
     if (!FATURA_NO_BICIMI.test(temiz) || temiz[7] !== "0")
         throw new Error(`GİB numarası değil: ${no}`);
@@ -354,6 +374,8 @@ export async function seriBoslugunuKapat(no, disSon, ctx) {
         // Yılı yazılmamış ön ek ("EAR") bu yılın sayacıdır
         .input("SERI", sql.VarChar(7), Number(temiz.slice(3, 7)) === buYil() ? temiz.slice(0, 3) : temiz.slice(0, 7))
         .input("DISSON", sql.Int, Math.max(0, Math.trunc(disSon) || 0))
+        .input("SILINEN_ID", sql.Int, silinen?.id ?? 0)
+        .input("SILINEN_TUR", sql.Char(1), silinen?.tur ?? "S")
         .input("TUR_EFATURA", sql.Int, EBELGE_NUMARATOR_TURU.EFatura)
         .input("TUR_EARSIV", sql.Int, EBELGE_NUMARATOR_TURU.EArsiv)
         .input("TUR_EGIDER", sql.Int, EBELGE_NUMARATOR_TURU.EGider)

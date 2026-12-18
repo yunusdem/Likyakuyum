@@ -264,7 +264,7 @@ export const TicariController = {
     const vd = await DonemKilidi.fisVardiyasi(baglam(req), kimlik(req));
     DonemKilidi.vardiyaDenetle(vd, yonetici, "silme");
     // Gitmemiş fişin GİB numarası seriye bırakılır, sonraki gitmemiş fişler kayar (docs/NUMARA_BOSLUGU_VE_ASKIDAKI_BELGE.md NB2)
-    const { numara } = await silerekNumarayiBirak(kimlik(req), () => TicariSatisSqlRepository.sil(kimlik(req), baglam(req)), baglam(req));
+    const { numara } = await silerekNumarayiBirak(kimlik(req), () => TicariSatisSqlRepository.sil(kimlik(req), baglam(req)), { ...baglam(req), firmaId: req.user?.firmaId });
     if (vd.kapali) await DonemKilidi.vardiyaDuzeltmesiYaz(baglam(req), { vezneId: vd.vezneId, eskiNakit: vd.nakit, yeniNakit: 0, aciklama: `${vd.no} silindi`, kullaniciId: kullanici(req) });
     return { mesaj: ["Fiş silindi.", numaraMesaji(numara)].filter(Boolean).join(" "), numara };
   }),

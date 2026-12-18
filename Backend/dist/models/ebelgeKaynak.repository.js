@@ -8,6 +8,7 @@ import { PerakendeSqlRepository } from "./perakendeSql.repository.js";
 import { PosEntegrasyonSqlRepository } from "./posEntegrasyonSql.repository.js";
 import { gibeGonderildiMi } from "./ebelgeGonderimKilidi.js";
 import { arbitrajDovizDetay, arbitrajTablosuVar, dovizBelgeKaynagiSql } from "./arbitrajEbelge.js";
+import { aktarildigiAlan, aktarilmamisSql, aktarimTablosuVar } from "../services/fisAktarim/aktarilmisBelge.js";
 /** Perakende fişi (TODVZ_FATURA) — docs/PERAKENDE_EBELGE_YOL_HARITASI.md P11 */
 export const perakendeMi = (k) => k.evrakTuru === PERAKENDE_EVRAK_TURU;
 /** Sarraf fişi (TODVZ_SARRAF_FISI); eski anahtarlarla uyum için evrakTuru 0 kalır (e-Banka mutabakatı da 0 kullanır) */
@@ -122,6 +123,8 @@ const GIB_GIDEN_DURUMLARI = "'GONDERILDI','KUYRUKTA','GONDERILIYOR','BELIRSIZ','
  */
 const listedeKalirSql = (istatistikKolonu) => `(NOT ${gayriResmiSql(istatistikKolonu)}
           OR G.GONDERIM_DURUMU IN (${GIB_GIDEN_DURUMLARI}) OR ISNULL(R.DURUM,'GONDERILMEDI') NOT IN ('GONDERILMEDI','HATA','${ESKI_DONEM}'))`;
+/** Belge bu alandan GİB'e ulaşmış mı (listedeKalirSql'in ikinci yarısı; G / R listenin kayıtları): başka alana aktarılmış fiş (FA3) */
+const gibeUlasmisSql = `(G.GONDERIM_DURUMU IN (${GIB_GIDEN_DURUMLARI}) OR ISNULL(R.DURUM,'GONDERILMEDI') NOT IN ('GONDERILMEDI','HATA','${ESKI_DONEM}'))`;
 /**
  * Gönderilmiş belgenin türü giden kaydından (B2): EFatura / EArsiv / EIrsaliye / EGiderPusulasi / EDoviz. Reddedilen (HATA) gönderim
  * türü belirlemez; yeniden gönderimde tür değişebilir. Giden kaydı yoksa NULL (fişe kaydedilmiş tür kullanılır). G: listedeki giden kaydı.
@@ -178,6 +181,9 @@ export class EbelgeKaynakRepository {
     }
     static async list(f, ctx) {
         const pool = await this.pool(ctx);
+        // Başka alana aktarılmış fiş (docs/ALAN_FIS_AKTARIM.md FA3): e-Belgesi aktarıldığı alandan gider; buradan GİB'e ulaşmamışsa gelmez
+        const akt = await aktarimTablosuVar(pool);
+        const aktarilmamis = (tur, id) => (akt ? ` AND ${aktarilmamisSql(tur, id, gibeUlasmisSql)}` : "");
         // "Tümü"de yalnız firmanın lisansındaki fiş grupları (gruplar verilmezse hepsi)
         const grup = (g) => !f.gruplar || f.gruplar.includes(g);
         // Durum süzgeci (K1): Hazır ve Gönderilmedi SQL'de birlikte "bekleyen" sınıfıyla gelir, ayrımı kaynakSecim'den sonra yapılır.
@@ -244,7 +250,7 @@ export class EbelgeKaynakRepository {
         AND (@ilk IS NULL OR D.TARIH>=@ilk) AND (@son IS NULL OR D.TARIH<DATEADD(day,1,@son))
         AND (D.BELGE_NO LIKE @arama OR D.UNVAN LIKE @arama)
         -- Gayri resmi döviz fişi gelmez (docs/KAYNAK_GAYRI_RESMI.md G2, G3); istatistik görünümde değil, fişin kendisinde
-        AND ${listedeKalirSql('(SELECT GRF.ISTATISTIK_ID FROM dbo.TODVZ_FIS GRF WHERE GRF.FIS_ID=D.BELGE_ID)')};
+        AND ${listedeKalirSql('(SELECT GRF.ISTATISTIK_ID FROM dbo.TODVZ_FIS GRF WHERE GRF.FIS_ID=D.BELGE_ID)')}${aktarilmamis('DOVIZ', 'D.BELGE_ID')};
 
       -- Sarraf fişleri doğrudan tablodan (eski görünüm yalnız "e-Fatura" seçili ve e-belge başlangıç tarihi tanımlı
       -- fişleri veriyordu, numara olarak da fişin iç numarasını). Fiş, belge türü ve numara biçimi ne olursa olsun
@@ -289,7 +295,7 @@ export class EbelgeKaynakRepository {
         AND (@tur IS NULL OR S.kaynakTuru=@tur)
         AND (@ilk IS NULL OR S.TARIH>=@ilk) AND (@son IS NULL OR S.TARIH<DATEADD(day,1,@son))
         AND (S.FIS_NO LIKE @arama OR S.IRSALIYE_NO LIKE @arama OR S.UNVAN LIKE @arama OR R.BELGE_NO LIKE @arama)
-        AND ${listedeKalirSql('S.ISTATISTIK_ID')}; -- gayri resmi sarraf fişi gelmez (G2, G3)
+        AND ${listedeKalirSql('S.ISTATISTIK_ID')}${aktarilmamis('SARRAF', 'S.SARRAF_FISI_ID')}; -- gayri resmi sarraf fişi gelmez (G2, G3)
 
       -- Perakende fişleri (docs/PERAKENDE_EBELGE_YOL_HARITASI.md): evrakTuru 98, belgeTuru = fiş tipi (0 alış, 1 satış, 2 iade).
       -- Durum yalnız bizim kayıtlarımızdan (giden kutusu / kaynak kaydı) gelir; eskiDurum 0 sayılır.
@@ -328,7 +334,7 @@ export class EbelgeKaynakRepository {
         AND (@tur IS NULL OR F.FATURA_TIPI=@tur)
         AND (@ilk IS NULL OR F.TARIH>=@ilk) AND (@son IS NULL OR F.TARIH<DATEADD(day,1,@son))
         AND (F.FATURA_NO LIKE @arama OR F.ALICI_UNVAN LIKE @arama)
-        AND ${listedeKalirSql('F.ISTATISTIK_ID')}; -- gayri resmi perakende / ticari fişi gelmez (G2, G3)
+        AND ${listedeKalirSql('F.ISTATISTIK_ID')}${aktarilmamis('FATURA', 'F.FATURA_ID')}; -- gayri resmi perakende / ticari fişi gelmez (G2, G3)
       -- Durum sınıfları (docs/KAYNAK_ALTIN_SIFRELER_YOL_HARITASI.md K1; kaynakGorunenDurum ile aynı): ESKI_DONEM; IPTAL = iptal
       -- durumları ya da iptal edilmiş fiş; GONDERILDI; BEKLEYEN = gönderilmemiş öteki her şey (Hazır + Gönderilmedi; ayrımı uygulamada).
       -- Sayfalama yok: süzgece uyan satırların en çok @sinir kadarı döner (K2), toplam her zaman tam sayıdır.
@@ -517,6 +523,7 @@ export class EbelgeKaynakRepository {
      * gönderimi zaten öteki kilitlerle durur. GİB'e ulaşma: fişin kaynak / giden kayıtları (gibeGonderildiMi) ya da satırın belge numarası.
      */
     static async gayriResmiEngeli(k, ctx) {
+        await this.aktarilmisEngeli(k, ctx);
         const fis = dovizMi(k) ? ["TODVZ_FIS", "FIS_ID"] : sarrafMi(k) ? ["TODVZ_SARRAF_FISI", "SARRAF_FISI_ID"] : perakendeMi(k) ? ["TODVZ_FATURA", "FATURA_ID"] : null;
         if (!fis)
             return;
@@ -533,7 +540,21 @@ export class EbelgeKaynakRepository {
             return;
         throw ApiError.badRequest(GAYRI_RESMI_ENGELI);
     }
+    /**
+     * Başka alana aktarılmış fiş (docs/ALAN_FIS_AKTARIM.md FA3; liste süzgecinin sunucu karşılığı): e-Belgesi aktarıldığı alandan gider.
+     * Belgesi bu alandan GİB'e daha önce ulaşmışsa engel yok (durumu ve iptali buradan izlenir). gayriResmiEngeli'nden çağrılır.
+     */
+    static async aktarilmisEngeli(k, ctx) {
+        const pool = await getDbPool(ctx?.dbServer, ctx?.dbName);
+        const a = await aktarildigiAlan(pool, k.evrakTuru, k.belgeId);
+        if (!a || (await gibeGonderildiMi(pool, k.evrakTuru, k.belgeId)))
+            return;
+        throw ApiError.badRequest(a.suruyor
+            ? `Fiş şu an ${a.hedefDb} alanına aktarılıyor; e-Belgesi o alandan gönderilir.`
+            : `Fiş ${a.hedefDb} alanına aktarıldı; e-Belgesi o alandan gönderilir.`);
+    }
     static async reserve(k, belgeNo, ctx) {
+        await this.aktarilmisEngeli(k, ctx); // her gönderim buradan geçer (FA3)
         const pool = await this.pool(ctx);
         try {
             const r = await pool.request().input("key", sql.VarChar(80), kaynakAnahtar(k)).input("no", sql.VarChar(40), belgeNo).query(`

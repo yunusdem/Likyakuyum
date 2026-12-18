@@ -424,7 +424,7 @@ export class SarrafFisService {
     return {
       mesaj: String(d.mesaj || res?.message || "Fiş silindi."),
       kayanAdet: Array.isArray(d.numara?.kayanlar) ? d.numara.kayanlar.length : 0,
-      numaraKaydirilamadi: ["HATA", "GIB_SIRASI", "NUMARA_KULLANIMDA", "GONDERILMIS_FIS"].includes(String(d.numara?.durum || "")),
+      numaraKaydirilamadi: ["HATA", "GIB_SIRASI", "NUMARA_KULLANIMDA", "GONDERILMIS_FIS", "AKTARILMIS_FIS"].includes(String(d.numara?.durum || "")),
       iadeBekleyenAdet: Number(d.iadeBekleyenAdet) || 0,
       iadeBekleyenTutar: Number(d.iadeBekleyenTutar) || 0,
     };

@@ -43,6 +43,37 @@ export interface AlanListesi {
   alanlar: AlanBilgisi[];
 }
 
+/** Alan geçişinde fiş aktarımı (docs/ALAN_FIS_AKTARIM.md §4.7): aktarılamayan belge */
+export interface AlanGecisUyarisi {
+  tur: string;
+  turAd: string;
+  kaynakId: number;
+  belge: string;
+  tarih: string | null;
+  neden: string;
+  /** Kilitli dönem / numara çakışması: "Yine de aktar" ile aktarılabilir (yalnız numarası çakışan yeni numarayla) */
+  onayGerekir: boolean;
+}
+
+/** Alan geçişinde fiş aktarımının bir çağrısı; `bitti` olana kadar `baslangic` geri gönderilerek yeniden çağrılır */
+export interface AlanGecisAktarimi {
+  /** Bu alandan seçilen alana aktarım yönü yok: doğrudan geçilir (uyari varsa önce gösterilir) */
+  yon: boolean;
+  hedefDb?: string;
+  hedefAd?: string;
+  uyari?: string;
+  /** Aynı alanların aktarımı başka oturumda sürüyor: biraz sonra yeniden denenir */
+  mesgul?: boolean;
+  baslangic: string;
+  aktarilan: number;
+  baglanan: number;
+  kalan: number;
+  onayBekleyen: number;
+  bitti: boolean;
+  uyarilar: AlanGecisUyarisi[];
+  kopyalananTanimlar: string[];
+}
+
 /** Alan rozeti penceresi: bulunulan alanın son yedeği (tarih SQL'den saat dilimsiz gelir) */
 export interface AlanYedekBilgisi {
   yedekTarihi: string | null;
@@ -162,6 +193,16 @@ export const AuthService = {
       timeoutMs: 10 * 60 * 1000,
     });
     if (!res.data?.yol) throw new Error("Yedek hazırlanamadı.");
+    return res.data;
+  },
+
+  /**
+   * Ctrl+Alt+Z ile Fiş Aktarma Alanı'na geçmeden önce bu alanın aktarılmamış fişleri (docs/ALAN_FIS_AKTARIM.md §4.7). Bir çağrı
+   * sunucuda ~8 sn çalışır; ağ yavaşlığına pay bırakılır.
+   */
+  async alanGecisAktar(g: { hedefFirmaId: number; baslangic?: string; zorla?: boolean }): Promise<AlanGecisAktarimi> {
+    const res = await apiClient.post<AlanGecisAktarimi>("/auth/alan-gecis/aktar", g, { timeoutMs: 2 * 60 * 1000 });
+    if (!res.data) throw new Error("Fiş aktarımının sonucu alınamadı.");
     return res.data;
   },
 
