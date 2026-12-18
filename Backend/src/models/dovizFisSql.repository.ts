@@ -5183,24 +5183,62 @@ export class DovizFisSqlRepository {
     };
 
     const [
-      validVezneIds,
+      targetVezneRes,
+      sourceVezneRes,
       validKullaniciIds,
-      validCariIds,
+      targetCariRes,
+      sourceCariRes,
       validTabloMaddesiIds,
       validUlkeIds,
       targetIstatistikRes,
       targetParaRes,
       sourceParaRes,
     ] = await Promise.all([
-      loadTargetIdSet(`SELECT VEZNE_ID FROM [dbo].[TODVZ_VEZNE]`),
+      targetPool.request().query(`SELECT VEZNE_ID, KOD FROM [dbo].[TODVZ_VEZNE]`).catch(() => ({ recordset: [] })),
+      pool.request().query(`SELECT VEZNE_ID, KOD FROM [dbo].[TODVZ_VEZNE]`).catch(() => ({ recordset: [] })),
       loadTargetIdSet(`SELECT KULLANICI_ID FROM [dbo].[TODVZ_KULLANICI]`),
-      loadTargetIdSet(`SELECT CARI_KART_ID FROM [dbo].[TODVZ_CARI_KART]`),
+      targetPool.request().query(`SELECT CARI_KART_ID, KOD FROM [dbo].[TODVZ_CARI_KART]`).catch(() => ({ recordset: [] })),
+      pool.request().query(`SELECT CARI_KART_ID, KOD FROM [dbo].[TODVZ_CARI_KART]`).catch(() => ({ recordset: [] })),
       loadTargetIdSet(`SELECT TABLO_MADDESI_ID FROM [dbo].[TODVZ_TABLO_MADDESI]`),
       loadTargetIdSet(`SELECT ULKE_ID FROM [dbo].[TODVZ_ULKE]`),
       targetPool.request().query(`SELECT ISTATISTIK_ID, KOD FROM [dbo].[TODVZ_ISTATISTIK]`).catch(() => ({ recordset: [] })),
       targetPool.request().query(`SELECT PARA_ID, KOD FROM [dbo].[TODVZ_PARA]`).catch(() => ({ recordset: [] })),
       pool.request().query(`SELECT PARA_ID, KOD FROM [dbo].[TODVZ_PARA]`).catch(() => ({ recordset: [] })),
     ]);
+
+    const validVezneIds = new Set<number>();
+    const targetVezneByKod = new Map<string, number>();
+    for (const row of targetVezneRes.recordset || []) {
+      const id = Number(row.VEZNE_ID);
+      if (Number.isFinite(id)) {
+        validVezneIds.add(id);
+        const kod = String(row.KOD || "").trim().toUpperCase();
+        if (kod && !targetVezneByKod.has(kod)) targetVezneByKod.set(kod, id);
+      }
+    }
+    const sourceVezneKodById = new Map<number, string>();
+    for (const row of sourceVezneRes.recordset || []) {
+      const id = Number(row.VEZNE_ID);
+      const kod = String(row.KOD || "").trim().toUpperCase();
+      if (Number.isFinite(id) && kod) sourceVezneKodById.set(id, kod);
+    }
+
+    const validCariIds = new Set<number>();
+    const targetCariByKod = new Map<string, number>();
+    for (const row of targetCariRes.recordset || []) {
+      const id = Number(row.CARI_KART_ID);
+      if (Number.isFinite(id)) {
+        validCariIds.add(id);
+        const kod = String(row.KOD || "").trim().toUpperCase();
+        if (kod && !targetCariByKod.has(kod)) targetCariByKod.set(kod, id);
+      }
+    }
+    const sourceCariKodById = new Map<number, string>();
+    for (const row of sourceCariRes.recordset || []) {
+      const id = Number(row.CARI_KART_ID);
+      const kod = String(row.KOD || "").trim().toUpperCase();
+      if (Number.isFinite(id) && kod) sourceCariKodById.set(id, kod);
+    }
 
     const defaultVezneId = validVezneIds.size > 0 ? Array.from(validVezneIds).sort((a, b) => a - b)[0] : 1;
     const defaultKullaniciId = validKullaniciIds.size > 0 ? Array.from(validKullaniciIds).sort((a, b) => a - b)[0] : 1;
@@ -5238,6 +5276,29 @@ export class DovizFisSqlRepository {
     const safeCariId = (id: any): number | null => {
       const n = Number(id);
       return Number.isFinite(n) && n > 0 && validCariIds.has(n) ? n : null;
+    };
+    const resolveTargetCariId = (srcId: any): number | null => {
+      const n = Number(srcId);
+      if (!Number.isFinite(n) || n <= 0) return null;
+      const kod = sourceCariKodById.get(n);
+      if (kod && targetCariByKod.has(kod)) return targetCariByKod.get(kod)!;
+      return validCariIds.has(n) ? n : null;
+    };
+    const resolveTargetVezneId = (srcId: any): number => {
+      if (srcId !== null && srcId !== undefined && srcId !== "") {
+        const n = Number(srcId);
+        if (Number.isFinite(n)) {
+          const kod = sourceVezneKodById.get(n);
+          if (kod && targetVezneByKod.has(kod)) return targetVezneByKod.get(kod)!;
+          if (validVezneIds.has(n)) return n;
+        }
+      }
+      return defaultVezneId;
+    };
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const validGuidOrNull = (v: any): string | null => {
+      const s = String(v ?? "").trim();
+      return UUID_RE.test(s) ? s : null;
     };
     const safeTabloId = (id: any): number | null => {
       const n = Number(id);
@@ -5289,9 +5350,10 @@ export class DovizFisSqlRepository {
         .query(`
           SELECT
             CASE WHEN COL_LENGTH('dbo.TODVZ_FIS', 'AKTARIM_BAKIYE_ISLENDI') IS NOT NULL THEN 1 ELSE 0 END AS hasBakiyeIslendiCol,
-            CASE WHEN OBJECT_ID('dbo.TODVZ_FIS_ARBITRAJ', 'U') IS NOT NULL THEN 1 ELSE 0 END AS hasTargetArbTable
+            CASE WHEN OBJECT_ID('dbo.TODVZ_FIS_ARBITRAJ', 'U') IS NOT NULL THEN 1 ELSE 0 END AS hasTargetArbTable,
+            CASE WHEN OBJECT_ID('dbo.LKY_FIS_AKTARIM_GELEN', 'U') IS NOT NULL THEN 1 ELSE 0 END AS hasTargetLkyAktarimTable
         `)
-        .catch(() => ({ recordset: [{ hasBakiyeIslendiCol: 0, hasTargetArbTable: 0 }] })),
+        .catch(() => ({ recordset: [{ hasBakiyeIslendiCol: 0, hasTargetArbTable: 0, hasTargetLkyAktarimTable: 0 }] })),
       targetPool
         .request()
         .query(`
@@ -5306,6 +5368,7 @@ export class DovizFisSqlRepository {
     const hasSourceArbTable = Number(srcArbCheckRes.recordset?.[0]?.hasTbl || 0) === 1;
     const hasTargetBakiyeIslendiCol = Number(tgtFlagsRes.recordset?.[0]?.hasBakiyeIslendiCol || 0) === 1;
     const hasTargetArbTable = Number(tgtFlagsRes.recordset?.[0]?.hasTargetArbTable || 0) === 1;
+    const hasTargetLkyAktarimTable = Number(tgtFlagsRes.recordset?.[0]?.hasTargetLkyAktarimTable || 0) === 1;
     const targetTlParaId = tgtTlRes.recordset?.[0]?.PARA_ID != null ? Number(tgtTlRes.recordset[0].PARA_ID) : 1;
 
     const computeSlipDeltaMap = (args: {
@@ -5395,7 +5458,7 @@ export class DovizFisSqlRepository {
     ): Promise<void> => {
       for (const { arb, targetParaId } of arbList) {
         const insArbReq = new sql.Request(tx);
-        const arbCariId = resolvedTargetCariId ?? safeCariId(arb.CARI_ID);
+        const arbCariId = resolvedTargetCariId ?? resolveTargetCariId(arb.CARI_ID);
         const arbCariUnvan = resolvedTargetCariId && targetUnvan ? targetUnvan : arb.CARI_UNVAN;
         const arbVkn = resolvedTargetCariId && targetVkn ? targetVkn : arb.VKN_TCKN;
 
@@ -5538,7 +5601,7 @@ export class DovizFisSqlRepository {
 
         const isArbitrajFlag = Number(slip.IS_ARBITRAJ) === 1 || resolvedArbRows.length > 0 ? 1 : 0;
 
-        const safeVezneId = validVezneIds.has(Number(slip.VEZNE_ID)) ? Number(slip.VEZNE_ID) : defaultVezneId;
+        const safeVezneId = resolveTargetVezneId(slip.VEZNE_ID);
         // İstatistik kodunu hedef veritabanında doğrudan KOD üzerinden eşleştir (ID'ler farklı DB'lerde farklı olabilir)
         const srcIstKod = String(slip.ISTATISTIK_KOD || "").trim().toUpperCase();
         let safeIstatistikId: number | null = null;
@@ -5547,28 +5610,32 @@ export class DovizFisSqlRepository {
         } else if (!srcIstKod && validIstatistikIds.has(Number(slip.ISTATISTIK_ID))) {
           safeIstatistikId = Number(slip.ISTATISTIK_ID);
         }
-        const safeCariKartId = resolvedTargetCariId ?? safeCariId(slip.CARI_KART_ID);
-        const safeBankaHesabiId = resolvedTargetBankaId ?? safeCariId(slip.BANKA_HESABI_ID);
+        const safeCariKartId = resolvedTargetCariId ?? resolveTargetCariId(slip.CARI_KART_ID);
+        const safeBankaHesabiId = resolvedTargetBankaId ?? resolveTargetCariId(slip.BANKA_HESABI_ID);
         const safeTarih = slip.TARIH || new Date();
         const safeZaman = slip.ZAMAN || safeTarih;
+        const sourceGuid = validGuidOrNull(slip.GUID);
 
         await slipTransaction.begin();
         txStarted = true;
 
-        // Check if exists in target
+        // Check if exists in target (GUID, KAYNAK_FIS_ID veya SERI_NO+BELGE_NO+TARIH ile)
         const checkReq = new sql.Request(slipTransaction);
         checkReq.input("SOURCE_FIS_ID", sql.Int, slip.FIS_ID);
+        checkReq.input("SOURCE_GUID", sql.UniqueIdentifier, sourceGuid);
         checkReq.input("SERI_NO", sql.VarChar(20), truncStr(slip.SERI_NO, 20));
         checkReq.input("BELGE_NO", sql.VarChar(50), truncStr(slip.BELGE_NO, 50));
         checkReq.input("TARIH", sql.DateTime, safeTarih);
 
         const targetCheckSql = `SELECT TOP 1
-            FIS_ID, VEZNE_ID, TIP, ISNULL(IPTAL, 0) AS IPTAL,
-            BANKA_HESABI_ID, ISNULL(ODEME_TUTARI, 0) AS ODEME_TUTARI, KAYNAK_FIS_ID
-            ${hasTargetBakiyeIslendiCol ? ", ISNULL(AKTARIM_BAKIYE_ISLENDI, 0) AS BAKIYE_ISLENDI" : ", 1 AS BAKIYE_ISLENDI"}
-          FROM [dbo].[TODVZ_FIS]
-          WHERE (KAYNAK_FIS_ID = @SOURCE_FIS_ID)
-             OR (SERI_NO = @SERI_NO AND BELGE_NO = @BELGE_NO AND CAST(TARIH AS DATE) = CAST(@TARIH AS DATE))`;
+            F.FIS_ID, F.VEZNE_ID, F.TIP, ISNULL(F.IPTAL, 0) AS IPTAL,
+            F.BANKA_HESABI_ID, ISNULL(F.ODEME_TUTARI, 0) AS ODEME_TUTARI, F.KAYNAK_FIS_ID
+            ${hasTargetBakiyeIslendiCol ? ", ISNULL(F.AKTARIM_BAKIYE_ISLENDI, 0) AS BAKIYE_ISLENDI" : ", 1 AS BAKIYE_ISLENDI"}
+            ${hasTargetLkyAktarimTable ? ", CASE WHEN EXISTS (SELECT 1 FROM [dbo].[LKY_FIS_AKTARIM_GELEN] L WHERE L.TUR = 'DOVIZ' AND L.HEDEF_ID = F.FIS_ID) THEN 1 ELSE 0 END AS LKY_AKTARIMDA" : ", 0 AS LKY_AKTARIMDA"}
+          FROM [dbo].[TODVZ_FIS] F
+          WHERE (@SOURCE_GUID IS NOT NULL AND F.GUID = @SOURCE_GUID)
+             OR (F.KAYNAK_FIS_ID = @SOURCE_FIS_ID)
+             OR (F.SERI_NO = @SERI_NO AND F.BELGE_NO = @BELGE_NO AND CAST(F.TARIH AS DATE) = CAST(@TARIH AS DATE))`;
 
         const existingRes = await checkReq.query(targetCheckSql);
 
@@ -5583,7 +5650,7 @@ export class DovizFisSqlRepository {
           lines: resolvedLines.map(({ line, targetParaId }) => ({
             paraId: targetParaId,
             miktar: Number(line.MIKTAR) || 0,
-            bankaHesabiId: safeCariId(line.BANKA_HESABI_ID),
+            bankaHesabiId: resolveTargetCariId(line.BANKA_HESABI_ID),
           })),
           arbRows: resolvedArbRows.map(({ arb, targetParaId }) => ({
             paraId: targetParaId,
@@ -5598,13 +5665,22 @@ export class DovizFisSqlRepository {
         });
 
         if (targetFisId && existingTarget) {
-          // 1) Önceki hedef fişin vezne bakiye etkisini geri al (sadece daha önce bakiye işlendiyse veya yerel fiş ise)
-          const prevWasActive = Number(existingTarget.IPTAL || 0) === 0;
+          // 0) Hedef fiş iptal edilmişse veya hedef veritabanında GİB'e gönderilmişse üzerine yazma / bakiye ekleme!
+          if (Number(existingTarget.IPTAL || 0) === 1) {
+            throw new Error("Hedef veritabanındaki fiş iptal edilmiş; güncellenmedi ve vezne bakiyesi değiştirilmedi.");
+          }
+          if (await gibeGonderildiMi(targetPool, EVRAK_TURU_DOVIZ, targetFisId)) {
+            throw new Error("Hedef veritabanındaki fişin e-Belgesi GİB'e gönderilmiş; üzerine yazılmadı.");
+          }
+
+          // 1) Önceki hedef fişin vezne bakiye etkisini geri al (daha önce bakiye işlendiyse, Ctrl+Alt+Z ile aktarıldıysa veya yerel fiş ise)
           const prevVezneId = existingTarget.VEZNE_ID != null ? Number(existingTarget.VEZNE_ID) : null;
           const prevHadBalanceApplied =
-            existingTarget.KAYNAK_FIS_ID == null || Number(existingTarget.BAKIYE_ISLENDI || 0) === 1;
+            existingTarget.KAYNAK_FIS_ID == null ||
+            Number(existingTarget.BAKIYE_ISLENDI || 0) === 1 ||
+            Number(existingTarget.LKY_AKTARIMDA || 0) === 1;
 
-          if (prevWasActive && prevVezneId != null && Number.isFinite(prevVezneId) && prevHadBalanceApplied) {
+          if (prevVezneId != null && Number.isFinite(prevVezneId) && prevHadBalanceApplied) {
             const oldLinesRes = await new sql.Request(slipTransaction)
               .input("TARGET_FIS_ID", sql.Int, targetFisId)
               .query(`SELECT PARA_ID, MIKTAR, BANKA_HESABI_ID FROM [dbo].[TODVZ_FIS_SATIRI] WHERE FIS_ID = @TARGET_FIS_ID`);
@@ -5715,9 +5791,10 @@ export class DovizFisSqlRepository {
             insLineReq.input("KMV", sql.Float, Number(line.KMV) || 0);
             insLineReq.input("KDV_ORANI", sql.Float, Number(line.KDV_ORANI) || 0);
             insLineReq.input("KDV", sql.Float, Number(line.KDV) || 0);
-            insLineReq.input("BANKA_HESABI_ID", sql.Int, safeCariId(line.BANKA_HESABI_ID));
+            insLineReq.input("BANKA_HESABI_ID", sql.Int, resolveTargetCariId(line.BANKA_HESABI_ID));
             insLineReq.input("SERI_NO", sql.VarChar(20), truncStr(line.SERI_NO, 20));
             insLineReq.input("BELGE_NO", sql.VarChar(50), truncStr(line.BELGE_NO, 50));
+            insLineReq.input("ETTN", sql.UniqueIdentifier, validGuidOrNull(line.ETTN));
 
             await insLineReq.query(`
               INSERT INTO [dbo].[TODVZ_FIS_SATIRI] (
@@ -5727,7 +5804,7 @@ export class DovizFisSqlRepository {
               ) VALUES (
                 @FIS_ID, @SATIR_NO, @PARA_ID, @MIKTAR, @KUR, @ISCILIK, @GISE_KURU, @TUTAR,
                 @KOMISYON_ORANI, @KOMISYON, @BMV_ORANI, @BMV, @KMV_ORANI, @KMV, @KDV_ORANI, @KDV,
-                @BANKA_HESABI_ID, @SERI_NO, @BELGE_NO, NEWID()
+                @BANKA_HESABI_ID, @SERI_NO, @BELGE_NO, ISNULL(@ETTN, NEWID())
               )
             `);
           }
@@ -5813,7 +5890,7 @@ export class DovizFisSqlRepository {
           insReq.input("KIMLIK_BELGE_TURU", sql.TinyInt, Number(slip.KIMLIK_BELGE_TURU) || 0);
           insReq.input("DERNEK_AMACI", sql.VarChar(200), trunc(slip.DERNEK_AMACI, 200));
           insReq.input("YETKILI_KISI", sql.VarChar(200), trunc(slip.YETKILI_KISI, 200));
-          insReq.input("YETKILI_KISI_ID", sql.Int, safeCariId(slip.YETKILI_KISI_ID));
+          insReq.input("YETKILI_KISI_ID", sql.Int, resolveTargetCariId(slip.YETKILI_KISI_ID));
           insReq.input("BELGE_TURU", sql.TinyInt, Number(slip.BELGE_TURU) || 0);
           insReq.input("KMV_UYGULAMA_SEKLI", sql.TinyInt, Number(slip.KMV_UYGULAMA_SEKLI) || 0);
           insReq.input("KIMLIK_KAYNAGI", sql.VarChar(100), trunc(slip.KIMLIK_KAYNAGI, 100));
@@ -5825,6 +5902,7 @@ export class DovizFisSqlRepository {
           insReq.input("GISE_USD_KURU", sql.Float, Number(slip.GISE_USD_KURU) || 1.0);
           insReq.input("KAYNAK_FIS_ID", sql.Int, slip.FIS_ID);
           insReq.input("KULLANICI_ID", sql.Int, safeKullaniciId);
+          insReq.input("GUID", sql.UniqueIdentifier, sourceGuid);
 
           const insRes = await insReq.query(`
             INSERT INTO [dbo].[TODVZ_FIS] (
@@ -5850,7 +5928,7 @@ export class DovizFisSqlRepository {
               @YETKILI_KISI_ID, @BELGE_TURU, NEWID(), @KMV_UYGULAMA_SEKLI, @KIMLIK_KAYNAGI,
               @POSTA_KODU, @ILCE, @IL, @IS_ARBITRAJ, @MERKEZ_USD_KURU, @GISE_USD_KURU, @KAYNAK_FIS_ID,
               ${hasTargetBakiyeIslendiCol ? "1," : ""}
-              0, @KULLANICI_ID, GETDATE(), @KULLANICI_ID, GETDATE(), NEWID()
+              0, @KULLANICI_ID, GETDATE(), @KULLANICI_ID, GETDATE(), ISNULL(@GUID, NEWID())
             );
             SELECT SCOPE_IDENTITY() AS newFisId;
           `);
@@ -5878,9 +5956,10 @@ export class DovizFisSqlRepository {
             insLineReq.input("KMV", sql.Float, Number(line.KMV) || 0);
             insLineReq.input("KDV_ORANI", sql.Float, Number(line.KDV_ORANI) || 0);
             insLineReq.input("KDV", sql.Float, Number(line.KDV) || 0);
-            insLineReq.input("BANKA_HESABI_ID", sql.Int, safeCariId(line.BANKA_HESABI_ID));
+            insLineReq.input("BANKA_HESABI_ID", sql.Int, resolveTargetCariId(line.BANKA_HESABI_ID));
             insLineReq.input("SERI_NO", sql.VarChar(20), truncStr(line.SERI_NO, 20));
             insLineReq.input("BELGE_NO", sql.VarChar(50), truncStr(line.BELGE_NO, 50));
+            insLineReq.input("ETTN", sql.UniqueIdentifier, validGuidOrNull(line.ETTN));
 
             await insLineReq.query(`
               INSERT INTO [dbo].[TODVZ_FIS_SATIRI] (
@@ -5890,7 +5969,7 @@ export class DovizFisSqlRepository {
               ) VALUES (
                 @FIS_ID, @SATIR_NO, @PARA_ID, @MIKTAR, @KUR, @ISCILIK, @GISE_KURU, @TUTAR,
                 @KOMISYON_ORANI, @KOMISYON, @BMV_ORANI, @BMV, @KMV_ORANI, @KMV, @KDV_ORANI, @KDV,
-                @BANKA_HESABI_ID, @SERI_NO, @BELGE_NO, NEWID()
+                @BANKA_HESABI_ID, @SERI_NO, @BELGE_NO, ISNULL(@ETTN, NEWID())
               )
             `);
           }
