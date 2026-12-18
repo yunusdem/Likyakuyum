@@ -1994,7 +1994,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         const effT = resolveEffectiveUrunTipi({ urunTipi: row.urunTipi, kod: row.urunKodu, ad: row.urunAdi });
         const isZ = effT === 3 || isZiynetProduct({ urunTipi: row.urunTipi, kod: row.urunKodu, ad: row.urunAdi });
         const isP = effT === 0 || isCurrencyItem({ kod: row.urunKodu, ad: row.urunAdi, urunTipi: effT });
-        if (isP || isZ) return row;
+        if (isP || isZ || Number(row.iscilikHesaplamaSekli) !== 3) return row;
         const resolved = resolveCariUrunMilyemForRow(row.urunId, row.urunKodu, tip);
         if (resolved.milyem === null && resolved.iscilikMilyem === null) return row;
         const nextRow: GridRow = { ...row };
@@ -5513,7 +5513,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                 const effT = resolveEffectiveUrunTipi({ urunTipi: row.urunTipi, kod: row.urunKodu, ad: row.urunAdi });
                 const isZ = effT === 3 || isZiynetProduct({ urunTipi: row.urunTipi, kod: row.urunKodu, ad: row.urunAdi });
                 const isP = effT === 0 || isCurrencyItem({ kod: row.urunKodu, ad: row.urunAdi, urunTipi: effT });
-                if (isP || isZ) return row;
+                if (isP || isZ || Number(row.iscilikHesaplamaSekli) !== 3) return row;
                 const resolved = resolveCariUrunMilyemForRow(row.urunId, row.urunKodu, tip);
                 if (resolved.milyem === null && resolved.iscilikMilyem === null) return row;
                 const nextRow: GridRow = { ...row };
@@ -5549,7 +5549,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           const effT = resolveEffectiveUrunTipi({ urunTipi: row.urunTipi, kod: row.urunKodu, ad: row.urunAdi });
           const isZ = effT === 3 || isZiynetProduct({ urunTipi: row.urunTipi, kod: row.urunKodu, ad: row.urunAdi });
           const isP = effT === 0 || isCurrencyItem({ kod: row.urunKodu, ad: row.urunAdi, urunTipi: effT });
-          if (isP || isZ) return row;
+          if (isP || isZ || Number(row.iscilikHesaplamaSekli) !== 3) return row;
           const resolved = resolveCariUrunMilyemForRow(row.urunId, row.urunKodu, tip);
           if (resolved.milyem === null && resolved.iscilikMilyem === null) return row;
           const nextRow: GridRow = { ...row };
@@ -6842,7 +6842,8 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           ? (overrideAdet !== undefined ? (typeof overrideAdet === "number" ? formatMiktar(overrideAdet) : overrideAdet) : (parseDecimal(r.miktar) > 0 ? r.miktar : ""))
           : "")
         : (Number(item.gramaj) > 0 ? formatMiktar(Number(item.gramaj) * numAdet) : (parseDecimal(r.miktar) > 0 ? r.miktar : ""));
-      const cariResolved = !isParaOrZiynet ? resolveCariUrunMilyemForRow(item.paraId, item.kod, tip) : { milyem: null, iscilikMilyem: null };
+      const isMmCmRow = Number(r.iscilikHesaplamaSekli !== undefined && r.iscilikHesaplamaSekli !== null ? r.iscilikHesaplamaSekli : 0) === 3;
+      const cariResolved = !isParaOrZiynet && isMmCmRow ? resolveCariUrunMilyemForRow(item.paraId, item.kod, tip) : { milyem: null, iscilikMilyem: null };
       const useCariMilyem = cariResolved.milyem !== null;
       const milyem = isPara ? "" : (useCariMilyem ? cariResolved.milyem! : (autoMilyem !== "" ? autoMilyem : (r.milyem || "")));
       const refMilyem = isPara ? "" : (useCariMilyem ? cariResolved.milyem! : (autoMilyem !== "" ? autoMilyem : (Number(item.hasOrani) > 0 ? Number(item.hasOrani) : (Number(item.alisMilyem) > 0 ? Number(item.alisMilyem) : (r.refMilyem || "")))));

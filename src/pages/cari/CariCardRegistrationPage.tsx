@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useLocation, useSearchParams, useNavigate } from "react-router-dom";
 import {
   Card,
@@ -211,6 +211,49 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
   const [isNewRecord, setIsNewRecord] = useState<boolean>(!isEditPage);
   const [sarrafUrunler, setSarrafUrunler] = useState<UrunItem[]>([]);
   const [milyemSearch, setMilyemSearch] = useState<string>("");
+  const milyemInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const handleMilyemKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement>,
+    rowIdx: number,
+    colIdx: number,
+    totalRows: number
+  ) => {
+    const key = e.key;
+    if (key !== "Enter" && key !== "ArrowRight" && key !== "ArrowLeft" && key !== "ArrowDown" && key !== "ArrowUp") {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+
+    let nextRow = rowIdx;
+    let nextCol = colIdx;
+    if (key === "Enter" || key === "ArrowRight") {
+      if (colIdx < 3) {
+        nextCol = colIdx + 1;
+      } else if (rowIdx < totalRows - 1) {
+        nextRow = rowIdx + 1;
+        nextCol = 0;
+      }
+    } else if (key === "ArrowLeft") {
+      if (colIdx > 0) {
+        nextCol = colIdx - 1;
+      } else if (rowIdx > 0) {
+        nextRow = rowIdx - 1;
+        nextCol = 3;
+      }
+    } else if (key === "ArrowDown") {
+      if (rowIdx < totalRows - 1) nextRow = rowIdx + 1;
+    } else if (key === "ArrowUp") {
+      if (rowIdx > 0) nextRow = rowIdx - 1;
+    }
+
+    const target = milyemInputRefs.current[`${nextRow}_${nextCol}`];
+    if (target) {
+      target.focus();
+      target.select();
+    }
+  };
   const [milyemAyarMap, setMilyemAyarMap] = useState<
     Record<number, { kod: string; alisMilyem: string; alisIscilikMilyem: string; satisMilyem: string; satisIscilikMilyem: string }>
   >({});
@@ -230,6 +273,18 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
   }, []);
   const { tanimYapabilir: mobilSekmesiAcik } = useMobilYetkisi();
   const [activeTab, setActiveTab] = useState<string>("general");
+
+  useEffect(() => {
+    if (activeTab !== "milyem") return;
+    const t = window.setTimeout(() => {
+      const firstInput = milyemInputRefs.current["0_0"];
+      if (firstInput) {
+        firstInput.focus();
+        firstInput.select();
+      }
+    }, 40);
+    return () => window.clearTimeout(t);
+  }, [activeTab, sarrafUrunler.length]);
 
   // Field validation errors
   const [fieldErrors, setFieldErrors] = useState<{ [key: string]: string }>({});
@@ -1489,6 +1544,12 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
                 hasError: !!fieldErrors.yetkiliKimlikNo,
               },
               {
+                key: "milyem",
+                label: "Milyem",
+                icon: <IconFileText size={15} />,
+                hasError: false,
+              },
+              {
                 key: "settings",
                 label: "Fiş",
                 icon: <IconReceipt2 size={15} />,
@@ -2514,6 +2575,135 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
                     </Form.Group>
                     </div>
                   </Tab.Pane>
+
+                  {/* TAB: Milyem (Ürün Bazında — Alış / Cari / Satış / Cari) */}
+                  <Tab.Pane eventKey="milyem">
+                    <div style={{ maxWidth: "740px" }}>
+                      <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                        <div>
+                          <div className="fw-bold text-dark" style={{ fontSize: "12.5px" }}>
+                            Milyem ve İşçilik Milyemi (Ürün Bazında — Alış / Satış)
+                          </div>
+                          <div className="text-muted" style={{ fontSize: "11px" }}>
+                            Sarraf fişinde işçilik şekli mm/cm seçiliyse, bu cari için girilen Alış / Satış ve Cari milyem değerleri otomatik uygulanır.
+                          </div>
+                        </div>
+                        <Form.Control
+                          type="text"
+                          size="sm"
+                          placeholder="Ürün ara..."
+                          value={milyemSearch}
+                          onChange={(e) => setMilyemSearch(e.target.value)}
+                          style={{ maxWidth: "160px", fontSize: "11.5px", height: "26px" }}
+                        />
+                      </div>
+                      <div className="table-responsive border rounded" style={{ maxHeight: "340px", overflowY: "auto" }}>
+                        <table className="table table-sm table-hover mb-0 align-middle" style={{ fontSize: "11.5px" }}>
+                          <thead style={{ position: "sticky", top: 0, zIndex: 2, backgroundColor: "#cbe5ff" }}>
+                            <tr>
+                              <th className="py-1 px-1.5 text-dark fw-bold" style={{ width: "68px", backgroundColor: "#cbe5ff" }}>Kod</th>
+                              <th className="py-1 px-1.5 text-dark fw-bold" style={{ backgroundColor: "#cbe5ff" }}>Ad</th>
+                              <th className="py-1 px-1 text-dark fw-bold text-center text-nowrap" style={{ width: "96px", backgroundColor: "#cbe5ff" }} title="Alış Milyemi">Alış</th>
+                              <th className="py-1 px-1 text-dark fw-bold text-center text-nowrap" style={{ width: "96px", backgroundColor: "#cbe5ff" }} title="Alış Cari Milyemi">Cari</th>
+                              <th className="py-1 px-1 text-dark fw-bold text-center text-nowrap" style={{ width: "96px", backgroundColor: "#cbe5ff" }} title="Satış Milyemi">Satış</th>
+                              <th className="py-1 px-1 text-dark fw-bold text-center text-nowrap" style={{ width: "96px", backgroundColor: "#cbe5ff" }} title="Satış Cari Milyemi">Cari</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(() => {
+                              const filteredUrunler = sarrafUrunler.filter((u) => {
+                                const q = milyemSearch.trim().toLowerCase();
+                                if (!q) return true;
+                                return (u.kod || "").toLowerCase().includes(q) || (u.ad || "").toLowerCase().includes(q);
+                              });
+                              const totalRows = filteredUrunler.length;
+                              return filteredUrunler.map((u, rowIdx) => {
+                                const row = milyemAyarMap[u.paraId] || {
+                                  kod: u.kod || "",
+                                  alisMilyem: "",
+                                  alisIscilikMilyem: "",
+                                  satisMilyem: "",
+                                  satisIscilikMilyem: "",
+                                };
+                                const updateCell = (field: "alisMilyem" | "alisIscilikMilyem" | "satisMilyem" | "satisIscilikMilyem", raw: string) => {
+                                  const clean = raw.replace(/[^0-9.,]/g, "").replace(".", ",");
+                                  setMilyemAyarMap((prev) => ({
+                                    ...prev,
+                                    [u.paraId]: {
+                                      kod: u.kod || "",
+                                      alisMilyem: prev[u.paraId]?.alisMilyem ?? "",
+                                      alisIscilikMilyem: prev[u.paraId]?.alisIscilikMilyem ?? "",
+                                      satisMilyem: prev[u.paraId]?.satisMilyem ?? "",
+                                      satisIscilikMilyem: prev[u.paraId]?.satisIscilikMilyem ?? "",
+                                      [field]: clean,
+                                    },
+                                  }));
+                                };
+                                return (
+                                  <tr key={u.paraId}>
+                                    <td className="py-1 px-2 fw-bold font-monospace text-dark">{u.kod}</td>
+                                    <td className="py-1 px-2 text-dark text-truncate" style={{ maxWidth: "220px" }} title={u.ad}>{u.ad}</td>
+                                    <td className="py-1 px-1.5">
+                                      <Form.Control
+                                        ref={(el: HTMLInputElement | null) => { milyemInputRefs.current[`${rowIdx}_0`] = el; }}
+                                        size="sm"
+                                        inputMode="decimal"
+                                        placeholder="0"
+                                        value={row.alisMilyem}
+                                        onChange={(e) => updateCell("alisMilyem", e.target.value)}
+                                        onKeyDown={(e) => handleMilyemKeyDown(e as any, rowIdx, 0, totalRows)}
+                                        className="text-end font-monospace py-0 px-1.5"
+                                        style={{ height: "26px", fontSize: "12px" }}
+                                      />
+                                    </td>
+                                    <td className="py-1 px-1.5">
+                                      <Form.Control
+                                        ref={(el: HTMLInputElement | null) => { milyemInputRefs.current[`${rowIdx}_1`] = el; }}
+                                        size="sm"
+                                        inputMode="decimal"
+                                        placeholder="0"
+                                        value={row.alisIscilikMilyem}
+                                        onChange={(e) => updateCell("alisIscilikMilyem", e.target.value)}
+                                        onKeyDown={(e) => handleMilyemKeyDown(e as any, rowIdx, 1, totalRows)}
+                                        className="text-end font-monospace py-0 px-1.5"
+                                        style={{ height: "26px", fontSize: "12px" }}
+                                      />
+                                    </td>
+                                    <td className="py-1 px-1.5">
+                                      <Form.Control
+                                        ref={(el: HTMLInputElement | null) => { milyemInputRefs.current[`${rowIdx}_2`] = el; }}
+                                        size="sm"
+                                        inputMode="decimal"
+                                        placeholder="0"
+                                        value={row.satisMilyem}
+                                        onChange={(e) => updateCell("satisMilyem", e.target.value)}
+                                        onKeyDown={(e) => handleMilyemKeyDown(e as any, rowIdx, 2, totalRows)}
+                                        className="text-end font-monospace py-0 px-1.5"
+                                        style={{ height: "26px", fontSize: "12px" }}
+                                      />
+                                    </td>
+                                    <td className="py-1 px-1.5">
+                                      <Form.Control
+                                        ref={(el: HTMLInputElement | null) => { milyemInputRefs.current[`${rowIdx}_3`] = el; }}
+                                        size="sm"
+                                        inputMode="decimal"
+                                        placeholder="0"
+                                        value={row.satisIscilikMilyem}
+                                        onChange={(e) => updateCell("satisIscilikMilyem", e.target.value)}
+                                        onKeyDown={(e) => handleMilyemKeyDown(e as any, rowIdx, 3, totalRows)}
+                                        className="text-end font-monospace py-0 px-1.5"
+                                        style={{ height: "26px", fontSize: "12px" }}
+                                      />
+                                    </td>
+                                  </tr>
+                                );
+                              });
+                            })()}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </Tab.Pane>
                 </Tab.Content>
               </Form>
               {/* Mobil Erişim: cari formunun DIŞINDA (kendi düğmeleri cari kaydını tetiklemesin) */}
@@ -2548,127 +2738,6 @@ export const CariCardRegistrationPage: React.FC<CariCardRegistrationPageProps> =
             <span>KVKK Sözleşmesi</span>
           </Button>
         </Card.Footer>
-      </Card>
-
-      {/* Cariye Özel Milyem ve İşçilik Milyemi Tablosu (Alış / Satış) */}
-      <Card className="border shadow-sm bg-white mt-2 w-100">
-        <Card.Body className="p-2">
-          <div style={{ maxWidth: "740px" }}>
-            <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-1.5">
-              <div>
-                <div className="fw-bold text-dark" style={{ fontSize: "12.5px" }}>
-                  Milyem ve İşçilik Milyemi (Ürün Bazında — Alış / Satış)
-                </div>
-                <div className="text-muted" style={{ fontSize: "11px" }}>
-                  Sarraf fişinde bu cari seçildiğinde ürünün alış veya satış milyem ve işçilik milyemi otomatik dolar.
-                </div>
-              </div>
-              <Form.Control
-                type="text"
-                size="sm"
-                placeholder="Ürün ara..."
-                value={milyemSearch}
-                onChange={(e) => setMilyemSearch(e.target.value)}
-                style={{ maxWidth: "160px", fontSize: "11.5px", height: "26px" }}
-              />
-            </div>
-            <div className="table-responsive border rounded" style={{ maxHeight: "215px", overflowY: "auto" }}>
-            <table className="table table-sm table-hover mb-0 align-middle" style={{ fontSize: "11.5px" }}>
-              <thead style={{ position: "sticky", top: 0, zIndex: 2, backgroundColor: "#cbe5ff" }}>
-                <tr>
-                  <th className="py-1 px-1.5 text-dark fw-bold" style={{ width: "68px", backgroundColor: "#cbe5ff" }}>Kod</th>
-                  <th className="py-1 px-1.5 text-dark fw-bold" style={{ backgroundColor: "#cbe5ff" }}>Ad</th>
-                  <th className="py-1 px-1 text-dark fw-bold text-center text-nowrap" style={{ width: "96px", backgroundColor: "#cbe5ff" }}>Alış Milyem</th>
-                  <th className="py-1 px-1 text-dark fw-bold text-center text-nowrap" style={{ width: "108px", backgroundColor: "#cbe5ff" }}>Alış İşçilik</th>
-                  <th className="py-1 px-1 text-dark fw-bold text-center text-nowrap" style={{ width: "96px", backgroundColor: "#cbe5ff" }}>Satış Milyem</th>
-                  <th className="py-1 px-1 text-dark fw-bold text-center text-nowrap" style={{ width: "108px", backgroundColor: "#cbe5ff" }}>Satış İşçilik</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sarrafUrunler
-                  .filter((u) => {
-                    const q = milyemSearch.trim().toLowerCase();
-                    if (!q) return true;
-                    return (u.kod || "").toLowerCase().includes(q) || (u.ad || "").toLowerCase().includes(q);
-                  })
-                  .map((u) => {
-                    const row = milyemAyarMap[u.paraId] || {
-                      kod: u.kod || "",
-                      alisMilyem: "",
-                      alisIscilikMilyem: "",
-                      satisMilyem: "",
-                      satisIscilikMilyem: "",
-                    };
-                    const updateCell = (field: "alisMilyem" | "alisIscilikMilyem" | "satisMilyem" | "satisIscilikMilyem", raw: string) => {
-                      const clean = raw.replace(/[^0-9.,]/g, "").replace(".", ",");
-                      setMilyemAyarMap((prev) => ({
-                        ...prev,
-                        [u.paraId]: {
-                          kod: u.kod || "",
-                          alisMilyem: prev[u.paraId]?.alisMilyem ?? "",
-                          alisIscilikMilyem: prev[u.paraId]?.alisIscilikMilyem ?? "",
-                          satisMilyem: prev[u.paraId]?.satisMilyem ?? "",
-                          satisIscilikMilyem: prev[u.paraId]?.satisIscilikMilyem ?? "",
-                          [field]: clean,
-                        },
-                      }));
-                    };
-                    return (
-                      <tr key={u.paraId}>
-                        <td className="py-1 px-2 fw-bold font-monospace text-dark">{u.kod}</td>
-                        <td className="py-1 px-2 text-dark text-truncate" style={{ maxWidth: "220px" }} title={u.ad}>{u.ad}</td>
-                        <td className="py-1 px-1.5">
-                          <Form.Control
-                            size="sm"
-                            inputMode="decimal"
-                            placeholder="0"
-                            value={row.alisMilyem}
-                            onChange={(e) => updateCell("alisMilyem", e.target.value)}
-                            className="text-end font-monospace py-0 px-1.5"
-                            style={{ height: "26px", fontSize: "12px" }}
-                          />
-                        </td>
-                        <td className="py-1 px-1.5">
-                          <Form.Control
-                            size="sm"
-                            inputMode="decimal"
-                            placeholder="0"
-                            value={row.alisIscilikMilyem}
-                            onChange={(e) => updateCell("alisIscilikMilyem", e.target.value)}
-                            className="text-end font-monospace py-0 px-1.5"
-                            style={{ height: "26px", fontSize: "12px" }}
-                          />
-                        </td>
-                        <td className="py-1 px-1.5">
-                          <Form.Control
-                            size="sm"
-                            inputMode="decimal"
-                            placeholder="0"
-                            value={row.satisMilyem}
-                            onChange={(e) => updateCell("satisMilyem", e.target.value)}
-                            className="text-end font-monospace py-0 px-1.5"
-                            style={{ height: "26px", fontSize: "12px" }}
-                          />
-                        </td>
-                        <td className="py-1 px-1.5">
-                          <Form.Control
-                            size="sm"
-                            inputMode="decimal"
-                            placeholder="0"
-                            value={row.satisIscilikMilyem}
-                            onChange={(e) => updateCell("satisIscilikMilyem", e.target.value)}
-                            className="text-end font-monospace py-0 px-1.5"
-                            style={{ height: "26px", fontSize: "12px" }}
-                          />
-                        </td>
-                      </tr>
-                    );
-                  })}
-              </tbody>
-            </table>
-          </div>
-          </div>
-        </Card.Body>
       </Card>
 
       {/* Oklu Dürbün - Arama & Seçim Modalı */}
