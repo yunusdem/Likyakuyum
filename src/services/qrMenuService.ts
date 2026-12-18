@@ -5,7 +5,8 @@ import { dosyaGetir, indirBlob } from "./raporService";
 export type QrmGorunum = "liste" | "kart";
 export interface QrMenuAyari { acik: boolean; anahtar: string; baslik: string; not: string; bolgeId: number | null; renk: string; logo: number | null; gorunum: QrmGorunum; kapak: number | null; grupSirasi: number[] }
 export interface QrMenuDurumu { ayar: QrMenuAyari; musteriNo: string | null; varsayilanBaslik: string }
-export interface AcikUrun { id: number; ad: string; fiyat: number; porsiyonlar: { ad: string; fiyat: number }[]; resim: number | null; one: boolean }
+/** aciklama (§19 QA1): stok kartı Açıklama; yalnız doluysa gelir */
+export interface AcikUrun { id: number; ad: string; fiyat: number; porsiyonlar: { ad: string; fiyat: number }[]; resim: number | null; one: boolean; aciklama?: string }
 export interface AcikGrup { ad: string; urunler: AcikUrun[] }
 export interface AcikMenu { baslik: string; not: string; renk: string; logo: number | null; kapak: number | null; gorunum: QrmGorunum; acik: boolean; guncel: string; gruplar: AcikGrup[] }
 export interface QrMenuUrunu { stokKartId: number; ad: string; grup: string; fiyat: number | null; porsiyonlar: { ad: string; fiyat: number }[]; resim: number | null; resimBayt: number; gizli: boolean; one: boolean }

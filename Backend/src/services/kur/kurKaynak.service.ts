@@ -101,13 +101,22 @@ export const tcmbHamKurlari = (veri: Awaited<ReturnType<typeof KurService.fetchT
   return harita;
 };
 
+/**
+ * Kayıtlı kur kaynağı artık listede yoksa (Harem 18.12.2026'da kaldırıldı, docs/PIYASA_YOL_HARITASI.md) Merkez Bankası kullanılır.
+ * Kayıt değiştirilmez: Kur Kaynağı ekranı Merkez Bankası'nı seçili gösterir, kaydedilince tcmb yazılır.
+ */
+export const gecerliKaynak = (kod: string | null | undefined): string => {
+  const k = String(kod ?? "").trim();
+  return k && (k === TCMB || KAYNAKLAR.some((x) => x.kod === k)) ? k : TCMB;
+};
+
 export const KurKaynakService = {
   /**
    * Firma Tanımları › Kur Kaynağı seçim listesi + seçili kaynak.
    * Sitelere bağlanmaz (K20): bağlantı yalnız çekimde ve yalnız seçili kaynağa açılır.
    */
   async kaynaklar(ctx: DbContext): Promise<{ secili: string; kaynaklar: KaynakBilgi[] }> {
-    const secili = await KurKaynakRepository.seciliKaynak(ctx);
+    const secili = gecerliKaynak(await KurKaynakRepository.seciliKaynak(ctx));
     return { secili, kaynaklar: [{ kod: TCMB, ad: "Merkez Bankası" }, ...KAYNAKLAR.map((k) => ({ kod: k.kod, ad: k.ad }))] };
   },
 
@@ -155,7 +164,7 @@ export const KurKaynakService = {
 
   /** Kaynaktan çek (verilmezse firmada seçili kaynak), komisyonu uygula, listedeki birimlerle eşle */
   async cek(kaynakArg: string | undefined, ctx: DbContext): Promise<KaynakSonucu> {
-    const kaynak = kaynakArg || (await KurKaynakRepository.seciliKaynak(ctx));
+    const kaynak = kaynakArg || gecerliKaynak(await KurKaynakRepository.seciliKaynak(ctx));
     let ham: Map<string, HamKur>;
     let altin: Map<AltinTuru, HamKur> | undefined;
     let kaynakAd: string;

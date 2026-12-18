@@ -34,7 +34,6 @@ export const suzgeceUyar = (grup: PiyasaGrupKodu, s: Suzgec): boolean =>
 
 /** Her kaynağın kart rengi ve kısaltması */
 export const KAYNAK_GORUNUM: Record<string, { renk: string; kisa: string }> = {
-  harem: { renk: "#b91c1c", kisa: "HA" },
   kapalicarsi: { renk: "#7c3aed", kisa: "KÇ" },
   zile: { renk: "#0369a1", kisa: "ZD" },
   ahlatci: { renk: "#0f766e", kisa: "AD" },

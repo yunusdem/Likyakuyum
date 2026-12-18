@@ -170,7 +170,10 @@ export const MisafirPage: React.FC = () => {
               <div key={u.stokKartId} className="d-flex align-items-center gap-2 bg-white border rounded-3 p-2 mb-2">
                 {/* §17 İ1 S25: görselli üründe küçük görsel solda */}
                 {u.resim ? <UrunGorseli onek="m" stokKartId={u.stokKartId} surum={u.resim} getir={MisafirService.urunGorseli} className="urun-gorseli-misafir" /> : null}
-                <div className="flex-grow-1" style={{ minWidth: 0 }}><div className="fw-semibold">{u.ad}</div><div className="small text-muted">{para(Number(u.fiyat))}{u.porsiyonlar.length > 1 ? " · porsiyon seçilir" : ""}</div></div>
+                <div className="flex-grow-1" style={{ minWidth: 0 }}><div className="fw-semibold">{u.ad}</div>
+                  {/* §19 QA3: stok kartı açıklaması, en çok 2 satır */}
+                  {u.aciklama && <div className="small" style={{ color: "#6b635b", lineHeight: 1.35, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{u.aciklama}</div>}
+                  <div className="small text-muted">{para(Number(u.fiyat))}{u.porsiyonlar.length > 1 ? " · porsiyon seçilir" : ""}</div></div>
                 <Button variant="danger" aria-label={`${u.ad} ekle`} onClick={() => ekle(u)}><IconPlus size={18} /></Button>
               </div>
             ))}

@@ -40,7 +40,7 @@ const hedefler = KAYNAKLAR.filter((k) => !secim || secim.includes(k.kod));
 for (const k of hedefler) k.baslat();
 const t0 = Date.now();
 while (Date.now() - t0 < ILK_BEKLEME_MS && hedefler.some((k) => k.anlik().durum !== "canli")) await bekle(500);
-// İtmeli kaynaklar (Harem) ilk anda yalnız değişen sembolleri gönderebilir; birkaç saniye daha dolsun
+// İtmeli kaynaklar (Özbağ, Kapalıçarşı) ilk anda yalnız değişen sembolleri gönderebilir; birkaç saniye daha dolsun
 await bekle(5_000);
 
 const birikim = new Map<string, { ortak: Set<string> | null; satir: Set<string>; aralikSn?: number; ornek: number }>();

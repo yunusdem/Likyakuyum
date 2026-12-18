@@ -64,6 +64,8 @@ const CSS = `
 .qm-satir:focus-visible{outline:3px solid var(--qm-orta);outline-offset:-3px}
 .qm-satir-metin{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
 .qm-satir-ad{font-size:16.5px;font-weight:650;line-height:1.28;color:#1c1917;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.qm-aciklama{font-size:13.5px;line-height:1.38;color:#6b635b;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line;overflow-wrap:anywhere}
+.qm-kart .qm-aciklama,.qm-one-kart .qm-aciklama{font-size:12.5px}
 .qm-satir-gorsel{position:relative;flex:0 0 auto;width:96px;height:96px;border-radius:14px;overflow:hidden;background:#f3eee6}
 @media(min-width:640px){.qm-satir-gorsel{width:116px;height:116px}.qm-liste{display:grid;grid-template-columns:1fr 1fr}.qm-satir+.qm-satir{border-top:0}.qm-satir{border-bottom:1px solid #f1eadf}.qm-satir:nth-child(odd){border-right:1px solid #f1eadf}}
 .qm-fiyat{font-size:16.5px;font-weight:800;color:var(--qm);letter-spacing:.1px}
@@ -103,6 +105,7 @@ const CSS = `
 .qm-buyuk-bilgi h3{font-family:${SERIF};font-size:24px;font-weight:700;margin:8px 0 10px;color:#1c1917}
 .qm-buyuk-bilgi .qm-fiyat{font-size:22px}
 .qm-buyuk-bilgi .qm-pors div{font-size:16px;padding:8px 0;border-bottom:1px dashed #ece4d8}
+.qm-buyuk-bilgi .qm-aciklama{display:block;-webkit-line-clamp:unset;font-size:15px;line-height:1.5;color:#57534e;margin:-2px 0 14px}
 .qm-tutamac{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:42px;height:5px;border-radius:9px;background:rgba(255,255,255,.85);z-index:2}
 @media(min-width:640px){.qm-tutamac{display:none}}
 .qm-kapat{position:absolute;top:12px;right:12px;width:40px;height:40px;border-radius:999px;border:0;background:rgba(255,255,255,.95);display:grid;place-items:center;z-index:3;box-shadow:0 2px 8px rgba(0,0,0,.15);cursor:pointer;color:#1c1917}
@@ -201,7 +204,8 @@ export const QrMenuPage: React.FC = () => {
   const gruplar = useMemo(() => {
     if (!menu) return [];
     if (!sorgu) return menu.gruplar;
-    return menu.gruplar.map((g) => ({ ...g, urunler: g.urunler.filter((u) => aramaMetni(u.ad).includes(sorgu)) })).filter((g) => g.urunler.length);
+    // Arama ad ve açıklamada (§19 QA2)
+    return menu.gruplar.map((g) => ({ ...g, urunler: g.urunler.filter((u) => aramaMetni(u.ad).includes(sorgu) || (!!u.aciklama && aramaMetni(u.aciklama).includes(sorgu))) })).filter((g) => g.urunler.length);
   }, [menu, sorgu]);
   const oneCikanlar = useMemo(() => (menu ? menu.gruplar.flatMap((g) => g.urunler.filter((u) => u.one)) : []), [menu]);
 
@@ -294,6 +298,7 @@ export const QrMenuPage: React.FC = () => {
       <div className="qm-satir-metin">
         {u.one && <Rozet />}
         <div className="qm-satir-ad">{u.ad}</div>
+        {u.aciklama && <div className="qm-aciklama">{u.aciklama}</div>}
         <ListeFiyat u={u} />
       </div>
       {u.resim ? <div className="qm-satir-gorsel"><Gorsel kaynak={kaynak(u)} ad={u.ad} renk={renk} kucuk /></div> : null}
@@ -301,7 +306,7 @@ export const QrMenuPage: React.FC = () => {
   ) : (
     <button key={u.id} type="button" className="qm-kart" onClick={() => setSecili(u)} aria-label={`${u.ad}, ${fiyatEtiketi(u)}`}>
       <div className="qm-gorsel">{u.one && <Rozet />}<Gorsel kaynak={kaynak(u)} ad={u.ad} renk={renk} /></div>
-      <div className="qm-bilgi"><div className="qm-ad">{u.ad}</div><Fiyatlar u={u} /></div>
+      <div className="qm-bilgi"><div className="qm-ad">{u.ad}</div>{u.aciklama && <div className="qm-aciklama">{u.aciklama}</div>}<Fiyatlar u={u} /></div>
     </button>
   );
 
@@ -358,7 +363,7 @@ export const QrMenuPage: React.FC = () => {
               {oneCikanlar.map((u) => (
                 <button key={u.id} type="button" className="qm-one-kart" onClick={() => setSecili(u)} aria-label={`Öne çıkan: ${u.ad}, ${fiyatEtiketi(u)}`}>
                   <div className="qm-gorsel"><Gorsel kaynak={kaynak(u)} ad={u.ad} renk={renk} /></div>
-                  <div className="qm-bilgi"><div className="qm-ad" style={{ minHeight: 0 }}>{u.ad}</div><ListeFiyat u={u} /></div>
+                  <div className="qm-bilgi"><div className="qm-ad" style={{ minHeight: 0 }}>{u.ad}</div>{u.aciklama && <div className="qm-aciklama">{u.aciklama}</div>}<ListeFiyat u={u} /></div>
                 </button>
               ))}
             </div>
@@ -387,7 +392,7 @@ export const QrMenuPage: React.FC = () => {
             <div className="qm-tutamac" aria-hidden />
             <button type="button" className="qm-kapat" aria-label="Kapat" onClick={() => setSecili(null)}><IconX size={20} /></button>
             <div className="qm-buyuk-gorsel"><Gorsel key={secili.id} kaynak={kaynak(secili)} ad={secili.ad} renk={renk} buyuk /></div>
-            <div className="qm-buyuk-bilgi">{secili.one && <Rozet />}<h3>{secili.ad}</h3><Fiyatlar u={secili} /></div>
+            <div className="qm-buyuk-bilgi">{secili.one && <Rozet />}<h3>{secili.ad}</h3>{secili.aciklama && <p className="qm-aciklama">{secili.aciklama}</p>}<Fiyatlar u={secili} /></div>
           </div>
         </div>
       )}

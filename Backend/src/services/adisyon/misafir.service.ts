@@ -231,7 +231,8 @@ export const MisafirService = {
   },
 
   async menu(b: MisafirBaglam) {
-    const m: any = await A.menu(b.ctx, b.bolgeId);
+    // Ürün açıklaması (§19 QA3) misafir ekranında ad altında
+    const m: any = await A.menu(b.ctx, b.bolgeId, { aciklama: true });
     return { ...m, urunler: (m.urunler || []).filter((u: any) => !u.tartili && u.fiyat !== null).map((u: any) => ({ ...u, kod: "", barkodlar: [], receteli: false })) };
   },
 

@@ -137,10 +137,11 @@ export function ayarGirdisi(g: QrMenuAyarGirdisi): { yaz: [string, string][]; bo
   return { yaz, bolgeId };
 }
 
-export interface AcikUrun { id: number; ad: string; fiyat: number; porsiyonlar: { ad: string; fiyat: number }[]; resim: number | null; one: boolean }
+/** aciklama (§19 QA1): stok kartı Açıklama; yalnız doluysa gelir */
+export interface AcikUrun { id: number; ad: string; fiyat: number; porsiyonlar: { ad: string; fiyat: number }[]; resim: number | null; one: boolean; aciklama?: string }
 export interface AcikGrup { ad: string; urunler: AcikUrun[] }
 export interface AcikMenu { baslik: string; not: string; renk: string; logo: number | null; kapak: number | null; gorunum: QrmGorunum; acik: boolean; guncel: string; gruplar: AcikGrup[] }
-type MenuGirdisi = { gruplar: { stokGrupId: number | null; ad: string }[]; urunler: { stokKartId: number; ad: string; stokGrupId: number | null; tartili: boolean; fiyat: number | null; porsiyonlar: { ad: string; carpan: number; fiyat: number | null }[] }[] };
+type MenuGirdisi = { gruplar: { stokGrupId: number | null; ad: string }[]; urunler: { stokKartId: number; ad: string; stokGrupId: number | null; tartili: boolean; fiyat: number | null; porsiyonlar: { ad: string; carpan: number; fiyat: number | null }[]; aciklama?: string }[] };
 
 /** Ürünün menüde yazılacak fiyatı ve porsiyonları (saf): tek porsiyonda porsiyon fiyatı, iki ve daha çokta porsiyon listesi */
 export function urunFiyatlari(u: MenuGirdisi["urunler"][number]): { fiyat: number; porsiyonlar: { ad: string; fiyat: number }[] } | null {
@@ -181,7 +182,8 @@ export function acikMenuKur(menu: MenuGirdisi, gizli: Set<number>, resimler: Map
       if ((u.stokGrupId ?? null) !== (g.stokGrupId ?? null) || gizli.has(u.stokKartId)) continue;
       const f = urunFiyatlari(u);
       if (!f) continue;
-      urunler.push({ id: u.stokKartId, ad: temiz(u.ad), fiyat: f.fiyat, porsiyonlar: f.porsiyonlar, resim: resimler.get(u.stokKartId) ?? null, one: one.has(u.stokKartId) });
+      urunler.push({ id: u.stokKartId, ad: temiz(u.ad), fiyat: f.fiyat, porsiyonlar: f.porsiyonlar, resim: resimler.get(u.stokKartId) ?? null, one: one.has(u.stokKartId),
+        ...(u.aciklama ? { aciklama: u.aciklama } : {}) });
     }
     urunler.sort((a, b) => Number(b.one) - Number(a.one));
     if (urunler.length) sonuc.push({ ad: temiz(g.ad) || "Grupsuz", urunler });
@@ -332,10 +334,11 @@ async function menuKur(ctx: DbBaglam, kisaAd = ""): Promise<AcikMenu> {
   const m = await ayarSatirlari(pool);
   const ayar = ayarCoz(m, await logoSurumu(pool), await kapakSurumu(pool));
   let menu: MenuGirdisi;
-  try { menu = await AdisyonSqlRepository.menu(ctx, ayar.bolgeId); }
+  // Ürün açıklaması (§19 QA2) yalnız açık menüde ve PDF'te
+  try { menu = await AdisyonSqlRepository.menu(ctx, ayar.bolgeId, { aciklama: true }); }
   catch (e: any) {
     // Seçilen bölge silinmişse kart fiyatıyla (menü hiç açılmamaktan iyidir)
-    if (e?.statusCode === 404 || e?.status === 404) menu = await AdisyonSqlRepository.menu(ctx, null); else throw e;
+    if (e?.statusCode === 404 || e?.status === 404) menu = await AdisyonSqlRepository.menu(ctx, null, { aciklama: true }); else throw e;
   }
   const resimler = new Map([...(await kartResimleri(pool))].map(([k, v]) => [k, v.id]));
   return { baslik: ayar.baslik || (await firmaAdi(pool, kisaAd)), not: ayar.not, renk: ayar.renk, logo: ayar.logo, kapak: ayar.kapak, gorunum: ayar.gorunum, acik: ayar.acik,

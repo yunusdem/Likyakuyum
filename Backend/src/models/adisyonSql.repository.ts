@@ -38,7 +38,15 @@ export interface MenuUrunu {
   secenekGrupIdler: number[];
   /** Görsel sürümü (§17 İ1): stok kartı resminin kimliği; görsel yoksa ya da Restorant › Ayarlar'da görseller kapalıysa null */
   resim: number | null;
+  /** Stok kartı Açıklama (§19 QA1): yalnız istenince (QR menü, misafir) ve doluysa; garson / kasa menüsünde yok */
+  aciklama?: string;
 }
+
+/** Kart açıklaması (§19 QA1): baş / son boşluk ve boş satırlar atılır, satır sonları kalır; boşsa undefined */
+export const kartAciklamasi = (v: unknown): string | undefined => {
+  const s = String(v ?? "").replace(/\r\n?/g, "\n").split("\n").map((x) => x.replace(/[ \t]+/g, " ").trim()).filter(Boolean).join("\n");
+  return s || undefined;
+};
 
 /**
  * carpan: garson porsiyon çarpanı (§12): adetli üründe birim fiyat × çarpan, tartılı porsiyonlu üründe porsiyon sayısı = miktar × çarpan.
@@ -72,7 +80,7 @@ async function secenekGruplari(r: sql.ConnectionPool | sql.Transaction): Promise
 const KART_SORGUSU = (kosul: string) => `
   SELECT K.STOK_KART_ID, RTRIM(K.KOD) AS KOD, RTRIM(K.AD) AS AD, K.STOK_GRUP_ID, RTRIM(G.AD) AS GRUP_AD, RTRIM(K.BIRIM) AS BIRIM, K.KDV_ORANI, K.SATIS_FIYATI,
     K.FIYAT_KDV_DAHIL, K.AKTIF, RTRIM(P.KOD) AS PARA_KODU, K.ADISYON_KDV_ORANI, ISNULL(K.RECETELI, 0) AS RECETELI, LF.FIYAT AS LISTE_FIYATI, GY.YER_ID,
-    K.MASADA_SATILIR, K.MASA_FIYAT_TURU, K.MASA_FIYAT_DEGERI, K.PORSIYON_OLCU, K.PORSIYON_MIKTARI,
+    K.MASADA_SATILIR, K.MASA_FIYAT_TURU, K.MASA_FIYAT_DEGERI, K.PORSIYON_OLCU, K.PORSIYON_MIKTARI, K.ACIKLAMA,
     STUFF((SELECT '|' + B.BARKOD FROM dbo.TODVZ_STOK_BARKOD B WHERE B.STOK_KART_ID = K.STOK_KART_ID AND B.STOK_BIRIM_ID IS NULL ORDER BY B.STOK_BARKOD_ID FOR XML PATH(''), TYPE).value('.', 'varchar(max)'), 1, 1, '') AS BARKODLAR
   FROM dbo.TODVZ_STOK_KART K
   LEFT JOIN dbo.TODVZ_STOK_GRUP G ON G.STOK_GRUP_ID = K.STOK_GRUP_ID
@@ -109,7 +117,7 @@ export class AdisyonSqlRepository {
    * Menü: "Masada satılır" işaretli etkin TL kartları (§15 RD23), kartın masa fiyatı (RD21; bölge fiyat listesi RD24 ile kalktı), masa KDV'si,
    * porsiyonlar (Tanımlar'daki satırlar, yoksa kartın porsiyon ölçüsünden sanal porsiyon), seçenek bağları
    */
-  static async menu(ctx: DbBaglam | undefined, bolgeId?: number | null) {
+  static async menu(ctx: DbBaglam | undefined, bolgeId?: number | null, secim: { aciklama?: boolean } = {}) {
     const pool = await havuz(ctx);
     const ayar = await AdisyonTanimSqlRepository.ayarlar(ctx, pool);
     const liste: number | null = null;
@@ -151,9 +159,10 @@ export class AdisyonSqlRepository {
         fiyat = porsiyonlari[0].fiyat;
       }
       grupAdlari.set(k.STOK_GRUP_ID ?? null, k.STOK_GRUP_ID ? temiz(k.GRUP_AD) : "Grupsuz");
+      const aciklama = secim.aciklama ? kartAciklamasi(k.ACIKLAMA) : undefined;
       urunler.push({ stokKartId: id, kod: temiz(k.KOD), ad: temiz(k.AD), stokGrupId: k.STOK_GRUP_ID ?? null, birim: temiz(k.BIRIM) || "Adet", tartili,
         fiyat, kdvOrani: kdv, barkodlar: k.BARKODLAR ? String(k.BARKODLAR).split("|").filter(Boolean) : [], receteli: !!k.RECETELI,
-        porsiyonlar: porsiyonlari, secenekGrupIdler: (bag.get(id) || []).filter((g) => etkinGrup.has(g)), resim: gorseller.get(id) ?? null });
+        porsiyonlar: porsiyonlari, secenekGrupIdler: (bag.get(id) || []).filter((g) => etkinGrup.has(g)), resim: gorseller.get(id) ?? null, ...(aciklama ? { aciklama } : {}) });
     }
     return {
       bolgeId: bolgeId ?? null, fiyatListesiId: null,

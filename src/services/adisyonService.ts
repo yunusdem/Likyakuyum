@@ -353,6 +353,8 @@ export interface MenuUrunu {
   barkodlar: string[]; receteli: boolean; porsiyonlar: { porsiyonId: number; ad: string; carpan: number; fiyat: number | null }[]; secenekGrupIdler: number[];
   /** §17 İ1: stok kartı görselinin sürümü (yoksa ya da görseller kapalıysa null); görsel ucuna ?v= olarak gider */
   resim: number | null;
+  /** §19 QA3: stok kartı Açıklama — yalnız misafir menüsünde ve doluysa */
+  aciklama?: string;
 }
 export interface AdisyonMenu { bolgeId: number | null; fiyatListesiId: number | null; gruplar: { stokGrupId: number | null; ad: string }[]; urunler: MenuUrunu[]; secenekGruplari: SecenekGrubu[] }
 export interface AdisyonKalemi {

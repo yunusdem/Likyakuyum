@@ -5,7 +5,7 @@ import type { HamKur } from "./kurKomisyon.js";
  * HAS vermeyen kaynakta (bugün Didim Merkez Döviz) sitenin sarrafiye ve gram altın fiyatını listedeki karta doğrudan yazma
  * (docs/KUR_KAYNAGI_YOL_HARITASI.md, K21–K23). Saf; veritabanı ve ağ yok.
  *
- * HAS veren sitelerde (Harem …) bu kullanılmaz: altınlar bugünkü gibi F12 ile HAS'tan hesaplanır.
+ * HAS veren sitelerde (Kapalıçarşı, Özbağ …) bu kullanılmaz: altınlar bugünkü gibi F12 ile HAS'tan hesaplanır.
  */
 
 export type AltinTuru = "CEYREK" | "YARIM" | "TAM" | "ATA" | "GREMSE" | "ATA5" | "GRAM";

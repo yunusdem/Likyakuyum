@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Alert, Badge, Button, ButtonGroup, Form, InputGroup, Nav, Spinner } from "react-bootstrap";
+import { Alert, Badge, Button, ButtonGroup, Dropdown, Form, InputGroup, Nav, Spinner } from "react-bootstrap";
 import {
   IconBarcode,
   IconBuildingBank,
@@ -21,11 +21,13 @@ import {
   IconUserDollar,
   IconX,
   IconToolsKitchen2,
+  IconPackage,
 } from "@tabler/icons-react";
 import { HedefMasaModal } from "../adisyon/AdisyonIslemleri";
-import { AdisyonService, MasaDurumu, MasaOzeti } from "../../services/adisyonService";
+import { AdisyonService, MasaDurumu, MasaOzeti, PaketBilgisi } from "../../services/adisyonService";
+import { PaketMusteriModal } from "../adisyon/AdisyonPaket";
 import { kesinRetMi, yeniIstekId } from "../adisyon/adisyonBekleyen";
-import { masayaGonderilecekler } from "./masayaGonder";
+import { masayaGonderilecekler, paketAktarimYazisi, paketeAktarilacaklar } from "./masayaGonder";
 import { useAuth } from "../../context/AuthContext";
 import { useToast } from "../../context/ToastContext";
 import { usePosTahsilat } from "../../components/pos/PosTahsilat";
@@ -118,6 +120,16 @@ export const HizliSatisPage: React.FC = () => {
   const [masayaAcik, setMasayaAcik] = useState(false);
   const [masaDurumu, setMasaDurumu] = useState<MasaDurumu | null>(null);
   const masayaIstek = useRef<{ imza: string; istekId: string } | null>(null);
+  // Tezgah → paket / gel-al (§19 HP1–HP4): aynı yerde; açma yetkisi Restorant › Ayarlar'daki kasa paket listesi (`paket`), bilinmiyorsa sunucu karar verir
+  const [paketSorusu, setPaketSorusu] = useState<2 | 3 | null>(null);
+  const [paketYetkisi, setPaketYetkisi] = useState<boolean | null>(null);
+  const paketIstek = useRef<{ imza: string; istekId: string } | null>(null);
+  useEffect(() => {
+    if (!masayaGonderAcik) return;
+    let iptal = false;
+    AdisyonService.yetkilerim().then((y) => { if (!iptal) setPaketYetkisi(y.includes("paket")); }).catch(() => { if (!iptal) setPaketYetkisi(null); });
+    return () => { iptal = true; };
+  }, [masayaGonderAcik]);
   const modul: HizliSatisModul | null = modulGecerliMi(modulParam) ? modulParam : null;
 
   const [yetki, setYetki] = useState<HizliSatisYetki>({ fiyatYetkisi: false, sistemYoneticisi: false, faturaSiniri: 12000 });
@@ -737,6 +749,33 @@ export const HizliSatisPage: React.FC = () => {
     }
   };
 
+  // ── Tezgah → paket / gel-al (§19): müşteri penceresi kasadaki yeni paketle aynı; bağlantı koparsa aynı istek kimliğiyle yeniden (çift paket açılmaz)
+  const paketSuzgeci = () => paketeAktarilacaklar(sepet, { odemeVar: odemeler.length > 0, indirimVar: !!indirim, masadaSatilirMi: (id) => veri?.kartlar.get(id)?.masa?.satilir });
+  const paketeAc = (tur: 2 | 3) => {
+    const g = paketSuzgeci();
+    if ("hata" in g) return showError(g.hata);
+    setPaketSorusu(tur);
+  };
+  const paketeAktar = async (b: PaketBilgisi) => {
+    const g = paketSuzgeci();
+    if ("hata" in g) throw new Error(g.hata);
+    const imza = JSON.stringify(["paket", b, g.kalemler]);
+    if (paketIstek.current?.imza !== imza) paketIstek.current = { imza, istekId: yeniIstekId() };
+    try {
+      const r = await AdisyonService.siparis({ istekId: paketIstek.current.istekId, paket: b, kalemler: g.kalemler });
+      paketIstek.current = null;
+      setPaketSorusu(null);
+      temizle();
+      showSuccess(paketAktarimYazisi(b.tur, r.adisyonNo, g.kalemler.length, !!r.tekrar));
+      if (g.uyari) showWarning(g.uyari, 8000);
+      odakla();
+    } catch (e: any) {
+      if (kesinRetMi(e)) { paketIstek.current = null; throw new Error(e?.message || "Pakete aktarılamadı."); }
+      throw new Error("Bağlantı sorunu: sipariş pakete ulaştı mı bilinmiyor. Yeniden \"Devam\"a basın (çift paket açılmaz).");
+    }
+  };
+  const paketIlkBilgi = useMemo<Partial<PaketBilgisi> | null>(() => (musteri.tur === "anonim" ? null : { ad: musteri.unvan || "", tel: musteri.telefon || null, adres: musteri.adres || null }), [musteri]);
+
   const temizle = () => {
     setSepet([]);
     setOdemeler([]);
@@ -938,6 +977,23 @@ export const HizliSatisPage: React.FC = () => {
         )}
         <div className="ms-auto d-flex gap-1">
           {masayaGonderAcik && <Button variant="outline-primary" size="sm" title="Sepeti bir masaya sipariş olarak gönder (masa fiyatı geçer)" disabled={!sepet.length || kaydediliyor} onClick={masayaGonderAc}><IconToolsKitchen2 size={16} className="me-1" />Masaya gönder</Button>}
+          {masayaGonderAcik && (
+            <Dropdown align="end">
+              <Dropdown.Toggle variant="outline-primary" size="sm" title="Sepeti paket servis / gel-al siparişi olarak aktar (masa fiyatı geçer, ödeme paket ekranında)" disabled={!sepet.length || kaydediliyor}>
+                <IconPackage size={16} className="me-1" />Pakete aktar
+              </Dropdown.Toggle>
+              <Dropdown.Menu>
+                {paketYetkisi === false ? (
+                  <Dropdown.ItemText className="small text-muted" style={{ maxWidth: 280 }}>Paket açma yetkiniz yok. Yönetici Restorant › Ayarlar'da &quot;Kasada paket / gel-al açabilecek kullanıcılar&quot; listesinde işaretlemeli.</Dropdown.ItemText>
+                ) : (
+                  <>
+                    <Dropdown.Item onClick={() => paketeAc(2)}>Paket servis</Dropdown.Item>
+                    <Dropdown.Item onClick={() => paketeAc(3)}>Gel-al</Dropdown.Item>
+                  </>
+                )}
+              </Dropdown.Menu>
+            </Dropdown>
+          )}
           <Button variant="outline-warning" size="sm" title="Sepeti beklemeye al" disabled={!sepet.length || kaydediliyor} onClick={() => setBekletAcik(true)}><IconClockPause size={16} className="me-1" />Beklet</Button>
           <Button variant={bekleyenSayisi ? "warning" : "outline-secondary"} size="sm" title="Bekleyen sepetler" disabled={kaydediliyor} onClick={() => setBekleyenlerAcik(true)}>
             <IconClockPlay size={16} className="me-1" />Bekleyenler{bekleyenSayisi ? <Badge bg="dark" className="ms-1">{bekleyenSayisi}</Badge> : null}
@@ -1126,6 +1182,11 @@ export const HizliSatisPage: React.FC = () => {
         ozet={`${sepet.length} kalem · ${para(toplam.genelToplam)} TL${odemeler.length ? ` · ${odemeler.length} ödeme satırı` : ""}`}
         kal={cikis.vazgec} cik={cikis.devam} beklet={() => { void sepetiBeklet("").then((ok) => (ok ? cikis.devam() : cikis.vazgec())); }} />
       <SonFislerModal modul={modul} acik={sonFislerAcik} kapat={() => { setSonFislerAcik(false); odakla(); }} />
+      {masayaGonderAcik && (
+        <PaketMusteriModal acik={!!paketSorusu} tur={paketSorusu || 2} ilk={paketIlkBilgi} musteriBul={AdisyonService.paketMusteri}
+          baslik={`Sepet (${sepet.length} kalem) ${paketSorusu === 3 ? "gel-al siparişine" : "paket servise"} aktarılıyor`}
+          onOnay={paketeAktar} kapat={() => { setPaketSorusu(null); odakla(); }} />
+      )}
       {masayaGonderAcik && (
         <HedefMasaModal acik={masayaAcik} durum={masaDurumu} haric={null} tur="hepsi" onSec={masayaGonder} kapat={() => setMasayaAcik(false)}
           baslik={`Sepet (${sepet.length} kalem) hangi masaya gönderilsin? Masada masa fiyatı ve KDV'si geçer.`} />

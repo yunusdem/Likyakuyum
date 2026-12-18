@@ -77,7 +77,13 @@ export async function menuPdf(v: MenuPdfGirdisi): Promise<Buffer> {
   const ALT_SINIR = A4.h - KENAR - 24;
   const adSatiri = () => { doc.font(F.kalin).fontSize(10.5); return doc.currentLineHeight(true); };
   const adYuksekligi = (ad: string) => { const s = adSatiri(); return Math.min(doc.heightOfString(ad, { width: KW }), s * 2 + 0.5); };
-  const kartYuksekligi = (u: AcikUrun) => RH + 8 + adYuksekligi(u.ad) + 4 + (u.porsiyonlar.length ? u.porsiyonlar.length * 12.5 : 15);
+  // Ürün açıklaması (§19 QA3): ad altında küçük gri yazı, en çok 3 satır (fazlası … ile kesilir)
+  const aciklamaYuksekligi = (u: AcikUrun) => {
+    if (!u.aciklama) return 0;
+    doc.font(F.normal).fontSize(8.5);
+    return Math.min(doc.heightOfString(u.aciklama, { width: KW }), doc.currentLineHeight(true) * 3 + 0.5) + 3;
+  };
+  const kartYuksekligi = (u: AcikUrun) => RH + 8 + adYuksekligi(u.ad) + 4 + aciklamaYuksekligi(u) + (u.porsiyonlar.length ? u.porsiyonlar.length * 12.5 : 15);
 
   const kartCiz = async (u: AcikUrun, kx: number, ky: number) => {
     const buf = u.resim ? await v.resim(u.id).catch(() => null) : null;
@@ -105,6 +111,11 @@ export async function menuPdf(v: MenuPdfGirdisi): Promise<Buffer> {
     const ah = adYuksekligi(u.ad);
     doc.font(F.kalin).fontSize(10.5).fillColor("#111827").text(u.ad, kx, ty, { width: KW, height: ah, ellipsis: true });
     ty += ah + 4;
+    const acH = aciklamaYuksekligi(u);
+    if (acH) {
+      doc.font(F.normal).fontSize(8.5).fillColor("#6b7280").text(u.aciklama!, kx, ty, { width: KW, height: acH - 3, ellipsis: true });
+      ty += acH;
+    }
     if (u.porsiyonlar.length) {
       for (const p of u.porsiyonlar) {
         doc.font(F.normal).fontSize(9).fillColor("#4b5563").text(p.ad, kx, ty, { width: KW * 0.55, lineBreak: false, ellipsis: true });

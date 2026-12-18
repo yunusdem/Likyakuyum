@@ -1,5 +1,4 @@
 import type { PiyasaKaynagi } from "../tipler.js";
-import { HaremKaynak } from "./harem.js";
 import { KapalicarsiKaynak } from "./kapalicarsi.js";
 import { ZileKaynak } from "./zile.js";
 import { AhlatciKaynak } from "./ahlatci.js";
@@ -9,9 +8,11 @@ import { HakanKaynak } from "./hakan.js";
 import { OzbagKaynak } from "./ozbag.js";
 import { DidimKaynak } from "./didim.js";
 
-/** Tüm siteler (Kur Kaynağı seçimi bu listeden). Yeni site: bağdaştırıcı dosyası + buraya bir satır. */
+/**
+ * Tüm siteler (Kur Kaynağı seçimi bu listeden). Yeni site: bağdaştırıcı dosyası + buraya bir satır.
+ * Harem 18.12.2026'da her yerden kaldırıldı (docs/PIYASA_YOL_HARITASI.md "Harem kaldırıldı"): kayıtlı kur kaynağı Merkez Bankası'na düşer.
+ */
 export const KAYNAKLAR: PiyasaKaynagi[] = [
-  new HaremKaynak(),
   new KapalicarsiKaynak(),
   new ZileKaynak(),
   new AhlatciKaynak(),

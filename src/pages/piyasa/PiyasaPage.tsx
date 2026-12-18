@@ -73,7 +73,7 @@ const PiyasaPage: React.FC = () => {
   const [gorunum, setGorunum] = useState<Gorunum>(() => tercihOku("gorunum", "kaynaklar"));
   const [suzgec, setSuzgec] = useState<Suzgec>(() => tercihOku("suzgec", "tumu"));
   const [gizli, setGizli] = useState<string[]>(() => tercihOku("gizli", []));
-  const [referansKod, setReferansKod] = useState<string>(() => tercihOku("referans", "harem"));
+  const [referansKod, setReferansKod] = useState<string>(() => tercihOku("referans", "kapalicarsi"));
   const [buyuk, setBuyuk] = useState<string | null>(null);
   const [arama, setArama] = useState("");
 

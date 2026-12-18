@@ -1,4 +1,4 @@
-/** Piyasa panosu ortak tipleri. Kaynak = fiyat çekilen bir site (Harem, Kapalıçarşı …). */
+/** Piyasa panosu ortak tipleri. Kaynak = fiyat çekilen bir site (Kapalıçarşı, Özbağ …). */
 
 export type GrupKodu = "doviz" | "parite" | "altin" | "sarrafiye" | "gumus" | "kulce" | "iscilik" | "merkez";
 
