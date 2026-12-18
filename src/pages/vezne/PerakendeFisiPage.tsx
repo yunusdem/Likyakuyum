@@ -595,12 +595,16 @@ export const PerakendeFisiPage: React.FC<PerakendeFisiPageProps> = ({ isDuzeltme
   const [tarih, setTarih] = useState<string>(() => getCalismaTarihi().tarih);
   const [saat, setSaat] = useState<string>(() => getCalismaTarihi().saat);
 
-  // Üst başlıkta (Header) seçili çalışma tarih ve saatini kayıt modunda senkronize tut
+  // Üst başlıkta (Header) seçili çalışma tarihini kayıt modunda otomatik uygula (saat tikinde fiş tarihini ezme)
   useEffect(() => {
     if (isDuzeltmeMode) return;
     setTarih(calismaTarihi.tarih);
+  }, [isDuzeltmeMode, calismaTarihi.tarih]);
+
+  useEffect(() => {
+    if (isDuzeltmeMode) return;
     setSaat(calismaTarihi.saat);
-  }, [isDuzeltmeMode, calismaTarihi.tarih, calismaTarihi.saat]);
+  }, [isDuzeltmeMode, calismaTarihi.saat]);
 
   const [vezneler, setVezneler] = useState<VezneItem[]>(() => FastLookupCache.getSync<VezneItem[]>("vezneler") || []);
   const [selectedVezne, setSelectedVezne] = useState<VezneItem | null>(null);

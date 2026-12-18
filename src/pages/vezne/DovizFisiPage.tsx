@@ -714,13 +714,17 @@ export const DovizFisiPage: React.FC = () => {
   const [saat, setSaat] = useState<string>(() => getCalismaTarihi().saat);
   const manualTimeEditedRef = useRef<boolean>(false);
 
-  // Üst başlıkta (Header) seçili çalışma tarih ve saatini kayıt modunda senkronize tut
+  // Üst başlıkta (Header) seçili çalışma tarihini kayıt modunda otomatik uygula (fiş içi manuel değişikliği saat tikinde ezme)
   useEffect(() => {
     if (isDuzeltmeMode) return;
     setTarih(calismaTarihi.tarih);
-    setSaat(calismaTarihi.saat);
     manualTimeEditedRef.current = calismaTarihi.isManual;
-  }, [isDuzeltmeMode, calismaTarihi.tarih, calismaTarihi.saat, calismaTarihi.isManual]);
+  }, [isDuzeltmeMode, calismaTarihi.tarih, calismaTarihi.isManual]);
+
+  useEffect(() => {
+    if (isDuzeltmeMode || manualTimeEditedRef.current) return;
+    setSaat(calismaTarihi.saat);
+  }, [isDuzeltmeMode, calismaTarihi.saat]);
 
   // Empty inputs by default
   const [seriNo, setSeriNo] = useState<string>("");
@@ -8084,54 +8088,52 @@ export const DovizFisiPage: React.FC = () => {
                     backgroundColor: activeFisThemeBg,
                   }}
                 >
-                  {/* Düzeltme modunda fişin kendi tarih ve saati görünür ve yetki varsa düzenlenebilir */}
-                  {isDuzeltmeMode && (
-                    <div className="d-flex flex-row align-items-center gap-2">
-                      <div className="d-flex flex-row align-items-center gap-1.5">
-                        <label
-                          className="small fw-semibold mb-0 text-nowrap"
-                          style={{ minWidth: "42px", width: "42px", flexShrink: 0, fontSize: "12.5px", color: "#334155" }}
-                        >
-                          Tarih
-                        </label>
-                        <Form.Control
-                          type="date"
-                          size="sm"
-                          disabled={isLocked || !kYetki.tarihDegistirme}
-                          value={tarih}
-                          onChange={(e) => {
-                            manualTimeEditedRef.current = true;
-                            setTarih(e.target.value);
-                          }}
-                          className="font-monospace px-1.5 py-1"
-                          style={{ width: "122px", flexShrink: 0, height: "30px", fontSize: "12px", borderColor: "#cbd5e1" }}
-                          title={kYetki.tarihDegistirme ? "Kayıtlı Fiş Tarihi (Düzenlenebilir)" : "Tarih değiştirme yetkiniz yok"}
-                        />
-                      </div>
-                      <div className="d-flex flex-row align-items-center gap-1.5">
-                        <label
-                          className="small fw-semibold mb-0 text-nowrap"
-                          style={{ fontSize: "12.5px", color: "#334155" }}
-                        >
-                          Saat
-                        </label>
-                        <Form.Control
-                          type="time"
-                          size="sm"
-                          autoComplete="off"
-                          disabled={isLocked || !kYetki.tarihDegistirme}
-                          value={saat ? saat.slice(0, 5) : ""}
-                          onChange={(e) => {
-                            manualTimeEditedRef.current = true;
-                            setSaat(e.target.value);
-                          }}
-                          className="font-monospace text-center px-1 py-1"
-                          style={{ minWidth: "84px", width: "84px", flex: "0 0 84px", height: "30px", fontSize: "12px", borderColor: "#cbd5e1" }}
-                          title={kYetki.tarihDegistirme ? "Kayıtlı Fiş Saati (Düzenlenebilir)" : "Saat değiştirme yetkiniz yok"}
-                        />
-                      </div>
+                  {/* Fiş tarih ve saati (kayıt ve düzeltme modunda görünür; yetki varsa düzenlenebilir) */}
+                  <div className="d-flex flex-row align-items-center gap-2">
+                    <div className="d-flex flex-row align-items-center gap-1.5">
+                      <label
+                        className="small fw-semibold mb-0 text-nowrap"
+                        style={{ minWidth: "42px", width: "42px", flexShrink: 0, fontSize: "12.5px", color: "#334155" }}
+                      >
+                        Tarih
+                      </label>
+                      <Form.Control
+                        type="date"
+                        size="sm"
+                        disabled={isLocked || !kYetki.tarihDegistirme}
+                        value={tarih}
+                        onChange={(e) => {
+                          manualTimeEditedRef.current = true;
+                          setTarih(e.target.value);
+                        }}
+                        className="font-monospace px-1.5 py-1"
+                        style={{ width: "122px", flexShrink: 0, height: "30px", fontSize: "12px", borderColor: "#cbd5e1" }}
+                        title={kYetki.tarihDegistirme ? "Fiş Tarihi (Düzenlenebilir)" : "Tarih değiştirme yetkiniz yok"}
+                      />
                     </div>
-                  )}
+                    <div className="d-flex flex-row align-items-center gap-1.5">
+                      <label
+                        className="small fw-semibold mb-0 text-nowrap"
+                        style={{ fontSize: "12.5px", color: "#334155" }}
+                      >
+                        Saat
+                      </label>
+                      <Form.Control
+                        type="time"
+                        size="sm"
+                        autoComplete="off"
+                        disabled={isLocked || !kYetki.tarihDegistirme}
+                        value={saat ? saat.slice(0, 5) : ""}
+                        onChange={(e) => {
+                          manualTimeEditedRef.current = true;
+                          setSaat(e.target.value);
+                        }}
+                        className="font-monospace text-center px-1 py-1"
+                        style={{ minWidth: "84px", width: "84px", flex: "0 0 84px", height: "30px", fontSize: "12px", borderColor: "#cbd5e1" }}
+                        title={kYetki.tarihDegistirme ? "Fiş Saati (Düzenlenebilir)" : "Saat değiştirme yetkiniz yok"}
+                      />
+                    </div>
+                  </div>
 
                   <div className="d-flex flex-row align-items-center gap-1.5">
                     <label

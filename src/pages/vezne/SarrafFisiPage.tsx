@@ -1722,13 +1722,17 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
   }, []);
 
 
-  // Üst başlıkta (Header) seçili çalışma tarih ve saatini kayıt modunda senkronize tut
+  // Üst başlıkta (Header) seçili çalışma tarihini kayıt modunda otomatik uygula (fiş içi manuel değişikliği saat tikinde ezme)
   useEffect(() => {
     if (isDuzeltmeMode) return;
     setTarih(calismaTarihi.tarih);
-    setSaat(calismaTarihi.saat);
     manualTimeEditedRef.current = calismaTarihi.isManual;
-  }, [isDuzeltmeMode, calismaTarihi.tarih, calismaTarihi.saat, calismaTarihi.isManual]);
+  }, [isDuzeltmeMode, calismaTarihi.tarih, calismaTarihi.isManual]);
+
+  useEffect(() => {
+    if (isDuzeltmeMode || manualTimeEditedRef.current) return;
+    setSaat(calismaTarihi.saat);
+  }, [isDuzeltmeMode, calismaTarihi.saat]);
   const [tip, setTip] = useState<0 | 1>(1);
 
   // Alış / Satış başlığı renk teması
@@ -11285,43 +11289,39 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                     </InputGroup>
                   </div>
 
-                  {/* Düzeltme modunda fişin kendi tarih ve saati görünür ve yetki varsa düzenlenebilir */}
-                  {isDuzeltmeMode && (
-                    <>
-                      <div className="d-flex align-items-center gap-1">
-                        <label style={{ fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap" }} className="mb-0 text-secondary">Tarih</label>
-                        <Form.Control
-                          type="date"
-                          size="sm"
-                          className="font-monospace text-center fw-semibold text-dark px-1"
-                          style={{ width: "122px", fontSize: "11.5px", height: "28px" }}
-                          value={tarih}
-                          onChange={(e) => {
-                            manualTimeEditedRef.current = true;
-                            setTarih(e.target.value);
-                          }}
-                          disabled={!kYetki.tarihDegistirme}
-                          title={kYetki.tarihDegistirme ? "Kayıtlı Fiş Tarihi (Düzenlenebilir)" : "Tarih değiştirme yetkiniz yok"}
-                        />
-                      </div>
-                      <div className="d-flex align-items-center gap-1">
-                        <label style={{ fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap" }} className="mb-0 text-secondary">Saat</label>
-                        <Form.Control
-                          type="time"
-                          size="sm"
-                          className="font-monospace text-center fw-semibold text-dark px-1"
-                          style={{ width: "84px", fontSize: "11.5px", height: "28px" }}
-                          value={saat}
-                          onChange={(e) => {
-                            manualTimeEditedRef.current = true;
-                            setSaat(e.target.value);
-                          }}
-                          disabled={!kYetki.tarihDegistirme}
-                          title={kYetki.tarihDegistirme ? "Kayıtlı Fiş Saati (Düzenlenebilir)" : "Saat değiştirme yetkiniz yok"}
-                        />
-                      </div>
-                    </>
-                  )}
+                  {/* Fiş tarih ve saati (kayıt ve düzeltme modunda görünür; yetki varsa düzenlenebilir) */}
+                  <div className="d-flex align-items-center gap-1">
+                    <label style={{ fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap" }} className="mb-0 text-secondary">Tarih</label>
+                    <Form.Control
+                      type="date"
+                      size="sm"
+                      className="font-monospace text-center fw-semibold text-dark px-1"
+                      style={{ width: "122px", fontSize: "11.5px", height: "28px" }}
+                      value={tarih}
+                      onChange={(e) => {
+                        manualTimeEditedRef.current = true;
+                        setTarih(e.target.value);
+                      }}
+                      disabled={!kYetki.tarihDegistirme}
+                      title={kYetki.tarihDegistirme ? "Fiş Tarihi (Düzenlenebilir)" : "Tarih değiştirme yetkiniz yok"}
+                    />
+                  </div>
+                  <div className="d-flex align-items-center gap-1">
+                    <label style={{ fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap" }} className="mb-0 text-secondary">Saat</label>
+                    <Form.Control
+                      type="time"
+                      size="sm"
+                      className="font-monospace text-center fw-semibold text-dark px-1"
+                      style={{ width: "84px", fontSize: "11.5px", height: "28px" }}
+                      value={saat}
+                      onChange={(e) => {
+                        manualTimeEditedRef.current = true;
+                        setSaat(e.target.value);
+                      }}
+                      disabled={!kYetki.tarihDegistirme}
+                      title={kYetki.tarihDegistirme ? "Fiş Saati (Düzenlenebilir)" : "Saat değiştirme yetkiniz yok"}
+                    />
+                  </div>
                 </div>
 
                 {/* Vergi dairesi / il / ilçe (docs/GIB_BUTON_IL_ILCE_YOL_HARITASI.md K8): GİB, e-Fatura listesi ya da cari karttan; F8 Detay'dan değişir */}

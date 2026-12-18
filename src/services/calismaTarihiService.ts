@@ -21,7 +21,7 @@ export function getCalismaTarihi(): CalismaTarihiState {
       if (parsed && typeof parsed.tarih === "string" && parsed.tarih.trim()) {
         return {
           tarih: parsed.tarih.trim(),
-          saat: typeof parsed.saat === "string" && parsed.saat.trim() ? parsed.saat.trim().slice(0, 5) : formatNowSaat(),
+          saat: formatNowSaat(),
           isManual: true,
         };
       }
@@ -41,11 +41,11 @@ export function setCalismaTarihi(patch: { tarih?: string; saat?: string }): Cali
   const cur = getCalismaTarihi();
   const next: CalismaTarihiState = {
     tarih: (patch.tarih !== undefined ? patch.tarih : cur.tarih) || yerelGun(),
-    saat: (patch.saat !== undefined ? patch.saat : cur.saat) || formatNowSaat(),
+    saat: (patch.saat !== undefined ? patch.saat : formatNowSaat()) || formatNowSaat(),
     isManual: true,
   };
   try {
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ tarih: next.tarih, saat: next.saat }));
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ tarih: next.tarih }));
   } catch {
     // yoksay
   }
@@ -76,10 +76,7 @@ export function useCalismaTarihi() {
     const sync = () => setState(getCalismaTarihi());
     window.addEventListener(EVENT_NAME, sync);
     const timer = setInterval(() => {
-      const cur = getCalismaTarihi();
-      if (!cur.isManual) {
-        setState(cur);
-      }
+      setState(getCalismaTarihi());
     }, 10000);
     return () => {
       window.removeEventListener(EVENT_NAME, sync);
