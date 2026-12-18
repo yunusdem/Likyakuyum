@@ -7,7 +7,7 @@ import { kullaniciYetkisi } from "../services/yetki/kullaniciYetkisi.js";
 import { bankaHesabiDenetle, sarrafKurDenetle, sarrafMilyemDenetle } from "../services/yetki/fisIcerikYetkisi.js";
 import { notifyVezneBakiyeDegisti } from "../services/vezneEventService.js";
 import { fisDurbunFiltresiOku } from "../utils/fisDurbunFiltre.js";
-import { sarrafF1BelgeTuruKaydet, sarrafF10Kaydet } from "../services/sarrafF10Belge.js";
+import { sarrafDetayKimlikEngeli, sarrafF1BelgeTuruKaydet, sarrafF10Kaydet } from "../services/sarrafF10Belge.js";
 import { KuyumFisIptalService, fisKilidiyle } from "../services/kuyumFisIptal.service.js";
 import { SarrafFisSqlRepository } from "../models/sarrafFisSql.repository.js";
 import { SarrafFisSilService, kaydirilmisNumarayiKoru } from "../services/sarrafFisSil.service.js";
@@ -188,6 +188,8 @@ export const SarrafFisController = {
         sarrafFisiId,
         kullaniciId: Number(req.body.kullaniciId || req.user?.userId) || 1,
       };
+      // Numaralı fişin müşterisi değişince numaranın türü değişmesin (docs/NUMARATOR_YOL_HARITASI.md §5g, K4)
+      await sarrafDetayKimlikEngeli(dto, String(req.user?.username || req.user?.userId || "bilinmiyor"), dbContext);
       await SarrafFisService.saveDetay(dto, dbContext);
       res.json({ success: true });
     } catch (err) { next(err); }

@@ -4673,7 +4673,7 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         vekilTipi: detayVekilTipi.trim() || null,
         bankaHesabiId: detayBankaHesabiId ?? null,
         eBelgeNot: detayEBelgeNot.trim() || null,
-        vergiKimlikNo: detayVergiKimlikNo || null,
+        vergiKimlikNo: gonderilecekVkn(),
         babaAdi: detayBabaAdi || null,
         anneAdi: detayAnneAdi || null,
         adres: detayAdres || null,
@@ -4959,10 +4959,10 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         }
       }
 
+      const eBelgeAdi = result.eBelge?.tur && result.belgeNo
+        ? ` — ${{ EFatura: "e-Fatura", EArsiv: "e-Arşiv", EGider: "e-Gider pusulası", EIrsaliye: "e-İrsaliye" }[result.eBelge.tur]} ${result.belgeNo}`
+        : "";
       if (andPrint) {
-        const eBelgeAdi = result.eBelge?.tur && result.belgeNo
-          ? ` — ${{ EFatura: "e-Fatura", EArsiv: "e-Arşiv", EGider: "e-Gider pusulası", EIrsaliye: "e-İrsaliye" }[result.eBelge.tur]} ${result.belgeNo}`
-          : "";
         if (!printSuccess) {
           showNotif("warning", `⚠️ Fiş ${result.yeniKayit ? "kaydedildi" : "güncellendi"}${eBelgeAdi} ANCAK YAZICIDAN ÇIKTI ALINAMADI: ${printErrorMessage}${result.eBelge?.uyari ? ` · ${result.eBelge.uyari}` : ""}`);
         } else if (result.eBelge?.uyari) {
@@ -4970,8 +4970,11 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         } else {
           showNotif("success", `✅ Fiş ${result.yeniKayit ? "kaydedildi" : "güncellendi"} ve doğrudan yazıcıya gönderildi — ${result.fisNo || result.sarrafFisiId}${eBelgeAdi}`);
         }
+      } else if (result.eBelge?.uyari) {
+        // F1 / disket de sunucunun verdiği türü, belge no'yu ve uyarıyı gösterir (docs/NUMARATOR_YOL_HARITASI.md §5g, K3)
+        showNotif("warning", `Fiş ${result.yeniKayit ? "kaydedildi" : "güncellendi"} — ${result.fisNo || result.sarrafFisiId}${eBelgeAdi}. ${result.eBelge.uyari}`, 10000);
       } else {
-        showNotif("success", `Fiş ${result.yeniKayit ? "kaydedildi" : "güncellendi"} — ${result.fisNo || result.sarrafFisiId}`);
+        showNotif("success", `Fiş ${result.yeniKayit ? "kaydedildi" : "güncellendi"} — ${result.fisNo || result.sarrafFisiId}${eBelgeAdi}`);
       }
       if (await ebFis.kaydedildi(result.sarrafFisiId)) {
         setTimeout(() => islemRef.current?.focus(), 100);
@@ -4985,8 +4988,9 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
           await loadFisById(savedId);
         } else {
           if (kayitliSeriNo) setSeriNo(kayitliSeriNo);
-          if (kayitliBelgeNo) setFisNo(kayitliBelgeNo);
+          if (kayitliBelgeNo || result.eBelge) setFisNo(kayitliBelgeNo || "");
           kayitliBelgeNoRef.current = kayitliBelgeNo || "";
+          setBelgeTuru(kayitliBelgeTuru);
         }
         if (isEscYeniFisModu) {
           setEscIslemTamamlandi(Date.now());
@@ -4996,10 +5000,13 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         const savedId = result.sarrafFisiId || fisId;
         if (savedId) setFisId(savedId);
         if (kayitliSeriNo) setSeriNo(kayitliSeriNo);
-        if (kayitliBelgeNo) {
-          setFisNo(kayitliBelgeNo);
-          kayitliBelgeNoRef.current = kayitliBelgeNo;
+        // Belge No ve Belge Türü sunucunun verdiğiyle (belge no'suz kayıtta boş): ekranda kalan fiş yeniden kaydedilince eski tür / numara
+        // gitmesin (docs/NUMARATOR_YOL_HARITASI.md §5g, K3)
+        if (kayitliBelgeNo || result.eBelge) {
+          setFisNo(kayitliBelgeNo || "");
+          kayitliBelgeNoRef.current = kayitliBelgeNo || "";
         }
+        setBelgeTuru(kayitliBelgeTuru);
         setEscIslemTamamlandi(Date.now());
       } else {
         // Kayıt sayfasında sayfa sıfırlansın / temizlensin
@@ -5443,6 +5450,10 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     setDetayUnvan(selectedName);
     const resolvedKod = result.type === "registered" ? (result.kod || ((result.raw as any)?.kod) || "") : "";
     setCariKod(resolvedKod);
+    // Müşteri değişince önceki müşterinin VKN'si ve e-Fatura seçimi kalmaz; sunucu numarayı bu VKN'nin mükellefiyetine göre verir
+    // (docs/NUMARATOR_YOL_HARITASI.md §5g, K3). Yeni müşteri mükellefse aşağıda yeniden e-Fatura'ya geçilir.
+    setDetayVergiKimlikNo(String(result.vergiKimlikNo || (result.raw as any)?.vergiKimlikNo || "").trim());
+    setBelgeTuru((t) => (t === 1 ? 0 : t));
 
     tcZinciriBirak();
     lastFocusedCariKodRef.current = resolvedKod;
@@ -5859,6 +5870,18 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
     }
   };
 
+  /**
+   * Sunucuya giden VKN (docs/NUMARATOR_YOL_HARITASI.md §5g, K3): pasaport kipinde gizli kalan VKN gönderilmez; tanınmış müşterinin adı silinip
+   * "İsim beyan edilmemiştir" bırakıldıysa onun VKN'si de gönderilmez (numara yanlış kişinin mükellefiyetine göre verilmesin). Ad elle
+   * düzeltilince VKN kalır.
+   */
+  const gonderilecekVkn = (): string | null => {
+    if (detayKimlikBelgeTuru === 1) return null;
+    const kimlikAdi = (lastFocusedUnvanRef.current || "").trim();
+    if (isAnonymousCustomerName(unvan) && kimlikAdi && !isAnonymousCustomerName(kimlikAdi)) return null;
+    return detayVergiKimlikNo || null;
+  };
+
   /** TC / VKN değişince önceki müşteriden kalan F8 Detay bilgileri yeni müşterinin fişine geçmesin. */
   const musteriDetayiniTemizle = () => {
     setBelgeTuru((t) => (t === 1 ? 0 : t)); // e-Fatura'ya önceki mükellef yüzünden geçilmişti; Enter'da yeniden belirlenir
@@ -6210,7 +6233,8 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
         vekilTipi: detayVekilTipi.trim() || null,
         bankaHesabiId: detayBankaHesabiId ?? null,
         eBelgeNot: detayEBelgeNot.trim() || null,
-        vergiKimlikNo: detayVergiKimlikNo || null,
+        // Pasaport kipinde gizli kalan VKN gönderilmez (docs/NUMARATOR_YOL_HARITASI.md §5g, K3)
+        vergiKimlikNo: detayKimlikBelgeTuru === 1 ? null : (detayVergiKimlikNo || null),
         babaAdi: detayBabaAdi || null,
         anneAdi: detayAnneAdi || null,
         adres: finalAdres || null,
@@ -11198,6 +11222,14 @@ export const SarrafFisiPage: React.FC<SarrafFisiPageProps> = ({
                         onBlur={() => {
                           if (!unvan || !unvan.trim()) {
                             setUnvan(DEFAULT_CUSTOMER_NAME);
+                          }
+                          // Tanınmış müşterinin adı silinip isimsiz bırakıldıysa onun VKN'si ve e-Fatura seçimi de silinir (§5g, K3)
+                          const kimlikAdi = (lastFocusedUnvanRef.current || "").trim();
+                          if (isAnonymousCustomerName(unvan) && kimlikAdi && !isAnonymousCustomerName(kimlikAdi)) {
+                            setDetayVergiKimlikNo("");
+                            setBelgeTuru((t) => (t === 1 ? 0 : t));
+                            lastFocusedVknRef.current = "";
+                            lastFocusedUnvanRef.current = "";
                           }
                         }}
                         onKeyDown={(e) => handleHeaderKeyDown(e, "ad")}
