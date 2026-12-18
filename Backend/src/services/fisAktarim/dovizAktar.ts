@@ -4,7 +4,7 @@ import { EVRAK_TURU_DOVIZ, gibeGonderildiMi } from "../../models/ebelgeGonderimK
 import { GAYRI_RESMI_DIZAYN_TIPI } from "../../models/ebelgeKaynak.repository.js";
 import { logger } from "../../utils/logger.js";
 import { ebelgeKayitlariniKopyala, gonderimSuruyor } from "./ebelgeDurumKopya.js";
-import { gelenBul, hizliSatisIsaretiKopyala, kolonVar, satirGuncelle } from "./fisAktarimOrtak.js";
+import { gelenBul, hizliSatisIsaretiKopyala, kolonVar, satirGuncelle, vezneNedeni } from "./fisAktarimOrtak.js";
 import { Aday, AktarSonucu, CalismaBaglami, TurIsleyici, acikKume, adayIstegi, belgeAdi, idSuzgeci } from "./fisAktarimTur.js";
 
 /**
@@ -18,12 +18,15 @@ import { Aday, AktarSonucu, CalismaBaglami, TurIsleyici, acikKume, adayIstegi, b
 
 export const TUR_DOVIZ = "DOVIZ";
 
-/** Kayıttan sonra A'dan eşitlenmeyen başlık alanları: kimlikler (eşlenerek yazıldı), numara, vezne etkisi olan tutarlar, iz alanları */
+/**
+ * Kayıttan sonra A'dan eşitlenmeyen başlık alanları: kimlikler (eşlenerek yazıldı), numara, vezne etkisi olan tutarlar, iz alanları.
+ * KAYNAK_FIS_ID ve AKTARIM_BAKIYE_ISLENDI burada değil: dovizSonrasi onları kendi değeriyle yazar (listede olsalar hiç yazılmazdı).
+ */
 const BASLIK_HARIC = [
   "FIS_ID", "VEZNE_ID", "TIP", "TARIH", "ZAMAN", "SERI_NO", "BELGE_NO", "ISTATISTIK_ID", "CARI_KART_ID", "BANKA_HESABI_ID", "ARBITRAJ_ID",
   "IS_ARBITRAJ", "GUID", "TOPLAM_TUTAR", "YUVARLAMA", "ODEME_TUTARI", "IPTAL", "IPTAL_TARIHI", "EKLEYEN_ID", "EKLEME_ZAMANI",
   "GUNCELLEYEN_ID", "GUNCELLEME_ZAMANI", "KAYITSIZ_MUSTERI_ID", "SUPHELI_ISLEMLER_YETKILI_ID", "YETKILI_KISI_ID", "AKTARILDI",
-  "AKTARIM_TARIHI", "KAYNAK_FIS_ID", "MESLEK_ID", "ALINAN_PARA", "PARA_USTU",
+  "AKTARIM_TARIHI", "MESLEK_ID", "ALINAN_PARA", "PARA_USTU",
 ];
 
 const gayriResmiDegil = (kolon: string) =>
@@ -139,6 +142,9 @@ async function dovizSonrasi(
   // Kayıt işlevinin yazmadığı alanlar A'daki gibi (kimlik, GM, e-Belge durumu, not…); kilitli dönemde fişin kendi tarihi
   const degistir: Record<string, unknown> = {};
   if (await kolonVar(R, "TODVZ_FIS", "KAYNAK_FIS_ID")) degistir.KAYNAK_FIS_ID = aday.id;
+  // Vezne › Fiş Aktarma ekranının işareti (kolonu ekran açar): kopya R'nin kayıt işleviyle yazıldı, bakiye işlendi. Ekran bu fişi sonradan
+  // güncellerse önceki etkiyi geri alır, çift bakiye olmaz. A'daki değer (A da bir aktarımın hedefi olmuşsa) kopyaya taşınmaz.
+  if (await kolonVar(R, "TODVZ_FIS", "AKTARIM_BAKIYE_ISLENDI")) degistir.AKTARIM_BAKIYE_ISLENDI = 1;
   if (o.tarihGeriYaz) {
     degistir.TARIH = fis.TARIH;
     degistir.ZAMAN = fis.ZAMAN;
@@ -255,7 +261,7 @@ async function dovizFisiAktar(c: CalismaBaglami, aday: Aday, mevcutId?: number):
   const istatistikId = await esleme.istatistik(fis.ISTATISTIK_ID);
   if (!istatistikId) return { neden: "Fişin istatistik kodu kaynak alanda bulunamadı." };
   const vezneId = await esleme.vezne(fis.VEZNE_ID);
-  if (!vezneId) return { neden: "Fişin veznesi kaynak alanda bulunamadı." };
+  if (vezneId == null || vezneId === 0) return { neden: vezneNedeni(vezneId) };
   const cariId = fis.CARI_KART_ID ? await esleme.cari(fis.CARI_KART_ID) : null;
   const bankaId = fis.BANKA_HESABI_ID ? await esleme.cari(fis.BANKA_HESABI_ID) : null;
   if (fis.BANKA_HESABI_ID && !bankaId) return { neden: "Fişin banka hesabı kaynak alanda bulunamadı." };

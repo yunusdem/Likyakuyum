@@ -5,7 +5,7 @@ import { CariHareketSqlRepository } from "../../models/cariHareketSql.repository
 import { CariDekontSqlRepository } from "../../models/cariDekontSql.repository.js";
 import { BankaSqlRepository } from "../../models/bankaSql.repository.js";
 import { ISCILIK_KAYDI } from "../rapor/kaynak.js";
-import { gelenBul, kolonVar, tabloVar } from "./fisAktarimOrtak.js";
+import { gelenBul, kolonVar, tabloVar, vezneNedeni } from "./fisAktarimOrtak.js";
 import { imzaParca as P, kilitKarari } from "./fisAktarimTur.js";
 import { isleyici } from "./stokBelgeAktar.js";
 /**
@@ -100,9 +100,10 @@ export const kasaIsleyici = isleyici({
         const hesapId = await esleme.hesap(h.HESAP_ID);
         if (!hesapId)
             return { neden: "Hareketin kasa hesabı kaynak alanda bulunamadı." };
+        // Kasa yordamı 0 kimlikli vezneyi olduğu gibi yazar (bakiye o vezneye işlenir)
         const vezneId = await esleme.vezne(h.VEZNE_ID);
-        if (!vezneId)
-            return { neden: "Hareketin veznesi kaynak alanda bulunamadı." };
+        if (vezneId == null)
+            return { neden: vezneNedeni(vezneId, "Hareketin") };
         const paraId = await esleme.para(h.PARA_ID);
         if (!paraId)
             return { neden: "Hareketin para birimi kaynak alanda bulunamadı." };
@@ -179,8 +180,10 @@ export const vezneTransferIsleyici = isleyici({
             return karar.sonuc;
         const alan = await esleme.vezne(t.ALAN_VEZNE_ID);
         const veren = await esleme.vezne(t.VEREN_VEZNE_ID);
-        if (!alan || !veren)
-            return { neden: "Transferin veznesi kaynak alanda bulunamadı." };
+        if (alan == null || alan === 0)
+            return { neden: vezneNedeni(alan, "Transferin") };
+        if (veren == null || veren === 0)
+            return { neden: vezneNedeni(veren, "Transferin") };
         const dtoSatirlar = [];
         for (const s of satirlar) {
             const paraId = await esleme.para(s.PARA_ID);
@@ -245,9 +248,10 @@ export const cariHareketIsleyici = isleyici({
         const cariKartId = await esleme.cari(h.CARI_KART_ID);
         if (!cariKartId)
             return { neden: "Hareketin carisi kaynak alanda bulunamadı." };
+        // Cari hareket kaydı 0 kimlikli vezneyi olduğu gibi yazar (nakit etkisi VEZNE_ID IS NOT NULL ile o vezneye)
         const vezneId = await esleme.vezne(h.VEZNE_ID);
-        if (!vezneId)
-            return { neden: "Hareketin veznesi kaynak alanda bulunamadı." };
+        if (vezneId == null)
+            return { neden: vezneNedeni(vezneId, "Hareketin") };
         const posCihaziId = h.POS_CIHAZI_ID ? await esleme.pos(h.POS_CIHAZI_ID) : null;
         if (h.POS_CIHAZI_ID && !posCihaziId)
             return { neden: "Hareketin POS cihazı kaynak alanda bulunamadı." };
@@ -305,8 +309,8 @@ export const dekontIsleyici = isleyici({
         if (!borcluId || !alacakliId)
             return { neden: "Dekontun carisi kaynak alanda bulunamadı." };
         const vezneId = await esleme.vezne(d.VEZNE_ID);
-        if (!vezneId)
-            return { neden: "Dekontun veznesi kaynak alanda bulunamadı." };
+        if (vezneId == null || vezneId === 0)
+            return { neden: vezneNedeni(vezneId, "Dekontun") };
         const oncekiId = d.ONCEKI_ID ? await gelenBul(R, c.kaynak.dbName, TUR_DEKONT, Number(d.ONCEKI_ID)) : null;
         const dtoSatirlar = [];
         for (const s of satirlar) {
@@ -400,9 +404,10 @@ export const bankaIsleyici = isleyici({
         const cariKartId = h.CARI_KART_ID ? await esleme.cari(h.CARI_KART_ID) : null;
         if (h.CARI_KART_ID && !cariKartId)
             return { neden: "Hareketin carisi kaynak alanda bulunamadı." };
-        const vezneId = h.VEZNE_ID ? await esleme.vezne(h.VEZNE_ID) : null;
-        if (h.VEZNE_ID && !vezneId)
-            return { neden: "Hareketin veznesi kaynak alanda bulunamadı." };
+        // Vezne isteğe bağlı (bakiyeye dokunmaz). 0 kimlikli vezne de eşlenir; kayıt işlevi hedefteki 0'ı boş yazar (öncekiyle aynı)
+        const vezneId = h.VEZNE_ID != null ? await esleme.vezne(h.VEZNE_ID) : null;
+        if (Number(h.VEZNE_ID) > 0 && vezneId == null)
+            return { neden: vezneNedeni(null, "Hareketin") };
         const dtoSatirlar = [];
         for (const s of satirlar) {
             const paraId = await esleme.para(s.PARA_ID);

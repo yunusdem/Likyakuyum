@@ -4,7 +4,7 @@ import { TicariTedarikciIadeSqlRepository } from "../../models/ticariTedarikciIa
 import { TicariParcalamaSqlRepository } from "../../models/ticariParcalamaSql.repository.js";
 import { TicariFireSqlRepository, TicariSayimSqlRepository } from "../../models/ticariSayimFireSql.repository.js";
 import { stokIslemKilidi } from "../../models/ticariStokSql.repository.js";
-import { gelenBul, satirEkle, tabloVar } from "./fisAktarimOrtak.js";
+import { gelenBul, satirEkle, tabloVar, vezneNedeni } from "./fisAktarimOrtak.js";
 import { acikKume, adayIstegi, belgeAdi, gelenIleBagla, icerikleBagla, idSuzgeci, imzaParca as P, kilitKarari } from "./fisAktarimTur.js";
 import { kartlariEsle, sayimKilidi } from "./stokOrtak.js";
 /**
@@ -141,7 +141,10 @@ export const stokGirisIsleyici = isleyici({
         const h = await hazirla(c, { kartIdler: satirlar.map((s) => s.STOK_KART_ID), tarih: g.TARIH ?? null, no: metin(g.FIS_NO), ...GIRIS });
         if ("sonuc" in h)
             return h.sonuc;
-        const vezneId = g.VEZNE_ID ? await esleme.vezne(g.VEZNE_ID) : null;
+        // Kayıt işlevi 0 kimlikli vezneyi 1'e yazar: hedefte 0 kimlikli vezneye düşen fiş aktarılmaz
+        const vezneId = g.VEZNE_ID != null ? await esleme.vezne(g.VEZNE_ID) : null;
+        if (vezneId === 0)
+            return { neden: vezneNedeni(0) };
         const cariKartId = g.CARI_KART_ID ? await esleme.cari(g.CARI_KART_ID) : null;
         if (g.CARI_KART_ID && !cariKartId)
             return { neden: "Fişin tedarikçisi (cari) kaynak alanda bulunamadı." };
@@ -214,6 +217,9 @@ export const tedarikciIadeIsleyici = isleyici({
         const cariKartId = f.CARI_KART_ID ? await esleme.cari(f.CARI_KART_ID) : null;
         if (f.CARI_KART_ID && !cariKartId)
             return { neden: "Tedarikçi (cari) kaynak alanda bulunamadı." };
+        const vezneId = f.VEZNE_ID != null ? await esleme.vezne(f.VEZNE_ID) : null;
+        if (vezneId === 0)
+            return { neden: vezneNedeni(0, "Belgenin") };
         const kullaniciId = (await esleme.kullanici(f.EKLEYEN_ID)) ?? c.hedefKullaniciId ?? undefined;
         const r = await TicariTedarikciIadeSqlRepository.kaydet({
             stokGirisId: girisR,
@@ -221,7 +227,7 @@ export const tedarikciIadeIsleyici = isleyici({
             tarih: (f.TARIH ?? new Date()),
             belgeNo: f.BELGE_NO ?? null,
             aciklama: f.ACIKLAMA ?? null,
-            vezneId: f.VEZNE_ID ? await esleme.vezne(f.VEZNE_ID) : null,
+            vezneId,
             eksiStokOnay: true,
             satirlar: satirlar.map((s) => girisR && s.GIRIS_SATIR_NO
                 ? { girisSatirNo: Number(s.GIRIS_SATIR_NO), miktar: Number(s.MIKTAR) || 0 }

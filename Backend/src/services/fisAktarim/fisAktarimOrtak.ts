@@ -253,6 +253,17 @@ const TANIM_ADI: Record<string, string> = {
   TODVZ_HESAP: "kasa hesabı",
 };
 
+/**
+ * Belgenin veznesi aktarılamıyorsa nedeni. `null`: vezne kaynak alanda bulunamadı. `0`: VEZNE_ID 0 geçerli bir vezne (bazı firmalarda
+ * Ana Kasa) ama hedefteki karşılığı 0 kimlikliyse döviz, sarraf, perakende, ticari, stok giriş / tedarikçi iadesi, dekont ve vezne
+ * transferi kayıt işlevleri 0'ı "seçilmemiş" sayar (döviz kullanıcının kimliğine, ötekiler 1'e yazar, vezne transferi reddeder):
+ * belge başka vezneye işlenmesin diye aktarılmaz. Kasa ve cari hareketi kayıt işlevleri 0'ı olduğu gibi yazar; onlar aktarılır.
+ */
+export const vezneNedeni = (vezneId: number | null, kimin = "Fişin"): string =>
+  vezneId == null
+    ? `${kimin} veznesi kaynak alanda bulunamadı.`
+    : `${kimin} veznesi hedef alanda 0 kimlikli; bu belgenin kayıt işlevi 0 kimlikli vezneye yazamıyor (başka vezneye işlerdi), aktarılmadı.`;
+
 /** Tablo bu alanda var mı (kolon önbelleğinden) */
 export const tabloVar = async (pool: sql.ConnectionPool, tablo: string): Promise<boolean> => (await kolonlar(pool, tablo)).length > 0;
 
@@ -300,8 +311,10 @@ export class TanimEsleme {
     /** Kopyadan sonra bağlı satırlar (stok kartının barkodu / birimi / reçetesi…): önbelleğe yazıldıktan sonra çalışır (döngü olmaz) */
     sonra?: (yeniId: number, kaynakSatir: any) => Promise<void>
   ): Promise<number | null> {
+    // 0 geçerli kimlik (bazı firmalarda Ana Kasa VEZNE_ID = 0); yalnız boş kimlik eşlenmez. Kaynakta 0 kimlikli satır yoksa null döner.
+    if (id == null || (id as unknown) === "") return null;
     const n = Number(id);
-    if (!n || n <= 0) return null;
+    if (!Number.isInteger(n) || n < 0) return null;
     const anahtar = `${tablo}:${kodKolon}:${n}`;
     if (this.onbellek.has(anahtar)) return this.onbellek.get(anahtar)!;
     const k = (await this.kaynak.request().input("I", sql.Int, n).query(`SELECT * FROM dbo.${tablo} WHERE ${idKolon}=@I`)).recordset?.[0];

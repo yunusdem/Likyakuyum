@@ -4,7 +4,7 @@ import { EVRAK_TURU_PERAKENDE, gibeGonderildiMi } from "../../models/ebelgeGonde
 import { GAYRI_RESMI_DIZAYN_TIPI } from "../../models/ebelgeKaynak.repository.js";
 import { logger } from "../../utils/logger.js";
 import { ebelgeKayitlariniKopyala, gonderimSuruyor } from "./ebelgeDurumKopya.js";
-import { hizliSatisIsaretiKopyala, satirGuncelle } from "./fisAktarimOrtak.js";
+import { hizliSatisIsaretiKopyala, satirGuncelle, vezneNedeni } from "./fisAktarimOrtak.js";
 import { Aday, AktarSonucu, CalismaBaglami, TurIsleyici, acikKume, adayIstegi, belgeAdi, idSuzgeci } from "./fisAktarimTur.js";
 import { numaraHedefte } from "./sarrafAktar.js";
 import { verilenNumarayiGeriAl } from "./numaratorEsitle.js";
@@ -169,7 +169,7 @@ async function perakendeFisiAktar(c: CalismaBaglami, aday: Aday): Promise<AktarS
 
   // Tanımlar (FA10)
   const vezneId = await esleme.vezne(fis.VEZNE_ID);
-  if (!vezneId) return { neden: "Fişin veznesi kaynak alanda bulunamadı." };
+  if (vezneId == null || vezneId === 0) return { neden: vezneNedeni(vezneId) };
   const cariKartId = fis.CARI_KART_ID ? await esleme.cari(fis.CARI_KART_ID) : null;
   if (fis.CARI_KART_ID && !cariKartId) return { neden: "Fişin carisi kaynak alanda bulunamadı." };
   const istatistikId = fis.ISTATISTIK_ID ? await esleme.istatistik(fis.ISTATISTIK_ID) : null;

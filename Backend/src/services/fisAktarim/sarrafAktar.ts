@@ -4,7 +4,7 @@ import { EVRAK_TURU_SARRAF, gibeGonderildiMi } from "../../models/ebelgeGonderim
 import { GAYRI_RESMI_DIZAYN_TIPI } from "../../models/ebelgeKaynak.repository.js";
 import { logger } from "../../utils/logger.js";
 import { ebelgeKayitlariniKopyala, gonderimSuruyor } from "./ebelgeDurumKopya.js";
-import { hizliSatisIsaretiKopyala, kolonVar, satirGuncelle } from "./fisAktarimOrtak.js";
+import { hizliSatisIsaretiKopyala, kolonVar, satirGuncelle, vezneNedeni } from "./fisAktarimOrtak.js";
 import { Aday, AktarSonucu, CalismaBaglami, TurIsleyici, acikKume, adayIstegi, belgeAdi, idSuzgeci } from "./fisAktarimTur.js";
 
 /**
@@ -195,7 +195,7 @@ async function sarrafFisiAktar(c: CalismaBaglami, aday: Aday): Promise<AktarSonu
 
   // Tanımlar: koduyla eşlenir, R'de yoksa kopyalanır (FA10)
   const vezneId = await esleme.vezne(fis.VEZNE_ID);
-  if (!vezneId) return { neden: "Fişin veznesi kaynak alanda bulunamadı." };
+  if (vezneId == null || vezneId === 0) return { neden: vezneNedeni(vezneId) };
   const istatistikId = fis.ISTATISTIK_ID ? await esleme.istatistik(fis.ISTATISTIK_ID) : null;
   if (fis.ISTATISTIK_ID && !istatistikId) return { neden: "Fişin istatistik kodu kaynak alanda bulunamadı." };
   let cariKartId: number | null = null;

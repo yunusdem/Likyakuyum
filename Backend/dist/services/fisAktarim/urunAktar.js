@@ -51,10 +51,11 @@ export async function barkodluUrunHedefte(c, satir, satis) {
     if (!(await tabloVar(R, t.tablo)))
         return { neden: `barkodlu ürün tablosu (${t.tablo}) hedef alanda yok.` };
     // Kartı kopyala: tanımlar eşlenir; stok R'deki veznenin stoğundan düşer (kart açılırkenki gibi), satıldı işaretini fiş koyar
-    const vezneId = kaynak.VEZNE_ID ? await esleme.vezne(kaynak.VEZNE_ID) : null;
-    const stokVezne = kaynak.STOK_VEZNE_ID ? await esleme.vezne(kaynak.STOK_VEZNE_ID) : null;
+    // Kart doğrudan yazılır: 0 kimlikli vezne (Ana Kasa) de geçerli
+    const vezneId = kaynak.VEZNE_ID != null ? await esleme.vezne(kaynak.VEZNE_ID) : null;
+    const stokVezne = kaynak.STOK_VEZNE_ID != null ? await esleme.vezne(kaynak.STOK_VEZNE_ID) : null;
     const stokPara = kaynak.STOK_PARA_ID ? await esleme.para(kaynak.STOK_PARA_ID) : null;
-    if ((kaynak.STOK_VEZNE_ID && !stokVezne) || (kaynak.STOK_PARA_ID && !stokPara)) {
+    if ((Number(kaynak.STOK_VEZNE_ID) > 0 && stokVezne == null) || (kaynak.STOK_PARA_ID && !stokPara)) {
         return { neden: `barkodlu ürünün (${barkod}) stok veznesi / parası kaynak alanda bulunamadı.` };
     }
     const kullanici = (await esleme.kullanici(kaynak.EKLEYEN_ID)) ?? c.hedefKullaniciId;
@@ -72,7 +73,7 @@ export async function barkodluUrunHedefte(c, satir, satis) {
             SATILDI: satis ? 0 : 1,
             MENU_ID: null,
         }, tx);
-        if (stokVezne && stokPara && stok > 0 && !kaynak.KONSINYE) {
+        if (stokVezne != null && stokPara && stok > 0 && !kaynak.KONSINYE) {
             await new sql.Request(tx).input("V", sql.Int, stokVezne).input("P", sql.Int, stokPara).input("M", sql.Float, stok).query(`
         IF EXISTS (SELECT 1 FROM dbo.TODVZ_VEZNE_BAKIYE WHERE VEZNE_ID=@V AND PARA_ID=@P)
           UPDATE dbo.TODVZ_VEZNE_BAKIYE SET MIKTAR = MIKTAR - @M WHERE VEZNE_ID=@V AND PARA_ID=@P;
